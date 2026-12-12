@@ -58,6 +58,22 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.80.0 — 2026-12-12
+
+### The render defaults sweep's tools and results
+
+- **`sbfsem-measure` reports the error by side.** Each row adds the signed error the error map draws (2.63.0): the share of the surface too big and too small past the tolerance, and by how much on average. It is sampled on 30,000 to 100,000 vertices (`meshdiff.signed_error`, `SIGNED_SAMPLE`). The build gate's price and the build's plan are recorded beside the build's own peak memory.
+- **A build that fails is a row, not a crash.** `--timeout S` stops a build past S seconds. `--json` writes a failure record in its place (`RenderFailure`: the setting, the error, the seconds it ran), so a sweep weighs a failure as one.
+- **A surface built twice is measured once.** Two settings that build the same bytes share one measurement, keyed by the mesh's SHA-1 (`measure_render(..., memo=...)`). Tube under Passes 0 and 3 is one example.
+- **The sweep that picked 2.79.0's render speeds is in the repository**, as it stood when the user stopped it after 162 builds of its first stage:
+  - `tools/sweep_panel.py`: the panel of 24 sweep and 46 validation cells across every volume, with polygons counted as traced outlines.
+  - `tools/render_sweep.py`: the resumable runner, with a shared memory budget, yielding to the site's own builds, and failures retried.
+  - `tools/sweep_report.py`: each technique's front and the three sets by the plan's rules.
+  - `docs/context/render-sweep-2026-12-12/`: the panel and both runs' records.
+  - `docs/context/render-sweep-results-2026-12-12.md`: the numbers and where they are thin.
+  - Stages 2 and 3 did not run.
+- Tests: `tests/unit/test_measure.py` (the signed shares, the failure record, and a surface built twice measured once).
+
 ## 2.79.0 — 2026-12-12
 
 ### Render speeds in the More menu: Fast, Recommended and Best

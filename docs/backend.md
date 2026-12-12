@@ -621,6 +621,28 @@ and the MeshLab ones `voxel2_iso`, `voxel2_qem`, `voxel2_poisson`): one list
 other render option. `sbfsem-measure --list` prints each as render options; a
 tube is measured unsmoothed and the closed-curve methods at 0.25 µm.
 
+Each row also carries the error by side, as the error map draws it (2.63.0;
+`meshdiff.signed_error`, sampled on 30,000 to 100,000 vertices): the share of
+the surface too big and too small past the tolerance, and by how much. Beside
+it are the build gate's price for the build and its plan.
+
+`--timeout S` stops a build past S seconds, and `--json` then writes a failure
+record in its place. In Python, `measure_render(..., memo={})` measures a
+surface built twice (the same bytes under two settings) only once.
+
+The render defaults sweep (2.80.0; its numbers in
+`docs/context/render-sweep-results-2026-12-12.md`) is built on these:
+
+```bash
+python tools/sweep_panel.py --snapshot cells.csv.gz --out panel.json       # the cells
+python tools/render_sweep.py --panel panel.json --out runs/stage1.jsonl    # resumable; --dry-run first
+python tools/sweep_report.py runs/stage1.jsonl --front                     # each technique's front
+```
+
+Run it on a server, not the Mac: stage 1 is 1,677 builds. On the production box it
+ran as a transient systemd unit at the lowest priority, yielding to the site's
+builds (`--yield-to`).
+
 Which options act on which pathway is measured, not assumed. Each row of
 `tools/measure_knob_matrix.py` builds Inferior c1178 twice with one option
 changed and records whether the surface changed

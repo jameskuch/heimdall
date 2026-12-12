@@ -95,8 +95,100 @@ def test_measure_render_reports_every_number(c943):
     assert m.n_discs > 0
     assert m.dev_mean_um is not None and m.dev_mean_um >= 0
     assert m.dev_p95_um is not None and m.dev_max_um is not None
+    # By side (2026-12-12): shares of the visible surface, means on each side.
+    assert 0 <= m.too_big_share <= 1 and 0 <= m.too_small_share <= 1
+    assert m.too_big_share + m.too_small_share <= 1 + 1e-9
+    assert m.signed_hidden_share is not None and m.signed_tolerance_um > 0
+    assert m.signed_vertices == min(m.vertices, 100_000)
     # Round-trips through the JSON the CLI writes and --compare reads.
     assert RenderMeasurement.from_dict(json.loads(json.dumps(m.to_dict()))) == m
+    # A file written before the signed fields still reads.
+    old = {k: v for k, v in m.to_dict().items() if not k.startswith(("too_", "signed_"))}
+    assert RenderMeasurement.from_dict(old).too_big_share is None
+
+
+def test_the_signed_error_is_the_maps_and_a_sample_is_close(c943):
+    """With every vertex, :func:`signed_error` is the error map's ``signed`` to the
+    bit; a sample of the vertices is an estimate of it."""
+    from sbfsem.geometry.meshdiff import deviation_map, signed_error
+    from sbfsem.service.facade import SbfsemService, annotation_ground_truth
+
+    svc = SbfsemService(offline=True)
+    mesh = svc.build_mesh(c943, method="cylinder", pathway="original")
+    centers, radii, polygons = annotation_ground_truth(c943)
+    whole = signed_error(mesh, centers, radii, polygons)
+    assert whole == deviation_map(mesh, centers, radii, polygons, samples=5_000).signed
+    part = signed_error(mesh, centers, radii, polygons, vertices=mesh.n_vertices // 4)
+    assert part.too_big_share == pytest.approx(whole.too_big_share, abs=0.03)
+    assert part.too_small_share == pytest.approx(whole.too_small_share, abs=0.03)
+    assert part.hidden_share == pytest.approx(whole.hidden_share, abs=0.03)
+
+
+def test_a_surface_built_again_is_measured_once(c943):
+    """A sweep's ``memo``: the same surface from another setting gets the first
+    build's numbers, marked ``reused``; a different surface is measured."""
+    from sbfsem.service.facade import SbfsemService
+
+    svc = SbfsemService(offline=True)
+    memo: dict = {}
+    first = measure_render(c943, "tube", service=svc, samples=5_000, signed_vertices=2_000,
+                           memo=memo)
+    # Smoothing passes leave a tube as it is (the tube preset carries none).
+    again = measure_render(c943, "tube", {"smooth_iterations": 3}, service=svc, samples=5_000,
+                           signed_vertices=2_000, memo=memo)
+    other = measure_render(c943, "original", service=svc, samples=5_000,
+                           signed_vertices=2_000, memo=memo)
+    assert first.mesh_sha1 == again.mesh_sha1 != other.mesh_sha1
+    assert not first.reused and again.reused and not other.reused
+    assert again.deviation_s == 0.0 and again.signed_s == 0.0
+    skip = {"options", "build_s", "peak_rss_mb", "deviation_s", "signed_s", "reused",
+            "estimate_mb", "timestamp"}
+    a, b = first.to_dict(), again.to_dict()
+    assert {k: v for k, v in a.items() if k not in skip} == {k: v for k, v in b.items()
+                                                            if k not in skip}
+    assert first.signed_vertices == min(first.vertices, 2_000)
+
+
+def test_a_build_that_fails_or_overruns_is_a_failure_record(c943, tmp_path, monkeypatch):
+    """"Always renders" is a failure count: an exception or the time cap is a record in
+    --json's ``failures``, beside the results."""
+    import time as _time
+
+    from sbfsem import progress
+
+    class _Svc:
+        def __init__(self, **_):
+            pass
+
+        def load_neuron(self, *_a, **_k):
+            return None
+
+        def neuron(self, *_a):
+            return c943
+
+        def build_mesh(self, neuron, **options):
+            if options.get("tie_um") == 1:
+                raise RuntimeError("no surface")
+            while True:   # a build that never ends, stopping where it may
+                progress.check_stop()
+                _time.sleep(0.01)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(measure, "SbfsemService", _Svc)
+    with pytest.raises(measure.BuildTimeout):
+        measure_render(c943, "voxel2", service=_Svc(), timeout_s=0.1)
+    out = tmp_path / "run.json"
+    assert main(["943", "--technique", "voxel2", "--in-process", "--timeout", "0.1",
+                 "--json", str(out)]) == 1
+    assert main(["943", "--technique", "voxel2", "--in-process", "--set", "tie_um=1",
+                 "--json", str(tmp_path / "boom.json")]) == 1
+    (late,) = json.loads(out.read_text())["failures"]
+    assert (late["stage"], late["failed"], late["cell"]) == ("timeout", True, 943)
+    (boom,) = json.loads((tmp_path / "boom.json").read_text())["failures"]
+    assert boom["stage"] == "build" and "no surface" in boom["error"]
+    assert boom["options"]["tie_um"] == 1
 
 
 def test_measure_render_rejects_a_mistyped_knob(c943):

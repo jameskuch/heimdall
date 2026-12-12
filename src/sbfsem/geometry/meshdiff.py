@@ -60,6 +60,7 @@ __all__ = [
     "mesh_difference",
     "nearest_annotation",
     "sample_surface",
+    "signed_error",
     "signed_vertex_error",
     "buried_vertices",
     "vertex_areas",
@@ -1572,7 +1573,8 @@ def _vertex_normals(mesh: Mesh) -> np.ndarray:
         return np.where(lengths > 0, normals / lengths, 0.0)
 
 
-def buried_vertices(mesh: Mesh, *, sample: int = BURIED_SAMPLE, seed: int = 0) -> np.ndarray:
+def buried_vertices(mesh: Mesh, *, sample: int = BURIED_SAMPLE, seed: int = 0,
+                    among: np.ndarray | None = None) -> np.ndarray:
     """True for each vertex buried inside the render itself: a hair
     (:data:`PROBE_UM`) outside it along its normal is still enclosed by the
     mesh, so it faces another part of the render, not space -- a tube inside the
@@ -1585,24 +1587,31 @@ def buried_vertices(mesh: Mesh, *, sample: int = BURIED_SAMPLE, seed: int = 0) -
     A render built of pieces has a third to a half of its surface buried
     (Inferior c8232: 45 % under Original, 30 % under Tube; 0 % under Voxel
     remesh, Closed curve and Screened Poisson).
+
+    ``among`` (vertex indices) tests only those, and the mask is theirs, in
+    their order (:func:`signed_error`'s sample of a large mesh).
     """
     n = mesh.n_vertices
-    buried = np.zeros(n, dtype=bool)
-    if not n or not len(mesh.faces):
+    which = np.arange(n) if among is None else np.asarray(among, dtype=np.int64).ravel()
+    m = len(which)
+    buried = np.zeros(m, dtype=bool)
+    if not n or not len(mesh.faces) or not m:
         return buried
     normals = _vertex_normals(mesh)
-    order = np.arange(n)
-    first = order if n <= sample else np.sort(np.random.default_rng(seed).choice(n, sample, replace=False))
+    first = (np.arange(m) if m <= sample
+             else np.sort(np.random.default_rng(seed).choice(m, sample, replace=False)))
+    probe = which[first]
     check_stop()
-    found = enclosed_points(mesh.vertices[first] + PROBE_UM * normals[first], mesh,
+    found = enclosed_points(mesh.vertices[probe] + PROBE_UM * normals[probe], mesh,
                             stage="signed error: buried surface, a sample")
     if float(found.mean()) < BURIED_MIN_SHARE:
         return buried
     buried[first] = found
-    if len(first) == n:
+    if len(first) == m:
         return buried
-    rest = np.setdiff1d(order, first, assume_unique=True)
-    buried[rest] = enclosed_points(mesh.vertices[rest] + PROBE_UM * normals[rest], mesh,
+    rest = np.setdiff1d(np.arange(m), first, assume_unique=True)
+    probe = which[rest]
+    buried[rest] = enclosed_points(mesh.vertices[probe] + PROBE_UM * normals[probe], mesh,
                                    stage="signed error: buried surface")
     return buried
 
@@ -1636,6 +1645,45 @@ def _signed_stats(signed: np.ndarray, area: np.ndarray, tolerance: float,
         mean_signed_um=float((weight * values).sum() / total),
         hidden_share=hidden_share,
     )
+
+
+#: Vertices :func:`signed_error` measures: every vertex of a mesh with no more,
+#: else this many drawn at random.
+SIGNED_SAMPLE = 100_000
+
+
+def signed_error(
+    mesh: Mesh,
+    centers: np.ndarray,
+    radii: np.ndarray,
+    polygons: list[tuple[np.ndarray, float]] | None = None,
+    *,
+    vertices: int = SIGNED_SAMPLE,
+    seed: int = 0,
+) -> SignedError | None:
+    """The surface against the annotated solid, by side, without the map: the
+    ``signed`` of :func:`deviation_map`, from ``vertices`` of the mesh's vertices
+    drawn at random (``seed``), each weighted by the area it stands for.  A mesh
+    with no more vertices than that is measured at every vertex, and the answer
+    is :func:`deviation_map`'s to the bit.  What ``sbfsem-measure`` reports for a
+    build (the render defaults sweep, 2026-12-12): the map's other halves are
+    for drawing, and a million-vertex mesh's signed walk and buried test took
+    seconds each.  ``None`` when there is nothing to measure against."""
+    polygons = polygons or []
+    centers = np.asarray(centers, dtype=float).reshape(-1, 3)
+    radii = np.asarray(radii, dtype=float).ravel()
+    if mesh.is_empty or (not len(centers) and not polygons):
+        return None
+    n = mesh.n_vertices
+    pick = (np.arange(n) if n <= int(vertices)
+            else np.sort(np.random.default_rng(seed).choice(n, int(vertices), replace=False)))
+    points = mesh.vertices[pick]
+    nearest = nearest_annotation(points, centers, radii, polygons, stage="signed error: vertices")
+    floor = _sampling_floor(centers, polygons)
+    hidden = buried_vertices(mesh, among=None if len(pick) == n else pick)
+    signed = signed_vertex_error(points, nearest, centers, radii, polygons, floor, skip=hidden)
+    signed[hidden] = 0.0
+    return _signed_stats(signed, vertex_areas(mesh)[pick], floor, hidden)
 
 
 def _sampling_floor(centers: np.ndarray, polygons: list[tuple[np.ndarray, float]]) -> float:
