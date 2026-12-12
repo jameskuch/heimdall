@@ -3402,6 +3402,70 @@ def sectionstrip(c: Chrome, r: Report, ctx):
             js(c, f'{COMPARE} && {COMPARE}.panes.map((p) => p.bySection)'))
     boot(c, ctx.url)            # a clean page for the next section
 
+
+def difffaint(c: Chrome, r: Report, ctx):
+    r.start('compare: the Difference map faint where the two renderings agree, as the error map is (2.78.0)')
+    boot(c, ctx.url)
+    c.emulate('mac', 1440, 900)
+    key = load(c, ctx.cell)
+    _compare_tab(c, 4)
+    js(c, """(() => { const p = document.getElementById('compare-cell'); p.value = %s;
+        p.dispatchEvent(new Event('change', { bubbles: true })); })()""" % json.dumps(key))
+    for pane, tech in ((0, 'voxel2'), (1, 'original'), (2, 'tube'), (3, 'diff')):
+        js(c, """(() => { const t = %s.panes[%d].techSelect; t.value = '%s';
+            t.dispatchEvent(new Event('change', { bubbles: true })); })()""" % (COMPARE, pane, tech))
+    js(c, f'{COMPARE}.setErrorAll(false)')
+    _click_js(c, "document.getElementById('compare-build')")
+    built = c.wait_for(f"{COMPARE}.panes[3].layers[0].diff && !{COMPARE}.running", 300)
+    c.settle(2)
+    # The Difference surface's colors as the GPU holds them, against the error map's rule: 0.125 at 0,
+    # solid from half the scale, linear between; and the second, see-through pass that draws the faint part.
+    probe = f"""(() => {{ const l = {COMPARE}.panes[3].layers[0], d = l.diff.distance_um;
+        const scale = l.config.scale ?? l.diff.scale_um; let a = null, wash = false;
+        l.pane.renderer.scene.traverse((o) => {{ if (o.parent?.name !== l.key) return;
+          if (o.userData.part === 'surface') a = o.geometry.getAttribute('color');
+          if (o.userData.part === 'wash') wash = true;
+          o.children?.forEach((ch) => {{ if (ch.userData.part === 'wash') wash = true; }}); }});
+        if (!a) return null;
+        let off = 0, faint = 0, solid = 0, worst = 0;
+        for (let k = 0; k < a.count; k += 1) {{
+          const want = Math.min(1, 0.125 + 0.875 * Math.abs(d[k]) / (0.5 * scale));
+          const got = a.array[4 * k + 3];
+          worst = Math.max(worst, Math.abs(got - want));
+          if (Math.abs(got - want) > 1e-3) off += 1;
+          if (got < 0.3) faint += 1;
+          if (got === 1) solid += 1;
+        }}
+        return {{ n: a.count, item: a.itemSize, off, worst, faint, solid, wash, scale,
+          bar: l.legend.querySelector('.diff-bar')?.style.background || '',
+          sources: l.diffSources && [l.diffSources.a, l.diffSources.b] }}; }})()"""
+    got = js(c, probe)
+    r.check('the Difference pane is drawn with an opacity a vertex, by the error map\'s rule (0.125 where the '
+            'two agree, solid from half the scale), with the see-through pass for the faint part',
+            built and got and got['item'] == 4 and got['off'] == 0 and got['faint'] > 0 and got['solid'] > 0
+            and got['wash'], got)
+    r.check('its legend bar is the error map\'s faint bar: gray and see-through in the middle',
+            'rgba(217,222,230,0.125)50%' in got['bar'].replace(' ', ''), got['bar'][:200])
+    # A pinned scale paints again by it.
+    js(c, f"""(() => {{ const l = {COMPARE}.panes[3].layers[0]; l.config.scale = {got['scale']} * 2;
+        {COMPARE}._paintDiff(l, {{ keepCamera: true }}); }})()""")
+    again = js(c, probe)
+    r.check('a pinned scale paints by it: twice the scale, fewer solid vertices, the rule kept',
+            again and again['off'] == 0 and again['solid'] < got['solid'] and again['scale'] == got['scale'] * 2,
+            {k: again.get(k) for k in ('off', 'solid', 'scale')} if again else again)
+    js(c, f"""(() => {{ const l = {COMPARE}.panes[3].layers[0]; l.config.scale = null;
+        {COMPARE}._paintDiff(l, {{ keepCamera: true }}); }})()""")
+    if ctx.shots:
+        folder = Path(ctx.shots)
+        folder.mkdir(parents=True, exist_ok=True)
+        for scheme in ('dark', 'light'):
+            c.emulate('mac', 1440, 900, scheme)
+            c.settle(3)
+            box = js(c, f"""(() => {{ const b = {COMPARE}.panes[3].viewport.getBoundingClientRect();
+                return {{ x: b.left, y: b.top, width: b.width, height: b.height, scale: 1 }}; }})()""")
+            (folder / f'difffaint-{scheme}.png').write_bytes(c.shot(clip=box))
+    boot(c, ctx.url)            # a clean page for the next section
+
 def comparetoolbar(c: Chrome, r: Report, ctx):
     r.start('compare: the text under the grid does not resize it')
     samples: dict[tuple[int, str], dict] = {}
@@ -6209,6 +6273,7 @@ SECTIONS = {
     'errorthreshold': errorthreshold,
     'worstspots': worstspots,
     'sectionstrip': sectionstrip,
+    'difffaint': difffaint,
     'comparetoolbar': comparetoolbar,
     'helpmovie': helpmovie,
     'settings': settings,
@@ -6254,7 +6319,7 @@ def main() -> int:
                         help='a large traced cell of --big-source, too big for a fine Outline detail')
     parser.add_argument('--big-source', default='RPC1')
     parser.add_argument('--only', help='comma list of: ' + ', '.join(SECTIONS))
-    parser.add_argument('--shots', help='annodepth and sectionstrip: write their pictures into this folder')
+    parser.add_argument('--shots', help='annodepth, sectionstrip and difffaint: write their pictures into this folder')
     parser.add_argument('--launch-real-viking', action='store_true',
                         help="viking: hand the launch tab's viking:// and viking-test:// links to the operating "
                              "system, which starts Viking and Viking Test where they are installed (on a Mac with "

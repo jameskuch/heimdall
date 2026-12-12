@@ -83,23 +83,6 @@ import { SETTINGS_VERSION, keptLayer, restoredSettings } from './comparesettings
  * 3D render panel and the server name the same set. */
 export { MESH_OPTION_KEYS };
 
-/** Diverging blue–white–red colors for signed distances at ±scale. */
-function divergingColors(values, scale) {
-  const colors = new Float32Array(values.length * 3);
-  const neg = [0.23, 0.45, 0.92];   // A inside B
-  const pos = [0.86, 0.22, 0.22];   // A outside B
-  for (let i = 0; i < values.length; i += 1) {
-    let t = values[i] / scale;
-    if (t > 1) t = 1; else if (t < -1) t = -1;
-    const end = t < 0 ? neg : pos;
-    const w = Math.abs(t);
-    colors[3 * i] = 1 + (end[0] - 1) * w;
-    colors[3 * i + 1] = 1 + (end[1] - 1) * w;
-    colors[3 * i + 2] = 1 + (end[2] - 1) * w;
-  }
-  return colors;
-}
-
 /**
  * Error colors for absolute distances, 0 to `scale`: light gray where the
  * render and the annotations agree, amber half way, red at the scale and
@@ -3662,7 +3645,8 @@ export class CompareView {
     row('', sources);
 
     const scaleLabel = el('label', 'compare-param');
-    help(scaleLabel, 'Color scale: full red/blue at ± this many µm. Blank = automatic (98th percentile).');
+    help(scaleLabel, 'Color scale: full red/blue at ± this many µm, faint gray where the two renderings '
+      + 'agree and solid from half of it. Blank = automatic (98th percentile).');
     const scale = document.createElement('input');
     scale.type = 'number';
     scale.min = 0.01; scale.step = 0.05;
@@ -3685,7 +3669,11 @@ export class CompareView {
     const diff = layer.diff;
     if (!diff || !layer.mesh) return;
     const scale = config.scale ?? diff.scale_um;
-    const colors = divergingColors(diff.distance_um, scale);
+    // 2.78.0: painted as the error map by side is (2.68.0), the same gray in the middle, 0.125
+    // opaque where the two renderings agree and solid from half the scale, so the two maps read
+    // the same way and the red and the blue read through the surface that agrees.  No tolerance:
+    // between two renderings of one cell there is no annotation gap to allow.
+    const colors = signedErrorPaint(diff.distance_um, scale);
     // A Difference pane shows no rings or error points of its own; any left
     // from when it was a technique pane would be drawn over the map.
     pane.renderer.removeDiscs(annotationKey(layer.id));
@@ -3698,6 +3686,7 @@ export class CompareView {
     layer.legendRefs = null;
     const bar = document.createElement('div');
     bar.className = 'diff-bar';
+    bar.style.background = signedFaintGradient(scale);
     const labels = document.createElement('div');
     labels.className = 'diff-labels';
     for (const text of [`−${scale.toFixed(2)}`, 'inside ← µm → outside', `+${scale.toFixed(2)}`]) {

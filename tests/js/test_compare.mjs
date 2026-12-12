@@ -553,6 +553,16 @@ test('Compare builds the technique panes one after another, then the difference'
   // The diff pane holds pane 1's mesh and paints the distance map over it.
   assert.equal(view.panes[3].layers[0].mesh, view.panes[0].layers[0].mesh);
   assert.ok(view.panes[3].renderer.calls.some((c) => c[0] === 'setMesh' && c[2] === true));
+  // 2.78.0: painted as the error map by side is, faint gray where the two agree (0 here), the
+  // legend's bar to match; no tolerance between two renderings.
+  const diff = view.panes[3].layers[0];
+  const painted = view.panes[3].renderer.colors.get(diff.key);
+  assert.equal(painted.length, 3 * 4, 'four numbers a vertex');
+  assert.deepEqual(Array.from(painted), Array.from(ep.signedErrorPaint([0.1, -0.1, 0], 0.2)));
+  assert.equal(painted[11], ep.AGREE_OPACITY, 'where they agree it is faint');
+  assert.equal(painted[3], 1, 'solid from half the scale');
+  assert.ok(painted[0] > painted[2] && painted[4] < painted[6], 'red outside, blue inside');
+  assert.equal(diff.legend.children[0].style.background, ep.signedFaintGradient(0.2));
 });
 
 test('a second Compare with nothing changed rebuilds nothing', async () => {

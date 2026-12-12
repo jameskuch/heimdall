@@ -1001,9 +1001,10 @@ export class Renderer3D {
     geometry.setIndex(meshIndex(mesh.faces));
     geometry.computeVertexNormals();
 
-    // Either precomputed RGB triplets (the compare view's difference map), RGBA
-    // (its error map by side, faint where it agrees: drawn in two passes, SOLID_ALPHA)
-    // or per-vertex scalars run through the depth colormap.
+    // Either precomputed RGB triplets (the compare view's unsigned error map), RGBA
+    // (its error map by side and, since 2.78.0, its difference map, faint where they
+    // agree: drawn in two passes, SOLID_ALPHA) or per-vertex scalars run through the
+    // depth colormap.
     let colors = null;
     const alpha = !!vertexColors && vertexColors.length === mesh.n_vertices * 4;
     if (vertexColors && (alpha || vertexColors.length === mesh.n_vertices * 3)) {

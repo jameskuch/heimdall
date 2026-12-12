@@ -3827,10 +3827,14 @@ the numbers use all of them. RPC1 c2628, 3,978 outlines: 18 s.
 
 Set a pane's technique to **Difference** and choose which two panes to
 measure: it renders pane A's mesh colored by the signed distance to pane B's
-surface — red where A is outside B, blue where it is inside, white where they
-agree. The color scale defaults to the 98th percentile of |d| and can be
-pinned with the **±µm** box; the map colors the surface and the wireframe
-alike, so a wireframe-only difference view works too.
+surface — red where A is outside B, blue where it is inside. Where they agree
+it is drawn as the error map by side is (since 2.78.0): the same light gray,
+0.125 opaque at 0 and solid from half the scale, so the red and the blue read
+through the surface that agrees and the two maps read the same way; the bar
+under it shows the faint middle too. The color scale defaults to the 98th
+percentile of |d| and can be pinned with the **±µm** box; the map colors the
+surface and the wireframe alike, so a wireframe-only difference view works too.
+The report's PDF draws its difference pages solid, on white paper, as before.
 
 A Difference is measured between the surfaces panes A and B hold. Each
 dropdown leaves out the other's choice, so a pane is not measured against

@@ -66,15 +66,16 @@ function errorColors(values, scale) {
 const OLD_GRADIENT = 'linear-gradient(to right, rgb(217,222,230), rgb(255,176,0), rgb(217,31,59))';
 const golden = new Function(`${OLD_SOURCE}; return { divergingColors, errorColors };`)();
 
-/** compare.js's own functions, extracted from its source, if it still defines them. */
+/** compare.js's own error ramp, extracted from its source, if it still defines it (its diverging
+ * ramp went in 2.78.0, when the Difference map took the map by side's paint). */
 function liveFromCompare() {
   const source = fs.readFileSync(path.join(jsDir, 'compare.js'), 'utf8');
-  const start = source.indexOf('function divergingColors(values, scale) {');
+  const start = source.indexOf('const ERROR_STOPS = ');
   const end = source.indexOf('function errorColors(values, scale) {');
   if (start < 0 || end < 0) return null;
   const close = source.indexOf('\n}\n', end);
   const chunk = source.slice(start, close + 3);
-  return new Function(`${chunk}; return { divergingColors, errorColors, ERROR_GRADIENT };`)();
+  return new Function(`${chunk}; return { errorColors, ERROR_GRADIENT };`)();
 }
 
 const sameBytes = (a, b) => Buffer.from(a.buffer, a.byteOffset, a.byteLength)
@@ -141,7 +142,6 @@ test('compare.js\'s own functions, while it still has them, paint what these pai
   for (const scale of SCALES) {
     const values = probe(scale);
     assert.ok(sameBytes(live.errorColors(values, scale), P.errorColors(values, scale)), `error ${scale}`);
-    assert.ok(sameBytes(live.divergingColors(values, scale), P.divergingColors(values, scale)), `diverging ${scale}`);
   }
 });
 

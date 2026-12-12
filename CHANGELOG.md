@@ -58,6 +58,15 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.78.0 — 2026-12-12
+
+### Render compare's Difference map is faint where the two renderings agree
+
+- **A Difference pane is now drawn as the error map by side is (2.68.0): the same light gray in the middle, 0.125 opaque at 0 and solid from half the scale, so the two maps read the same way.** It was white and solid where the two renderings agree, which hid the red and blue behind it. Its legend bar is the error map's faint bar, gray and see-through in the middle. Red is still A outside B and blue A inside, and the scale is still the 98th percentile of |d| or the **±µm** box. Measured on Inferior Monkey c943, Voxel remesh − Original (44,988 vertices, scale 0.26 µm): every vertex's opacity follows the rule, within 3e-8. 12.5 % of vertices are solid and 5.9 % under 0.3 opacity; with the scale pinned at twice that, 2.0 % are solid.
+- The Difference has no tolerance band and no Hide within: those are measured against the annotations, and between two renderings of one cell there is no gap between annotated sections to allow. The report's PDF draws its difference pages solid on white paper, as before.
+- `compare.js` no longer keeps its own copy of the blue-white-red ramp (`errorpaint.js` `divergingColors`, which the 3D render's error drawer and Section view still use, is unchanged).
+- Tests: the Difference pane's colors and legend bar (`test_compare.mjs`). `tools/check_app.py --only difffaint` builds Voxel remesh, Original, Tube and their Difference and reads the colors from the GPU buffer, 4 of 4 (`--shots` writes the pane in both themes); compare 10 of 10 as before.
+
 ## 2.77.0 — 2026-12-12
 
 ### A workspace opens as it was saved, and a reload keeps the technique chosen
