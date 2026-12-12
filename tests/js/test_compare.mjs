@@ -337,7 +337,8 @@ for (const name of ['compare.js', 'comparelayers.js', 'api.js', 'jobcard.js', 'l
   'shifts.js', 'shiftlayer.js', 'shiftpanel.js', 'shiftlegend.js', 'fatlines.js', 'renderoptions.js',
   'render-schema.js', 'compareoptions.js', 'renderform.js', 'renderestimate.js', 'regstatus.js',
   'renderconflicts.js', 'renderfallback.js', 'conflictpanel.js', 'viewcube.js', 'settings.js', 'damaged.js',
-  'registrations.js', 'pivot.js', 'renderpanel.js', 'errorpaint.js', 'errorlook.js', 'comparesettings.js']) {
+  'registrations.js', 'pivot.js', 'renderpanel.js', 'errorpaint.js', 'errorlook.js', 'comparesettings.js',
+  'comparefile.js']) {
   let text = fs.readFileSync(path.join(jsDir, name), 'utf8');
   text = text.replace("'./render3d.js'", "'./render3d_stub.js'");
   fs.writeFileSync(path.join(tmp, name), text);
@@ -351,6 +352,7 @@ const schema = await mod('render-schema.js');
 const rp = await mod('renderpanel.js');
 const ep = await mod('errorpaint.js');
 const look = await mod('errorlook.js');
+const cf = await mod('comparefile.js');
 const { JobCard } = await mod('jobcard.js');
 const { POLL_TIMING } = await mod('api.js');
 const { state, DEFAULT_RENDER } = await mod('state.js');
@@ -3836,6 +3838,105 @@ test('a Difference follows the palette, Opacity, Surface and Lighting (2.83.0), 
   } finally {
     view.setErrorDisplay({ ...look.ERROR_DISPLAY });
   }
+});
+
+// A saved Render compare (2.84.0): what Save… writes, read back as Open… reads it.
+async function savedAndRead(view) {
+  return (await cf.decodeCompareFile(await cf.encodeCompareFile(cf.compareDocument(view.savedState())))).state;
+}
+const paneColors = (view) => view.panes.map((p) => p.layers.map((l) => {
+  const c = p.renderer.colors.get(l.key);
+  return c ? Array.from(c) : null;
+}));
+
+test('Save and Open (2.84.0): everything Render compare holds comes back in another view, nothing built or measured, current while the cell is the same', async () => {
+  resetServer();
+  const { view } = makeView(4);
+  try {
+    view.setErrorAll(true);
+    await view.build(record);
+    await idle(view);
+    view.setLegendStage(view.panes[1], 'full');
+    view.setDisplayOpen(view.panes[0], true);
+    view.setErrorThreshold(0.05);
+    view.setErrorDisplay({ bigColor: '#00ff00', fill: 'both', opacity: 0.6 });
+    view.setLayerColor(view.panes[2].layers[0], '#123456');
+    const held = await savedAndRead(view);
+    assert.deepEqual(held.cell, { source: record.source, id: 1, label: null, mark: '|', copyTag: null });
+    const settings = view.settings();
+    const colors = paneColors(view);
+    const states = view.panes.map((p) => p.layers.map((l) => l.state));
+    assert.deepEqual(states.flat(), ['ready', 'ready', 'ready', 'ready']);
+    // Another page: the look back at its defaults, a view of two panes.
+    view.setErrorDisplay({ ...look.ERROR_DISPLAY });
+    const { view: other } = makeView(2);
+    const before = server.log.length;
+    const result = await other.openSaved(held, record);
+    assert.equal(result.current, true);
+    assert.deepEqual(result.missing, []);
+    const asked = server.log.slice(before).map(([m, p]) => `${m} ${p}`);
+    assert.ok(!asked.some((a) => /job/.test(a)), `nothing built or measured: ${asked}`);
+    assert.equal(other.panes.length, 4);
+    assert.deepEqual(other.settings(), settings, 'every setting, the look included');
+    assert.equal(other.errorDisplay.bigColor, '#00ff00');
+    assert.deepEqual(other.panes.map((p) => p.layers.map((l) => l.state)), states, 'every layer current');
+    assert.deepEqual(paneColors(other), colors, 'painted as they were');
+    assert.equal(other.panes[1].legendStage, 'full');
+    assert.equal(other.panes[0].displayOpen, true);
+    for (const i of [0, 1, 2]) {
+      assert.deepEqual(other.panes[i].layers[0].deviation, view.panes[i].layers[0].deviation, `pane ${i + 1}'s error map`);
+      assert.equal(other.panes[i].layers[0].builtKey, view.panes[i].layers[0].builtKey);
+    }
+    assert.deepEqual(other.panes[3].layers[0].diff, view.panes[3].layers[0].diff);
+    assert.equal(other.panes[3].layers[0].legendRefs.bar.style.background, view.panes[3].layers[0].legendRefs.bar.style.background);
+    // Compare finds every pane up to date.
+    const jobs = server.n;
+    await other.build(record);
+    await idle(other);
+    assert.equal(server.n, jobs, 'Compare built nothing');
+    // A setting changed after Open is out of date as after a build.
+    other.setLayerOpacity(other.panes[0].layers[0], 0.5);
+    assert.equal(other.panes[0].layers[0].state, 'ready');
+  } finally {
+    view.setErrorDisplay({ ...look.ERROR_DISPLAY });
+  }
+});
+
+test('Open on a cell whose annotations changed since Save: the renders as saved, out of date, and Compare builds them again', async () => {
+  resetServer();
+  const { view } = makeView(4);
+  const was = { ...record, summary: { data_stamp: '2026-12-01T00:00:00', n_nodes: 400 } };
+  await view.build(was);
+  await idle(view);
+  const held = await savedAndRead(view);
+  const { view: other } = makeView(4);
+  setLoaded('i:1', 2);
+  const now = { ...record, loadGen: 2, summary: { data_stamp: '2026-12-12T00:00:00', n_nodes: 402 } };
+  const result = await other.openSaved(held, now);
+  assert.equal(result.current, false);
+  assert.deepEqual(other.panes.map((p) => p.layers[0].state), ['stale', 'stale', 'stale', 'stale']);
+  assert.ok(other.panes.every((p) => p.renderer.meshes.size), 'every saved render is drawn');
+  const jobs = server.n;
+  await other.build(now);
+  await idle(other);
+  assert.ok(server.n > jobs, 'Compare builds them again');
+  assert.deepEqual(other.panes.map((p) => p.layers[0].state), ['ready', 'ready', 'ready', 'ready']);
+  setLoaded('i:1', 1);
+});
+
+test('Open of a file saved before any Compare puts back the settings only', async () => {
+  resetServer();
+  const { view } = makeView(3);
+  view.setLayerColor(view.panes[0].layers[0], '#654321');
+  const held = await savedAndRead(view);
+  assert.equal(held.cell, null);
+  assert.deepEqual(held.panes.map((p) => p.layers), [[null], [null], [null]]);
+  const { view: other } = makeView(5);
+  const result = await other.openSaved(held, null);
+  assert.equal(result.current, false);
+  assert.equal(other.panes.length, 3);
+  assert.equal(other.panes[0].layers[0].config.color, '#654321');
+  assert.equal(other.record, null);
 });
 
 test('the pane count is 1 to 6, panes are added and taken away at the end, and the rest are kept', async () => {

@@ -4002,6 +4002,40 @@ the volume the render claims beyond any annotation's support. Closed-curve
 outlines are shifted from their mosaic frame into the registered volume
 frame by their own annotation's offset before measuring.
 
+### Saving and opening a comparison
+
+Since 2.84.0, **Save…** at the end of Render compare's toolbar writes everything
+the tab holds to a file on your computer (`.sbfcompare`), and **Open…** puts it
+all back, in this browser or another, a day or a year later:
+
+- the cell compared, the number of panes and what each one compares: every layer
+  with its technique and all its options, its registration, color, opacity and
+  boxes (Surface, Wire, Error, Annotations), and which layer each pane edits;
+- what each layer built: its surface, its error map and a Difference's map, so
+  nothing is built or measured again when it opens;
+- the error settings: Hide within, the scale typed, the look of the Display panel
+  (colors, opacities, surface, lighting, rims), and per pane how much of the legend
+  shows, whether the Display panel, Worst spots and By section are open, and its
+  Z range;
+- the Position shift and its settings, Sync cameras, the pane in focus or
+  maximized, and each pane's camera.
+
+Chrome and Edge ask where to save it; other browsers put it in your downloads,
+named for the cell, the panes and the time (*c943 im compare 3 panes 2026-12-12
+1405.sbfcompare*). The file holds the renders, so its size follows them: 1.3 MB
+for Inferior Monkey c943 in three panes (Tube and Voxel remesh with their error
+maps, and their Difference), and about 120 MB for a render of 7 million
+triangles with its error map, which takes a few seconds to save. It is yours: the
+server keeps no copy (a workspace's **Save…** under Files keeps one on the
+server, without renders).
+
+**Open…** loads the cell first when it is not loaded, in its own volume. When the
+cell's annotations have changed since the file was saved, or the cell is loaded
+under another registration or section correction, the renders are shown as saved
+but marked out of date, and **Compare** builds them again with the saved
+settings. Opening sets the error look for the whole page, the 3D render's error
+map included.
+
 ### The comparison report (PDF)
 
 **Report…**, in Render compare's toolbar, makes a color PDF of what the panes

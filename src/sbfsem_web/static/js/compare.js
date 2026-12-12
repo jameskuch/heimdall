@@ -47,7 +47,7 @@ import { api } from './api.js';
 import { Renderer3D } from './render3d.js';
 import { ViewCube } from './viewcube.js';
 import { ENDED as PIVOT_ENDED, pivotAtPointer } from './pivot.js';
-import { loadGeneration } from './state.js';
+import { annotationsMark, loadGeneration } from './state.js';
 import { JobCard, formatElapsed } from './jobcard.js';
 import { SliceState, SHIFT_DEFAULTS, normalizeShiftDisplay, pairsFor } from './shifts.js';
 import {
@@ -4558,8 +4558,10 @@ export class CompareView {
    * Put kept settings back (`settings` of an earlier visit): the panes, their layers and every
    * toggle, made safe first (comparesettings.js `restoredSettings`).  Nothing is built: Compare
    * builds them.  False (and nothing changed) when there is nothing usable to put back.
+   * `look`: the error look kept with them is set (a saved Render compare opened, 2.84.0), where
+   * the settings kept in this browser offer it only to a browser with no look of its own.
    */
-  applySettings(raw) {
+  applySettings(raw, { look = false } = {}) {
     const saved = restoredSettings(raw);
     if (!saved) return false;
     this._restoring = true;
@@ -4585,8 +4587,10 @@ export class CompareView {
       this._refreshDiffEditors();
       this.errorScale = saved.errorScale;
       this.errorThreshold = saved.errorThreshold;
-      // Render compare's own copy of the look, taken only by a browser with none of its own yet.
-      this._look.adopt(saved.errorDisplay);
+      // Render compare's own copy of the look, taken only by a browser with none of its own yet;
+      // a saved Render compare opened sets it.
+      if (look) this._look.set(saved.errorDisplay);
+      else this._look.adopt(saved.errorDisplay);
       if (saved.shift) {
         this._shift.display = saved.shift.display;
         this._shift.touched = true;
@@ -4620,6 +4624,143 @@ export class CompareView {
     if (text === this._rememberedText) return;
     this._rememberedText = text;
     this.onSettings(settings);
+  }
+
+  // -- a saved Render compare: Save… and Open… (comparefile.js, 2.84.0) ----------------------
+
+  /**
+   * Everything Render compare holds, for Save…: its settings (`settings`, the look included), the
+   * cell compared and which load of it (`cell`: its annotations' mark and the copy it was loaded
+   * as, so Open can tell whether the renders still belong to it), the maximized pane, and per pane
+   * its camera and per layer what it built for that cell: the surface with the options and copy it
+   * was built from, its error map, a Difference's map and whether it was current.  A layer with
+   * nothing built for the compared load is null.  The arrays are the ones held (comparefile.js
+   * packs them).
+   */
+  savedState() {
+    const record = this.record;
+    const built = (layer) => {
+      if (!record || !layer.mesh) return null;
+      if (layer.config.tech === 'diff') {
+        if (!layer.diff) return null;
+        return { mesh: layer.mesh, diff: layer.diff, diffSources: layer.diffSources, diffCurrent: !this._diffStale(layer) };
+      }
+      if (layer.builtGen !== record.loadGen) return null;
+      return {
+        mesh: layer.mesh, request: layer.builtRequest, registration: layer.builtRegistration,
+        copy: layer.builtCopy, summary: layer.builtSummary, missed: layer.missed || '',
+        deviation: layer.deviation ?? null,
+      };
+    };
+    return {
+      settings: this.settings(),
+      cell: record ? {
+        source: record.source, id: record.id, label: record.summary?.label ?? null,
+        mark: annotationsMark(record.summary), copyTag: record.summary?.copy_tag ?? null,
+      } : null,
+      maximized: this.maximized ? this.maximized.index : null,
+      panes: this.panes.map((pane) => ({
+        camera: pane.renderer.cameraState?.() ?? null,
+        layers: pane.layers.map(built),
+      })),
+    };
+  }
+
+  /**
+   * Open a saved Render compare (`savedState`, as comparefile.js reads it back) on `record`, the
+   * cell it was saved for as loaded now: its settings and look first, then each layer's surface,
+   * error map and Difference as saved, painted as a build paints them, the annotations and
+   * overlays, and the cameras.  Nothing is built or measured.  The renders are current when the
+   * cell's annotations and the copy it is loaded as are the ones they were built from; otherwise
+   * they are shown as saved and marked out of date, and Compare builds them again.  A layer on
+   * another registration has its copy loaded on the server again first (a restart forgets it);
+   * one that cannot be is left unbuilt.  Answers `{ current, counts, missing }`.
+   */
+  async openSaved(state, record) {
+    if (this.running) this.stopAll();
+    this._queued = null;
+    this.applySettings(state.settings, { look: true });
+    const result = { current: false, missing: [] };
+    if (!record || !state.cell) {
+      this._refresh();
+      this._remember();
+      return result;
+    }
+    const current = state.cell.mark === annotationsMark(record.summary)
+      && (state.cell.copyTag ?? null) === (record.summary?.copy_tag ?? null);
+    result.current = current;
+    this.record = record;
+    this._outdated = false;
+    this._copies.clear();
+    this._shiftRecordChanged(record);
+    this.meshes.clear();
+    const saved = (pane, k) => state.panes?.[pane.index]?.layers?.[k] ?? null;
+    // The surfaces first: a Difference names two of them.
+    for (const pane of this.panes) {
+      for (const [k, layer] of pane.layers.entries()) {
+        const b = saved(pane, k);
+        if (!b?.mesh || layer.config.tech === 'diff') continue;
+        let copy = b.copy ?? null;
+        let summary = b.summary ?? null;
+        if (b.registration) {
+          try {
+            ({ tag: copy, summary } = await this._copyFor(record, b.registration));
+          } catch (error) {
+            result.missing.push(`${this._where(layer)}: c${record.id} could not be loaded under `
+              + `${this._regLabel(b.registration)} (${error?.detail || error?.message || error})`);
+            continue;
+          }
+        }
+        this._setMesh(layer, b.mesh, b.request, record, { registration: b.registration, copy, summary });
+        // Built from other annotations or another copy of the cell: shown, and out of date.
+        if (!current) layer.builtGen = -1;
+        else this.meshes.set(meshKey(record, layer.builtOptions, copy), b.mesh);
+        layer.missed = b.missed || '';
+        layer.deviation = b.deviation ?? null;
+        layer.painted = null;
+        this._renderChip(layer);
+        this._drawSurface(layer);
+      }
+    }
+    for (const pane of this.panes) {
+      const layer = pane.layers[0];
+      const b = saved(pane, 0);
+      if (layer.config.tech !== 'diff' || !b?.diff || !b.mesh) continue;
+      const { a, b: other, problem } = this._diffSources(layer);
+      layer.mesh = b.mesh;
+      layer.diff = b.diff;
+      layer.diffSources = b.diffSources ?? null;
+      // Current when it was saved current and its two surfaces are current now.
+      layer.diffKey = b.diffCurrent && current && !problem && a.mesh && other.mesh ? this._diffKey(a, other) : 'saved';
+      this._paintDiff(layer);
+    }
+    // Every error map, at the scale they share.
+    this._repaintErrors();
+    const token = `${record.key}#${record.loadGen}`;
+    await Promise.all(this.panes.map(async (pane) => {
+      await this._applyDisplay(pane);
+    }));
+    const was = this._syncing;
+    this._syncing = true;
+    try {
+      for (const pane of this.panes) {
+        const camera = state.panes?.[pane.index]?.camera;
+        if (pane.renderer.bounds.isEmpty()) continue;
+        if (!(camera && pane.renderer.restoreCamera(camera))) {
+          pane.framedFor = null;
+          this._frame(pane);
+        }
+        pane.framedFor = token;
+      }
+    } finally {
+      this._syncing = was;
+    }
+    if (Number.isInteger(state.maximized) && this.panes[state.maximized]) this._maximize(this.panes[state.maximized]);
+    this._syncErrorToggle();
+    this._refresh();
+    this._syncOptions();
+    this._remember();
+    return result;
   }
 
   // -- the report --------------------------------------------------------------

@@ -58,6 +58,10 @@ import { lookFinish, surfaceParts } from './errorlook.js';
 import { CompareView } from './compare.js';
 import { readSettings as readCompareSettings, writeSettings as writeCompareSettings } from './comparesettings.js';
 import { ReportDialog } from './reportdialog.js';
+import {
+  FILE_EXTENSION as COMPARE_FILE_EXTENSION, compareDocument, compareFileName, countsText, decodeCompareFile,
+  encodeCompareFile, savedCounts, sizeText,
+} from './comparefile.js';
 import { RegistrationDialog } from './registrationdialog.js';
 import { DisplayPanel } from './display.js';
 import { ViewCube } from './viewcube.js';
@@ -1633,6 +1637,14 @@ function bindEvents() {
   $('compare-sync').addEventListener('change', (e) => {
     compare.setSync(e.target.checked);
   });
+  // A saved Render compare (2.84.0): a file with everything the tab holds, and Open… to read it back.
+  $('compare-save').addEventListener('click', singleFlight(saveCompare));
+  $('compare-open').addEventListener('click', () => $('compare-open-file').click());
+  $('compare-open-file').addEventListener('change', singleFlight(async (e) => {
+    const [file] = e.target.files;
+    e.target.value = '';
+    if (file) await openCompareFile(file);
+  }));
   // The report: a PDF of what the panes hold (reportdialog.js), made on the server.
   const reportDialog = new ReportDialog($('compare-report-dialog'), {
     compare,
@@ -9101,6 +9113,122 @@ async function keepCompareSettings() {
   // Refused (full, or a private window): kept as long as the page.
   view.onSettings = (settings) => writeCompareSettings(store, user, settings);
   window.addEventListener('pagehide', () => view.flushSettings());
+}
+
+/**
+ * Render compare's Save…: everything it holds (CompareView.savedState) as a file on this computer
+ * (comparefile.js).  Where the browser has a Save dialog (Chrome, Edge) it is asked first, while
+ * the click still counts as one; elsewhere the file is downloaded under the name it suggests.
+ */
+async function saveCompare() {
+  const held = compare.savedState();
+  const counts = savedCounts(held);
+  const name = compareFileName(held.cell, compare.panes.length, new Date(), volumeAbbrev);
+  const building = compare.running;
+  let handle = null;
+  if (typeof window.showSaveFilePicker === 'function') {
+    try {
+      handle = await window.showSaveFilePicker({
+        suggestedName: name,
+        types: [{ description: 'Render compare', accept: { 'application/octet-stream': [COMPARE_FILE_EXTENSION] } }],
+      });
+    } catch (error) {
+      if (error?.name === 'AbortError') {
+        setCompareStatus('Not saved.');
+        return;
+      }
+      // Refused (a policy, a frame): downloaded instead.
+      handle = null;
+    }
+  }
+  setCompareStatus(`Saving ${countsText(counts)}…`);
+  let bytes;
+  try {
+    bytes = await encodeCompareFile(compareDocument(held, { build: pageAssets(import.meta.url) }));
+    const blob = new Blob([bytes], { type: 'application/octet-stream' });
+    if (handle) {
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+    } else {
+      downloadCompareFile(blob, name);
+    }
+  } catch (error) {
+    setCompareStatus(`Not saved: ${error?.message || error}`, 'error');
+    return;
+  }
+  setCompareStatus(`Saved ${handle?.name ?? name} (${sizeText(bytes.length)}): ${countsText(counts)}`
+    + `${building ? '; the layers still being built were saved with their settings, not their renders' : ''}.`);
+}
+
+/** A file handed to the browser's downloads, as a click on `<a download>` would. */
+function downloadCompareFile(blob, name) {
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 60000);
+}
+
+/**
+ * Render compare's Open…: a file Save… wrote, put back.  The cell is loaded first when it is not
+ * (in its own volume), and the picker names it; then every pane, its renders and maps come back
+ * (CompareView.openSaved) without anything being built.
+ */
+async function openCompareFile(file) {
+  setCompareStatus(`Opening ${file.name}…`);
+  let doc;
+  try {
+    doc = await decodeCompareFile(await file.arrayBuffer());
+  } catch (error) {
+    setCompareStatus(`${file.name} could not be opened: ${error?.message || error}.`, 'error');
+    return;
+  }
+  const held = doc.state;
+  const cell = held.cell;
+  let record = null;
+  if (cell) {
+    const key = keyOf(cell.source, cell.id);
+    if (!state.neurons.has(key)) {
+      setCompareStatus(`Opening ${file.name}: loading c${cell.id} · ${volumeAbbrev(cell.source)}…`);
+      await loadCells([{ source: cell.source, id: cell.id }]);
+    }
+    record = state.neurons.get(key) || null;
+    if (!record) {
+      setCompareStatus(`${file.name} could not be opened: c${cell.id} · ${volumeName(cell.source)} `
+        + 'could not be loaded (see the status line under the cell list).', 'error');
+      return;
+    }
+    fillCompareCells();
+    $('compare-cell').value = key;
+  }
+  let result;
+  try {
+    result = await compare.openSaved(held, record);
+  } catch (error) {
+    console.warn('open failed', error);
+    setCompareStatus(`${file.name} could not be opened: ${error?.message || error}.`, 'error');
+    return;
+  }
+  $('compare-panes').value = String(compare.panes.length);
+  $('compare-sync').checked = compare.syncEnabled;
+  const saved = new Date(doc.saved_at);
+  const when = Number.isNaN(saved.getTime()) ? '' : `, saved ${saved.toLocaleString()}`;
+  const what = cell ? `c${cell.id} · ${volumeAbbrev(cell.source)}, ` : '';
+  let text = `Opened ${file.name}: ${what}${countsText(savedCounts(held))}${when}.`;
+  let kind;
+  if (cell && !result.current && savedCounts(held).surfaces) {
+    text += ` c${cell.id}'s annotations, or the registration it is loaded under, changed since: the renders are `
+      + 'shown as saved and marked out of date, and Compare builds them again.';
+  }
+  if (result.missing.length) {
+    text += ` Not put back: ${result.missing.join('; ')}.`;
+    kind = 'error';
+  }
+  setCompareStatus(text, kind);
 }
 
 function setCompareStatus(message, kind) {

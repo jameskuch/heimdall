@@ -216,6 +216,7 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import math
 import re
@@ -3774,6 +3775,127 @@ def rendererror(c: Chrome, r: Report, ctx):
     boot(c, ctx.url)            # a clean page for the next section
 
 
+def comparesave(c: Chrome, r: Report, ctx):
+    """Render compare's Save… and Open… (2.84.0), with a real mouse: three panes built and measured,
+    saved to a file, then opened on a fresh page with nothing loaded: the cell is loaded, every pane
+    comes back as it was (settings, look, renders, error maps, the Difference, cameras) and nothing
+    is built or measured for Render compare."""
+    r.start('compare: Save… and Open… put everything back on a fresh page (2.84.0)')
+    boot(c, ctx.url)
+    c.emulate('mac', 1440, 900)
+    key = load(c, ctx.cell)
+    _compare_tab(c, 3, stage='brief')
+    js(c, """(() => { const p = document.getElementById('compare-cell'); p.value = %s;
+        p.dispatchEvent(new Event('change', { bubbles: true })); })()""" % json.dumps(key))
+    for pane, tech in ((0, 'tube'), (1, 'voxel2'), (2, 'diff')):
+        js(c, """(() => { const t = %s.panes[%d].techSelect; t.value = '%s';
+            t.dispatchEvent(new Event('change', { bubbles: true })); })()""" % (COMPARE, pane, tech))
+    js(c, f'{COMPARE}.setErrorAll(true)')
+    _click_js(c, "document.getElementById('compare-build')")
+    built = c.wait_for(f"[0, 1].every((i) => {COMPARE}.panes[i].layers[0].deviation) && {COMPARE}.panes[2].layers[0].diff"
+                       f" && !{COMPARE}.running", 300)
+    c.settle(2)
+    # Settings of every kind: a stage, the panel open, Hide within, the look, a layer's color, a pane maximized.
+    js(c, f"""(() => {{ const v = {COMPARE}; v.setLegendStage(v.panes[1], 'full'); v.setDisplayOpen(v.panes[1], true);
+        v.setErrorThreshold(0.05); v.setErrorDisplay({{ bigColor: '#00ff00', fill: 'both', opacity: 0.7 }});
+        v.setLayerColor(v.panes[0].layers[0], '#ff8800'); v.setSpotsOpen(v.panes[0], true); }})()""")
+    c.settle(2)
+    # What is on the GPU: each pane's surface colors summed, and the cameras.
+    held = f"""(() => {{ const v = {COMPARE}; return {{
+        panes: v.panes.length, cell: document.getElementById('compare-cell').value,
+        settings: JSON.stringify(v.settings()),
+        states: v.panes.map((p) => p.layers.map((l) => l.state)),
+        gpu: v.panes.map((p) => {{ let n = 0, sum = 0; p.renderer.scene.traverse((o) => {{
+          if (o.userData.part === 'surface' && o.parent?.name === p.layers[0].key) {{
+            const a = o.geometry.getAttribute('color'); if (a) {{ n = a.count; for (let k = 0; k < a.array.length; k += 1) sum += a.array[k]; }} }} }});
+          return [n, +sum.toFixed(2)]; }}),
+        cameras: v.panes.map((p) => (p.renderer.cameraState()?.position || []).map((x) => +x.toFixed(3))),
+        maps: v.panes.map((p) => !!(p.layers[0].deviation || p.layers[0].diff)),
+        look: v.errorDisplay.bigColor, spots: !!v.panes[0].spots }}; }})()"""
+    before = js(c, held)
+    # Save…, the browser's Save dialog left out (headless has none to answer): the download is caught.
+    js(c, """(() => { window.showSaveFilePicker = undefined; window.__download = null;
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () {
+          if (this.download) { window.__download = { name: this.download, href: this.href }; return; }
+          return click.call(this); }; })()""")
+    _click_js(c, "document.getElementById('compare-save')")
+    saved = c.wait_for("window.__download", 120)
+    status = js(c, "document.getElementById('compare-status').textContent")
+    b64 = js(c, """(async () => { const b = new Uint8Array(await (await fetch(window.__download.href)).arrayBuffer());
+        let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+        return btoa(s); })()""", wait=True)
+    name = js(c, 'window.__download.name')
+    r.check('Save… writes one file, named for the cell and the panes, and says what it holds',
+            built and saved and b64 and name.endswith('.sbfcompare') and name.startswith(f'c{ctx.cell} ')
+            and status.startswith('Saved ') and '3 panes, 2 renders, 2 error maps, 1 Difference' in status,
+            {'name': name, 'status': status, 'bytes': len(b64) * 3 // 4 if b64 else 0})
+    if ctx.shots and b64:
+        Path(ctx.shots).mkdir(parents=True, exist_ok=True)
+        (Path(ctx.shots) / name).write_bytes(base64.b64decode(b64))
+
+    # A fresh page: nothing stored, nothing loaded.
+    boot(c, ctx.url)
+    c.emulate('mac', 1440, 900)
+    js(c, "document.querySelector('[data-view=compare]').click()")
+    c.settle(2)
+    fresh = js(c, f"({{ cells: {STATE}.neurons.size, panes: {COMPARE}.panes.length }})")
+    js(c, f"""(() => {{ const v = {COMPARE}; window.__asked = [];
+        const f = v.meshes.fetch.bind(v.meshes); v.meshes.fetch = (...a) => {{ window.__asked.push('mesh'); return f(...a); }};
+        const api = window.sbfsem.api;
+        for (const k of ['deviationJob', 'diffJob']) {{ const g = api[k]; api[k] = (...a) => {{ window.__asked.push(k); return g(...a); }}; }}
+        window.__chooser = 0; const click = HTMLInputElement.prototype.click;
+        HTMLInputElement.prototype.click = function () {{ if (this.type === 'file') {{ window.__chooser += 1; return; }} return click.call(this); }};
+    }})()""")
+    _click_js(c, "document.getElementById('compare-open')")
+    chooser = js(c, 'window.__chooser')
+    js(c, """(() => { const raw = atob(%s); const b = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i += 1) b[i] = raw.charCodeAt(i);
+        const input = document.getElementById('compare-open-file'); const dt = new DataTransfer();
+        dt.items.add(new File([b], %s)); input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true })); })()""" % (json.dumps(b64), json.dumps(name)))
+    opened = c.wait_for("document.getElementById('compare-status').textContent.startsWith('Opened')", 300)
+    c.settle(3)
+    after = js(c, held)
+    status = js(c, "document.getElementById('compare-status').textContent")
+    r.check('Open… asks for a file, loads the cell on a page that has none, and says what it opened',
+            fresh == {'cells': 0, 'panes': 4} and chooser == 1 and opened and after['cell'] == key
+            and js(c, f"{STATE}.neurons.has({json.dumps(key)})") and '3 panes, 2 renders' in status
+            and 'out of date' not in status, {'fresh': fresh, 'chooser': chooser, 'status': status})
+    r.check('every setting comes back: the panes, each layer, the look, Hide within, the stages, Worst spots',
+            after['panes'] == 3 and after['settings'] == before['settings'] and after['look'] == '#00ff00' and after['spots'],
+            {'before': before['settings'][:300], 'after': after['settings'][:300]})
+    r.check('every render, error map and the Difference come back current and painted as they were, nothing built or measured',
+            after['states'] == before['states'] and all(s == ['ready'] for s in after['states'])
+            and after['gpu'] == before['gpu'] and all(after['maps']) and js(c, 'window.__asked') == [],
+            {'before': before['states'], 'after': after['states'], 'gpu': [before['gpu'], after['gpu']],
+             'asked': js(c, 'window.__asked')})
+    r.check('each pane\'s camera comes back', after['cameras'] == before['cameras'],
+            {'before': before['cameras'], 'after': after['cameras']})
+    # Compare then finds nothing to do.
+    _click_js(c, "document.getElementById('compare-build')")
+    c.settle(2)
+    r.check('Compare after Open builds nothing: every pane is up to date',
+            js(c, 'window.__asked') == [] and 'up to date' in js(c, "document.getElementById('compare-status').textContent"),
+            js(c, "document.getElementById('compare-status').textContent"))
+    # A file that is not one is refused in words.
+    js(c, """(() => { const input = document.getElementById('compare-open-file'); const dt = new DataTransfer();
+        dt.items.add(new File(['{"cells": []}'], 'workspace.json')); input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+    refused = c.wait_for("document.getElementById('compare-status').textContent.includes('could not be opened')", 30)
+    r.check('a file that is not a saved Render compare is refused in words, and the panes stay',
+            refused and js(c, f'{COMPARE}.panes.length') == 3,
+            js(c, "document.getElementById('compare-status').textContent"))
+    if ctx.shots:
+        folder = Path(ctx.shots)
+        for width in (1440, 1024):
+            for scheme in ('dark', 'light'):
+                c.emulate('mac', width, 900, scheme)
+                c.settle(2)
+                (folder / f'comparesave-{width}-{scheme}.png').write_bytes(c.shot())
+        c.emulate('mac', 1440, 900)
+
+
 def legendstages(c: Chrome, r: Report, ctx):
     r.start('compare: the error legend\'s three stages and the Display panel\'s surface, with a real mouse (2.82.0)')
     boot(c, ctx.url)
@@ -6685,6 +6807,7 @@ SECTIONS = {
     'errordisplay': errordisplay,
     'rendererror': rendererror,
     'legendstages': legendstages,
+    'comparesave': comparesave,
     'comparetoolbar': comparetoolbar,
     'helpmovie': helpmovie,
     'settings': settings,
@@ -6730,7 +6853,7 @@ def main() -> int:
                         help='a large traced cell of --big-source, too big for a fine Outline detail')
     parser.add_argument('--big-source', default='RPC1')
     parser.add_argument('--only', help='comma list of: ' + ', '.join(SECTIONS))
-    parser.add_argument('--shots', help='annodepth, sectionstrip, difffaint, errordisplay, rendererror and legendstages: write their pictures into this folder')
+    parser.add_argument('--shots', help='annodepth, sectionstrip, difffaint, errordisplay, rendererror, legendstages and comparesave: write their pictures (and comparesave its file) into this folder')
     parser.add_argument('--launch-real-viking', action='store_true',
                         help="viking: hand the launch tab's viking:// and viking-test:// links to the operating "
                              "system, which starts Viking and Viking Test where they are installed (on a Mac with "
