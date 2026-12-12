@@ -118,6 +118,93 @@ test('the name Save suggests, and what the status line counts', () => {
   assert.equal(F.sizeText(130 * 1024 * 1024), '130 MB');
 });
 
+// -- saving: the Save dialog, and a download where the browser will not write (2.84.1) -------------
+class Store {
+  constructor(items = {}) { this.items = { ...items }; }
+  getItem(k) { return this.items[k] ?? null; }
+  setItem(k, v) { this.items[k] = String(v); }
+}
+const security = () => Object.assign(new Error('An attempt was made to break through the security policy of the user agent.'), { name: 'SecurityError' });
+function harness({ picker, store = new Store() } = {}) {
+  const log = [];
+  const downloads = [];
+  return {
+    log, downloads, store,
+    args: {
+      name: 'c1 im compare 2 panes.sbfcompare',
+      encode: async () => { log.push('encode'); return new Uint8Array([1, 2, 3]); },
+      download: (blob, name) => { log.push('download'); downloads.push([blob, name]); },
+      picker, storage: store,
+    },
+  };
+}
+const handle = ({ refuse = null, failWrite = false, log }) => ({
+  name: 'picked.sbfcompare',
+  removed: false,
+  async createWritable() {
+    log.push('createWritable');
+    if (refuse) throw refuse;
+    return {
+      written: null,
+      async write(blob) { log.push('write'); if (failWrite) throw new Error('disk full'); this.written = blob; },
+      async close() { log.push('close'); },
+      async abort() { log.push('abort'); },
+    };
+  },
+  async remove() { log.push('remove'); this.removed = true; },
+});
+
+test('Save… writes where the person picks, the file opened for writing before it is made', async () => {
+  let h;
+  const t = harness({ picker: async (opts) => { t.log.push(`picker ${opts.suggestedName}`); h = handle({ log: t.log }); return h; } });
+  const result = await F.saveCompareFile(t.args);
+  assert.deepEqual(t.log, ['picker c1 im compare 2 panes.sbfcompare', 'createWritable', 'encode', 'write', 'close']);
+  assert.equal(result.saved, true);
+  assert.equal(result.how, 'picked');
+  assert.equal(result.name, 'picked.sbfcompare');
+  assert.equal(result.refused, '');
+  assert.deepEqual(t.downloads, []);
+});
+
+test('a browser that shows the dialog and refuses the write (File editing blocked): downloaded, said why, and downloads from then on', async () => {
+  let h;
+  const t = harness({ picker: async () => { h = handle({ refuse: security(), log: t.log }); return h; } });
+  const result = await F.saveCompareFile(t.args);
+  assert.deepEqual(t.log, ['createWritable', 'remove', 'encode', 'download']);
+  assert.equal(result.how, 'download');
+  assert.equal(result.name, 'c1 im compare 2 panes.sbfcompare');
+  assert.match(result.refused, /does not let this site edit files.*File editing/);
+  assert.equal(h.removed, true, 'the empty file the dialog made is taken away');
+  assert.equal(t.downloads.length, 1);
+  assert.deepEqual(Array.from(new Uint8Array(await t.downloads[0][0].arrayBuffer())), [1, 2, 3]);
+  assert.equal(t.store.getItem(F.SAVE_WAY_KEY), 'download');
+  // The next Save… does not ask for a place it cannot write.
+  let asked = 0;
+  const again = harness({ picker: async () => { asked += 1; return handle({ log: [] }); }, store: t.store });
+  const second = await F.saveCompareFile(again.args);
+  assert.equal(asked, 0);
+  assert.equal(second.how, 'download');
+  assert.equal(second.refused, '');
+});
+
+test('closing the dialog saves nothing; no dialog, or one that fails to write, downloads', async () => {
+  const closed = harness({ picker: async () => { throw Object.assign(new Error('closed'), { name: 'AbortError' }); } });
+  assert.deepEqual(await F.saveCompareFile(closed.args), { saved: false });
+  assert.deepEqual(closed.log, [], 'nothing made, nothing downloaded');
+  const none = harness({ picker: null });
+  assert.equal((await F.saveCompareFile(none.args)).how, 'download');
+  assert.deepEqual(none.log, ['encode', 'download']);
+  const full = harness({ picker: async () => handle({ failWrite: true, log: full.log }) });
+  const result = await F.saveCompareFile(full.args);
+  assert.deepEqual(full.log, ['createWritable', 'encode', 'write', 'abort', 'download']);
+  assert.equal(result.how, 'download');
+  assert.equal(result.refused, 'disk full');
+  // A store that refuses (a private window) still saves.
+  const blocked = harness({ picker: async () => handle({ refuse: security(), log: blocked.log }),
+    store: { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } } });
+  assert.equal((await F.saveCompareFile(blocked.args)).how, 'download');
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

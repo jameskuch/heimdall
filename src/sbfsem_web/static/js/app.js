@@ -59,8 +59,8 @@ import { CompareView } from './compare.js';
 import { readSettings as readCompareSettings, writeSettings as writeCompareSettings } from './comparesettings.js';
 import { ReportDialog } from './reportdialog.js';
 import {
-  FILE_EXTENSION as COMPARE_FILE_EXTENSION, compareDocument, compareFileName, countsText, decodeCompareFile,
-  encodeCompareFile, savedCounts, sizeText,
+  compareDocument, compareFileName, countsText, decodeCompareFile, encodeCompareFile, saveCompareFile, savedCounts,
+  sizeText,
 } from './comparefile.js';
 import { RegistrationDialog } from './registrationdialog.js';
 import { DisplayPanel } from './display.js';
@@ -9125,40 +9125,33 @@ async function saveCompare() {
   const counts = savedCounts(held);
   const name = compareFileName(held.cell, compare.panes.length, new Date(), volumeAbbrev);
   const building = compare.running;
-  let handle = null;
-  if (typeof window.showSaveFilePicker === 'function') {
-    try {
-      handle = await window.showSaveFilePicker({
-        suggestedName: name,
-        types: [{ description: 'Render compare', accept: { 'application/octet-stream': [COMPARE_FILE_EXTENSION] } }],
-      });
-    } catch (error) {
-      if (error?.name === 'AbortError') {
-        setCompareStatus('Not saved.');
-        return;
-      }
-      // Refused (a policy, a frame): downloaded instead.
-      handle = null;
-    }
-  }
-  setCompareStatus(`Saving ${countsText(counts)}…`);
-  let bytes;
+  let result;
   try {
-    bytes = await encodeCompareFile(compareDocument(held, { build: pageAssets(import.meta.url) }));
-    const blob = new Blob([bytes], { type: 'application/octet-stream' });
-    if (handle) {
-      const writable = await handle.createWritable();
-      await writable.write(blob);
-      await writable.close();
-    } else {
-      downloadCompareFile(blob, name);
-    }
+    result = await saveCompareFile({
+      name,
+      picker: typeof window.showSaveFilePicker === 'function' ? window.showSaveFilePicker.bind(window) : null,
+      storage: browserStore('localStorage'),
+      encode: () => {
+        setCompareStatus(`Saving ${countsText(counts)}…`);
+        return encodeCompareFile(compareDocument(held, { build: pageAssets(import.meta.url) }));
+      },
+      download: downloadCompareFile,
+    });
   } catch (error) {
     setCompareStatus(`Not saved: ${error?.message || error}`, 'error');
     return;
   }
-  setCompareStatus(`Saved ${handle?.name ?? name} (${sizeText(bytes.length)}): ${countsText(counts)}`
-    + `${building ? '; the layers still being built were saved with their settings, not their renders' : ''}.`);
+  if (!result.saved) {
+    setCompareStatus('Not saved.');
+    return;
+  }
+  const where = result.how === 'download' ? ' to your downloads' : '';
+  let text = `Saved ${result.name}${where} (${sizeText(result.bytes.length)}): ${countsText(counts)}`
+    + `${building ? '; the layers still being built were saved with their settings, not their renders' : ''}.`;
+  if (result.refused) {
+    text += ` The browser would not write where you picked: ${result.refused}. Save… downloads from now on in this browser.`;
+  }
+  setCompareStatus(text);
 }
 
 /** A file handed to the browser's downloads, as a click on `<a download>` would. */

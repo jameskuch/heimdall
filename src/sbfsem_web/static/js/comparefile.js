@@ -195,6 +195,83 @@ export function compareDocument(state, { savedAt = new Date(), build = null } = 
   return { format: FILE_FORMAT, version: FILE_VERSION, saved_at: savedAt.toISOString(), build, state };
 }
 
+// Where Save… puts the file: 'download' once the browser has refused to write where the person
+// picked (2.84.1), so the next Save… downloads rather than ask for a place it cannot write.
+export const SAVE_WAY_KEY = 'sbfsem:compare-save';
+
+/**
+ * Save the file: in the place the person picks where the browser has a Save dialog
+ * (`showSaveFilePicker`: Chrome, Edge), else, or when the browser will not write there, as a
+ * download.  Chrome shows the dialog and then refuses the write (a SecurityError from
+ * `createWritable`) when File editing is blocked for the site, by the person's site settings or
+ * by their organization's policy (Chrome on a managed Windows computer, 2026-12-12): the file is
+ * then downloaded, and this browser downloads from then on (`SAVE_WAY_KEY`).  The file is opened
+ * for writing before it is made, so a refusal costs no time.
+ *
+ * `encode()` makes the bytes; `download(blob, name)` hands them to the browser's downloads.
+ * Answers `{ saved: false }` when the person closed the dialog, else `{ saved: true, how:
+ * 'picked' | 'download', name, bytes, refused }`, `refused` the browser's reason in words ('' when
+ * nothing was refused).
+ */
+export async function saveCompareFile({ name, encode, download, picker = null, storage = null, type = 'application/octet-stream' }) {
+  let refused = '';
+  let handle = null;
+  let writable = null;
+  let way = null;
+  try { way = storage?.getItem(SAVE_WAY_KEY) ?? null; } catch { way = null; }
+  if (typeof picker === 'function' && way !== 'download') {
+    try {
+      handle = await picker({
+        suggestedName: name,
+        types: [{ description: 'Render compare', accept: { [type]: [FILE_EXTENSION] } }],
+      });
+    } catch (error) {
+      if (error?.name === 'AbortError') return { saved: false };
+      // The dialog itself refused (a frame, a policy): downloaded.
+      refused = reason(error);
+    }
+    if (handle) {
+      try {
+        writable = await handle.createWritable();
+      } catch (error) {
+        refused = reason(error);
+        try { storage?.setItem(SAVE_WAY_KEY, 'download'); } catch { /* not kept: asked again next time */ }
+        // Chrome made the file when the place was picked: an empty one is not left there.
+        try { await handle.remove?.(); } catch { /* no right to remove it either */ }
+      }
+    }
+  }
+  let bytes;
+  try {
+    bytes = await encode();
+  } catch (error) {
+    try { await writable?.abort(); } catch { /* already closed */ }
+    throw error;
+  }
+  const blob = new Blob([bytes], { type });
+  if (writable) {
+    try {
+      await writable.write(blob);
+      await writable.close();
+      return { saved: true, how: 'picked', name: handle.name ?? name, bytes, refused: '' };
+    } catch (error) {
+      try { await writable.abort(); } catch { /* already closed */ }
+      refused = reason(error);
+    }
+  }
+  download(blob, name);
+  return { saved: true, how: 'download', name, bytes, refused };
+}
+
+/** A browser's refusal in words: its message, or what its kind means. */
+function reason(error) {
+  if (error?.name === 'SecurityError' || error?.name === 'NotAllowedError') {
+    return 'it does not let this site edit files on this computer (Chrome: Site settings → File editing, '
+      + 'or a policy set by your organization)';
+  }
+  return error?.message || String(error);
+}
+
 const two = (n) => String(n).padStart(2, '0');
 
 /** The name Save suggests: the cell, its volume, the panes and the time (`c943 INF compare 4 panes 2026-12-12 1405.sbfcompare`). */

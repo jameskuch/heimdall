@@ -101,6 +101,12 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:compare-settings'],
   },
   {
+    id: 'compare-save', label: 'Render compare Save… downloads',
+    help: 'Kept once this browser refused to write a saved Render compare where it was picked (File editing blocked for '
+      + 'the site): Save… downloads since. Clear it to be asked where to save again',
+    keys: ['sbfsem:compare-save'],
+  },
+  {
     id: 'error-display', label: 'Error map look',
     help: 'How every error map is drawn, in Render compare and the 3D render (the legend\'s Display panel), and the '
       + '3D render\'s error legend: Hide within, the scale typed, the open panel and how much of it shows',

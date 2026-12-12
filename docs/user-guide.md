@@ -4022,7 +4022,12 @@ all back, in this browser or another, a day or a year later:
 
 Chrome and Edge ask where to save it; other browsers put it in your downloads,
 named for the cell, the panes and the time (*c943 im compare 3 panes 2026-12-12
-1405.sbfcompare*). The file holds the renders, so its size follows them: 1.3 MB
+1405.sbfcompare*). Chrome can show the dialog and then refuse to write the file,
+when File editing is blocked for the site (in its site settings, or by your
+organization's policy on a managed computer): the file then goes to your
+downloads instead, the status line says why, and Save… downloads from then on in
+that browser. Clearing *Render compare Save… downloads* under Settings → this
+browser's saved items brings the dialog back. The file holds the renders, so its size follows them: 1.3 MB
 for Inferior Monkey c943 in three panes (Tube and Voxel remesh with their error
 maps, and their Difference), and about 120 MB for a render of 7 million
 triangles with its error map, which takes a few seconds to save. It is yours: the

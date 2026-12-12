@@ -3813,14 +3813,32 @@ def comparesave(c: Chrome, r: Report, ctx):
         maps: v.panes.map((p) => !!(p.layers[0].deviation || p.layers[0].diff)),
         look: v.errorDisplay.bigColor, spots: !!v.panes[0].spots }}; }})()"""
     before = js(c, held)
-    # Save…, the browser's Save dialog left out (headless has none to answer): the download is caught.
-    js(c, """(() => { window.showSaveFilePicker = undefined; window.__download = null;
+    # Save…, through a stand-in for Chrome's Save dialog that refuses the write as Chrome does when File
+    # editing is blocked for the site (2.84.1: a managed Windows computer): the file is downloaded instead,
+    # and the download is caught.
+    js(c, """(() => { window.__download = null; window.__picked = 0;
+        window.showSaveFilePicker = async () => { window.__picked += 1; return { name: 'x.sbfcompare',
+          createWritable: async () => { throw new DOMException('An attempt was made to break through the security policy of the user agent.', 'SecurityError'); },
+          remove: async () => {} }; };
         const click = HTMLAnchorElement.prototype.click;
         HTMLAnchorElement.prototype.click = function () {
           if (this.download) { window.__download = { name: this.download, href: this.href }; return; }
           return click.call(this); }; })()""")
     _click_js(c, "document.getElementById('compare-save')")
     saved = c.wait_for("window.__download", 120)
+    status = js(c, "document.getElementById('compare-status').textContent")
+    r.check('a Save dialog whose write the browser refuses: the file is downloaded instead, the status says why, '
+            'and the next Save… downloads without asking',
+            saved and js(c, 'window.__picked') == 1 and 'to your downloads' in status
+            and 'would not write where you picked' in status and 'File editing' in status
+            and js(c, "localStorage.getItem('sbfsem:compare-save')") == 'download', status)
+    first = js(c, 'window.__download.href')
+    js(c, 'window.__download = null')
+    _click_js(c, "document.getElementById('compare-save')")
+    again = c.wait_for("window.__download", 120)
+    r.check('... and the next Save… downloads without showing the dialog',
+            again and js(c, 'window.__picked') == 1 and js(c, 'window.__download.href') != first,
+            js(c, "document.getElementById('compare-status').textContent"))
     status = js(c, "document.getElementById('compare-status').textContent")
     b64 = js(c, """(async () => { const b = new Uint8Array(await (await fetch(window.__download.href)).arrayBuffer());
         let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
