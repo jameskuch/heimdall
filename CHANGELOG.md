@@ -58,6 +58,21 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.81.0 — 2026-12-12
+
+### Render compare's error map: a Display panel for how the error is drawn
+
+- **The error map's legend has a Display button, first in the Hide within row, that opens a panel of how the error is drawn.** Each setting is one for every error layer in every pane, is rewritten in the GPU's color buffers as a slider moves (no surface is built again), and is kept with Render compare's settings; Reset goes back to the look since 2.72.0, which is where it starts.
+  - **Colors**: By side (blue too small, red too big, as before) or **By size**, the error ramp (light gray, amber half way, red at the scale) whichever side, the bar then running from 0. Worst spots and By section keep their sides.
+  - **Agreeing**: the opacity where the surface agrees, 12.5 % by default (0 % leaves only the error, 100 % is the solid surface before 2.68.0).
+  - **Solid from**: where the color turns solid, as a share of the way from the tolerance to the scale, 50 % by default.
+  - **Hidden**: the opacity of what Hide within hides, 4 % by default.
+  - **Tolerance**: the section gap (±, the server's, as before) or None, the color starting at 0. The numbers, Worst spots and By section are measured past the section gap either way.
+  - **Rim points**: drawn or not, and their size, 1 to 10 px (3 by default).
+- **A Difference pane's legend has the same button, with the two settings it follows: Agreeing and Solid from.** Set in either legend, both maps follow.
+- Measured on Inferior Monkey c943 (Tube, Voxel remesh and their Difference), with a real mouse: Agreeing dragged to 0 takes the 1,417 of Tube's 3,280 vertices and 7,676 of Voxel remesh's 44,988 that are within ±0.045 µm to opacity 0, and the Difference's least opaque vertex from 0.13 to 0.006, with the same surfaces on the GPU; By size leaves no blue vertex; Tolerance None gives the vertices within the section gap up to 0.16 opacity; Rim points off removes the 2,240 points, and 6 px draws them 6 px across; a reload puts back every setting and the open panel.
+- The paint rules take the three opacities as options (`errorpaint.js` `signedErrorAlpha`, `signedErrorPaint`, `signedFaintGradient`; new `sizeErrorPaint`, `sizeFaintGradient`), and with none given paint the same bytes as before. The settings are made safe on the way back from the browser's store (`comparesettings.js` `normalizeErrorDisplay`): each number in its range and on its step, an unknown value its default, an older copy the look it had.
+- Tests: the defaults byte for byte, each setting, the map by size and its bar (`test_errorpaint.mjs`); the settings' normalization (`test_comparesettings.mjs`); the panel in both legends, in place, Reset and kept (`test_compare.mjs`). `tools/check_app.py --only errordisplay`, 8 of 8 (`--shots` writes the legends at 1,440 and 1,024 px, in both themes).
 ## 2.80.0 — 2026-12-12
 
 ### The render defaults sweep's tools and results

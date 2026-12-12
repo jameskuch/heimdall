@@ -3,9 +3,9 @@
 // Everything a person sets in Render compare -- how many panes, every layer of
 // every pane (its technique and every render option, color, opacity, show,
 // surface, wire, error, annotations, registration; a Difference's two panes and
-// scale), the layer each pane edits, its Position shift box, Worst spots list, By section strip and Z range, Sync
-// cameras, the focused pane, the pinned error scale and the Position shift
-// strip's settings -- is kept in this browser under the signed-in user's name
+// scale), the layer each pane edits, its Position shift box, Worst spots list, By section strip, Display panel
+// and Z range, Sync cameras, the focused pane, the pinned error scale, how the error is drawn (the Display
+// panel's settings, 2.81.0) and the Position shift strip's settings -- is kept in this browser under the signed-in user's name
 // (`readSettings`, `writeSettings`: one entry per user in SETTINGS_KEY), and put
 // back the next time the page opens.  The Settings tab lists and resets it.  What a layer
 // BUILT is never kept: a restored layer is unbuilt until Compare.  Nor are the
@@ -24,6 +24,7 @@ import { DEFAULT_RENDER, pick } from './renderoptions.js';
 import { paneOptions, VIEW_FIELDS } from './compareoptions.js';
 import { normalizeRegistration } from './registrations.js';
 import { normalizeShiftDisplay } from './shifts.js';
+import { AGREE_OPACITY, HIDDEN_OPACITY, SOLID_AT } from './errorpaint.js';
 import {
   MAX_LAYERS, MAX_PANES, MIN_PANES, clampOpacity, newLayerStyle, normalizeHex, normalizeZRange,
 } from './comparelayers.js';
@@ -102,6 +103,48 @@ const positive = (value) => {
 const index = (value, below) => (Number.isInteger(value) && value >= 0 && value < below ? value : null);
 
 /**
+ * How Render compare draws the error (2.81.0, the legend's Display panel), one setting for every
+ * error layer: `colors` by side (blue too small, red too big) or by size (gray, amber, red,
+ * the side dropped); `agree`, the opacity of what agrees; `solidAt`, the share of the way to
+ * the scale where the color is solid; `ghost`, the opacity of what Hide within hides;
+ * `tolerance`, 'auto' (half the gap between annotated sections, the server's) or 'off' (the
+ * color starts at 0); `rims`, the annotations' rim points drawn, `rimSize` pixels across.
+ * The Difference map follows `agree` and `solidAt`.  The defaults are the look of 2.72.0.
+ */
+export const ERROR_DISPLAY = Object.freeze({
+  colors: 'side', agree: AGREE_OPACITY, solidAt: SOLID_AT, ghost: HIDDEN_OPACITY,
+  tolerance: 'auto', rims: true, rimSize: 3,
+});
+
+/** Each Display setting's range and the step it is kept to: [low, high, step]. */
+export const ERROR_DISPLAY_RANGES = Object.freeze({
+  agree: [0, 1, 0.005], solidAt: [0.05, 1, 0.01], ghost: [0, 0.5, 0.005], rimSize: [1, 10, 1],
+});
+
+/** A Display setting brought into its range and onto its step; `otherwise` for one that is not a number. */
+export function displayNumber(key, value, otherwise = ERROR_DISPLAY[key]) {
+  const [low, high, step] = ERROR_DISPLAY_RANGES[key];
+  const v = typeof value === 'number' ? value : Number.NaN;
+  if (!Number.isFinite(v)) return otherwise;
+  const on = Math.round(Math.min(high, Math.max(low, v)) / step) * step;
+  return Number(on.toFixed(3));
+}
+
+/** Kept Display settings made safe: every key from what it accepts, the default for the rest. */
+export function normalizeErrorDisplay(raw) {
+  const r = isObject(raw) ? raw : {};
+  return {
+    colors: r.colors === 'size' ? 'size' : 'side',
+    agree: displayNumber('agree', r.agree),
+    solidAt: displayNumber('solidAt', r.solidAt),
+    ghost: displayNumber('ghost', r.ghost),
+    tolerance: r.tolerance === 'off' ? 'off' : 'auto',
+    rims: bool(r.rims, true),
+    rimSize: displayNumber('rimSize', r.rimSize),
+  };
+}
+
+/**
  * A kept layer made safe, as a layer config (`slot`: its place in the pane, for the
  * color and opacity a layer there starts with), or null for one that is not a layer.
  * `tech` is only 'diff' or a placeholder here: the view derives a technique layer's
@@ -136,7 +179,8 @@ export function restoredLayer(raw, slot = 0) {
 /**
  * Kept settings made safe, or null when there are none to put back (nothing kept,
  * another version, no pane that holds a layer):
- * `{ panes: [{ layers, editing, shift, zRange }], sync, focus, errorScale, errorThreshold, shift }`,
+ * `{ panes: [{ layers, editing, shift, spots, bySection, displayOpen, zRange }], sync, focus, errorScale,
+ * errorThreshold, errorDisplay, shift }`,
  * where `shift` is `{ display }` when the Position shift strip's settings were the
  * person's own, else null (the strip then starts from the compared cell's).  A
  * Difference is a pane's only layer, so a pane whose first layer is one keeps no
@@ -164,6 +208,7 @@ export function restoredSettings(raw) {
       shift: bool(rawPane.shift, false),
       spots: bool(rawPane.spots, false),
       bySection: bool(rawPane.bySection, false),
+      displayOpen: bool(rawPane.displayOpen, false),
       zRange,
     });
   }
@@ -176,6 +221,7 @@ export function restoredSettings(raw) {
     focus: index(raw.focus, panes.length) ?? 0,
     errorScale: positive(raw.errorScale),
     errorThreshold: positive(raw.errorThreshold) ?? 0,
+    errorDisplay: normalizeErrorDisplay(raw.errorDisplay),
     shift,
   };
 }

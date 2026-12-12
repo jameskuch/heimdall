@@ -242,6 +242,59 @@ test('threshold: no threshold width left, a value that is not a number, and a th
 
 // -- area-weighted numbers: pinned against the Python ----------------------------------------
 
+test('Display (2.81.0): the default look is the old look, and each setting changes only what it says', () => {
+  const values = Float64Array.from([0, 0.02, -0.04, 0.1, -0.2, 0.31, Number.NaN, 2]);
+  const at = { tolerance: 0.035, threshold: 0.05 };
+  const defaults = { agree: P.AGREE_OPACITY, solidAt: P.SOLID_AT, ghost: P.HIDDEN_OPACITY };
+  assert.ok(sameBytes(P.signedErrorPaint(values, 0.3, null, { ...at, ...defaults }), P.signedErrorPaint(values, 0.3, null, at)));
+  assert.equal(P.signedFaintGradient(0.3, { ...at, ...defaults }), P.signedFaintGradient(0.3, at));
+  const a = (v, look) => P.signedErrorAlpha(v, 0.3, { tolerance: 0.035, ...look });
+  // Agreeing: within the tolerance, and where the rise starts.
+  assert.equal(a(0.02, { agree: 0 }), 0);
+  assert.equal(a(0.02, { agree: 0.4 }), 0.4);
+  // Solid from: 0.2 µm is (0.2 - 0.035) / 0.265 = 0.62 of the way, solid at 0.5, not yet at 0.8.
+  assert.equal(a(0.2, {}), 1);
+  close(a(0.2, { solidAt: 0.8 }), P.AGREE_OPACITY + (1 - P.AGREE_OPACITY) * (0.165 / 0.265) / 0.8, 1e-12);
+  assert.equal(a(0.2, { solidAt: 0.8, agree: 1 }), 1);
+  // Hidden: under the threshold.
+  assert.equal(a(0.02, { threshold: 0.05, ghost: 0 }), 0);
+  assert.equal(a(0.02, { threshold: 0.05, ghost: 0.3 }), 0.3);
+  assert.equal(a(0.1, { threshold: 0.05, ghost: 0 }) > 0.125, true, 'past the threshold the ghost does not reach');
+  // The colors do not change with them.
+  const rgbOf = (buf) => Array.from(buf).filter((_, i) => i % 4 !== 3);
+  assert.deepEqual(rgbOf(P.signedErrorPaint(values, 0.3, null, { ...at, agree: 0.5, solidAt: 0.9, ghost: 0.2 })),
+    rgbOf(P.signedErrorPaint(values, 0.3, null, at)));
+  // The bar follows them: the agreeing band at its opacity, solid from its place.
+  const bar = P.signedFaintGradient(1, { agree: 0.25, solidAt: 0.8 });
+  assert.match(bar, /rgba\(217,222,230,0\.25\) 50%/);
+  assert.match(bar, /,1\) 90%/, 'solid at 0.8 of the way to +1');
+  assert.match(bar, /,1\) 10%/, 'and to -1');
+  assert.match(P.signedFaintGradient(1, { threshold: 0.2, ghost: 0 }), /rgba\(217,222,230,0\) 50%/);
+});
+
+test('Display (2.81.0): the map by size is the error ramp past the tolerance, either side, with the same opacity', () => {
+  const values = Float64Array.from([0, 0.02, -0.02, 0.1, -0.1, 0.3, -0.3, Number.NaN]);
+  const at = { tolerance: 0.035, threshold: 0.05, agree: 0.2, solidAt: 0.6 };
+  const rgba = P.sizeErrorPaint(values, 0.3, null, at);
+  const side = P.signedErrorPaint(values, 0.3, null, at);
+  assert.equal(rgba.length, values.length * 4);
+  for (let i = 0; i < values.length; i += 1) {
+    assert.equal(rgba[4 * i + 3], side[4 * i + 3], `opacity ${i} as by side`);
+    // The ramp at the share past the tolerance, whichever side.
+    const x = Number.isNaN(values[i]) ? 1 : Math.min(1, Math.max(0, Math.abs(values[i]) - 0.035) / 0.265);
+    const want = P.errorColorAt(x, 1);
+    assert.deepEqual(Array.from(rgba.slice(4 * i, 4 * i + 3)), Array.from(Float32Array.from(want)), `color ${i}`);
+  }
+  assert.deepEqual(Array.from(rgba.slice(12, 15)), Array.from(rgba.slice(16, 19)), 'either side the same color');
+  assert.ok(sameBytes(P.sizeErrorPaint(values, 0.3, rgba, at), rgba), 'its buffer reused');
+  // Its bar: 0 at the left, the scale at the right, faint gray to the tolerance, amber half way past it.
+  const bar = P.sizeFaintGradient(1, { tolerance: 0.2 });
+  assert.equal(bar, 'linear-gradient(to right, rgba(217,222,230,0.125) 0%, rgba(217,222,230,0.125) 20%, '
+    + 'rgba(255,176,0,1) 60%, rgba(217,31,59,1) 100%)');
+  assert.ok(!/-/.test(P.sizeFaintGradient(0.3, { tolerance: 0.035, threshold: 0.1 }).replace('linear-gradient(to right', '')),
+    'no negative places');
+});
+
 const close = (a, b, tol = 1e-12, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} is not within ${tol} of ${b}`);
 const closeAll = (a, b, tol = 1e-12, what = '') => {
   assert.equal(a.length, b.length, `${what} lengths`);

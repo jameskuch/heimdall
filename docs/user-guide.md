@@ -3835,6 +3835,35 @@ share of each side past the tolerance and its farthest point; click it and every
 pane flies to that point and turns about it, as a worst spot does. The strip
 belongs to its pane, and whether it is open is kept with the settings.
 
+**Display** (since 2.81.0), the first button in that row, opens a panel of how the
+error is drawn, under the row. Every setting is one for every error layer in every
+pane, changes the picture only (the numbers, Worst spots and By section are
+measured as before), is rewritten in place as you drag, and is kept with the rest
+of Render compare's settings; **Reset** goes back to the look it starts with.
+
+- **Colors**: **By side** (the default) draws too big in red and too small in
+  blue. **By size** drops the side and draws the error ramp the 3D render's error
+  drawer uses, light gray, amber half way and red at the scale, whichever side, for
+  when how far off matters more than which way; the bar then runs from 0 at its
+  left and its middle reads *off by, either side*.
+- **Agreeing**: how opaque the surface is where it agrees, 12.5 % by default. At
+  0 % only the error is drawn; at 100 % the whole surface is solid, as before
+  2.68.0.
+- **Solid from**: how far toward the scale the color turns solid, 50 % by default;
+  the opacity rises evenly from Agreeing to solid there. Raise it to see more of
+  how the error grows, lower it to make small errors stand out.
+- **Hidden**: how opaque Hide within leaves what it hides, 4 % by default; 0 %
+  takes it away.
+- **Tolerance**: **±** the section gap (the default) counts as agreeing what is
+  within half the gap between annotated sections, the error every render has, and
+  starts the color past it; **None** starts the color at 0. The numbers keep the
+  section gap either way.
+- **Rim points**: the samples along every annotation's rim, shown or not, and how
+  many pixels across (3 by default).
+
+A Difference pane's legend has the same button, with the two settings it follows,
+Agreeing and Solid from, set there or in any error legend.
+
 **All error layers share one scale**, so the same color means the same
 microns in every layer: by default the largest 98th percentile among the
 measured layers; type a value into the box at the right end of the color bar to
@@ -3875,6 +3904,8 @@ through the surface that agrees and the two maps read the same way; the bar
 under it shows the faint middle too. The color scale defaults to the 98th
 percentile of |d| and can be pinned with the **±µm** box; the map colors the
 surface and the wireframe alike, so a wireframe-only difference view works too.
+Its **Display** button (since 2.81.0) sets how faint it is where they agree and
+where the color turns solid, the error map's Agreeing and Solid from.
 The report's PDF draws its difference pages solid, on white paper, as before.
 
 A Difference is measured between the surfaces panes A and B hold. Each

@@ -3466,6 +3466,148 @@ def difffaint(c: Chrome, r: Report, ctx):
             (folder / f'difffaint-{scheme}.png').write_bytes(c.shot(clip=box))
     boot(c, ctx.url)            # a clean page for the next section
 
+
+def errordisplay(c: Chrome, r: Report, ctx):
+    r.start('compare: the error map\'s Display panel, set with a real mouse (2.81.0)')
+    boot(c, ctx.url)
+    c.emulate('mac', 1440, 900)
+    key = load(c, ctx.cell)
+    _compare_tab(c, 3)
+    js(c, """(() => { const p = document.getElementById('compare-cell'); p.value = %s;
+        p.dispatchEvent(new Event('change', { bubbles: true })); })()""" % json.dumps(key))
+    for pane, tech in ((0, 'tube'), (1, 'voxel2'), (2, 'diff')):
+        js(c, """(() => { const t = %s.panes[%d].techSelect; t.value = '%s';
+            t.dispatchEvent(new Event('change', { bubbles: true })); })()""" % (COMPARE, pane, tech))
+    js(c, f'{COMPARE}.setErrorThreshold(0); {COMPARE}.setErrorAll(true)')
+    _click_js(c, "document.getElementById('compare-build')")
+    measured = c.wait_for(f"[0, 1].every((i) => {COMPARE}.panes[i].layers[0].deviation"
+                          f" && {COMPARE}.panes[i].layers[0].legendRefs?.display) && {COMPARE}.panes[2].layers[0].diff"
+                          f" && !{COMPARE}.running", 300)
+    c.settle(2)
+    disp = f'{COMPARE}.panes[0].layers[0].legendRefs.display'
+
+    def center(expr):
+        b = js(c, f"(() => {{ const b = ({expr}).getBoundingClientRect(); return [b.left + b.width / 2, "
+                  f"b.top + b.height / 2]; }})()")
+        return b[0], b[1]
+
+    def click(x, y):
+        for kind, b in (('mouseMoved', 0), ('mousePressed', 1), ('mouseReleased', 0)):
+            c.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left', buttons=b, clickCount=1)
+            time.sleep(0.03)
+
+    # Every vertex's opacity as the GPU holds it, for pane i: within the tolerance, and the most opaque there.
+    alphas = f"""((i) => {{ const l = {COMPARE}.panes[i].layers[0]; let a = null, pts = null;
+        l.pane.renderer.scene.traverse((o) => {{ if (o.userData.part === 'surface' && o.parent?.name === l.key)
+          a = o.geometry.getAttribute('color'); }});
+        pts = l.pane.renderer.points.get(l.key) || null;
+        if (!a || a.itemSize !== 4) return null;
+        const s = l.deviation ? l.deviation.vertex_signed_um : l.diff.distance_um;
+        const tol = l.deviation ? l.deviation.signed.tolerance_um : 0;
+        let within = 0, withinMax = 0, blue = 0, amber = 0, minAlpha = 1;
+        for (let k = 0; k < a.count; k += 1) {{
+          const al = a.array[4 * k + 3], R = a.array[4 * k], B = a.array[4 * k + 2];
+          minAlpha = Math.min(minAlpha, al);
+          if (Math.abs(s[k]) <= tol || (!tol && s[k] === 0)) {{ within += 1; withinMax = Math.max(withinMax, al); }}
+          if (al === 1 && B > R + 0.3) blue += 1;
+          if (al === 1 && s[k] < 0 && R > B + 0.3) amber += 1;
+        }}
+        return {{ n: a.count, within, withinMax: +withinMax.toFixed(4), blue, amber, minAlpha: +minAlpha.toFixed(4),
+          points: pts ? {{ size: pts.material.size, n: pts.geometry.getAttribute('position').count }} : null }}; }})"""
+    surfaces = f"""{COMPARE}.panes.map((p) => {{ let id = null; p.renderer.scene.traverse((o) => {{
+        if (o.userData.part === 'surface' && o.parent?.name === p.layers[0].key) id = o.uuid; }}); return id; }})"""
+    meshes = js(c, surfaces)
+    before = js(c, f'{alphas}(0)')
+    diff_before = js(c, f'{alphas}(2)')
+    r.check('measured, the map starts as before: by side, 0.125 where it agrees, rim points 3 px',
+            measured and before and before['withinMax'] == 0.125 and before['blue'] > 0
+            and before['points'] and before['points']['size'] == 3, before)
+    click(*center(f'{disp}.button'))
+    c.settle(1)
+    shown = js(c, f"""(() => {{ const d = {disp}, v = d.values; return {{ open: !d.root.hidden,
+        label: d.button.textContent, other: {COMPARE}.panes[1].layers[0].legendRefs.display.root.hidden,
+        agree: v.agree.out.textContent, solid: v.solidAt.out.textContent, ghost: v.ghost.out.textContent,
+        rim: v.rimSize.out.textContent, side: v.colors.buttons[0].classList.contains('on'),
+        gap: v.tolerance.buttons[0].textContent, reset: d.reset.disabled }}; }})()""")
+    r.check('Display opens its panel in its own pane, with the look as it is: by side, Agreeing 12.5 %, '
+            'Solid from 50 %, Hidden 4 %, the section gap, rim points 3 px, nothing to reset',
+            shown['open'] and shown['label'] == 'Display ▾' and shown['other'] and shown['agree'] == '12.5 %'
+            and shown['solid'] == '50 %' and shown['ghost'] == '4 %' and shown['rim'] == '3 px'
+            and shown['side'] and shown['gap'].startswith('±') and shown['reset'], shown)
+    if ctx.shots:
+        folder = Path(ctx.shots)
+        folder.mkdir(parents=True, exist_ok=True)
+        for width in (1440, 1024):
+            for scheme in ('dark', 'light'):
+                c.emulate('mac', width, 900, scheme)
+                c.settle(2)
+                box = js(c, f"""(() => {{ const b = {COMPARE}.panes[0].layers[0].legend.getBoundingClientRect();
+                    return {{ x: b.left, y: b.top, width: b.width, height: b.height, scale: 1 }}; }})()""")
+                (folder / f'errordisplay-{width}-{scheme}.png').write_bytes(c.shot(clip=box))
+        # The Difference's panel: the two settings it follows.
+        js(c, f'{COMPARE}.setDisplayOpen({COMPARE}.panes[2], true)')
+        for width in (1440, 1024):
+            c.emulate('mac', width, 900)
+            c.settle(2)
+            box = js(c, f"""(() => {{ const b = {COMPARE}.panes[2].layers[0].legend.getBoundingClientRect();
+                return {{ x: b.left, y: b.top, width: b.width, height: b.height, scale: 1 }}; }})()""")
+            (folder / f'errordisplay-diff-{width}.png').write_bytes(c.shot(clip=box))
+        js(c, f'{COMPARE}.setDisplayOpen({COMPARE}.panes[2], false)')
+        c.emulate('mac', 1440, 900)
+        c.settle(2)
+    # Drag Agreeing to the left end: what agrees goes, in both panes, recolored in place.
+    x0, x1, y = js(c, f"""(() => {{ const b = {disp}.values.agree.input.getBoundingClientRect();
+        return [b.left + b.width * 0.125, b.left + 1, b.top + b.height / 2]; }})()""")
+    c.send('Input.dispatchMouseEvent', type='mouseMoved', x=x0, y=y, button='none', buttons=0)
+    c.send('Input.dispatchMouseEvent', type='mousePressed', x=x0, y=y, button='left', buttons=1, clickCount=1)
+    for k in range(1, 9):
+        c.send('Input.dispatchMouseEvent', type='mouseMoved', x=x0 + (x1 - x0) * k / 8, y=y, button='left', buttons=1)
+        time.sleep(0.02)
+    c.send('Input.dispatchMouseEvent', type='mouseReleased', x=x1 - 20, y=y, button='left', buttons=0, clickCount=1)
+    c.settle(1)
+    gone = [js(c, f'{alphas}({i})') for i in (0, 1, 2)]
+    r.check('dragging Agreeing to 0 takes away what agrees in every pane, the Difference too, '
+            'colored again where it is (no surface built again)',
+            js(c, f'{COMPARE}.errorDisplay.agree') == 0 and all(g and g['within'] > 0 and g['withinMax'] == 0 for g in gone[:2])
+            and diff_before and diff_before['minAlpha'] >= 0.125 and gone[2] and gone[2]['minAlpha'] < 0.05
+            and js(c, surfaces) == meshes, {'before': diff_before, 'after': gone})
+    click(*center(f"{disp}.values.colors.buttons[1]"))
+    c.settle(1)
+    size = js(c, f'{alphas}(0)')
+    bar = js(c, f"""(() => {{ const r = {COMPARE}.panes[0].layers[0].legendRefs; return {{
+        left: r.left.textContent, mid: r.middle.textContent, bar: r.bar.style.background.replace(/ /g, '') }}; }})()""")
+    r.check('By size draws the too-small side in the amber-to-red ramp, no blue, and the bar runs from 0',
+            size and size['blue'] == 0 and size['amber'] > 0 and bar['left'] == '0'
+            and bar['mid'].startswith('off by') and bar['bar'].startswith('linear-gradient(toright,rgba(217,222,230,0)0%'),
+            {'size': size, 'bar': bar})
+    click(*center(f"{disp}.values.tolerance.buttons[1]"))
+    c.settle(1)
+    none = js(c, f'{alphas}(0)')
+    r.check('Tolerance None starts the color at 0: within the section gap is no longer all faint',
+            none and none['withinMax'] > 0, none)
+    click(*center(f'{disp}.values.rims.input'))
+    c.settle(1)
+    off = js(c, f'{alphas}(0)')
+    click(*center(f'{disp}.values.rims.input'))
+    js(c, f"{COMPARE}.setErrorDisplay({{ rimSize: 6 }})")
+    c.settle(1)
+    big = js(c, f'{alphas}(1)')
+    r.check('Rim points off takes them away, on again with size 6 draws them 6 px across in every pane',
+            off and off['points'] is None and big and big['points'] and big['points']['size'] == 6,
+            {'off': off and off['points'], 'big': big and big['points']})
+    c.wait_for("""(() => { try { return Object.values(JSON.parse(localStorage.getItem('sbfsem:compare-settings')))
+        .some((s) => s.errorDisplay?.colors === 'size' && s.errorDisplay?.rimSize === 6 && s.panes?.[0]?.displayOpen); }
+        catch (e) { return false; } })()""", 5)
+    boot(c, ctx.url, keep=True)
+    c.emulate('mac', 1440, 900)
+    back = c.wait_for(f"""{COMPARE} && {COMPARE}.errorDisplay.colors === 'size' && {COMPARE}.errorDisplay.agree === 0
+        && {COMPARE}.errorDisplay.tolerance === 'off' && {COMPARE}.errorDisplay.rimSize === 6
+        && {COMPARE}.panes[0]?.displayOpen === true""", 20)
+    r.check('after a reload the look and the open panel are as they were left', back,
+            js(c, f'{COMPARE} && [{COMPARE}.errorDisplay, {COMPARE}.panes.map((p) => p.displayOpen)]'))
+    js(c, f"{COMPARE}.setErrorDisplay({{ colors: 'side', agree: 0.125, solidAt: 0.5, ghost: 0.04, tolerance: 'auto', rims: true, rimSize: 3 }})")
+    boot(c, ctx.url)            # a clean page for the next section
+
 def comparetoolbar(c: Chrome, r: Report, ctx):
     r.start('compare: the text under the grid does not resize it')
     samples: dict[tuple[int, str], dict] = {}
@@ -6274,6 +6416,7 @@ SECTIONS = {
     'worstspots': worstspots,
     'sectionstrip': sectionstrip,
     'difffaint': difffaint,
+    'errordisplay': errordisplay,
     'comparetoolbar': comparetoolbar,
     'helpmovie': helpmovie,
     'settings': settings,
@@ -6319,7 +6462,7 @@ def main() -> int:
                         help='a large traced cell of --big-source, too big for a fine Outline detail')
     parser.add_argument('--big-source', default='RPC1')
     parser.add_argument('--only', help='comma list of: ' + ', '.join(SECTIONS))
-    parser.add_argument('--shots', help='annodepth, sectionstrip and difffaint: write their pictures into this folder')
+    parser.add_argument('--shots', help='annodepth, sectionstrip, difffaint and errordisplay: write their pictures into this folder')
     parser.add_argument('--launch-real-viking', action='store_true',
                         help="viking: hand the launch tab's viking:// and viking-test:// links to the operating "
                              "system, which starts Viking and Viking Test where they are installed (on a Mac with "

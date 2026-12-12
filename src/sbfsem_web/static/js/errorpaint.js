@@ -168,18 +168,22 @@ function bandOf(scale, tolerance) {
 
 /**
  * The map by side's opacity at a signed distance.  Within the tolerance it is
- * `AGREE_OPACITY`; past it the opacity rises evenly to solid at `SOLID_AT` of the way
- * from the tolerance to the scale.  Under a `threshold` (µm, 0 for none) it is
- * `HIDDEN_OPACITY`.  NaN and the infinite are solid, as they are red.
+ * `agree` (`AGREE_OPACITY`); past it the opacity rises evenly to solid at `solidAt`
+ * (`SOLID_AT`) of the way from the tolerance to the scale.  Under a `threshold` (µm,
+ * 0 for none) it is `ghost` (`HIDDEN_OPACITY`).  The three are the Display panel's
+ * (2.81.0); their defaults are the look since 2.68.0.  NaN and the infinite are
+ * solid, as they are red.
  */
-export function signedErrorAlpha(value, scale, { tolerance = 0, threshold = 0 } = {}) {
+export function signedErrorAlpha(value, scale, {
+  tolerance = 0, threshold = 0, agree = AGREE_OPACITY, solidAt = SOLID_AT, ghost = HIDDEN_OPACITY,
+} = {}) {
   if (Number.isNaN(value)) return 1;
   const a = Math.abs(value);
-  if (threshold > 0 && a < threshold) return HIDDEN_OPACITY;
+  if (threshold > 0 && a < threshold) return ghost;
   const { tol, span } = bandOf(scale, tolerance);
   const t = Math.max(0, a - tol) / span;
-  if (!(t < SOLID_AT)) return 1;
-  return AGREE_OPACITY + (1 - AGREE_OPACITY) * (t / SOLID_AT);
+  if (!(t < solidAt)) return 1;
+  return agree + (1 - agree) * (t / solidAt);
 }
 
 /** The map by side's color at a signed distance, past the tolerance: [r, g, b] in float64. */
@@ -206,12 +210,12 @@ function signedRgb(value, scale, tolerance = 0) {
  * would not show; a `threshold` draws everything nearer than it as a ghost.  Without
  * either it is `signedErrorColors` exactly.
  */
-export function signedErrorPaint(values, scale, out = null, { tolerance = 0, threshold = 0 } = {}) {
+export function signedErrorPaint(values, scale, out = null, { tolerance = 0, threshold = 0, ...look } = {}) {
   const n = values.length;
   const rgba = out && out.length === n * 4 ? out : new Float32Array(n * 4);
   const [neg, mid, pos] = SIGNED_STOPS;
   const { tol, span } = bandOf(scale, tolerance);
-  const opts = { tolerance: tol, threshold };
+  const opts = { ...look, tolerance: tol, threshold };
   for (let i = 0; i < n; i += 1) {
     const v = values[i];
     let t;
@@ -231,43 +235,92 @@ export function signedErrorPaint(values, scale, out = null, { tolerance = 0, thr
   return rgba;
 }
 
+/** The map by size's color at a distance (its sign dropped), past the tolerance: [r, g, b]. */
+function sizeRgb(value, scale, tolerance = 0) {
+  const { tol, span } = bandOf(scale, tolerance);
+  const x = Number.isNaN(value) ? 1 : Math.min(1, Math.max(0, Math.abs(value) - tol) / span);
+  const out = [0, 0, 0];
+  rampInto(out, 0, x);
+  return out;
+}
+
 /**
- * The map by side as its legend bar draws it, from -`scale` at the left to +`scale`
- * at the right: faint in the middle, the tolerance's band faint and gray, solid from
- * `SOLID_AT` of the way past it, and the threshold's band a ghost with sharp edges.
- * Stops only where the color or the opacity bends, so the bar is the paint exactly.
+ * A map's legend bar: the paint exactly, with stops only where its color or opacity bends.
+ * By side (`signed`) from -`scale` at the left to +`scale` at the right, faint in the
+ * middle; by size from 0 to `scale`, faint at the left.  The tolerance's band faint and
+ * gray, solid from `solidAt` of the way past it, the threshold's band a ghost with sharp
+ * edges.
  */
-export function signedFaintGradient(scale = 1, { tolerance = 0, threshold = 0 } = {}) {
+function faintGradient(scale, { tolerance = 0, threshold = 0, ...look } = {}, signed = true) {
   const s = scale > 0 ? scale : 1;
   const { tol, span } = bandOf(s, tolerance);
   const thr = Math.min(Math.max(0, Number(threshold) || 0), s);
-  const knees = [0, tol, tol + span * SOLID_AT, s].filter((d) => d <= s);
+  const solidAt = look.solidAt ?? SOLID_AT;
+  const ghost = look.ghost ?? HIDDEN_OPACITY;
+  // By size the color bends at amber, half way along the ramp.
+  const knees = [0, tol, tol + span * solidAt, s, ...(signed ? [] : [tol + span * 0.5])].filter((d) => d <= s);
   const side = [...new Set(knees)].sort((a, b) => a - b);
-  const at = [...side.slice(1).reverse().map((d) => -d), ...side];
+  const at = signed ? [...side.slice(1).reverse().map((d) => -d), ...side] : side;
   const fmt = (x) => Number(x.toFixed(3));
   const stop = (d, a) => {
-    const rgb = signedRgb(d, s, tol).map((c) => Math.round(c * 255)).join(',');
-    return `rgba(${rgb},${fmt(a)}) ${fmt(50 + 50 * d / s)}%`;
+    const rgb = (signed ? signedRgb(d, s, tol) : sizeRgb(d, s, tol)).map((c) => Math.round(c * 255)).join(',');
+    const place = signed ? 50 + 50 * d / s : 100 * d / s;
+    return `rgba(${rgb},${fmt(a)}) ${fmt(place)}%`;
   };
   const stops = [];
-  const plain = (d) => signedErrorAlpha(d, s, { tolerance: tol });
+  const plain = (d) => signedErrorAlpha(d, s, { ...look, tolerance: tol });
   for (let k = 0; k < at.length; k += 1) {
     const d = at[k];
     // The threshold's edges, where the ghost begins and ends: two stops at one place.
     if (thr > 0 && k > 0 && at[k - 1] < -thr && d > -thr) {
-      stops.push(stop(-thr, plain(-thr)), stop(-thr, HIDDEN_OPACITY));
+      stops.push(stop(-thr, plain(-thr)), stop(-thr, ghost));
     }
     if (thr > 0 && k > 0 && at[k - 1] < thr && d >= thr) {
-      stops.push(stop(thr, HIDDEN_OPACITY), stop(thr, plain(thr)));
+      stops.push(stop(thr, ghost), stop(thr, plain(thr)));
       if (d === thr) continue;
     }
     if (thr > 0 && d === -thr) {
-      stops.push(stop(d, plain(d)), stop(d, HIDDEN_OPACITY));
+      stops.push(stop(d, plain(d)), stop(d, ghost));
       continue;
     }
-    stops.push(stop(d, thr > 0 && Math.abs(d) < thr ? HIDDEN_OPACITY : plain(d)));
+    stops.push(stop(d, thr > 0 && Math.abs(d) < thr ? ghost : plain(d)));
   }
   return `linear-gradient(to right, ${stops.join(', ')})`;
+}
+
+/**
+ * The map by side as its legend bar draws it, from -`scale` at the left to +`scale`
+ * at the right: faint in the middle, the tolerance's band faint and gray, solid from
+ * `SOLID_AT` (or the Display panel's `solidAt`) of the way past it, and the threshold's
+ * band a ghost with sharp edges.  Stops only where the color or the opacity bends, so
+ * the bar is the paint exactly.
+ */
+export function signedFaintGradient(scale = 1, opts = {}) {
+  return faintGradient(scale, opts, true);
+}
+
+/** The map by size (2.81.0) as its legend bar draws it, from 0 at the left to `scale` at the right. */
+export function sizeFaintGradient(scale = 1, opts = {}) {
+  return faintGradient(scale, opts, false);
+}
+
+/**
+ * Render compare's map by size (2.81.0, the Display panel's Colors): each distance's size
+ * on the unsigned ramp (light gray, amber half way, red at the scale), its side dropped,
+ * with the map by side's opacity, tolerance and threshold.  Four numbers a vertex.
+ */
+export function sizeErrorPaint(values, scale, out = null, { tolerance = 0, threshold = 0, ...look } = {}) {
+  const n = values.length;
+  const rgba = out && out.length === n * 4 ? out : new Float32Array(n * 4);
+  const { tol, span } = bandOf(scale, tolerance);
+  const opts = { ...look, tolerance: tol, threshold };
+  for (let i = 0; i < n; i += 1) {
+    const v = values[i];
+    const x = Number.isNaN(v) ? 1 : Math.min(1, Math.max(0, Math.abs(v) - tol) / span);
+    rampInto(rgba, 4 * i, x);
+    rgba[4 * i + 3] = signedErrorAlpha(v, scale, opts);
+  }
+  return rgba;
 }
 
 /** The map by side's legend bar with neither a tolerance nor a threshold (2.68.0). */

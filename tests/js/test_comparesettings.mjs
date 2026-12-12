@@ -76,12 +76,14 @@ test('kept settings round-trip through JSON', () => {
   const diff = { ...voxel(), tech: 'diff', a: 0, b: 2, scale: 0.4 };
   const raw = kept([[voxel(), second], [diff], [voxel()]], {
     sync: false, focus: 2, errorScale: 0.75, errorThreshold: 0.06,
+    errorDisplay: { colors: 'size', agree: 0.3, solidAt: 0.75, ghost: 0, tolerance: 'off', rims: false, rimSize: 5 },
     shift: { display: { shiftPair: 'correction', shiftArrows: false } },
   });
   raw.panes[0].editing = 1;
   raw.panes[0].shift = true;
   raw.panes[0].spots = true;
   raw.panes[2].bySection = true;
+  raw.panes[1].displayOpen = true;
   raw.panes[2].zRange = { min: 3, max: 8.5 };
   const back = cs.restoredSettings(JSON.parse(JSON.stringify(raw)));
   assert.equal(back.panes.length, 3);
@@ -90,6 +92,9 @@ test('kept settings round-trip through JSON', () => {
   assert.equal(back.panes[0].shift, true);
   assert.deepEqual(back.panes.map((p) => p.spots), [true, false, false], 'the Worst spots list (2.73.0)');
   assert.deepEqual(back.panes.map((p) => p.bySection), [false, false, true], 'the By section strip (2.74.0)');
+  assert.deepEqual(back.panes.map((p) => p.displayOpen), [false, true, false], 'the Display panel (2.81.0)');
+  assert.deepEqual(back.errorDisplay,
+    { colors: 'size', agree: 0.3, solidAt: 0.75, ghost: 0, tolerance: 'off', rims: false, rimSize: 5 });
   assert.deepEqual(back.panes[2].zRange, { min: 3, max: 8.5 });
   assert.equal(back.panes[0].layers[1].opacity, 0.3);
   assert.equal(back.panes[0].layers[1].annotations, true);
@@ -101,6 +106,24 @@ test('kept settings round-trip through JSON', () => {
   assert.equal(back.errorThreshold, 0.06, 'the error map\'s Hide within (2.72.0)');
   assert.equal(back.shift.display.shiftArrows, false);
   assert.equal(back.shift.display.showShift, true, 'the strip draws the arrows it is set for');
+});
+
+test('the Display settings (2.81.0) come back made safe: the defaults for what is not one, each number in range and on its step', () => {
+  assert.deepEqual(cs.normalizeErrorDisplay(undefined), { ...cs.ERROR_DISPLAY });
+  assert.deepEqual(cs.ERROR_DISPLAY,
+    { colors: 'side', agree: 0.125, solidAt: 0.5, ghost: 0.04, tolerance: 'auto', rims: true, rimSize: 3 });
+  assert.deepEqual(cs.normalizeErrorDisplay({
+    colors: 'rainbow', agree: 7, solidAt: 0, ghost: -1, tolerance: 'yes', rims: 'no', rimSize: 2.6,
+  }), { colors: 'side', agree: 1, solidAt: 0.05, ghost: 0, tolerance: 'auto', rims: true, rimSize: 3 });
+  assert.deepEqual(cs.normalizeErrorDisplay({ agree: '0.3', solidAt: Number.NaN, ghost: 0.0123, rimSize: 40 }),
+    { ...cs.ERROR_DISPLAY, ghost: 0.01, rimSize: 10 });
+  // Kept to its step, not to the float a slider makes: 0.07 of 100 steps is 0.07.
+  assert.equal(cs.displayNumber('agree', 0.07 * 100 / 100), 0.07);
+  assert.equal(cs.displayNumber('solidAt', 0.333), 0.33);
+  // An older copy, kept before the panel, comes back with the look as it was.
+  const old = cs.restoredSettings(JSON.parse(JSON.stringify(kept([[voxel()], [voxel()]]))));
+  assert.deepEqual(old.errorDisplay, { ...cs.ERROR_DISPLAY });
+  assert.deepEqual(old.panes.map((p) => p.displayOpen), [false, false]);
 });
 
 test('nothing usable is nothing to put back: null, junk, another version, no pane with a layer', () => {

@@ -220,9 +220,10 @@ export class Renderer3D {
   removeAll(key) {
     this.calls.push(['removeAll', key]); this.meshes.delete(key); this.zhide.delete(key); this.points.delete(key);
   }
-  removePoints(key) { this.points.delete(key); }
-  setPoints(key, xyz, colors) {
-    this.calls.push(['setPoints', key]); this.points.set(key, { visible: true }); this.pointColors.set(key, colors);
+  removePoints(key) { this.calls.push(['removePoints', key]); this.points.delete(key); }
+  setPoints(key, xyz, colors, opts = {}) {
+    this.calls.push(['setPoints', key, opts.size ?? 3]); this.points.set(key, { visible: true, size: opts.size ?? 3 });
+    this.pointColors.set(key, colors);
   }
   // As the real one: four numbers a vertex, the count it was drawn with, else false.
   recolorMesh(key, rgba) {
@@ -3402,6 +3403,108 @@ test('Hide within: what is nearer than the threshold becomes a ghost in every er
   slider.fire('input');
   assert.equal(layers[0].pane.renderer.calls.filter((c) => c[0] === 'setMesh').length, drawn + 1);
   assert.ok(Math.abs(layers[0].pane.renderer.colors.get(layers[0].key)[7] - ep.HIDDEN_OPACITY) < 1e-6);
+});
+
+test('Display (2.81.0): how the error is drawn, set in any pane\'s legend, in every error layer and Difference, in place, kept', async () => {
+  resetServer({ deviationScale: 0.3 });
+  const { view } = makeView(3);
+  const diffSelect = view.panes[2].techSelect;
+  diffSelect.value = 'diff';
+  diffSelect.fire('change');
+  await view.build(record);
+  tick(view, 0);
+  tick(view, 1);
+  await idle(view);
+  const layers = view.panes.slice(0, 2).map((p) => p.layers[0]);
+  const diff = view.panes[2].layers[0];
+  const ui = layers[0].legendRefs.display;
+  assert.ok(ui && diff.legendRefs?.kind === 'diff' && diff.legendRefs.display, 'a panel in each legend');
+  assert.equal(ui.root.hidden, true, 'closed until asked');
+  assert.equal(ui.button.textContent, 'Display ▸');
+  assert.match(ui.button.dataset.help, /by side or by size/);
+  ui.button.fire('click', {});
+  assert.equal(view.panes[0].displayOpen, true);
+  assert.equal(ui.root.hidden, false);
+  assert.equal(ui.button.textContent, 'Display ▾');
+  assert.equal(layers[1].legendRefs.display.root.hidden, true, 'each pane its own');
+  // As it starts: the look of 2.72.0, nothing to reset.
+  assert.equal(ui.values.agree.out.textContent, '12.5 %');
+  assert.equal(ui.values.agree.input.value, '12.5');
+  assert.equal(ui.values.solidAt.out.textContent, '50 %');
+  assert.equal(ui.values.ghost.out.textContent, '4 %');
+  assert.equal(ui.values.rimSize.out.textContent, '3 px');
+  assert.equal(ui.values.rims.input.checked, true);
+  assert.equal(ui.values.tolerance.buttons[0].textContent, '±0.035 µm');
+  assert.deepEqual(ui.values.colors.buttons.map((b) => b.classList.contains('on')), [true, false]);
+  assert.equal(ui.reset.disabled, true);
+  const meshes = () => view.panes.map((p) => p.renderer.calls.filter((c) => c[0] === 'setMesh').length);
+  const drawn = meshes();
+  const alpha = (layer, i) => layer.pane.renderer.colors.get(layer.key)[4 * i + 3];
+  // Agreeing to 0: what agrees goes, in both error layers and the Difference, rewritten in place.
+  ui.values.agree.input.value = '0';
+  ui.values.agree.input.fire('input');
+  assert.equal(view.errorDisplay.agree, 0);
+  for (const layer of layers) assert.equal(alpha(layer, 1), 0, 'on the annotations: gone');
+  assert.equal(alpha(diff, 2), 0, 'where the two agree: gone');
+  assert.deepEqual(meshes(), drawn, 'no mesh drawn again');
+  assert.equal(diff.legendRefs.bar.style.background, ep.signedFaintGradient(0.2, { agree: 0, solidAt: 0.5 }));
+  assert.equal(ui.reset.disabled, false);
+  assert.equal(ui.values.agree.out.textContent, '0 %');
+  // Solid from 80 %: +0.1 µm is 0.245 of the way past ±0.035, so 0.245 / 0.8 opaque.
+  ui.values.solidAt.input.value = '80';
+  ui.values.solidAt.input.fire('input');
+  assert.ok(Math.abs(alpha(layers[0], 0) - (0.065 / 0.265) / 0.8) < 1e-6, `+0.1: ${alpha(layers[0], 0)}`);
+  // By size: the too-small side in the error ramp, no blue; the bar from 0.
+  ui.values.colors.buttons[1].fire('click', {});
+  assert.equal(view.errorDisplay.colors, 'size');
+  const colors = layers[1].pane.renderer.colors.get(layers[1].key);
+  assert.ok(colors[8] > colors[10], `-0.3 µm red by size: ${Array.from(colors.slice(8, 11))}`);
+  const refs = layers[0].legendRefs;
+  assert.equal(refs.left.textContent, '0');
+  assert.match(refs.middle.textContent, /^off by, either side/);
+  assert.equal(refs.bar.style.background, ep.sizeFaintGradient(0.3, { tolerance: 0.035, threshold: 0, agree: 0, solidAt: 0.8, ghost: 0.04 }));
+  assert.match(refs.stats.dataset.help, /Display → By size/);
+  assert.deepEqual(diff.pane.renderer.colors.get(diff.key).slice(0, 3), ep.signedErrorPaint([0.1], 0.2).slice(0, 3),
+    'a Difference stays by side');
+  // Tolerance None: the color starts at 0, the bar has no band.
+  ui.values.tolerance.buttons[1].fire('click', {});
+  assert.equal(view.errorDisplay.tolerance, 'off');
+  assert.ok(Math.abs(alpha(layers[0], 0) - (0.1 / 0.3) / 0.8) < 1e-6);
+  assert.equal(refs.bar.style.background, ep.sizeFaintGradient(0.3, { tolerance: 0, threshold: 0, agree: 0, solidAt: 0.8, ghost: 0.04 }));
+  // Rim points: off takes them away, back at 6 px.
+  ui.values.rims.input.checked = false;
+  ui.values.rims.input.fire('change');
+  assert.ok(layers.every((l) => !l.pane.renderer.points.has(l.key)));
+  assert.equal(ui.values.rimSize.input.disabled, true);
+  ui.values.rims.input.checked = true;
+  ui.values.rims.input.fire('change');
+  ui.values.rimSize.input.value = '6';
+  ui.values.rimSize.input.fire('input');
+  assert.ok(layers.every((l) => l.pane.renderer.points.get(l.key)?.size === 6));
+  assert.deepEqual(meshes(), drawn, 'still no mesh drawn again');
+  // Kept, and put back.
+  const kept = view.settings();
+  assert.deepEqual(kept.errorDisplay, { colors: 'size', agree: 0, solidAt: 0.8, ghost: 0.04, tolerance: 'off', rims: true, rimSize: 6 });
+  assert.deepEqual(kept.panes.map((p) => p.displayOpen), [true, false, false]);
+  const again = makeView(3).view;
+  assert.equal(again.applySettings(JSON.parse(JSON.stringify(kept))), true);
+  assert.deepEqual(again.errorDisplay, kept.errorDisplay);
+  assert.equal(again.panes[0].displayOpen, true);
+  // The Difference's panel has only what it follows, and its Reset only those.
+  const dui = diff.legendRefs.display;
+  assert.deepEqual(Object.keys(dui.values).sort(), ['agree', 'solidAt']);
+  diff.legendRefs.display.button.fire('click', {});
+  assert.equal(dui.root.hidden, false);
+  dui.reset.fire('click', {});
+  assert.deepEqual(view.errorDisplay, { colors: 'size', agree: 0.125, solidAt: 0.5, ghost: 0.04, tolerance: 'off', rims: true, rimSize: 6 });
+  assert.equal(dui.reset.disabled, true);
+  // Reset: the look it started with.
+  ui.reset.fire('click', {});
+  assert.deepEqual(view.errorDisplay, { colors: 'side', agree: 0.125, solidAt: 0.5, ghost: 0.04, tolerance: 'auto', rims: true, rimSize: 3 });
+  assert.deepEqual(Array.from(layers[0].pane.renderer.colors.get(layers[0].key)),
+    Array.from(ep.signedErrorPaint(server.deviationSigned ?? [0.1, 0, -0.3], 0.3, null, { tolerance: 0.035 })));
+  assert.equal(refs.bar.style.background, ep.signedFaintGradient(0.3, { tolerance: 0.035 }));
+  assert.equal(refs.left.textContent, '−0.30');
 });
 
 test('Worst spots: a list by side under Hide within, per pane, kept; a row flies there and every pane turns about it', async () => {

@@ -1864,7 +1864,8 @@ table.rep-matrix tbody tr:hover { background: none; }
 }
 .legend-section:not(.lead) .diff-bar,
 .legend-section:not(.lead) .diff-labels,
-.legend-section:not(.lead) .error-threshold { display: none; }
+.legend-section:not(.lead) .error-threshold,
+.legend-section:not(.lead) .error-display { display: none; }
 /* The difference pane's scale bar and honest numbers. */
 .compare-legend {
   position: absolute; left: 8px; right: 8px; bottom: 6px;
@@ -1897,7 +1898,39 @@ table.rep-matrix tbody tr:hover { background: none; }
   padding: 0 6px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 4px;
   background: none; color: #dfe5ec; font: inherit; cursor: pointer; pointer-events: auto; white-space: nowrap;
 }
-.error-threshold .error-buttons { display: flex; gap: 6px; margin-left: auto; }
+.error-threshold .error-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 6px; margin-left: auto; }
+/* The Display panel (2.81.0): how the error is drawn, a row a setting, under the Hide within row. */
+.error-threshold .display-toggle, .diff-tools .display-toggle {
+  padding: 0 6px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 4px;
+  background: none; color: #dfe5ec; font: inherit; cursor: pointer; pointer-events: auto; white-space: nowrap;
+}
+.display-toggle[aria-pressed="true"] { border-color: rgba(255, 255, 255, 0.55); background: rgba(255, 255, 255, 0.12); }
+.display-toggle:hover { border-color: rgba(255, 255, 255, 0.5); }
+.diff-tools { display: flex; justify-content: flex-end; margin-top: 3px; font-family: var(--mono); }
+.error-display {
+  display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; align-items: center;
+  margin: 4px 0 2px; padding: 5px 6px; border-radius: 4px; background: rgba(255, 255, 255, 0.06);
+  font-family: var(--mono); color: #dfe5ec; pointer-events: auto;
+}
+.error-display[hidden] { display: none; }
+.error-display .name { color: #b8c2cd; white-space: nowrap; }
+.error-display .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; }
+.error-display input[type="range"] {
+  flex: 1 1 0; min-width: 36px; max-width: 220px; height: 14px; margin: 0; padding: 0;
+  accent-color: #dfe5ec; cursor: pointer;
+}
+.error-display input[type="checkbox"] { margin: 0; accent-color: #dfe5ec; }
+.error-display output {
+  flex: none; min-width: 38px; padding: 0; border: 0; background: none; color: inherit; white-space: nowrap;
+}
+.error-display .choice, .error-display .reset {
+  padding: 0 6px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 4px;
+  background: none; color: #dfe5ec; font: inherit; cursor: pointer; white-space: nowrap;
+}
+.error-display .choice.on { border-color: rgba(255, 255, 255, 0.55); background: rgba(255, 255, 255, 0.16); }
+.error-display .choice:hover, .error-display .reset:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.5); }
+.error-display .reset:disabled { opacity: 0.4; cursor: default; }
+.error-display .foot { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
 .error-threshold .sections-toggle.on { border-color: rgba(255, 255, 255, 0.55); background: rgba(255, 255, 255, 0.12); }
 .error-threshold .spots-toggle:hover, .error-threshold .sections-toggle:hover { border-color: rgba(255, 255, 255, 0.5); }
 /* The error by section (2.74.0): two lanes, too big above and too small below, then the ends and a readout. */
