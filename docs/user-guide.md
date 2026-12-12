@@ -355,9 +355,9 @@ options put away while the first tab's window holds them.
   with nothing to show at the level folds away.
 - **The foot:** the cost chip and the note on what Apply would do ("matches
   c262", "1 of 2 differ"; it was never shown before 2.56.0), **Apply to
-  selected**, **Apply to all**, **More ▾** (Defaults, technique defaults, the
-  startup default, Attach and Remove attached render, Rebuild all), and the two
-  per-cell buttons below.
+  selected**, **Apply to all**, **More ▾** (the render speeds Fast, Recommended
+  and Best, Defaults, technique defaults, the startup default, Attach and Remove
+  attached render, Rebuild all), and the two per-cell buttons below.
 
 **A render of a cell's own: Remember and Reset.** A cell's *default* render is
 the one loading gives it when nothing is kept for it: the render attached to it
@@ -401,6 +401,44 @@ staircase*); Most accurate is the closest smooth surface. To compare a
 surface with the outlines as they were traced, set the cell's Annotation
 wireframe **Averaging** to 0 (it then reads "as annotated"): at its default
 0.5 × r the wireframe's rings are themselves averaged along Z.
+
+**Render speed: Fast, Recommended and Best.** The top of **More ▾** (2.79.0)
+sets every render option for one of three speeds, at any level. As with Most
+accurate, Clip IPL is left as it is, **Apply** builds it, and the entry the panel
+is set to reads with a ✓. All three are Closed curve with Join gaps 5 µm, at
+three Outline detail sizes:
+
+| Speed | Outline detail | Outline blur | Measured on RPC1 c262 and Inferior c4555 |
+|---|---|---|---|
+| **Fast** | 0.25 µm (1 µm for a blood vessel) | none | 6 to 9 s, 0.07 to 0.10 µm from the annotations, one body each |
+| **Recommended** | 0.1 µm | across 3 sections (the default) | 11 to 12 s, 0.05 to 0.09 µm, one body each, smooth |
+| **Best** | 0.05 µm | none | 25 to 32 s, 1.4 to 2 million triangles, one body each |
+
+They were picked by the render defaults sweep (2026-12-12) from 162 builds of
+its first stage, with no failures. The sweep turned each knob alone on
+two cells, RPC1 c262 (discs and traced outlines) and Inferior c4555 (discs
+only). On the same two cells Voxel remesh, the app's default, took 12 to 15 s
+and lay 0.18 to 0.26 µm from the annotations, with 75 to 81 % of its surface
+outside them. None of its knobs alone brought it more than 7 % closer.
+
+- **Fast**: without the blur, a thin cell keeps its processes at 0.25 µm. RC2
+  c5587 (575 discs) is one body 0.12 µm off in 0.3 s; with the blur it lost most
+  of itself. The RC2 blood vessel c1 (5,923 discs and 15,834 outlines) builds
+  at 1 µm in 14 s, as 14 bodies; Voxel remesh did not finish it in 17
+  minutes. Each section's outline stands through its section, with a step at
+  the next.
+- **Recommended** is the knee on c262: 0.25, 0.15, 0.1 and 0.05 µm lie 0.168,
+  0.075, 0.054 and 0.035 µm off, at 8, 10, 12 and 25 s. On c4555 it is flat from
+  0.15 µm.
+- **Best** draws each outline as traced, with a step at every section. The sweep
+  built 0.05 µm only with the blur, 0.035 and 0.088 µm off. Without it (2.74.0's
+  measurements) c262's traced outlines come from 0.034 to 0.017 µm off, as close
+  as Most accurate's Screened Poisson (0.018 µm), which took 149 s and drew 2
+  bodies.
+
+What they rest on: two cells for Closed curve's knobs, none of them traced
+only; no combination of knobs built together; the sweep's validation cells not
+yet built.
 
 ### Named viewpoints
 
@@ -3504,7 +3542,7 @@ leaves focus where you clicked.
   Closed curve and Hybrid (and Smooth discs and Smooth outlines with Closed curve,
   Smooth outlines alone with Hybrid), Passes and Decimate grayed (with the reason
   in their help, from Advanced up) where the method ignores them. The panel's
-  **More ▾** holds the bridges only (until 2.59.0 it also held Finish, Order and
+  **More ▾** holds the render speeds and the bridges (until 2.59.0 it also held Finish, Order and
   the bridges' reaches, which are now in the row at their levels). **Clip IPL**
   is not here: it cuts the mesh after it is built and is applied only by the 3D
   render, so a pane never has one (and the 3D render's own clip is never carried
@@ -3514,6 +3552,9 @@ leaves focus where you clicked.
   skips 1 µm and Follow links 5 µm, and nothing that moves an annotation or
   smooths the surface. It reads *Most accurate ✓* while the layer is set to it, is
   grayed on a server without MeshLab, and changes no other layer; Compare builds it.
+- **Fast, Recommended and Best**, at the top of the window's **More ▾**, are the
+  3D render panel's render speeds (2.79.0) for this layer. They change no other
+  layer, and Compare builds them. Fast keeps a blood vessel at 1 µm.
 - **The window's Technique** is the layer's technique picker, the same list as
   its editor's (less Difference), and picking one there is picking it in the
   editor.

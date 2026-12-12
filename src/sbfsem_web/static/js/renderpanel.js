@@ -11,9 +11,11 @@
 
 import {
   RENDER_FIELDS, RENDER_LEVELS, RENDER_STEPS, RENDER_LAYOUT, RENDER_FAMILIES, RENDER_PRESETS,
-  RENDER_MOST_ACCURATE, RENDER_REQUIRES,
+  RENDER_MOST_ACCURATE, RENDER_REQUIRES, RENDER_SPEED_TIERS,
 } from './render-schema.js';
-import { FIELD_BY_KEY, DEFAULT_RENDER, fieldState, normalizeRender } from './renderoptions.js';
+import {
+  FIELD_BY_KEY, DEFAULT_RENDER, fieldState, normalizeRender, curvePixelFor,
+} from './renderoptions.js';
 
 export const LEVELS = RENDER_LEVELS;
 export const STEPS = RENDER_STEPS;
@@ -274,9 +276,21 @@ const VIEW_KEYS = RENDER_FIELDS.filter((f) => f.scope === 'view').map((f) => f.k
  * does the same on the server's side.
  */
 export function mostAccurateRender(current = {}) {
+  return overAppDefaults(RENDER_MOST_ACCURATE, current);
+}
+
+/** The app's defaults, the view's options as `current` has them, and `set` over them. */
+function overAppDefaults(set, current) {
   const view = Object.fromEntries(VIEW_KEYS
     .filter((k) => current && current[k] !== undefined).map((k) => [k, current[k]]));
-  return normalizeRender({ ...DEFAULT_RENDER, ...view, ...RENDER_MOST_ACCURATE });
+  return normalizeRender({ ...DEFAULT_RENDER, ...view, ...set });
+}
+
+/** Whether `options` set every option of `set` as `set` sets it (the rest may differ). */
+function setsAll(set, options) {
+  const o = normalizeRender(options);
+  const want = overAppDefaults(set, options);
+  return Object.keys(set).every((k) => sameValue(o[k], want[k]));
 }
 
 /**
@@ -284,9 +298,7 @@ export function mostAccurateRender(current = {}) {
  * sets is as it sets it (the ones Screened Poisson does not read may differ).
  */
 export function isMostAccurate(options) {
-  const want = mostAccurateRender(options);
-  const o = normalizeRender(options);
-  return Object.keys(RENDER_MOST_ACCURATE).every((k) => sameValue(o[k], want[k]));
+  return setsAll(RENDER_MOST_ACCURATE, options);
 }
 
 /**
@@ -312,4 +324,56 @@ export function mostAccurateButton(level, ctx = {}, options = null) {
     hidden: level !== MOST_ACCURATE_LEVEL, disabled: off, done, help,
     label: done ? 'Most accurate ✓' : 'Most accurate',
   };
+}
+
+// -- the render speeds (2.79.0) ----------------------------------------------------
+/** The speeds the More menus list, fastest first (render_schema.py SPEED_TIERS). */
+export const SPEED_TIERS = RENDER_SPEED_TIERS;
+
+/**
+ * The panel's options set to one of the render speeds: the app's defaults, the
+ * view's options as `current` has them, and the speed's own over them, as
+ * mostAccurateRender (render_schema.speed_tier on the server's side).
+ */
+export function speedTierRender(id, current = {}) {
+  const tier = RENDER_SPEED_TIERS.find((t) => t.id === id);
+  if (!tier) throw new Error(`no render speed named ${id}`);
+  return overAppDefaults(tier.set, current);
+}
+
+/** The speed `options` already build (every option it sets is as it sets it), or null. */
+export function speedTierOf(options) {
+  if (!options) return null;
+  return RENDER_SPEED_TIERS.find((t) => setsAll(t.set, options))?.id ?? null;
+}
+
+/**
+ * The outline raster a render speed builds a cell at when it is not the speed's
+ * own: under one that keeps the coarser seed (Fast), the raster the app seeds the
+ * cell with when that is coarser (1 µm for a blood vessel, curvePixelFor), so the
+ * speed stays quick there.  Null for any other options or cell.
+ */
+export function speedTierPixel(options, summary) {
+  const tier = RENDER_SPEED_TIERS.find((t) => t.id === speedTierOf(options));
+  if (!tier?.coarserSeed) return null;
+  const seed = curvePixelFor(summary);
+  return seed > Number(options.pixel_size_um) ? seed : null;
+}
+
+/**
+ * The More menu's speed entries as they should be: the one the panel is set to
+ * ticked, and one whose technique the server lacks (Screened Poisson without
+ * MeshLab) disabled, its help saying why.
+ */
+export function speedTierEntries(ctx = {}, options = null) {
+  const current = speedTierOf(options);
+  return RENDER_SPEED_TIERS.map((t) => {
+    const off = !!(t.requires && ctx[`${t.requires}Off`]);
+    const done = !off && t.id === current;
+    const help = off
+      ? `${t.label} builds with ${t.set.method === 'poisson' ? 'Screened Poisson' : 'MeshLab'}: `
+        + RENDER_REQUIRES[t.requires]
+      : t.help + (done ? ' The panel is set to it now.' : '');
+    return { id: t.id, label: done ? `${t.label} ✓` : t.label, help, disabled: off, done };
+  });
 }

@@ -58,6 +58,28 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.79.0 — 2026-12-12
+
+### Render speeds in the More menu: Fast, Recommended and Best
+
+- **The render panel's More ▾ starts with Render speed: Fast, Recommended and Best** (the user's request). Each sets every render option over the app's defaults, as Most accurate does. Clip IPL is left as it is, Apply builds it, and the entry the panel is set to reads with a ✓. Render compare's options window has the same three in its More ▾, for the one layer. Compare builds it.
+- **All three are Closed curve with Join gaps 5 µm**, picked by the render defaults sweep from the 162 builds of its first stage (0 failures), paused at the user's word:
+  - **Fast**: Outline detail 0.25 µm and Outline blur none.
+  - **Recommended**: 0.1 µm with the blur across 3 sections (its default).
+  - **Best**: 0.05 µm, blur none.
+- **The numbers.** The sweep measured RPC1 c262 and Inferior c4555 as build s / triangles / mean distance from the surface to the annotations (µm) / bodies, three builds at once at the lowest priority on the production box:
+  - Voxel remesh, the app's default: c262 14.9 / 400k / 0.261 / 1 and c4555 12.2 / 400k / 0.177 / 1. None of its knobs alone came more than 7 % closer.
+  - Fast: c262 6.1 / 178k / 0.069 / 1 and c4555 8.9 / 201k / 0.103 / 1. With the blur at 0.25 µm, c4555 came apart into 9 bodies.
+  - Recommended: c262 11.7 / 492k / 0.054 / 1 and c4555 10.8 / 676k / 0.090 / 1. It is c262's knee: 0.25, 0.15, 0.1 and 0.05 µm gave 0.168, 0.075, 0.054 and 0.035 µm, at 8, 10, 12 and 25 s.
+  - Best: the sweep built 0.05 µm only with the blur, c262 24.6 / 1.35M / 0.035 / 1 and c4555 32.0 / 2.03M / 0.088 / 1. Without it, 2.74.0 measured c262's traced outlines at 0.017 µm instead of 0.034.
+  - Most accurate's Screened Poisson, for comparison: c262 149 s / 2.42M / 0.022 / 2 and c4555 184 s / 1.74M / 0.091 / 3.
+- **Fast keeps a blood vessel at 1 µm**, the size the app seeds a vessel with. Apply and a Render compare layer build such a cell at the coarser of Fast's 0.25 µm and the seed, and say so (`renderpanel.js` `speedTierPixel`). Measured here, `sbfsem-measure --technique fast`:
+  - The RC2 vessel c1 (5,923 discs, 15,834 outlines) builds at 1 µm in 13.7 s, as 14 bodies, 0.47 µm from the annotations, peaking at 2.76 GB. Voxel remesh did not finish it in 17 minutes.
+  - RC2 c5587 (575 discs), which the blur at 0.25 µm had wasted to 4k triangles in the sweep's pilot, is one body 0.12 µm off in 0.3 s.
+- **What the picks rest on.** Closed curve's knobs were turned on two cells, neither traced only. No combination of knobs was built together. The sweep's validation cells and its stage 3 are not built. The sweep is paused, not ended, and keeps its 162 builds to resume.
+- The speeds are declared once, in `render_schema.py` (`SPEED_TIERS`, `speed_tier`), and generated into `render-schema.js` (`RENDER_SPEED_TIERS`). `sbfsem-measure` names them `fast`, `recommended` and `best`.
+- Tests: each speed is a whole render of an app technique, every option it sets in range and read by its technique, and `sbfsem-measure` names it (`test_render_schema.py`, `test_measure.py`). The menu's ✓, the view kept and the speed's options set (`test_renderpanel.mjs`). The window's More ▾ sets one layer (`test_compare.mjs`). Checked in the browser on c943: Fast, Recommended and Best set the panel and tick, and Apply builds Fast; in Render compare, Best sets pane 1's layer. `tools/check_app.py --only accurate,picker,blur,compare`: 25 of 25.
+
 ## 2.78.0 — 2026-12-12
 
 ### Render compare's Difference map is faint where the two renderings agree

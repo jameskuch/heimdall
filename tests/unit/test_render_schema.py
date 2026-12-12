@@ -873,6 +873,40 @@ def test_most_accurate_sets_every_option_screened_poisson_reads():
     assert set(options) == set(schema.app_defaults())
 
 
+def test_the_render_speeds_are_whole_renders_of_the_apps_techniques():
+    """The More menus' render speeds (2.79.0): Fast, Recommended and Best, each set
+    over the app's defaults with the view's own kept; every option one sets is in
+    its field's range and read by its technique, the technique is one the app
+    offers, and one that needs MeshLab says so."""
+    assert [t.id for t in schema.SPEED_TIERS] == ["fast", "recommended", "best"]
+    for tier in schema.SPEED_TIERS:
+        options = schema.speed_tier(tier.id, {"clip_ipl": 0.4, "voxel_smooth_um": 2.0})
+        assert options["clip_ipl"] == 0.4
+        assert set(options) == set(schema.app_defaults())
+        if "voxel_smooth_um" not in tier.set:
+            assert options["voxel_smooth_um"] == schema.app_defaults()["voxel_smooth_um"]
+        preset = schema.match_preset(options)
+        assert preset is not None and not preset.retired, tier.id
+        assert tier.requires == preset.requires, tier.id
+        used = {k for k, s in schema.field_state(dict(options)).items()
+                if not s.hidden and not s.inert}
+        assert set(tier.set) - {"method", "pathway"} <= used, (tier.id, set(tier.set) - used)
+        for key, value in tier.set.items():
+            f = BY_KEY[key]
+            if f.choices:
+                assert value in {c for c, _ in f.choices}, (tier.id, key)
+            elif f.min is not None and not isinstance(value, str):
+                assert f.min <= value <= f.max, (tier.id, key)
+        assert "Apply builds it." in tier.help, tier.id
+    assert "RENDER_SPEED_TIERS" in schema.js_source()
+
+
+def test_sbfsem_measure_names_the_render_speeds():
+    from sbfsem.service.measure import technique_options
+    for tier in schema.SPEED_TIERS:
+        assert technique_options(tier.id) == dict(tier.set)
+
+
 def max_of(key: str) -> float:
     return BY_KEY[key].max
 

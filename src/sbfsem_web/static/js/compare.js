@@ -59,7 +59,9 @@ import {
   RENDER_REQUIRES, MESH_OPTION_KEYS, CURVE_METHODS, matchPreset, presetOptions,
   curvePixelSeed, techniqueDefaults, hybridPathwayFor, DEFAULT_RENDER,
 } from './renderoptions.js';
-import { mostAccurateRender, techniqueGroups } from './renderpanel.js';
+import {
+  mostAccurateRender, techniqueGroups, SPEED_TIERS, speedTierRender, speedTierPixel,
+} from './renderpanel.js';
 import {
   sectionAtFraction, sectionLanes, signedErrorPaint, signedFaintGradient, stripScale, stripSegments, worstSpots,
 } from './errorpaint.js';
@@ -287,6 +289,7 @@ export class CompareView {
       onTechnique: (value) => this._panelTechnique(value),
       onBridge: (id) => this._bridge(id),
       onAccurate: () => this._mostAccurate(),
+      onSpeed: (id) => this._speedTier(id),
       onPick: (set) => this._fixPicked(set),
       onClose: (how) => this._closeFromPanel(how),
       level: level || null,
@@ -1906,6 +1909,21 @@ export class CompareView {
     this._setLayerOptions(layer, mostAccurateRender(this._layerOptions(layer)),
       `${this._where(layer)} is set to the most accurate render: Screened Poisson, Fit α 32.`,
       { pixelChosen: false });
+  }
+
+  /** A render speed from the panel's More menu (2.79.0), for the layer the window edits
+   * (renderpanel.js speedTierRender, as in the 3D render). */
+  _speedTier(id) {
+    const layer = this._optionsLayer();
+    const tier = SPEED_TIERS.find((t) => t.id === id);
+    if (!layer || !tier || (tier.requires && this.caps()?.[`${tier.requires}Off`])) return;
+    // The tier chose the raster (Best's 0.05 µm is not the untouched default to seed
+    // over); Fast keeps a blood vessel at the app's 1 µm, as in the 3D render.
+    const options = speedTierRender(id, this._layerOptions(layer));
+    const coarser = speedTierPixel(options, this._compareRecord()?.summary);
+    this._setLayerOptions(layer, coarser ? { ...options, pixel_size_um: coarser } : options,
+      `${this._where(layer)} is set to ${tier.label}`
+      + `${coarser ? `, with Outline detail ${coarser} µm for this blood vessel` : ''}.`);
   }
 
   /** A bridge in the panel's More menu, for the layer the panel edits. */

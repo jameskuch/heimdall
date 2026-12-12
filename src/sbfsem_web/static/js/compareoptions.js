@@ -19,6 +19,7 @@ import {
 } from './renderoptions.js';
 import {
   STEPS, STEP_KEYS, LEVEL_OF, LEVELS, clampLevel, levelPlan, moreText, mostAccurateButton,
+  SPEED_TIERS, speedTierEntries,
 } from './renderpanel.js';
 import { estimateChip, interim, LONG_WAIT_S } from './renderestimate.js';
 import { renderConflicts, buildsField, fieldNotes } from './renderconflicts.js';
@@ -178,6 +179,11 @@ export const BRIDGES = [
     + 'render\'s technique picker and Defaults buttons use the same ones.'],
 ];
 
+/** A 3D render panel's help said of one layer: a pane has no Clip IPL, and Compare, not Apply, builds it. */
+const paneHelp = (help) => help
+  .replace(' Clip IPL is left as it is. Apply builds it.', ' Compare builds it, this layer only.')
+  .replace('The panel is set to it now.', 'This layer is set to it now.');
+
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -213,7 +219,8 @@ const POPUPS_OF_THE_PANEL = ['.help-pop', '.color-pop', '.sel-pop', '.menu-pop']
  */
 export class OptionsPanel {
   constructor(host, {
-    caps = () => ({}), onInput, onTechnique, onBridge, onPick, onClose, onAccurate, estimates = null, level = null,
+    caps = () => ({}), onInput, onTechnique, onBridge, onPick, onClose, onAccurate, onSpeed,
+    estimates = null, level = null,
   }) {
     this.host = host;
     this.caps = caps;
@@ -315,6 +322,20 @@ export class OptionsPanel {
     this.menu = el('div', 'menu-pop');
     this.menu.hidden = true;
     const rule = () => el('hr');
+    // The render speeds (2.79.0), as in the 3D render panel's More menu, for this layer.
+    this.speeds = new Map();
+    const speeds = el('div', 'menu-group');
+    speeds.append(el('span', 'menu-head', 'Render speed'));
+    for (const tier of SPEED_TIERS) {
+      const button = el('button', '', tier.label);
+      button.type = 'button';
+      button.dataset.speed = tier.id;
+      button.dataset.help = paneHelp(tier.help);
+      button.addEventListener('click', () => onSpeed?.(tier.id));
+      this.speeds.set(tier.id, button);
+      speeds.append(button);
+    }
+    if (SPEED_TIERS.length) this.menu.append(speeds, rule());
     const buttons = new Map();
     BRIDGES.forEach(([id, label, text], i) => {
       if (i === 3) this.menu.append(rule());
@@ -527,9 +548,14 @@ export class OptionsPanel {
     this.accurate.disabled = accurate.disabled;
     this.accurate.textContent = accurate.label;
     // A pane has no Clip IPL, and Compare, not Apply, builds it.
-    this.accurate.dataset.help = accurate.help
-      .replace(' Clip IPL is left as it is. Apply builds it.', ' Compare builds it, this layer only.')
-      .replace('The panel is set to it now.', 'This layer is set to it now.');
+    this.accurate.dataset.help = paneHelp(accurate.help);
+    for (const entry of speedTierEntries(this.caps(), options)) {
+      const button = this.speeds.get(entry.id);
+      if (!button) continue;
+      button.textContent = entry.label;
+      button.disabled = entry.disabled;
+      button.dataset.help = paneHelp(entry.help);
+    }
   }
 
   /** The level changed (here or in the 3D render panel): show what it shows. */

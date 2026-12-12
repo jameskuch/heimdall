@@ -78,8 +78,11 @@ def test_techniques_are_the_apps_presets_and_keep_their_old_meanings():
     assert technique_options("poisson") == {"method": "poisson", "pathway": "original"}
     # The Expert level's Most accurate button (2.68.0), every option it sets.
     assert technique_options("accurate")["poisson_weight"] == 32
+    # The More menus' render speeds (2.79.0).
+    assert technique_options("fast")["pixel_size_um"] == 0.25
     assert set(measure.TECHNIQUES) == set(PINNED_TECHNIQUES) | {
-        "voxel2_iso", "voxel2_qem", "voxel2_poisson", "poisson", "accurate"}
+        "voxel2_iso", "voxel2_qem", "voxel2_poisson", "poisson", "accurate",
+        "fast", "recommended", "best"}
 
 
 def test_measure_render_reports_every_number(c943):

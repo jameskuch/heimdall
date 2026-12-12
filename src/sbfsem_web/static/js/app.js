@@ -32,6 +32,7 @@ import {
   LEVELS, LEVEL_OF, STEPS, STEP_KEYS, clampLevel, loadLevel, storeLevel, levelPlan, moreText, panelTitle,
   annotationNote, customRender, customText, rememberedFor, remember as rememberRender,
   forget as forgetRender, techniqueGroups, mostAccurateRender, mostAccurateButton,
+  SPEED_TIERS, speedTierRender, speedTierEntries, speedTierOf, speedTierPixel,
 } from './renderpanel.js';
 import { RenderDock, markToggle } from './renderdock.js';
 import {
@@ -1510,6 +1511,7 @@ function bindEvents() {
   $('rp-remember').addEventListener('click', () => rememberRenders(selectedRecords()));
   $('rp-reset').addEventListener('click', () => resetRenders(selectedRecords()));
   $('rp-accurate').addEventListener('click', () => setMostAccurate());
+  fillSpeedTiers();
   // The button's own window asks before a heavy build: the panel may be in a window of its own.
   $('apply-selected').addEventListener('click',
     (event) => applyRenderTo(selectedRecords(), { askIn: event.currentTarget }));
@@ -2705,6 +2707,44 @@ function applyPanelLevel(options) {
   accurate.disabled = state.disabled;
   accurate.textContent = state.label;
   accurate.dataset.help = state.help;
+  // The More menu's render speeds: the one the panel is set to ticked.
+  for (const entry of speedTierEntries(renderCtx(), options)) {
+    const button = $('speed-tiers')?.querySelector(`[data-speed="${entry.id}"]`);
+    if (!button) continue;
+    button.textContent = entry.label;
+    button.disabled = entry.disabled;
+    button.dataset.help = entry.help;
+  }
+}
+
+/** The More menu's render speeds (2.79.0), fastest first, from the render schema. */
+function fillSpeedTiers() {
+  const group = $('speed-tiers');
+  const head = document.createElement('span');
+  head.className = 'menu-head';
+  head.textContent = 'Render speed';
+  group.replaceChildren(head, ...SPEED_TIERS.map((tier) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.speed = tier.id;
+    button.textContent = tier.label;
+    button.dataset.help = tier.help;
+    button.addEventListener('click', () => setSpeedTier(tier.id));
+    return button;
+  }));
+}
+
+/**
+ * Set every render option to one of the render speeds (render_schema.py
+ * SPEED_TIERS): written into the controls as if typed, the view's options kept;
+ * Apply builds it, as with Most accurate.
+ */
+function setSpeedTier(id) {
+  writeControls(speedTierRender(id, readControls()));
+  updateScopeNote();
+  const tier = SPEED_TIERS.find((t) => t.id === id);
+  statusEl.textContent = `The render options are set to ${tier.label}: Apply builds it`;
+  statusEl.className = 'status';
 }
 
 /**
@@ -3054,8 +3094,10 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
     return;
   }
   const fitted = new Map();
+  // Fast keeps a blood vessel at the app's 1 µm (renderpanel.js speedTierPixel).
+  const speed = speedTierOf(options);
   const changed = records.filter((r) => {
-    const seeded = fitPixel ? curvePixelSeed(r, options) : null;
+    const seeded = (fitPixel ? curvePixelSeed(r, options) : null) ?? speedTierPixel(options, r.summary);
     if (seeded) fitted.set(r, seeded);
     const asked = setRenderOptions(r.key, {
       ...keptHybrid(options, r.summary), ...(seeded ? { pixel_size_um: seeded } : {}),
@@ -3071,10 +3113,13 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
     // One size for every fitted cell: the panel shows what was rendered.
     if (sizes.length === 1) setPixelSize(sizes[0]);
     const cells = [...fitted.keys()].map((r) => `c${r.id}`).join(', ');
-    showRenderNotice(`Outline detail set to ${sizes.join(' / ')} µm`,
-      ` for ${cells}, instead of the ${options.pixel_size_um} µm default:`
-      + ` cells traced with outlines are rasterized coarser under`
-      + ` ${techniqueLabel(options)}, or they run past the server's voxel limit.`);
+    const tier = !fitPixel && SPEED_TIERS.find((t) => t.id === speed);
+    showRenderNotice(`Outline detail set to ${sizes.join(' / ')} µm`, tier
+      ? ` for ${cells}, instead of ${tier.label}'s ${options.pixel_size_um} µm: a blood`
+        + ` vessel is rasterized at ${sizes.join(' / ')} µm, so ${tier.label} stays quick.`
+      : ` for ${cells}, instead of the ${options.pixel_size_um} µm default:`
+        + ` cells traced with outlines are rasterized coarser under`
+        + ` ${techniqueLabel(options)}, or they run past the server's voxel limit.`);
   }
   if (!changed.length) {
     statusEl.textContent = 'Those cells already use these settings';
@@ -3120,7 +3165,10 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
  */
 async function heavyBuildsAgreed(records, options, askIn) {
   const planned = records.map((r) => ({
-    r, o: normalizeRender({ ...keptHybrid(options, r.summary), color_by_strata: r.render.color_by_strata }),
+    r, o: normalizeRender({
+      ...keptHybrid(options, r.summary), color_by_strata: r.render.color_by_strata,
+      ...(speedTierPixel(options, r.summary) ? { pixel_size_um: speedTierPixel(options, r.summary) } : {}),
+    }),
   })).filter(({ r, o }) => CURVE_METHODS.has(o.method)
     && (effectiveSignature(r.render) !== effectiveSignature(o) || !!r.drawFailed));
   if (!planned.length) return true;

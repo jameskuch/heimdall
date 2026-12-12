@@ -43,7 +43,7 @@ from typing import Any
 from ..core.structure import Neuron
 from ..geometry.meshdiff import annotation_deviation, crease_density, visual_bodies
 from .facade import SbfsemService, annotation_ground_truth
-from .render_schema import MOST_ACCURATE, technique_table
+from .render_schema import MOST_ACCURATE, SPEED_TIERS, technique_table
 
 __all__ = [
     "TECHNIQUES",
@@ -65,6 +65,10 @@ TECHNIQUES: dict[str, dict[str, Any]] = technique_table()
 #: The Expert level's Most accurate button (2.68.0): every option Screened Poisson
 #: reads, set for the closest fit (``render_schema.MOST_ACCURATE``).
 TECHNIQUES["accurate"] = dict(MOST_ACCURATE)
+#: The More menus' render speeds (2.79.0): ``fast``, ``recommended`` and ``best``
+#: (``render_schema.SPEED_TIERS``), each the options it sets over the app's defaults.
+for _tier in SPEED_TIERS:
+    TECHNIQUES[_tier.id] = dict(_tier.set)
 
 _ALIASES = {
     "voxel_orig": "voxel",

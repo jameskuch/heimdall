@@ -1383,6 +1383,9 @@ table.rep-matrix tbody tr:hover { background: none; }
 .menu-pop hr {
   border: none; border-top: 1px solid var(--line); margin: 2px 0; width: 100%;
 }
+/* A group of entries under a small heading (the render speeds, 2.79.0). */
+.menu-pop .menu-group { display: flex; flex-direction: column; align-items: stretch; gap: 2px; }
+.menu-pop .menu-head { font-size: 11px; color: var(--muted); padding: 2px 8px 0; }
 #panel-render #reduce-out,
 #panel-compare-options [data-key="reduce_fraction"] output {
   min-width: 46px; text-align: right; font-variant-numeric: tabular-nums;

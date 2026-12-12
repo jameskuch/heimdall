@@ -52,6 +52,7 @@ from typing import Any
 
 __all__ = [
     "MOST_ACCURATE",
+    "SPEED_TIERS",
     "FIELDS",
     "FAMILIES",
     "LEVELS",
@@ -66,6 +67,7 @@ __all__ = [
     "FieldState",
     "OptionRow",
     "Preset",
+    "SpeedTier",
     "api_defaults",
     "app_defaults",
     "applies_text",
@@ -79,6 +81,7 @@ __all__ = [
     "fixture_source",
     "js_source",
     "preset_by_id",
+    "speed_tier",
     "technique_name",
     "technique_table",
     "techniques_of",
@@ -1250,6 +1253,123 @@ def most_accurate(current: Mapping[str, Any] | None = None) -> dict[str, Any]:
     return options
 
 
+# -- the render speeds ----------------------------------------------------------
+@dataclass(frozen=True, eq=False)
+class SpeedTier:
+    """A render speed in the More menus (2.79.0): a whole render, set over the
+    app's defaults as :data:`MOST_ACCURATE` is (:func:`speed_tier`), picked from
+    what the render defaults sweep measured (``docs/context/render-sweep-results-
+    2026-12-12.md``).  ``set`` names every option the tier sets; the rest are the
+    app's defaults, and the view's options are the panel's own.  ``help`` is the
+    menu entry's hover help; ``requires`` an optional server feature
+    (``REQUIRES``) it needs.
+    """
+
+    id: str
+    label: str
+    set: Mapping[str, Any]
+    help: str
+    requires: str | None = None
+    #: Each cell's outline raster is the coarser of the tier's and the one the app
+    #: seeds the cell with (``curvePixelFor``: 1 µm for a blood vessel), so the
+    #: tier stays quick on a vessel.
+    coarser_seed: bool = False
+
+    def to_js(self) -> dict[str, Any]:
+        return _plain({
+            "id": self.id, "label": self.label, "set": dict(self.set), "help": self.help,
+            "requires": self.requires, "coarserSeed": self.coarser_seed,
+        })
+
+
+#: Fast, Recommended and Best (2.79.0): Closed curve at three Outline detail
+#: sizes, picked by the render defaults sweep from stage 1's first 162 builds
+#: (0 failures), paused at the user's word on 2026-12-12 with the knobs measured
+#: one at a time on RPC1 c262 (discs and traced outlines) and Inferior c4555
+#: (discs only).  Build seconds / triangles / mean distance from the surface to the
+#: annotations / from the annotations' rims to the surface (µm) / bodies, built
+#: three at a time at the lowest priority on the production box:
+#:
+#: * Voxel remesh, the app's default: c262 14.9 / 400k / 0.261 / 0.257 / 1, c4555
+#:   12.2 / 400k / 0.177 / 0.124 / 1; 75 to 81 % of its surface outside the
+#:   annotations, and none of its knobs alone closer by more than 7 %.
+#: * Fast, 0.25 µm, no blur: c262 6.1 / 178k / 0.069 / 0.071 / 1, c4555 8.9 / 201k
+#:   / 0.103 / 0.085 / 1.  The box at 0.25 µm broke c4555 into 9 bodies.  The pilot
+#:   (2.64.0) built Closed curve's default on all 23 cells but the RC2 vessel, median
+#:   1.8 s, at most 10.7 s.
+#: * Recommended, 0.1 µm, the box: c262 11.7 / 492k / 0.054 / 0.057 / 1, c4555 10.8
+#:   / 676k / 0.090 / 0.067 / 1, the knee of c262's 0.25, 0.15, 0.1 and 0.05 µm
+#:   (0.168, 0.075, 0.054, 0.035 µm at 8, 10, 12 and 25 s); its creases 1.0 to 1.1
+#:   µm per µm² against Voxel remesh's 0.15 to 0.22.
+#: * Best, 0.05 µm, no blur: the sweep built 0.05 µm with the box only, c262 24.6 /
+#:   1.35M / 0.035 / 0.034 / 1, c4555 32.0 / 2.03M / 0.088 / 0.057 / 1; without the
+#:   box (2.74.0's measurements) the traced outlines come from 0.034 to 0.017 µm on
+#:   c262 and 0.051 to 0.018 on RC1 c9025, with 11 to 31 % more triangles in about
+#:   the same time.  Most accurate's Screened Poisson: c262 149 s / 2.42M / 0.022 /
+#:   0.018 / 2, c4555 184 s / 1.74M / 0.091 / 0.060 / 3.
+#:
+#: What it rests on: two cells for Closed curve's knobs, none traced only and no
+#: vessel; no combination of knobs built; the plan's stages 2 and 3 not run
+#: (``docs/context/render-sweep-results-2026-12-12.md``).
+SPEED_TIERS: tuple[SpeedTier, ...] = (
+    SpeedTier(
+        "fast", "Fast",
+        {"method": "closedcurve", "pathway": "original", "pixel_size_um": 0.25,
+         "curve_blur": "none", "curve_tie_um": 5.0},
+        "The quickest render held to the annotations: Closed curve at Outline detail "
+        "0.25 µm (1 µm for a blood vessel), Outline blur none, Join gaps 5 µm, and the "
+        "app's defaults for the rest. Clip IPL is left as it is. Apply builds it. "
+        "Measured on RPC1 c262 and Inferior c4555 (the render sweep, 2026-12-12): 6 to 9 s, "
+        "0.07 to 0.10 µm from the annotations, one body each, where Voxel remesh, the "
+        "app's default, took 12 to 15 s and lay 0.18 to 0.26 µm off. Each section's "
+        "outline stands through its section, with a step at the next.",
+        coarser_seed=True,
+    ),
+    SpeedTier(
+        "recommended", "Recommended",
+        {"method": "closedcurve", "pathway": "original", "pixel_size_um": 0.1,
+         "curve_blur": "box", "curve_tie_um": 5.0},
+        "A smooth surface close to the annotations in about Voxel remesh's time: Closed "
+        "curve at Outline detail 0.1 µm, averaged across 3 sections (Outline blur's "
+        "default), Join gaps 5 µm, and the app's defaults for the rest. Clip IPL is left "
+        "as it is. Apply builds it. Measured on RPC1 c262 and Inferior c4555 (the render "
+        "sweep, 2026-12-12): 11 to 12 s, 0.05 to 0.09 µm from the annotations, one body "
+        "each, 2 to 4.8 times closer than Voxel remesh. Finer than 0.1 µm, c262 kept "
+        "getting closer at twice the time; c4555 did not.",
+    ),
+    SpeedTier(
+        "best", "Best",
+        {"method": "closedcurve", "pathway": "original", "pixel_size_um": 0.05,
+         "curve_blur": "none", "curve_tie_um": 5.0},
+        "The closest surface in well under a minute: Closed curve at Outline detail 0.05 "
+        "µm, Outline blur none (each outline drawn as traced, with a step at every "
+        "section), Join gaps 5 µm, and the app's defaults for the rest. Clip IPL is left "
+        "as it is. Apply builds it. Measured on RPC1 c262 and Inferior c4555 (the render "
+        "sweep, 2026-12-12, at 0.05 µm with the blur): 25 to 32 s, 1.4 to 2 million "
+        "triangles, one body each. Without the blur the traced outlines of c262 lie "
+        "0.017 µm from the surface, as close as Most accurate's Screened Poisson (0.018 "
+        "µm), which took 149 s and drew 2 bodies. The cost chip says beforehand what each "
+        "cell's build takes, and a cell too large for 0.05 µm is built at the finest size "
+        "that fits.",
+    ),
+)
+
+_TIER_BY_ID = {t.id: t for t in SPEED_TIERS}
+
+
+def speed_tier(tier_id: str, current: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Every render option for one of :data:`SPEED_TIERS`: the app's defaults, the
+    view's options from ``current``, and the tier's own over them, as
+    :func:`most_accurate`.  ``renderpanel.js``'s ``speedTierRender`` does the same
+    in the browser."""
+    options = app_defaults()
+    for f in FIELDS:
+        if f.scope == "view" and current is not None and f.key in current:
+            options[f.key] = current[f.key]
+    options.update(_TIER_BY_ID[tier_id].set)
+    return options
+
+
 # -- when a field applies ---------------------------------------------------
 @dataclass(frozen=True)
 class FieldState:
@@ -1516,6 +1636,15 @@ def js_source() -> str:
         "// button writes it over the app's defaults (renderpanel.js mostAccurateRender).",
         "export const RENDER_MOST_ACCURATE = "
         + json.dumps(_plain(dict(MOST_ACCURATE)), ensure_ascii=False) + ";",
+        "",
+        "// The render speeds in the More menus (2.79.0), fastest first: each sets its",
+        "// options over the app's defaults (renderpanel.js speedTierRender).",
+        "export const RENDER_SPEED_TIERS = [",
+    ]
+    for t in SPEED_TIERS:
+        lines.append("  " + json.dumps(t.to_js(), ensure_ascii=False) + ",")
+    lines += [
+        "];",
         "",
         "// The techniques retired from the app (2.57.0): a render that names one loads",
         "// as Voxel remesh, and these name what it was.",

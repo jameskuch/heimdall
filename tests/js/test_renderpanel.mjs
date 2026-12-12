@@ -272,6 +272,45 @@ test('Most accurate is disabled, and says why, where the server has no MeshLab',
   assert.equal(rp.mostAccurateButton(expert, { meshlabOff: false }, DEFAULT_RENDER).disabled, false);
 });
 
+// -- the render speeds (2.79.0) ----------------------------------------------------
+test('The render speeds are Fast, Recommended and Best, each a whole render that keeps the view', () => {
+  assert.deepEqual(rp.SPEED_TIERS.map((t) => t.id), ['fast', 'recommended', 'best']);
+  const current = { ...DEFAULT_RENDER, method: 'closedcurve', clip_ipl: 0.4, keep_above: false,
+    voxel_smooth_um: 1.5, pixel_size_um: 0.0215, tube_depth_um: 0.6 };
+  for (const tier of rp.SPEED_TIERS) {
+    const o = rp.speedTierRender(tier.id, current);
+    assert.deepEqual(Object.keys(o).sort(), Object.keys(DEFAULT_RENDER).sort(), tier.id);
+    assert.equal(o.clip_ipl, 0.4, tier.id);
+    assert.equal(o.keep_above, false, tier.id);
+    for (const [key, value] of Object.entries(tier.set)) assert.equal(o[key], value, `${tier.id} ${key}`);
+    // What the tier does not set is the app's default, not what the panel had.
+    for (const key of ['voxel_smooth_um', 'pixel_size_um', 'tube_depth_um']) {
+      if (!(key in tier.set)) assert.equal(o[key], DEFAULT_RENDER[key], `${tier.id} ${key}`);
+    }
+    assert.ok(RENDER_PRESETS.some((p) => p.method === o.method), `${tier.id} is an app technique`);
+    assert.match(tier.help, /Apply builds it\./, tier.id);
+  }
+  assert.throws(() => rp.speedTierRender('warp'), /no render speed/);
+});
+
+test('The More menu ticks the speed the panel is set to, and greys one the server cannot build', () => {
+  const none = rp.speedTierEntries({}, DEFAULT_RENDER).filter((e) => e.done).map((e) => e.id);
+  assert.deepEqual(none, rp.speedTierOf(DEFAULT_RENDER) ? [rp.speedTierOf(DEFAULT_RENDER)] : []);
+  for (const tier of rp.SPEED_TIERS) {
+    const set = rp.speedTierRender(tier.id, DEFAULT_RENDER);
+    const entries = rp.speedTierEntries({}, set);
+    const entry = entries.find((e) => e.id === tier.id);
+    assert.equal(rp.speedTierOf(set), tier.id);
+    assert.equal(entry.done, true, tier.id);
+    assert.equal(entry.label, `${tier.label} ✓`);
+    assert.match(entry.help, /set to it now/);
+    assert.equal(entries.filter((e) => e.done).length, 1, tier.id);
+    const off = rp.speedTierEntries({ meshlabOff: true }, set).find((e) => e.id === tier.id);
+    assert.equal(off.disabled, tier.requires === 'meshlab', tier.id);
+    if (off.disabled) assert.match(off.help, /pymeshlab/);
+  }
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

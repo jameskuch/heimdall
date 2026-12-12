@@ -2380,6 +2380,30 @@ test('Expert\'s Most accurate in the window sets that layer to the 3D render\'s 
   assert.equal(JSON.stringify(bare.panes[0].layers[0].config.options), before);
 });
 
+test('the window\'s More menu sets that layer to a render speed, as the 3D render panel\'s does', () => {
+  const { view, statuses } = makeOptionsView(2);
+  view.panes[0].optsButton.click();
+  const op = view.optionsPanel;
+  assert.deepEqual([...op.speeds.keys()], rp.SPEED_TIERS.map((t) => t.id));
+  for (const tier of rp.SPEED_TIERS) {
+    const button = op.speeds.get(tier.id);
+    assert.match(button.dataset.help, /Compare builds it, this layer only\./, tier.id);
+    assert.doesNotMatch(button.dataset.help, /Clip IPL|Apply/, tier.id);
+    const other = JSON.stringify(view.panes[1].layers[0].config.options);
+    button.click();
+    const layer = view.panes[0].layers[0];
+    assert.deepEqual(layer.config.options, co.paneOptions(rp.speedTierRender(tier.id, layer.config.options)));
+    for (const [key, value] of Object.entries(tier.set)) {
+      if (key in layer.config.options) assert.equal(layer.config.options[key], value, `${tier.id} ${key}`);
+    }
+    assert.equal(button.textContent, `${tier.label} ✓`);
+    assert.match(button.dataset.help, /This layer is set to it now\.$/);
+    assert.equal(JSON.stringify(view.panes[1].layers[0].config.options), other, 'only that layer');
+    assert.equal(view.panes[0].state, 'idle', 'nothing is built until Compare');
+    assert.match(statuses.at(-1)[0], new RegExp(`^Pane 1 is set to ${tier.label}\\. Press Compare to rebuild\\.$`));
+  }
+});
+
 test('a view without the panel in the page still compares: no arrow, the presets work', async () => {
   resetServer();
   const { view } = makeView(2);
