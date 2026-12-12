@@ -191,13 +191,14 @@ test('the Display panel sets what it shows, and shows what is set: every row, th
   ui.reset.fire('click', {});
   assert.deepEqual(changes.at(-1), { ...L.ERROR_DISPLAY });
   assert.ok(helps.some((t) => /line around each annotation/.test(t)));
-  // A Difference's panel: the two it follows, and its Reset only those.
+  // A Difference's panel: what it follows (2.83.0: the palette and the surface too), and its Reset only those.
   const diff = L.displayPanel({ kind: 'diff', onChange: (patch) => changes.push(patch) });
-  assert.deepEqual(Object.keys(diff.values).sort(), ['agree', 'solidAt']);
+  assert.deepEqual(Object.keys(diff.values).sort(), ['agree', 'agreeColor', 'bigColor', 'fill', 'lighting', 'opacity', 'smallColor', 'solidAt']);
+  assert.deepEqual([...L.DIFF_KEYS].sort(), ['agree', 'agreeColor', 'bigColor', 'fill', 'lighting', 'opacity', 'smallColor', 'solidAt']);
   L.syncDisplayPanel(diff, look, { open: true });
-  assert.equal(diff.reset.disabled, true, 'its two are as they start');
+  assert.equal(diff.reset.disabled, true, 'what it follows is as it starts');
   diff.reset.fire('click', {});
-  assert.deepEqual(changes.at(-1), { agree: L.ERROR_DISPLAY.agree, solidAt: L.ERROR_DISPLAY.solidAt });
+  assert.deepEqual(changes.at(-1), Object.fromEntries(L.DIFF_KEYS.map((k) => [k, L.ERROR_DISPLAY[k]])));
   // Closed, it shows nothing and changes no value.
   L.syncDisplayPanel(ui, look, { open: false });
   assert.equal(ui.root.hidden, true);
@@ -303,9 +304,15 @@ test('the panel\'s surface rows: the palette, Filled/Wire/Both, Opacity and Lit/
   assert.equal(ui.values.smallColor.color.disabled, true, 'by size has no too-small color');
   assert.ok(ui.values.fill.buttons.find((b) => b.dataset.value === 'both').classList.contains('on'));
   assert.equal(ui.reset.disabled, false);
-  // A Difference's panel has none of them.
-  const diff = L.displayPanel({ kind: 'diff' });
-  assert.equal(diff.values.fill, undefined);
+  // A Difference's panel has them too (2.83.0), and its too-small color is never greyed: it always has two sides.
+  const diff = L.displayPanel({ kind: 'diff', onChange: (c) => changes.push(c) });
+  diff.values.fill.buttons.find((b) => b.dataset.value === 'wire').fire('click', { stopPropagation() {} });
+  assert.deepEqual(changes.at(-1), { fill: 'wire' });
+  L.syncDisplayPanel(diff, look, { open: true });
+  assert.equal(diff.values.smallColor.color.disabled, false);
+  assert.equal(diff.values.opacity.out.textContent, '40 %');
+  assert.equal(diff.values.colors, undefined, 'no By side / By size: a Difference is by side');
+  assert.equal(diff.values.rims, undefined);
 });
 
 let failed = 0;

@@ -3914,8 +3914,12 @@ a wide legend the panel sets its rows two to a line.
   off a light surface); and the **Rim color**, **By error** or **One color**, a
   color you pick, solid, to see where the annotations are.
 
-A Difference pane's legend has the same button, with the two settings it follows,
-Agreeing and Solid from, set there or in any error legend.
+A Difference pane's legend has the same button, with the settings it follows, set
+there or in any error legend: **Palette** (A inside B, agreeing, A outside B: the
+same three colors as the error maps' too small, agreeing and too big), Agreeing,
+Solid from, and, since 2.83.0, **Surface**, **Opacity** and **Lighting**. It has no
+Colors, Hidden, Tolerance or Rims: a Difference is always by side, and has no Hide
+within, section gap or rims.
 
 **All error layers share one scale**, so the same color means the same
 microns in every layer: by default the largest 98th percentile among the

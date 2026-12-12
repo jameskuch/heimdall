@@ -3503,9 +3503,9 @@ test('Display (2.81.0): how the error is drawn, set in any pane\'s legend, in ev
   assert.equal(again.applySettings(JSON.parse(JSON.stringify(kept))), true);
   assert.deepEqual(again.errorDisplay, kept.errorDisplay);
   assert.equal(again.panes[0].displayOpen, true);
-  // The Difference's panel has only what it follows, and its Reset only those.
+  // The Difference's panel has only what it follows (2.83.0: the palette and the surface too), and its Reset only those.
   const dui = diff.legendRefs.display;
-  assert.deepEqual(Object.keys(dui.values).sort(), ['agree', 'solidAt']);
+  assert.deepEqual(Object.keys(dui.values).sort(), ['agree', 'agreeColor', 'bigColor', 'fill', 'lighting', 'opacity', 'smallColor', 'solidAt']);
   diff.legendRefs.display.button.fire('click', {});
   assert.equal(dui.root.hidden, false);
   dui.reset.fire('click', {});
@@ -3794,6 +3794,45 @@ test('Display → Surface, Lighting, Opacity and the palette reach every error l
     view._paintError(view.panes[0].layers[0]);
     assert.equal(r.surfaces.get(key), false);
     assert.equal(r.finishes.get(key), 'Unlit');
+  } finally {
+    view.setErrorDisplay({ ...look.ERROR_DISPLAY });
+  }
+});
+
+test('a Difference follows the palette, Opacity, Surface and Lighting (2.83.0), set in its own panel', async () => {
+  resetServer();
+  const { view } = makeView(4);
+  await view.build(record);
+  await idle(view);
+  const diff = view.panes[3].layers[0];
+  const r = view.panes[3].renderer;
+  assert.ok(diff.diff, 'the Difference is built');
+  const dui = diff.legendRefs.display;
+  const drawn = r.calls.filter((c) => c[0] === 'setMesh').length;
+  try {
+    dui.values.bigColor.color.value = '#00ff00';
+    dui.values.bigColor.color.fire('input');
+    dui.values.opacity.input.value = '50';
+    dui.values.opacity.input.fire('input');
+    const want = ep.signedErrorPaint(Float64Array.from([0.1, -0.1, 0]), 0.2, null,
+      { agree: ep.AGREE_OPACITY, solidAt: ep.SOLID_AT, stops: [ep.DIVERGING_NEGATIVE, ep.SIGNED_STOPS[1], [0, 1, 0]], opacity: 0.5 });
+    assert.deepEqual(Array.from(r.colors.get(diff.key)), Array.from(want), 'A outside B in the color picked, at half');
+    assert.equal(r.calls.filter((c) => c[0] === 'setMesh').length, drawn, 'colored again in place');
+    assert.match(diff.legendRefs.bar.style.background, /rgba\(0,255,0,0\.5\) 100%/);
+    dui.values.fill.buttons.find((b) => b.dataset.value === 'wire').fire('click', { stopPropagation() {} });
+    assert.equal(r.surfaces.get(diff.key), false);
+    assert.equal(r.wires.get(diff.key), true);
+    dui.values.lighting.buttons.find((b) => b.dataset.value === 'flat').fire('click', { stopPropagation() {} });
+    assert.equal(r.finishes.get(diff.key), 'Unlit');
+    // One look: the error maps follow what was set in the Difference's panel.
+    assert.equal(view.errorDisplay.bigColor, '#00ff00');
+    assert.equal(view.errorDisplay.fill, 'wire');
+    // Reset in the Difference's panel puts back all it follows.
+    dui.reset.fire('click', { stopPropagation() {} });
+    assert.deepEqual({ ...view.errorDisplay }, { ...look.ERROR_DISPLAY });
+    assert.equal(r.surfaces.get(diff.key), true);
+    assert.equal(r.wires.get(diff.key), false);
+    assert.equal(r.finishes.get(diff.key), null);
   } finally {
     view.setErrorDisplay({ ...look.ERROR_DISPLAY });
   }

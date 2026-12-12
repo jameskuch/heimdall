@@ -47,7 +47,7 @@ export const ERROR_DISPLAY_RANGES = Object.freeze({
 export const FILLS = Object.freeze(['solid', 'wire', 'both']);
 
 /** The keys a Difference map follows: it has no rims, no tolerance and no Hide within. */
-export const DIFF_KEYS = Object.freeze(['agree', 'solidAt']);
+export const DIFF_KEYS = Object.freeze(['agree', 'solidAt', 'smallColor', 'agreeColor', 'bigColor', 'opacity', 'fill', 'lighting']);
 
 /** A Display number brought into its range and onto its step; `otherwise` for one that is not a number. */
 export function displayNumber(key, value, otherwise = ERROR_DISPLAY[key]) {
@@ -372,8 +372,9 @@ export function displayPanel({ kind = 'error', onChange, onToggle, help = (node)
       + 'agrees is, where the color turns solid, how faint Hide within leaves what it hides, the '
       + 'tolerance band, and how the annotations\' rims are drawn. Kept in this browser, for Render '
       + 'compare and the 3D render alike.'
-    : 'How faint the surface is where the two renderings agree, and where the color turns solid: '
-      + 'the same settings as the error map\'s Display.');
+    : 'How the Difference is drawn: its three colors, how faint the surface is where the two renderings '
+      + 'agree, where the color turns solid, and how the surface is drawn (filled or its wireframe, its '
+      + 'opacity, lit or flat). The same settings as the error map\'s Display: set in either, both follow.');
   ui.button.addEventListener('click', (e) => {
     e?.stopPropagation?.();
     onToggle?.();
@@ -429,17 +430,43 @@ export function displayPanel({ kind = 'error', onChange, onToggle, help = (node)
       + 'whichever side; the Worst spots list and the By section strip keep their sides.',
     ...choice('colors', [['side', 'By side'], ['size', 'By size']],
       'Color the error by its side (blue too small, red too big) or by its size alone'));
+  }
+  // The palette and the surface's rows (2.82.0; in a Difference's panel too since 2.83.0): one set of
+  // keys for every map, so a Difference and the error maps follow each other.
+  if (kind === 'error') {
     row('Palette', 'The three colors the error runs between: too small, where it agrees, and too big. By size runs '
-      + 'from the middle one to the last (through amber while the last is the default red).',
+      + 'from the middle one to the last (through amber while the last is the default red). A Difference '
+      + 'uses the same three.',
     swatch('smallColor', 'The color of too small (the surface inside the annotations)'),
     swatch('agreeColor', 'The color where the render and the annotations agree'),
     swatch('bigColor', 'The color of too big (the surface outside the annotations)'));
+  } else {
+    row('Palette', 'The three colors the Difference runs between: A inside B, where the two agree, and A outside B. '
+      + 'The error maps use the same three (too small, agreeing, too big).',
+    swatch('smallColor', 'The color of A inside B'),
+    swatch('agreeColor', 'The color where the two renderings agree'),
+    swatch('bigColor', 'The color of A outside B'));
   }
+  const what = kind === 'error' ? 'error' : 'Difference';
+  const surfaceRows = () => {
+    row('Surface', `Filled: the ${what} painted on the surface. Wire: on its wireframe only, so what lies behind it `
+      + 'shows through. Both: the two together. The layer\'s own Surface and Wire boxes still apply.',
+    ...choice('fill', [['solid', 'Filled'], ['wire', 'Wire'], ['both', 'Both']],
+      `Draw the ${what} on the filled surface, on its wireframe, or both`));
+    row('Opacity', `How opaque the whole ${what} surface is, on top of the opacities above: lower it to see `
+      + (kind === 'error' ? 'the annotations and the rims' : 'what lies behind it') + ' through it. The default is 100 %.',
+    ...slider('opacity', 100, (v) => `${Math.round(v * 100)} %`, `Opacity of the whole ${what} surface`));
+    row('Lighting', 'Lit: shaded by the scene\'s lights, so the shape reads. Flat: every color as it is on the '
+      + `bar, with no light or shade, so the ${what} reads the same all over.`,
+    ...choice('lighting', [['lit', 'Lit'], ['flat', 'Flat']],
+      `Shade the ${what} surface by the lights, or draw its colors flat`));
+  };
   row('Agreeing', 'How opaque the surface is where it agrees: 0 % leaves only the error, 100 % draws it solid. '
     + 'The default is 12.5 %.', ...slider('agree', 100, pct, 'Opacity of the surface where it agrees'));
   row('Solid from', 'How far toward the scale the color turns solid, as a share of the scale: the opacity '
     + 'rises evenly from the Agreeing value to solid there. The default is 50 %.',
   ...slider('solidAt', 100, (v) => `${Math.round(v * 100)} %`, 'Where the color turns solid, as a share of the scale'));
+  if (kind !== 'error') surfaceRows();
   if (kind === 'error') {
     row('Hidden', 'How opaque Hide within leaves what it hides: 0 % takes it away, the default 4 % leaves a '
       + 'ghost so the worst spots keep their place on the cell.',
@@ -449,17 +476,7 @@ export function displayPanel({ kind = 'error', onChange, onToggle, help = (node)
       + 'The numbers, the Worst spots list and the By section strip stay measured past the section gap.',
     ...choice('tolerance', [['auto', 'Gap'], ['off', 'None']],
       'Where the color starts: past half the gap between annotated sections, or at 0'));
-    row('Surface', 'Filled: the error painted on the surface. Wire: on its wireframe only, so what lies behind it '
-      + 'shows through. Both: the two together. The layer\'s own Surface and Wire boxes still apply.',
-    ...choice('fill', [['solid', 'Filled'], ['wire', 'Wire'], ['both', 'Both']],
-      'Draw the error on the filled surface, on its wireframe, or both'));
-    row('Opacity', 'How opaque the whole error surface is, on top of the opacities above: lower it to see the '
-      + 'annotations and the rims through it. The default is 100 %.',
-    ...slider('opacity', 100, (v) => `${Math.round(v * 100)} %`, 'Opacity of the whole error surface'));
-    row('Lighting', 'Lit: shaded by the scene\'s lights, so the shape reads. Flat: every color as it is on the '
-      + 'bar, with no light or shade, so the error reads the same all over.',
-    ...choice('lighting', [['lit', 'Lit'], ['flat', 'Flat']],
-      'Shade the error surface by the lights, or draw its colors flat'));
+    surfaceRows();
     const rims = el('input');
     rims.type = 'checkbox';
     rims.setAttribute('aria-label', 'Draw the annotations\' rims');
@@ -538,8 +555,8 @@ export function syncDisplayPanel(ui, look, { open = false, tolerance = null } = 
   if (ui.values.rimStrokeColor) ui.values.rimStrokeColor.color.disabled = !look.rims || !(look.rimStroke > 0);
   for (const b of ui.values.rimPaint?.buttons ?? []) b.disabled = !look.rims;
   if (ui.values.rimColor) ui.values.rimColor.color.disabled = !look.rims;
-  // By size has no too-small color.
-  if (ui.values.smallColor) ui.values.smallColor.color.disabled = look.colors === 'size';
+  // An error map by size has no too-small color; a Difference always has its two sides.
+  if (ui.values.smallColor) ui.values.smallColor.color.disabled = ui.kind === 'error' && look.colors === 'size';
   const keys = ui.kind === 'error' ? Object.keys(ERROR_DISPLAY) : DIFF_KEYS;
   ui.reset.disabled = keys.every((k) => look[k] === ERROR_DISPLAY[k]);
 }

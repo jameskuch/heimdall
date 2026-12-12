@@ -83,8 +83,8 @@ import {
   SETTINGS_VERSION, keptLayer, restoredSettings,
 } from './comparesettings.js';
 import {
-  DIFF_KEYS, displayPanel, errorLook, legendBrief, legendMiddle, legendStage, legendStats, lookFinish, lookGradient,
-  lookPaint, overallError, percentText, rimPaint, rimStyleOf, rimsRedrawn, stageControls, surfaceParts,
+  displayPanel, errorLook, legendBrief, legendMiddle, legendStage, legendStats, lookFinish, lookGradient,
+  lookPaint, overallError, paintOf, percentText, rimPaint, rimStyleOf, rimsRedrawn, stageControls, surfaceParts,
   surfaceRedrawn, syncDisplayPanel, syncStage,
 } from './errorlook.js';
 
@@ -2658,7 +2658,7 @@ export class CompareView {
     const r = pane.renderer;
     if (!colored) r.setWireframeStyle(key, { color: wireColorFor(config.color), opacity: 1 });
     // An error map is drawn filled, as its wireframe or both (Display → Surface, 2.82.0).
-    const parts = colored && layer.errorPainted ? surfaceParts(this.errorDisplay, config) : config;
+    const parts = colored && layer.lookDrawn ? surfaceParts(this.errorDisplay, config) : config;
     r.setSurface(key, parts.surface);
     r.setWireframe(key, parts.wire);
     r.setStyle(key, { ...(colored ? {} : { color: config.color }), opacity: config.opacity, visible: config.visible });
@@ -2677,16 +2677,16 @@ export class CompareView {
   }
 
   /** Draw the layer's mesh (flat, or with `vertexColors`) and style it. */
-  _drawSurface(layer, vertexColors = null, { keepCamera = false, error = false } = {}) {
+  _drawSurface(layer, vertexColors = null, { keepCamera = false, look = false } = {}) {
     const { pane, config } = layer;
     const saved = keepCamera ? pane.renderer.cameraState() : null;
-    // An error map's finish is the look's (Display → Lighting, 2.82.0): Unlit when flat.
-    const finish = error ? lookFinish(this.errorDisplay) : null;
+    // A map's finish is the look's (Display → Lighting, 2.82.0; a Difference's too, 2.83.0): Unlit when flat.
+    const finish = look ? lookFinish(this.errorDisplay) : null;
     pane.renderer.setMesh(layer.key, layer.mesh, vertexColors
       ? { vertexColors, opacity: config.opacity, ...(finish ? { material: finish } : {}) }
       : { color: config.color, opacity: config.opacity });
     layer.colored = !!vertexColors;
-    layer.errorPainted = !!vertexColors && error;
+    layer.lookDrawn = !!vertexColors && look;
     this._styleLayer(layer, layer.colored);
     if (saved) pane.renderer.restoreCamera(saved);
   }
@@ -2880,7 +2880,7 @@ export class CompareView {
     // draws what is nearer than it as a ghost (`_paintOptions`).
     const signed = signedMap(dev, layer.mesh);
     const buffers = signed ? this._errorBuffers(layer, scale) : null;
-    this._drawSurface(layer, signed ? buffers.surface : errorColors(dev.vertex_um, scale), { keepCamera: true, error: true });
+    this._drawSurface(layer, signed ? buffers.surface : errorColors(dev.vertex_um, scale), { keepCamera: true, look: true });
     this._drawRims(layer, signed ? buffers.rims : errorColors(dev.rim_um, scale));
     layer.painted = { deviation: dev, scale, threshold: this.errorThreshold, display: this.errorDisplay };
     this._legendShow(layer);
@@ -3004,7 +3004,7 @@ export class CompareView {
     if (surfaceRedrawn(was, next)) {
       // Filled or not, lit or not: the error layers' parts and finish, the colors where they are.
       for (const layer of this._allLayers()) {
-        if (!layer.errorPainted) continue;
+        if (!layer.lookDrawn) continue;
         layer.pane.renderer.setCellMaterial?.(layer.key, lookFinish(next) ?? null);
         this._styleLayer(layer, true);
       }
@@ -3236,9 +3236,13 @@ export class CompareView {
     });
   }
 
-  /** The opacities a Difference map follows (2.81.0): the Display panel's Agreeing and Solid from. */
+  /**
+   * How a Difference map is painted: the Display panel's Agreeing and Solid from (2.81.0), and its
+   * palette and opacity (2.83.0), as the paint takes them.  No tolerance and no Hide within.
+   */
   _diffLook() {
-    return Object.fromEntries(DIFF_KEYS.map((k) => [k, this.errorDisplay[k]]));
+    const look = this.errorDisplay;
+    return { agree: look.agree, solidAt: look.solidAt, ...paintOf(look) };
   }
 
   /** A Difference map colored again in place after a Display setting changed (else painted again). */
@@ -3828,7 +3832,7 @@ export class CompareView {
     // from when it was a technique pane would be drawn over the map.
     pane.renderer.removeDiscs(annotationKey(layer.id));
     pane.renderer.removePoints(layer.key);
-    this._drawSurface(layer, colors, { keepCamera });
+    this._drawSurface(layer, colors, { keepCamera, look: true });
 
     const spacing = diff.sample_spacing_um;
     this._legendShow(layer);

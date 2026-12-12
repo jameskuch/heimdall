@@ -58,6 +58,15 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.83.0 — 2026-12-12
+
+### The Difference's Display panel has the palette and the surface
+
+- **A Difference pane's Display panel now has Palette, Surface, Opacity and Lighting, as the error map's has**, beside Agreeing and Solid from. The Palette's three colors are A inside B, where the two agree, and A outside B; they are the error maps' too small, agreeing and too big, so set in either panel, both follow, as every setting there does. Surface draws the Difference on the filled surface, its wireframe only, or both; Opacity is the whole map's; Lighting Flat draws its colors unshaded. All of them change the map in place: no surface is built again. Its Reset puts back the settings it shows. It still has no Colors, Hidden, Tolerance or Rims: a Difference is always by side and has no Hide within, section gap or rims.
+- Measured on Inferior Monkey c943, Tube against Voxel remesh (Tube lies inside, so the map is all A inside B), with a real mouse: Wire hides the filled surface and shows the wireframe, and the too-small color set to green turns every one of the map's solid blue vertices green, with the same surfaces on the GPU.
+- With the defaults the Difference paints the same bytes as before.
+- Tests: the panel's rows and Reset (`test_errorlook.mjs`), the Difference following the palette, Opacity, Surface and Lighting (`test_compare.mjs`, new test). `tools/check_app.py --only errordisplay`, 9 of 9 (one new step).
+
 ## 2.82.0 — 2026-12-12
 
 ### An error map in the 3D render, and more of how the error is drawn

@@ -3600,6 +3600,38 @@ def errordisplay(c: Chrome, r: Report, ctx):
     r.check('Rim points off takes them away, on again with size 6 draws them 6 px across in every pane',
             off and off['points'] is None and big and big['points'] and big['points']['size'] == 6,
             {'off': off and off['points'], 'big': big and big['points']})
+    # The Difference's panel (2.83.0): its palette and surface, Wire clicked with a real mouse. Tube lies
+    # inside Voxel remesh, so this Difference is A inside B: its solid vertices are blue, and turn green.
+    ddisp = f'{COMPARE}.panes[2].layers[0].legendRefs.display'
+    js(c, f'{COMPARE}.setDisplayOpen({COMPARE}.panes[2], true)')
+    c.settle(1)
+    dstate = f"""(() => {{ const l = {COMPARE}.panes[2].layers[0]; const out = {{}};
+        l.pane.renderer.scene.traverse((o) => {{ if (o.parent?.name !== l.key || !o.userData.part) return;
+          out[o.userData.part] = o.visible;
+          if (o.userData.part !== 'surface') return;
+          const a = o.geometry.getAttribute('color').array;
+          if (!window.__dsolid) {{ window.__dsolid = [];
+            for (let k = 0; k < a.length / 4; k += 1) if (a[4 * k + 3] > 0.99 && a[4 * k + 2] > a[4 * k] + 0.3) window.__dsolid.push(k); }}
+          out.solid = window.__dsolid.length;
+          out.blue = window.__dsolid.filter((k) => a[4 * k + 2] > a[4 * k + 1] + 0.05 && a[4 * k + 2] > a[4 * k]).length;
+          out.green = window.__dsolid.filter((k) => a[4 * k + 1] > a[4 * k] + 0.3 && a[4 * k + 1] > a[4 * k + 2] + 0.3).length; }});
+        return out; }})()"""
+    js(c, 'window.__dsolid = null')
+    dbefore = js(c, dstate)
+    click(*center(f"[...{ddisp}.root.querySelectorAll('button')].find((b) => b.textContent === 'Wire')"))
+    c.settle(1)
+    js(c, f"""(() => {{ const w = {ddisp}.values.smallColor.color; w.value = '#00ff00';
+        w.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()""")
+    c.settle(1)
+    dafter = js(c, dstate)
+    r.check('the Difference\'s panel has the palette and the surface: Wire draws it on its wireframe only, and its '
+            'solid A inside B turns from blue to the green picked, in place',
+            dbefore.get('surface') is True and dafter.get('surface') is False and dafter.get('wireframe') is True
+            and dbefore['solid'] > 0 and dbefore['blue'] == dbefore['solid'] and dafter['green'] == dbefore['solid']
+            and js(c, f"{COMPARE}.errorDisplay.fill") == 'wire' and js(c, surfaces) == meshes,
+            {'before': dbefore, 'after': dafter})
+    js(c, f"{COMPARE}.setErrorDisplay({{ fill: 'solid', smallColor: '#3b73eb' }}); {COMPARE}.setDisplayOpen({COMPARE}.panes[2], false)")
+    c.settle(1)
     c.wait_for("""(() => { try { return Object.values(JSON.parse(localStorage.getItem('sbfsem:compare-settings')))
         .some((s) => s.errorDisplay?.colors === 'size' && s.errorDisplay?.rimSize === 6 && s.panes?.[0]?.displayOpen); }
         catch (e) { return false; } })()""", 5)
