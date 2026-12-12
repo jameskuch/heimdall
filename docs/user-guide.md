@@ -3758,6 +3758,29 @@ Unticking **error** while a map is being measured cancels the measurement.
 The status line next to the toolbar never reports a success over a failure:
 if any pane failed it says how many, in a red band.
 
+### The 3D render's error map
+
+Since 2.82.0 a cell in the 3D render can be held to its own annotations as Render
+compare's error layers are: open the cell's panel, then **Error map** → **Show
+error map**. The server measures the surface on screen (Inferior Monkey c943, 45,000
+vertices, takes about 6 s), then paints it: red where the surface is too big
+(outside the annotations), blue where it is too small (inside them, short of their
+rims), faint where they agree, with the annotations' rims colored by how far the
+surface is from them. The section's line says the result (*too big 82 % · too small
+0 %*); a cell drawn cut or colored on the IPL (Clip IPL, Color by IPL depth) or on
+the flattened IPL is left plain and the section says why, since the server would
+measure the whole surface as it lies.
+
+Its legend sits at the bottom left of the view, with the same three stages as
+Render compare's (brief, full, a chip). Full, it has the color bar with the
+distance drawn full red and blue (one for every cell showing its map: the largest
+98th percentile, or a value you type), **Hide within**, and **Display**, the same
+panel as Render compare's, sharing its look: set it in either place and both
+follow. Its numbers are the selected cell's. Hide within, the scale typed, the open
+panel and the stage are kept in the browser; whether a cell shows its map is kept
+with the cell, so Undo, Redo and a restored session bring it back (painted again
+from the map it has, not measured again).
+
 ### Error maps: where a render and its annotations disagree
 
 Every solid layer has an **error** box in its editor (and the toolbar's **Error**
@@ -3835,17 +3858,34 @@ share of each side past the tolerance and its farthest point; click it and every
 pane flies to that point and turns about it, as a worst spot does. The strip
 belongs to its pane, and whether it is open is kept with the settings.
 
+**How much of the legend shows** (since 2.82.0). A pane's legend opens **brief**:
+a line or two, the error and nothing to set (the share too big and too small past
+the tolerance with their means, how much agrees, then the mean distance, its 95th
+percentile and its farthest). The two arrows on the legend's top right edge show
+more (**▴**: the full legend, with the color bar, Hide within, Display, By section
+and Worst spots) or less (**▾**). Below brief the legend is **hidden**, all but a
+chip at the bottom left of the pane with the overall error, the mean distance
+between the render and its annotations both ways (*▴ error 0.197 µm*; a
+Difference's mean |d|); click it to open the legend again. Each pane keeps its own,
+with the rest of Render compare's settings.
+
 **Display** (since 2.81.0), the first button in that row, opens a panel of how the
-error is drawn, under the row. Every setting is one for every error layer in every
-pane, changes the picture only (the numbers, Worst spots and By section are
-measured as before), is rewritten in place as you drag, and is kept with the rest
-of Render compare's settings; **Reset** goes back to the look it starts with.
+error is drawn, under the row. Every setting is one for every error map on the
+page, in every pane and in the 3D render (since 2.82.0: the look is the
+browser's, kept under Settings → *Error map look*), changes the picture only (the
+numbers, Worst spots and By section are measured as before), is rewritten in
+place as you drag, and is kept; **Reset** goes back to the look it starts with. In
+a wide legend the panel sets its rows two to a line.
 
 - **Colors**: **By side** (the default) draws too big in red and too small in
-  blue. **By size** drops the side and draws the error ramp the 3D render's error
-  drawer uses, light gray, amber half way and red at the scale, whichever side, for
-  when how far off matters more than which way; the bar then runs from 0 at its
-  left and its middle reads *off by, either side*.
+  blue. **By size** drops the side and draws the error ramp, light gray, amber
+  half way and red at the scale, whichever side, for when how far off matters
+  more than which way; the bar then runs from 0 at its left and its middle reads
+  *off by, either side*.
+- **Palette** (2.82.0): the three colors the error runs between, too small,
+  agreeing and too big, as swatches to pick from; the bar follows. By size runs
+  from the middle one to the last, through amber while the last is the default
+  red, and has no too-small color.
 - **Agreeing**: how opaque the surface is where it agrees, 12.5 % by default. At
   0 % only the error is drawn; at 100 % the whole surface is solid, as before
   2.68.0.
@@ -3858,8 +3898,21 @@ of Render compare's settings; **Reset** goes back to the look it starts with.
   within half the gap between annotated sections, the error every render has, and
   starts the color past it; **None** starts the color at 0. The numbers keep the
   section gap either way.
-- **Rim points**: the samples along every annotation's rim, shown or not, and how
-  many pixels across (3 by default).
+- **Surface** (2.82.0): the error painted on the **Filled** surface (the
+  default), on its **Wire**frame only, so what lies behind shows through, or
+  **Both**. A layer's own Surface and Wire boxes still apply.
+- **Opacity** (2.82.0): how opaque the whole error surface is, on top of the
+  opacities above, 100 % by default; lower it to see the annotations and rims
+  through the surface.
+- **Lighting** (2.82.0): **Lit** (the default) shades the surface by the scene's
+  lights; **Flat** draws every color as it is on the bar, with no light or shade.
+- **Rims**: the samples along every annotation's rim, shown or not, as **Dots**
+  or as a **Line** joining each annotation's samples around it (2.82.0); their
+  **Size** in pixels, or the line's **Width** (3 by default, the same at every
+  zoom); a **Stroke**, an outline this many pixels wide around every dot or along
+  both sides of the line, in its own color (none by default: dark sets light rims
+  off a light surface); and the **Rim color**, **By error** or **One color**, a
+  color you pick, solid, to see where the annotations are.
 
 A Difference pane's legend has the same button, with the two settings it follows,
 Agreeing and Solid from, set there or in any error legend.

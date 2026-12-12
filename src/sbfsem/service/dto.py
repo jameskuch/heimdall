@@ -692,7 +692,10 @@ class DeviationResultDTO(BaseModel):
     (positive where the render encloses it), ``signed_scale_um`` the 98th
     percentile of both sizes pooled, ``signed`` the area on each side, and
     ``signed_spots`` the worst places on each side past the tolerance, and
-    ``signed_sections`` the same error section by section.
+    ``signed_sections`` the same error section by section.  ``rim_ring`` is the
+    annotation each displayed rim point is on (an index into the cell's
+    annotations as the measurement numbers them: discs, then traced outlines);
+    one annotation's points are consecutive and run in order around it.
     """
 
     mesh_id: str | None = None
@@ -718,6 +721,7 @@ class DeviationResultDTO(BaseModel):
     signed: DeviationSignedDTO | None = None
     signed_spots: list[DeviationSignedSpotDTO] = Field(default_factory=list)
     signed_sections: DeviationSectionsDTO | None = None
+    rim_ring: list[int] = Field(default_factory=list)
 
 
 class DiffResultDTO(BaseModel):

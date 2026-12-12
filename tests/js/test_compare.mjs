@@ -213,6 +213,7 @@ export class Renderer3D {
   setMesh(key, mesh, opts) {
     this.calls.push(['setMesh', mesh && mesh.mesh_id, opts && !!opts.vertexColors, key]);
     this.colors.set(key, (opts && opts.vertexColors) || null);
+    (this.finishes ??= new Map()).set(key, opts?.material ?? null);
     if (mesh && mesh.n_faces) this.meshes.set(key, mesh); else this.meshes.delete(key);
     // A new object: its surface is on and its wireframe off until the caller says otherwise.
     this.surfaces.set(key, true); this.wires.set(key, false);
@@ -233,6 +234,16 @@ export class Renderer3D {
     this.colors.set(key, Float32Array.from(rgba));
     return true;
   }
+  // As the real one (2.82.0): the rims as dots or a line, four numbers a point.
+  setRims(key, xyz, colors, opts = {}) {
+    this.calls.push(['setRims', key, opts.size ?? 3, opts.style ?? 'dots']);
+    this.points.set(key, {
+      visible: true, size: opts.size ?? 3, style: opts.style ?? 'dots', stroke: opts.stroke ?? 0,
+      strokeColor: opts.strokeColor, ring: opts.ring ?? null,
+    });
+    this.pointColors.set(key, Float32Array.from(colors));
+  }
+  recolorRims(key, rgba) { return this.recolorPoints(key, rgba); }
   recolorPoints(key, rgba) {
     const held = this.pointColors.get(key);
     if (!held || held.length !== rgba.length || held.length % 4) return false;
@@ -242,6 +253,7 @@ export class Renderer3D {
   removeDiscs(key) { this.calls.push(['removeDiscs', key]); }
   setDiscs(key, nodes, opts) { this.calls.push(['setDiscs', !!this.disposed, key]); this.discOpts.set(key, opts); }
   setSurface(key, on) { this.calls.push(['setSurface', key, !!on]); this.surfaces.set(key, !!on); }
+  setCellMaterial(key, finish) { this.calls.push(['setCellMaterial', key, finish]); (this.finishes ??= new Map()).set(key, finish); return true; }
   setWireframe(key, on) { this.calls.push(['setWireframe', key, !!on]); this.wires.set(key, !!on); }
   setWireframeStyle() {}
   setStyle(key, opts) {
@@ -325,7 +337,7 @@ for (const name of ['compare.js', 'comparelayers.js', 'api.js', 'jobcard.js', 'l
   'shifts.js', 'shiftlayer.js', 'shiftpanel.js', 'shiftlegend.js', 'fatlines.js', 'renderoptions.js',
   'render-schema.js', 'compareoptions.js', 'renderform.js', 'renderestimate.js', 'regstatus.js',
   'renderconflicts.js', 'renderfallback.js', 'conflictpanel.js', 'viewcube.js', 'settings.js', 'damaged.js',
-  'registrations.js', 'pivot.js', 'renderpanel.js', 'errorpaint.js', 'comparesettings.js']) {
+  'registrations.js', 'pivot.js', 'renderpanel.js', 'errorpaint.js', 'errorlook.js', 'comparesettings.js']) {
   let text = fs.readFileSync(path.join(jsDir, name), 'utf8');
   text = text.replace("'./render3d.js'", "'./render3d_stub.js'");
   fs.writeFileSync(path.join(tmp, name), text);
@@ -338,6 +350,7 @@ const co = await mod('compareoptions.js');
 const schema = await mod('render-schema.js');
 const rp = await mod('renderpanel.js');
 const ep = await mod('errorpaint.js');
+const look = await mod('errorlook.js');
 const { JobCard } = await mod('jobcard.js');
 const { POLL_TIMING } = await mod('api.js');
 const { state, DEFAULT_RENDER } = await mod('state.js');
@@ -563,7 +576,7 @@ test('Compare builds the technique panes one after another, then the difference'
   assert.equal(painted[11], ep.AGREE_OPACITY, 'where they agree it is faint');
   assert.equal(painted[3], 1, 'solid from half the scale');
   assert.ok(painted[0] > painted[2] && painted[4] < painted[6], 'red outside, blue inside');
-  assert.equal(diff.legend.children[0].style.background, ep.signedFaintGradient(0.2));
+  assert.equal(diff.legendRefs.bar.style.background, ep.signedFaintGradient(0.2));
 });
 
 test('a second Compare with nothing changed rebuilds nothing', async () => {
@@ -3326,7 +3339,7 @@ test('the error map is red where the render is too big, blue where it is too sma
   assert.ok(rim[2] > rim[0], `a rim the surface stops short of is blue: ${Array.from(rim)}`);
   // The legend: blue to red about 0, faint in the middle, the shares on each side, the scale both ways.
   const refs = layer.legendRefs;
-  assert.equal(layer.legend.children[0].style.background, ep.signedFaintGradient(0.3, { tolerance: 0.035 }));
+  assert.equal(layer.legendRefs.bar.style.background, ep.signedFaintGradient(0.3, { tolerance: 0.035 }));
   assert.equal(refs.hide.out.textContent, 'off');
   assert.equal(refs.hide.slider.value, '0');
   assert.equal(refs.left.textContent, '−0.30');
@@ -3484,7 +3497,7 @@ test('Display (2.81.0): how the error is drawn, set in any pane\'s legend, in ev
   assert.deepEqual(meshes(), drawn, 'still no mesh drawn again');
   // Kept, and put back.
   const kept = view.settings();
-  assert.deepEqual(kept.errorDisplay, { colors: 'size', agree: 0, solidAt: 0.8, ghost: 0.04, tolerance: 'off', rims: true, rimSize: 6 });
+  assert.deepEqual(kept.errorDisplay, { ...look.ERROR_DISPLAY, colors: 'size', agree: 0, solidAt: 0.8, tolerance: 'off', rimSize: 6 });
   assert.deepEqual(kept.panes.map((p) => p.displayOpen), [true, false, false]);
   const again = makeView(3).view;
   assert.equal(again.applySettings(JSON.parse(JSON.stringify(kept))), true);
@@ -3496,11 +3509,11 @@ test('Display (2.81.0): how the error is drawn, set in any pane\'s legend, in ev
   diff.legendRefs.display.button.fire('click', {});
   assert.equal(dui.root.hidden, false);
   dui.reset.fire('click', {});
-  assert.deepEqual(view.errorDisplay, { colors: 'size', agree: 0.125, solidAt: 0.5, ghost: 0.04, tolerance: 'off', rims: true, rimSize: 6 });
+  assert.deepEqual({ ...view.errorDisplay }, { ...look.ERROR_DISPLAY, colors: 'size', tolerance: 'off', rimSize: 6 });
   assert.equal(dui.reset.disabled, true);
   // Reset: the look it started with.
   ui.reset.fire('click', {});
-  assert.deepEqual(view.errorDisplay, { colors: 'side', agree: 0.125, solidAt: 0.5, ghost: 0.04, tolerance: 'auto', rims: true, rimSize: 3 });
+  assert.deepEqual({ ...view.errorDisplay }, { ...look.ERROR_DISPLAY });
   assert.deepEqual(Array.from(layers[0].pane.renderer.colors.get(layers[0].key)),
     Array.from(ep.signedErrorPaint(server.deviationSigned ?? [0.1, 0, -0.3], 0.3, null, { tolerance: 0.035 })));
   assert.equal(refs.bar.style.background, ep.signedFaintGradient(0.3, { tolerance: 0.035 }));
@@ -3670,7 +3683,7 @@ test('an error map from a server without its sides keeps the gray-to-red ramp', 
   const third = Array.from(colors.slice(6, 9));
   assert.ok(third.every((v, c) => Math.abs(v - ep.errorColorAt(0.3, 0.5)[c]) < 1e-6),
     `the third vertex, 0.3 of 0.5 on the old ramp: ${third}`);
-  assert.equal(layer.legend.children[0].style.background.includes('rgb(255,176,0)'), true, 'amber in the bar');
+  assert.equal(layer.legendRefs.bar.style.background.includes('rgb(255,176,0)'), true, 'amber in the bar');
   assert.equal(layer.legendRefs.left.textContent, '0');
   assert.match(layer.legendRefs.middle.textContent, /render ↔ annotations/);
   assert.doesNotMatch(layer.legendRefs.stats.textContent, /too big/);
@@ -3712,6 +3725,78 @@ test('error paint on two layers of one pane shares one ramp and one scale', asyn
   }
   view.setLayerVisible(pane.layers[0], false);
   assert.equal(pane.legend.hidden, false);
+});
+
+test('each pane\'s legend opens brief, steps to its settings or to a chip with the overall error, and is kept', async () => {
+  resetServer({ deviationScale: 0.3 });
+  const { view } = makeView(2);
+  await view.build(record);
+  tick(view, 0);
+  tick(view, 1);
+  await idle(view);
+  const [pane, other] = view.panes;
+  const layer = pane.layers[0];
+  assert.equal(pane.legendStage, 'brief');
+  assert.ok(pane.legend.classList.contains('stage-brief'));
+  assert.equal(layer.legend.children[0].className, 'legend-brief');
+  const lines = layer.legendRefs.brief.textContent.split('\n');
+  assert.equal(lines.length, 2, 'a line or two');
+  assert.match(lines[0], /^too big \d+ %/);
+  assert.match(lines[1], /^error \d\.\d{3} µm mean/);
+  assert.equal(pane.stage.chip.hidden, true);
+  pane.stage.more.fire('click', { stopPropagation() {} });
+  assert.equal(pane.legendStage, 'full');
+  assert.ok(pane.legend.classList.contains('stage-full'));
+  pane.stage.less.fire('click', { stopPropagation() {} });
+  pane.stage.less.fire('click', { stopPropagation() {} });
+  assert.equal(pane.legendStage, 'hidden');
+  assert.equal(pane.legend.hidden, true);
+  assert.equal(pane.stage.chip.hidden, false);
+  assert.equal(pane.stage.chip.textContent, `▴ error ${layer.deviation.deviation.mean_um.toFixed(3)} µm`);
+  assert.equal(other.legend.hidden, false, 'each pane its own');
+  assert.equal(other.stage.chip.hidden, true);
+  assert.deepEqual(view.settings().panes.map((p) => p.legendStage), ['hidden', 'brief']);
+  const again = makeView(2).view;
+  assert.equal(again.applySettings(view.settings()), true);
+  assert.deepEqual(again.panes.map((p) => p.legendStage), ['hidden', 'brief']);
+  pane.stage.chip.fire('click', { stopPropagation() {} });
+  assert.equal(pane.legendStage, 'brief');
+  assert.equal(pane.legend.hidden, false);
+});
+
+test('Display → Surface, Lighting, Opacity and the palette reach every error layer; a plain layer keeps its own', async () => {
+  resetServer({ deviationScale: 0.3 });
+  const { view } = makeView(2);
+  await view.build(record);
+  tick(view, 0);
+  await idle(view);
+  const r = view.panes[0].renderer;
+  const key = view.panes[0].layers[0].key;
+  const plainKey = view.panes[1].layers[0].key;
+  try {
+    view.setErrorDisplay({ fill: 'wire' });
+    assert.equal(r.surfaces.get(key), false);
+    assert.equal(r.wires.get(key), true);
+    assert.equal(view.panes[1].renderer.wires.get(plainKey), false, 'no error map: its own wireframe box');
+    view.setErrorDisplay({ fill: 'both', lighting: 'flat' });
+    assert.equal(r.surfaces.get(key), true);
+    assert.equal(r.wires.get(key), true);
+    assert.equal(r.finishes.get(key), 'Unlit');
+    view.setErrorDisplay({ lighting: 'lit' });
+    assert.equal(r.finishes.get(key), null);
+    const before = r.colors.get(key)[3];
+    view.setErrorDisplay({ opacity: 0.5 });
+    assert.ok(Math.abs(r.colors.get(key)[3] - before * 0.5) < 1e-6, 'every vertex at half its opacity');
+    view.setErrorDisplay({ bigColor: '#00ff00' });
+    assert.match(view.panes[0].layers[0].legendRefs.bar.style.background, /rgba\(0,255,0,0\.5\) 100%/);
+    // Drawn again from scratch (the map built anew), the look still holds.
+    view.setErrorDisplay({ fill: 'wire', lighting: 'flat' });
+    view._paintError(view.panes[0].layers[0]);
+    assert.equal(r.surfaces.get(key), false);
+    assert.equal(r.finishes.get(key), 'Unlit');
+  } finally {
+    view.setErrorDisplay({ ...look.ERROR_DISPLAY });
+  }
 });
 
 test('the pane count is 1 to 6, panes are added and taken away at the end, and the rest are kept', async () => {
@@ -4272,7 +4357,7 @@ test('a hidden layer\'s error map draws its rim points hidden too, and showing t
   tick(view, 0);
   await idle(view);
   assert.ok(layer.deviation, 'the map was measured');
-  assert.ok(calls(pane.renderer, 'setPoints').some((c) => c[1] === layer.key), 'with its rim points');
+  assert.ok(calls(pane.renderer, 'setRims').some((c) => c[1] === layer.key), 'with its rim points');
   assert.equal(pane.renderer.points.get(layer.key).visible, false, 'a hidden layer\'s points are not drawn');
   view.setLayerVisible(layer, true);
   assert.equal(pane.renderer.points.get(layer.key).visible, true);

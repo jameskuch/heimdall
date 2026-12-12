@@ -71,9 +71,9 @@ export function divergingColors(values, scale, out = null) {
 }
 
 /** The error ramp at 0..1 written into `colors` at offset `o` (the one place the three stops are interpolated). */
-function rampInto(colors, o, x) {
+function rampInto(colors, o, x, stops = ERROR_STOPS) {
   const t = x * 2;
-  const [from, to] = t < 1 ? [ERROR_STOPS[0], ERROR_STOPS[1]] : [ERROR_STOPS[1], ERROR_STOPS[2]];
+  const [from, to] = t < 1 ? [stops[0], stops[1]] : [stops[1], stops[2]];
   const w = t < 1 ? t : t - 1;
   for (let c = 0; c < 3; c += 1) colors[o + c] = from[c] + (to[c] - from[c]) * w;
 }
@@ -187,8 +187,8 @@ export function signedErrorAlpha(value, scale, {
 }
 
 /** The map by side's color at a signed distance, past the tolerance: [r, g, b] in float64. */
-function signedRgb(value, scale, tolerance = 0) {
-  const [neg, mid, pos] = SIGNED_STOPS;
+function signedRgb(value, scale, tolerance = 0, stops = SIGNED_STOPS) {
+  const [neg, mid, pos] = stops;
   const { tol, span } = bandOf(scale, tolerance);
   let t;
   if (Number.isNaN(value)) t = 1;
@@ -210,10 +210,12 @@ function signedRgb(value, scale, tolerance = 0) {
  * would not show; a `threshold` draws everything nearer than it as a ghost.  Without
  * either it is `signedErrorColors` exactly.
  */
-export function signedErrorPaint(values, scale, out = null, { tolerance = 0, threshold = 0, ...look } = {}) {
+export function signedErrorPaint(values, scale, out = null, {
+  tolerance = 0, threshold = 0, stops = SIGNED_STOPS, opacity = 1, ...look
+} = {}) {
   const n = values.length;
   const rgba = out && out.length === n * 4 ? out : new Float32Array(n * 4);
-  const [neg, mid, pos] = SIGNED_STOPS;
+  const [neg, mid, pos] = stops;
   const { tol, span } = bandOf(scale, tolerance);
   const opts = { ...look, tolerance: tol, threshold };
   for (let i = 0; i < n; i += 1) {
@@ -230,17 +232,17 @@ export function signedErrorPaint(values, scale, out = null, { tolerance = 0, thr
     rgba[4 * i] = mid[0] + (end[0] - mid[0]) * w;
     rgba[4 * i + 1] = mid[1] + (end[1] - mid[1]) * w;
     rgba[4 * i + 2] = mid[2] + (end[2] - mid[2]) * w;
-    rgba[4 * i + 3] = signedErrorAlpha(v, scale, opts);
+    rgba[4 * i + 3] = signedErrorAlpha(v, scale, opts) * opacity;
   }
   return rgba;
 }
 
 /** The map by size's color at a distance (its sign dropped), past the tolerance: [r, g, b]. */
-function sizeRgb(value, scale, tolerance = 0) {
+function sizeRgb(value, scale, tolerance = 0, ramp = ERROR_STOPS) {
   const { tol, span } = bandOf(scale, tolerance);
   const x = Number.isNaN(value) ? 1 : Math.min(1, Math.max(0, Math.abs(value) - tol) / span);
   const out = [0, 0, 0];
-  rampInto(out, 0, x);
+  rampInto(out, 0, x, ramp);
   return out;
 }
 
@@ -251,7 +253,9 @@ function sizeRgb(value, scale, tolerance = 0) {
  * gray, solid from `solidAt` of the way past it, the threshold's band a ghost with sharp
  * edges.
  */
-function faintGradient(scale, { tolerance = 0, threshold = 0, ...look } = {}, signed = true) {
+function faintGradient(scale, {
+  tolerance = 0, threshold = 0, stops = SIGNED_STOPS, ramp = ERROR_STOPS, opacity = 1, ...look
+} = {}, signed = true) {
   const s = scale > 0 ? scale : 1;
   const { tol, span } = bandOf(s, tolerance);
   const thr = Math.min(Math.max(0, Number(threshold) || 0), s);
@@ -263,29 +267,30 @@ function faintGradient(scale, { tolerance = 0, threshold = 0, ...look } = {}, si
   const at = signed ? [...side.slice(1).reverse().map((d) => -d), ...side] : side;
   const fmt = (x) => Number(x.toFixed(3));
   const stop = (d, a) => {
-    const rgb = (signed ? signedRgb(d, s, tol) : sizeRgb(d, s, tol)).map((c) => Math.round(c * 255)).join(',');
+    const rgb = (signed ? signedRgb(d, s, tol, stops) : sizeRgb(d, s, tol, ramp))
+      .map((c) => Math.round(c * 255)).join(',');
     const place = signed ? 50 + 50 * d / s : 100 * d / s;
-    return `rgba(${rgb},${fmt(a)}) ${fmt(place)}%`;
+    return `rgba(${rgb},${fmt(a * opacity)}) ${fmt(place)}%`;
   };
-  const stops = [];
+  const marks = [];
   const plain = (d) => signedErrorAlpha(d, s, { ...look, tolerance: tol });
   for (let k = 0; k < at.length; k += 1) {
     const d = at[k];
     // The threshold's edges, where the ghost begins and ends: two stops at one place.
     if (thr > 0 && k > 0 && at[k - 1] < -thr && d > -thr) {
-      stops.push(stop(-thr, plain(-thr)), stop(-thr, ghost));
+      marks.push(stop(-thr, plain(-thr)), stop(-thr, ghost));
     }
     if (thr > 0 && k > 0 && at[k - 1] < thr && d >= thr) {
-      stops.push(stop(thr, ghost), stop(thr, plain(thr)));
+      marks.push(stop(thr, ghost), stop(thr, plain(thr)));
       if (d === thr) continue;
     }
     if (thr > 0 && d === -thr) {
-      stops.push(stop(d, plain(d)), stop(d, ghost));
+      marks.push(stop(d, plain(d)), stop(d, ghost));
       continue;
     }
-    stops.push(stop(d, thr > 0 && Math.abs(d) < thr ? ghost : plain(d)));
+    marks.push(stop(d, thr > 0 && Math.abs(d) < thr ? ghost : plain(d)));
   }
-  return `linear-gradient(to right, ${stops.join(', ')})`;
+  return `linear-gradient(to right, ${marks.join(', ')})`;
 }
 
 /**
@@ -309,7 +314,9 @@ export function sizeFaintGradient(scale = 1, opts = {}) {
  * on the unsigned ramp (light gray, amber half way, red at the scale), its side dropped,
  * with the map by side's opacity, tolerance and threshold.  Four numbers a vertex.
  */
-export function sizeErrorPaint(values, scale, out = null, { tolerance = 0, threshold = 0, ...look } = {}) {
+export function sizeErrorPaint(values, scale, out = null, {
+  tolerance = 0, threshold = 0, ramp = ERROR_STOPS, opacity = 1, ...look
+} = {}) {
   const n = values.length;
   const rgba = out && out.length === n * 4 ? out : new Float32Array(n * 4);
   const { tol, span } = bandOf(scale, tolerance);
@@ -317,8 +324,8 @@ export function sizeErrorPaint(values, scale, out = null, { tolerance = 0, thres
   for (let i = 0; i < n; i += 1) {
     const v = values[i];
     const x = Number.isNaN(v) ? 1 : Math.min(1, Math.max(0, Math.abs(v) - tol) / span);
-    rampInto(rgba, 4 * i, x);
-    rgba[4 * i + 3] = signedErrorAlpha(v, scale, opts);
+    rampInto(rgba, 4 * i, x, ramp);
+    rgba[4 * i + 3] = signedErrorAlpha(v, scale, opts) * opacity;
   }
   return rgba;
 }

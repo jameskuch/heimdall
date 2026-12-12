@@ -4212,6 +4212,9 @@ class SbfsemService:
                                              np.asarray(found.vertex_um, dtype=float)))}
         if found.rim_enclosed is not None:
             detail["rim_enclosed"] = found.rim_enclosed.astype(np.int8).tolist()
+        # Which annotation each displayed rim point is on (2.82.0): the viewer joins them into lines.
+        if found.rim_ring is not None:
+            detail["rim_ring"] = found.rim_ring.astype(np.int64).tolist()
         if found.surface is not None:
             surface = found.surface
             detail["surface"] = DeviationSurfaceDTO(

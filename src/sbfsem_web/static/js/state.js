@@ -46,6 +46,9 @@ export const DEFAULT_DISPLAY = Object.freeze({
   showSurface: true,
   showWireframe: false,
   showSkeleton: false,
+  // The surface held to the cell's own annotations and painted by the error (2.82.0; the cell
+  // panel's Error map): measured by the server, drawn as the page's one look (errorlook.js).
+  showError: false,
   // null means "use the cell's own color".
   wireframeColor: null,
   wireframeOpacity: 1,

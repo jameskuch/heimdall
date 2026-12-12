@@ -101,6 +101,12 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:compare-settings'],
   },
   {
+    id: 'error-display', label: 'Error map look',
+    help: 'How every error map is drawn, in Render compare and the 3D render (the legend\'s Display panel), and the '
+      + '3D render\'s error legend: Hide within, the scale typed, the open panel and how much of it shows',
+    keys: ['sbfsem:error-display', 'sbfsem:render-error'],
+  },
+  {
     id: 'report', label: 'Report options',
     help: 'Render compare’s report: the viewpoints, sign, paper and what to include, as last chosen',
     keys: ['sbfsem:compare-report'],

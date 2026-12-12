@@ -1931,6 +1931,52 @@ table.rep-matrix tbody tr:hover { background: none; }
 .error-display .choice:hover, .error-display .reset:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.5); }
 .error-display .reset:disabled { opacity: 0.4; cursor: default; }
 .error-display .foot { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
+.error-display input[type="color"] {
+  flex: none; width: 24px; height: 16px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 3px; background: none; cursor: pointer;
+}
+.error-display input[type="color"]::-webkit-color-swatch-wrapper { padding: 1px; }
+.error-display input[type="color"]::-webkit-color-swatch { border: none; border-radius: 2px; }
+.error-display input:disabled, .error-display .choice:disabled { opacity: 0.4; cursor: default; }
+/* The error legend's three stages (2.82.0, errorlook.js stageControls): brief shows a line or two of
+   the error, full the bar and its settings, hidden only the chip at the bottom left. */
+.legend-brief { font-family: var(--mono); color: #dfe5ec; white-space: pre-line; line-height: 1.35; }
+.compare-legend.stage-brief .legend-section > :not(.legend-brief),
+.render-error-legend.stage-brief > :not(.legend-brief):not(.legend-stage):not(.render-error-title) { display: none !important; }
+.compare-legend:not(.stage-brief) .legend-brief { display: none; }
+.compare-legend.stage-brief .legend-section + .legend-section:not([hidden]) { margin-top: 2px; }
+/* The arrows sit on the legend's top edge, a tab over the view: they take none of its rows. */
+.legend-stage {
+  position: absolute; right: 8px; bottom: 100%; display: flex; gap: 1px;
+  pointer-events: auto;
+}
+.legend-stage button, .legend-chip {
+  padding: 0 7px; border: 0; border-radius: 5px 5px 0 0; background: rgba(0, 0, 0, 0.55);
+  color: #dfe5ec; font: 11px/16px var(--mono); cursor: pointer;
+}
+.legend-stage button:hover:not(:disabled), .legend-chip:hover { background: rgba(0, 0, 0, 0.75); }
+.legend-stage button:disabled { color: rgba(223, 229, 236, 0.35); cursor: default; }
+.legend-chip {
+  position: absolute; left: 8px; bottom: 6px; z-index: 2; border-radius: 5px;
+  padding: 1px 8px; pointer-events: auto;
+}
+.legend-chip[hidden] { display: none; }
+#viewport > .legend-chip { left: 12px; bottom: 38px; }
+/* A wide legend sets its Display panel in two columns: two rows side by side. */
+.compare-legend { container-type: inline-size; }
+@container (min-width: 520px) {
+  .error-display { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); }
+}
+/* The 3D render's error map (2.82.0, rendererror.js): its legend at the bottom left of the view, over
+   the scale bar, as dark as Render compare's in either theme. */
+#viewport .render-error-legend {
+  left: 12px; right: auto; bottom: 38px; width: min(460px, calc(100% - 24px)); box-sizing: border-box;
+  z-index: 2; font-size: 11px;
+}
+.render-error-legend [hidden] { display: none !important; }
+/* The title wraps: without a map it is the one line saying why. */
+.render-error-title { margin-bottom: 3px; font-family: var(--mono); color: #dfe5ec; }
+.render-error-title .state { color: #b8c2cd; }
 .error-threshold .sections-toggle.on { border-color: rgba(255, 255, 255, 0.55); background: rgba(255, 255, 255, 0.12); }
 .error-threshold .spots-toggle:hover, .error-threshold .sections-toggle:hover { border-color: rgba(255, 255, 255, 0.5); }
 /* The error by section (2.74.0): two lanes, too big above and too small below, then the ends and a readout. */

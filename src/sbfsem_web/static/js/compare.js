@@ -63,7 +63,7 @@ import {
   mostAccurateRender, techniqueGroups, SPEED_TIERS, speedTierRender, speedTierPixel,
 } from './renderpanel.js';
 import {
-  sectionAtFraction, sectionLanes, signedErrorPaint, signedFaintGradient, sizeErrorPaint, sizeFaintGradient, stripScale,
+  sectionAtFraction, sectionLanes, signedErrorPaint, signedFaintGradient, stripScale,
   stripSegments, worstSpots,
 } from './errorpaint.js';
 import {
@@ -80,9 +80,13 @@ import {
   registrationChoices, copyLoadBody, correctionName, copyLabel,
 } from './registrations.js';
 import {
-  ERROR_DISPLAY, ERROR_DISPLAY_RANGES, SETTINGS_VERSION, displayNumber, keptLayer, normalizeErrorDisplay,
-  restoredSettings,
+  SETTINGS_VERSION, keptLayer, restoredSettings,
 } from './comparesettings.js';
+import {
+  DIFF_KEYS, displayPanel, errorLook, legendBrief, legendMiddle, legendStage, legendStats, lookFinish, lookGradient,
+  lookPaint, overallError, percentText, rimPaint, rimStyleOf, rimsRedrawn, stageControls, surfaceParts,
+  surfaceRedrawn, syncDisplayPanel, syncStage,
+} from './errorlook.js';
 
 /** The render options the measurement endpoints accept: the whole of a layer's
  * snapshot (`builtOptions`).  They come from the render schema, so a layer, the
@@ -118,10 +122,6 @@ function signedMap(dev, mesh) {
 }
 
 /** A share of the surface's area as a percent: 0.4 % rather than 0 %. */
-function percentText(share) {
-  const p = 100 * (share || 0);
-  return `${p > 0 && p < 1 ? p.toFixed(1) : Math.round(p)} %`;
-}
 
 // The Position shift layer of a pane lives under its own key: it does not depend
 // on the pane's layers, so a failed build or a cleared layer leaves it alone.
@@ -265,7 +265,7 @@ export class CompareView {
    */
   constructor(grid, {
     onStatus, summary, onRunningChange, shiftHost, caps, cell, mainSettings, sendToMain, panel,
-    errorToggle, onContextMenu, volumeInfo, estimates, fitPixel, onPivotOff, level,
+    errorToggle, onContextMenu, volumeInfo, estimates, fitPixel, onPivotOff, level, look,
   } = {}) {
     this.grid = grid;
     this.volumeInfo = volumeInfo || (() => null);
@@ -321,9 +321,11 @@ export class CompareView {
     // The error map by side draws what is nearer the annotations than this (µm) as a ghost,
     // in every error layer (2.72.0: the legend's Hide within slider); 0 hides nothing.
     this.errorThreshold = 0;
-    // How the error is drawn (2.81.0: the legend's Display panel), one setting for every error
-    // layer; the Difference map follows its opacity and Solid from.
-    this.errorDisplay = { ...ERROR_DISPLAY };
+    // How the error is drawn (2.81.0: the legend's Display panel), one look for every error
+    // layer, the page's since 2.82.0 (errorlook.js): the 3D render's error map shares it, and a
+    // change there reaches these maps at once.  The Difference map follows its opacities.
+    this._look = look || errorLook();
+    this._look.subscribe((next, was) => this._lookChanged(next, was));
     this.syncEnabled = true;
     this._syncing = false;
     this._outdated = false;  // the cell picker now names another cell or load
@@ -457,6 +459,7 @@ export class CompareView {
       shift: false,           // the Position shift layer (shared settings, the strip)
       spots: false,           // the error map's Worst spots list is open (2.73.0)
       displayOpen: false,     // the error map's Display panel is open (2.81.0)
+      legendStage: 'brief',   // how much of the legend shows: hidden, brief or full (2.82.0)
       bySection: false,       // the error map's By section strip is shown (2.74.0)
       shiftLayer: null,       // the Position shift layer this pane draws (shiftlayer.js)
       damagedDrawn: null,     // which cell load and copy its damaged-section rings are of
@@ -480,9 +483,13 @@ export class CompareView {
     const viewport = document.createElement('div');
     viewport.className = 'compare-viewport';
     const legend = document.createElement('div');
-    legend.className = 'compare-legend';
+    legend.className = 'compare-legend stage-brief';
     legend.hidden = true;
-    pane.el.append(head, viewport, legend);
+    // 2.82.0: the legend's three stages, its arrows on its top edge and, hidden, a chip at the
+    // bottom left with the overall error.
+    pane.stage = stageControls({ onStage: (stage) => this.setLegendStage(pane, stage), help });
+    legend.append(pane.stage.tab);
+    pane.el.append(head, viewport, legend, pane.stage.chip);
     pane.head = head;
     pane.viewport = viewport;
     pane.legend = legend;
@@ -822,7 +829,7 @@ export class CompareView {
     const editing = this._editingLayer(pane);
     pane.layers = moveItem(pane.layers, from, to);
     // The legend sections follow the order too.
-    pane.legend.replaceChildren(...pane.layers.map((l) => l.legend));
+    pane.legend.replaceChildren(pane.stage.tab, ...pane.layers.map((l) => l.legend));
     this._legendLayout(pane);
     pane.editing = pane.layers.indexOf(editing);
     this._layersChanged(pane);
@@ -2650,8 +2657,10 @@ export class CompareView {
     const { pane, config, key } = layer;
     const r = pane.renderer;
     if (!colored) r.setWireframeStyle(key, { color: wireColorFor(config.color), opacity: 1 });
-    r.setSurface(key, config.surface);
-    r.setWireframe(key, config.wire);
+    // An error map is drawn filled, as its wireframe or both (Display → Surface, 2.82.0).
+    const parts = colored && layer.errorPainted ? surfaceParts(this.errorDisplay, config) : config;
+    r.setSurface(key, parts.surface);
+    r.setWireframe(key, parts.wire);
     r.setStyle(key, { ...(colored ? {} : { color: config.color }), opacity: config.opacity, visible: config.visible });
     r.setLayerOrder(key, this._layerIndex(layer));
     r.setZHide(key, pane.zRange ?? {});
@@ -2668,13 +2677,16 @@ export class CompareView {
   }
 
   /** Draw the layer's mesh (flat, or with `vertexColors`) and style it. */
-  _drawSurface(layer, vertexColors = null, { keepCamera = false } = {}) {
+  _drawSurface(layer, vertexColors = null, { keepCamera = false, error = false } = {}) {
     const { pane, config } = layer;
     const saved = keepCamera ? pane.renderer.cameraState() : null;
+    // An error map's finish is the look's (Display → Lighting, 2.82.0): Unlit when flat.
+    const finish = error ? lookFinish(this.errorDisplay) : null;
     pane.renderer.setMesh(layer.key, layer.mesh, vertexColors
-      ? { vertexColors, opacity: config.opacity }
+      ? { vertexColors, opacity: config.opacity, ...(finish ? { material: finish } : {}) }
       : { color: config.color, opacity: config.opacity });
     layer.colored = !!vertexColors;
+    layer.errorPainted = !!vertexColors && error;
     this._styleLayer(layer, layer.colored);
     if (saved) pane.renderer.restoreCamera(saved);
   }
@@ -2751,7 +2763,16 @@ export class CompareView {
 
   /** The pane's legend shows while some layer has a map; the ramp once, on the first section. */
   _legendLayout(pane) {
-    pane.legend.hidden = pane.layers.every((l) => l.legend.hidden);
+    const shown = !pane.layers.every((l) => l.legend.hidden);
+    pane.legend.hidden = !shown || pane.legendStage === 'hidden';
+    // The chip: the first shown layer's overall error (an error map's mean, a Difference's mean |d|).
+    const lead = pane.layers.find((l) => !l.legend.hidden);
+    const v = lead?.deviation ? overallError(lead.deviation) : (lead?.diff ? Number(lead.diff.mean_abs_um) : null);
+    if (pane.stage) {
+      syncStage(pane.stage, pane.legend, pane.legendStage, {
+        shown, chip: Number.isFinite(v) ? `${lead?.diff ? 'difference' : 'error'} ${v.toFixed(3)} µm` : '',
+      });
+    }
     let first = true;
     for (const layer of pane.layers) {
       const lead = !layer.legend.hidden && first;
@@ -2859,7 +2880,7 @@ export class CompareView {
     // draws what is nearer than it as a ghost (`_paintOptions`).
     const signed = signedMap(dev, layer.mesh);
     const buffers = signed ? this._errorBuffers(layer, scale) : null;
-    this._drawSurface(layer, signed ? buffers.surface : errorColors(dev.vertex_um, scale), { keepCamera: true });
+    this._drawSurface(layer, signed ? buffers.surface : errorColors(dev.vertex_um, scale), { keepCamera: true, error: true });
     this._drawRims(layer, signed ? buffers.rims : errorColors(dev.rim_um, scale));
     layer.painted = { deviation: dev, scale, threshold: this.errorThreshold, display: this.errorDisplay };
     this._legendShow(layer);
@@ -2890,27 +2911,37 @@ export class CompareView {
   _errorBuffers(layer, scale = this._errorScale()) {
     const dev = layer.deviation;
     const opts = this._paintOptions(layer);
-    const paint = this.errorDisplay.colors === 'size' ? sizeErrorPaint : signedErrorPaint;
+    const look = this.errorDisplay;
     const buffers = layer.paintBuffers || (layer.paintBuffers = {});
-    buffers.surface = paint(dev.vertex_signed_um, scale, buffers.surface, opts);
+    buffers.surface = lookPaint(dev.vertex_signed_um, scale, buffers.surface, opts, look);
     const rimSigned = dev.rim_signed_um?.length === dev.rim_um?.length;
-    buffers.rims = rimSigned ? paint(dev.rim_signed_um, scale, buffers.rims, opts) : null;
+    buffers.rims = rimSigned ? rimPaint(dev.rim_signed_um, scale, buffers.rims, opts, look) : null;
     return buffers;
   }
 
-  /** A layer's rim points as the Display panel says (shown or not, how big), colored `colors`. */
+  /**
+   * A layer's rims as the Display panel says (shown or not; dots or a line, their size, stroke),
+   * colored `colors`: four numbers a point, or three (an old unsigned map), made solid.
+   */
   _drawRims(layer, colors) {
     const { renderer } = layer.pane;
     const look = this.errorDisplay;
-    if (!look.rims || !colors) {
+    const dev = layer.deviation;
+    if (!look.rims || !colors || !dev?.rim_xyz?.length) {
       renderer.removePoints(layer.key);
       return;
     }
-    renderer.setPoints(layer.key, layer.deviation.rim_xyz, colors, { size: look.rimSize });
+    const n = dev.rim_xyz.length / 3;
+    const rgba = colors.length === n * 4 ? colors
+      : Float32Array.from({ length: n * 4 }, (_, i) => (i % 4 === 3 ? 1 : colors[3 * Math.floor(i / 4) + (i % 4)]));
+    renderer.setRims(layer.key, dev.rim_xyz, rgba, { ...rimStyleOf(look), ring: dev.rim_ring ?? null });
     // The points are a new object, visible until told otherwise: the style just applied to the
     // surface did not reach them, so a hidden layer would show its rim points on nothing.
     renderer.setStyle(layer.key, { visible: layer.config.visible });
   }
+
+  /** How the error is drawn: the page's look (errorlook.js), the same frozen object until it changes. */
+  get errorDisplay() { return this._look.get(); }
 
   /**
    * The legend's Hide within (2.72.0): draw what is nearer the annotations than `um` as a
@@ -2943,7 +2974,7 @@ export class CompareView {
       const { renderer } = layer.pane;
       let done = !!renderer.recolorMesh?.(layer.key, buffers.surface);
       if (done && (rimsChanged || !this.errorDisplay.rims)) this._drawRims(layer, buffers.rims);
-      else if (done && buffers.rims && dev.rim_xyz?.length) done = !!renderer.recolorPoints?.(layer.key, buffers.rims);
+      else if (done && buffers.rims && dev.rim_xyz?.length) done = !!renderer.recolorRims?.(layer.key, buffers.rims);
       if (!done || layer.painted.scale !== scale) {
         this._paintError(layer);
         continue;
@@ -2956,16 +2987,37 @@ export class CompareView {
   }
 
   /**
-   * Change how the error is drawn (2.81.0, the legend's Display panel): any of `ERROR_DISPLAY`'s
-   * keys, each brought into its range.  Every error layer and Difference map follows, colored
-   * again in place, every pane's panel shows it, and it is kept with the settings.
+   * Change how the error is drawn (2.81.0, the legend's Display panel): any of the look's keys
+   * (errorlook.js `ERROR_DISPLAY`), each brought into its range.  The page's look changes, so the
+   * 3D render's error map follows too (`_lookChanged`).
    */
   setErrorDisplay(patch) {
-    const next = normalizeErrorDisplay({ ...this.errorDisplay, ...patch });
-    const was = this.errorDisplay;
-    if (Object.keys(next).every((k) => next[k] === was[k])) return;
-    this.errorDisplay = next;
-    this._recolorErrors({ rimsChanged: next.rims !== was.rims || next.rimSize !== was.rimSize, diffs: true });
+    this._look.set(patch);
+  }
+
+  /**
+   * The look changed, here or in the 3D render: every error layer and Difference map colored again
+   * in place (the rims drawn again when their style changed), every pane's panel shows it, and it
+   * is kept with the settings.
+   */
+  _lookChanged(next, was) {
+    if (surfaceRedrawn(was, next)) {
+      // Filled or not, lit or not: the error layers' parts and finish, the colors where they are.
+      for (const layer of this._allLayers()) {
+        if (!layer.errorPainted) continue;
+        layer.pane.renderer.setCellMaterial?.(layer.key, lookFinish(next) ?? null);
+        this._styleLayer(layer, true);
+      }
+    }
+    this._recolorErrors({ rimsChanged: rimsRedrawn(was, next), diffs: true });
+    this._remember();
+  }
+
+  /** How much of `pane`'s legend shows (errorlook.js `LEGEND_STAGES`); kept with the settings. */
+  setLegendStage(pane, stage) {
+    if (!this.panes.includes(pane)) return;
+    pane.legendStage = legendStage(stage);
+    this._legendLayout(pane);
     this._remember();
   }
 
@@ -2988,63 +3040,15 @@ export class CompareView {
     const side = sides ? dev.signed : null;
     const unit = this.errorScale ? 'µm (pinned)' : 'µm';
     const look = this.errorDisplay;
-    const mid = !sides ? `render ↔ annotations, ${unit}`
-      : this.errorDisplay.colors === 'size' ? `off by, either side, ${unit}` : `too small · 0 · too big, ${unit}`;
-    const sideText = side
-      ? `too big ${percentText(side.too_big_share)}`
-        + (side.too_big_mean_um != null ? ` (mean ${side.too_big_mean_um.toFixed(3)})` : '')
-        + ` · too small ${percentText(side.too_small_share)}`
-        + (side.too_small_mean_um != null ? ` (mean ${side.too_small_mean_um.toFixed(3)})` : '')
-        + ` · within ±${side.tolerance_um.toFixed(3)} µm`
-        + ` ${percentText(Math.max(0, 1 - side.too_big_share - side.too_small_share))}`
-        + (side.hidden_share > 0 ? ` · buried ${percentText(side.hidden_share)} (faint, not scored)` : '')
-      : '';
-    const statsText = d
-      ? (sideText ? `${sideText}\n` : '')
-        + `surface→annotation ${d.surface_um.toFixed(3)}`
-        + ` · annotation→surface ${d.annotation_um.toFixed(3)} · mean ${d.mean_um.toFixed(3)}`
-        + ` · p95 ${d.p95_um.toFixed(2)} · max ${d.max_um.toFixed(2)} µm`
-      : '';
-    const rims = d
-      ? (dev.rim_stride > 1
-        ? `Every ${dev.rim_stride}th of ${dev.n_rims.toLocaleString()} rim points is drawn; the numbers use all of them. `
-        : `${dev.n_rims.toLocaleString()} rim points. `)
-        + `Against ${d.n_discs} discs` + (d.n_curves ? ` + ${d.n_curves} outlines.` : '.')
-      : '';
-    const statsHelp = !d ? '' : sides
-      ? 'Red is where the render is too big: the surface lies outside the annotations. '
-        + 'Blue is where it is too small: the surface lies inside them, short of their rims. '
-        + `Where they agree it is gray and faint (${look.agree} opacity), so the red and the blue read `
-        + 'through it' + (side && look.tolerance !== 'off' ? `; within ±${side.tolerance_um.toFixed(3)} µm, the error every render `
-          + 'has between sections, counts as agreeing, and the color starts past it' : '')
-        + `, solid from ${look.solidAt === 0.5 ? 'half way' : `${Math.round(look.solidAt * 100)} % of the way`} to the scale`
-        + (look.colors === 'size' ? ' (Display → By size: gray, amber half way and red at the scale, whichever side)' : '')
-        + '. The annotations are taken as a solid: every disc and traced '
-        + 'outline filled, and as thick as half the gap between annotated sections above and below '
-        + 'its plane, so a stack of them is one body. A vertex outside that solid is too big by its '
-        + 'distance to it; one inside is too small by how far it is from the solid\'s nearest open '
-        + 'face (its rim, or its top or bottom where the next section has no annotation over it). '
-        + 'Surface buried inside the render itself (a tube inside the soma, one piece inside '
-        + 'another) cannot be seen and is drawn as where they agree, faint, and not scored. '
-        + 'The points are samples along every annotation\'s rim: red where the render encloses the '
-        + 'rim (the surface passes outside it), blue where it does not (the surface stops short), '
-        + 'by their distance to the surface. '
-        + (side ? `The first line is the area of the surface that can be seen on each side, past `
-          + `±${side.tolerance_um.toFixed(3)} µm (half the gap between annotated sections: the error a `
-          + 'perfect render still shows between sections), the mean distance on each side, and the '
-          + 'share of the whole surface that is buried. ' : '')
-        + 'The second line is the distances without their sides: surface→annotation is the area '
-        + 'average from the surface, annotation→surface the average from the rims. '
-        + rims
-      : 'The surface is colored by each vertex\'s distance to the nearest annotation '
-        + '(a disc in its section plane, or a traced outline); its area average is surface→annotation. '
-        + 'The points are samples along every annotation\'s rim, colored by their distance to the '
-        + 'surface; their average is annotation→surface. '
-        + rims + ' All distances are absolute.';
+    const mid = legendMiddle({ sides, look, unit });
+    const { text: statsText, help: statsHelp } = legendStats(dev, { sides, look });
     let refs = layer.legendRefs;
     if (!refs || refs.kind !== 'error' || !!refs.stats !== !!d || refs.sides !== sides) {
       refs?.hide?.observer?.disconnect();
       layer.legend.replaceChildren();
+      // The brief stage's line or two (2.82.0): the error and nothing to set.
+      const brief = el('div', 'legend-brief');
+      layer.legend.append(brief);
       const bar = document.createElement('div');
       bar.className = 'diff-bar';
       // A map by side's bar is drawn below, with its tolerance and threshold.
@@ -3174,14 +3178,14 @@ export class CompareView {
         stats.className = 'diff-stats';
         layer.legend.append(stats);
       }
-      refs = { kind: 'error', bar, pin, left, middle, stats, sides, hide, display: hide?.display ?? null };
+      refs = { kind: 'error', brief, bar, pin, left, middle, stats, sides, hide, display: hide?.display ?? null };
       layer.legendRefs = refs;
     }
+    refs.brief.textContent = legendBrief(dev, { sides }).join('\n');
     if (sides) {
       // The bar draws the paint: the tolerance's band and the threshold's ghost included.
       const opts = this._paintOptions(layer);
-      refs.bar.style.background = this.errorDisplay.colors === 'size'
-        ? sizeFaintGradient(scale, opts) : signedFaintGradient(scale, opts);
+      refs.bar.style.background = lookGradient(scale, opts, this.errorDisplay);
       const thr = this.errorThreshold;
       if (typeof document === 'undefined' || document.activeElement !== refs.hide.slider) {
         refs.hide.slider.value = String(Math.round(Math.min(1, thr / scale) * THRESHOLD_STEPS));
@@ -3212,148 +3216,29 @@ export class CompareView {
   // -- how the error is drawn (2.81.0) ------------------------------------------
 
   /**
-   * The Display panel: how the error is drawn, one setting for every error layer (`errorDisplay`).
-   * `kind` 'error' has every setting; 'diff' (a Difference's legend) the two it follows, the
-   * opacity where the two agree and Solid from.  Built hidden; `_syncDisplay` shows it and its values.
+   * The Display panel (errorlook.js `displayPanel`): how the error is drawn, the page's one look.
+   * `kind` 'error' has every setting; 'diff' (a Difference's legend) the two it follows.  Its
+   * button opens and closes it in every legend of the layer's pane.
    */
   _displayPanel(layer, kind = 'error') {
-    const ui = { kind, root: el('div', 'error-display'), values: {} };
-    ui.root.hidden = true;
-    ui.button = document.createElement('button');
-    ui.button.type = 'button';
-    ui.button.className = 'display-toggle';
-    help(ui.button, kind === 'error'
-      ? 'How the error is drawn, in every error layer: by side or by size, how faint the surface that '
-        + 'agrees is, where the color turns solid, how faint Hide within leaves what it hides, the '
-        + 'tolerance band, and the annotations\' rim points. Kept with the settings.'
-      : 'How faint the surface is where the two renderings agree, and where the color turns solid: '
-        + 'the same settings as the error map\'s Display.');
-    ui.button.addEventListener('click', (e) => {
-      e.stopPropagation?.();
-      this.setDisplayOpen(layer.pane, !layer.pane.displayOpen);
+    return displayPanel({
+      kind, help,
+      onChange: (patch) => this.setErrorDisplay(patch),
+      onToggle: () => this.setDisplayOpen(layer.pane, !layer.pane.displayOpen),
     });
-    const row = (label, tip, ...controls) => {
-      const name = el('span', 'name');
-      name.textContent = label;
-      help(name, tip);
-      const cell = el('span', 'controls');
-      cell.append(...controls);
-      ui.root.append(name, cell);
-      return cell;
-    };
-    const choice = (key, options, tip) => {
-      const buttons = options.map(([value, text]) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'choice';
-        b.dataset.value = value;
-        b.textContent = text;
-        help(b, tip);
-        b.addEventListener('click', (e) => {
-          e.stopPropagation?.();
-          this.setErrorDisplay({ [key]: value });
-        });
-        return b;
-      });
-      ui.values[key] = { buttons };
-      return buttons;
-    };
-    const slider = (key, scale, format, tip) => {
-      const [low, high, step] = ERROR_DISPLAY_RANGES[key];
-      const input = document.createElement('input');
-      input.type = 'range';
-      input.min = String(low * scale); input.max = String(high * scale); input.step = String(step * scale);
-      input.setAttribute('aria-label', tip);
-      const out = document.createElement('output');
-      input.addEventListener('input', () => this.setErrorDisplay({ [key]: displayNumber(key, Number(input.value) / scale) }));
-      ui.values[key] = { input, out, scale, format };
-      return [input, out];
-    };
-    const pct = (v) => `${Number((v * 100).toFixed(1))} %`;
-    if (kind === 'error') {
-      row('Colors', 'By side: blue too small, red too big. By size: gray, amber half way and red at the scale, '
-        + 'whichever side; the Worst spots list and the By section strip keep their sides.',
-      ...choice('colors', [['side', 'By side'], ['size', 'By size']],
-        'Color the error by its side (blue too small, red too big) or by its size alone'));
-    }
-    row('Agreeing', 'How opaque the surface is where it agrees: 0 % leaves only the error, 100 % draws it solid. '
-      + 'The default is 12.5 %.', ...slider('agree', 100, pct, 'Opacity of the surface where it agrees'));
-    row('Solid from', 'How far toward the scale the color turns solid, as a share of the scale: the opacity '
-      + 'rises evenly from the Agreeing value to solid there. The default is 50 %.',
-    ...slider('solidAt', 100, (v) => `${Math.round(v * 100)} %`, 'Where the color turns solid, as a share of the scale'));
-    if (kind === 'error') {
-      row('Hidden', 'How opaque Hide within leaves what it hides: 0 % takes it away, the default 4 % leaves a '
-        + 'ghost so the worst spots keep their place on the cell.',
-      ...slider('ghost', 200, pct, 'Opacity of what Hide within hides'));
-      ui.values.toleranceLabel = el('span');
-      row('Tolerance', '±: within half the gap between annotated sections, the error every render '
-        + 'has, the surface counts as agreeing and the color starts past it. None: the color starts at 0. '
-        + 'The numbers, the Worst spots list and the By section strip stay measured past the section gap.',
-      ...choice('tolerance', [['auto', 'Gap'], ['off', 'None']],
-        'Where the color starts: past half the gap between annotated sections, or at 0'));
-      const rims = document.createElement('input');
-      rims.type = 'checkbox';
-      rims.setAttribute('aria-label', 'Draw the annotations\' rim points');
-      rims.addEventListener('change', () => this.setErrorDisplay({ rims: rims.checked }));
-      ui.values.rims = { input: rims };
-      row('Rim points', 'The samples along every annotation\'s rim, colored by how far the render is from '
-        + 'them: shown or not, and how many pixels across.', rims,
-      ...slider('rimSize', 1, (v) => `${v} px`, 'Size of the rim points in pixels'));
-    }
-    const reset = document.createElement('button');
-    reset.type = 'button';
-    reset.className = 'reset';
-    reset.textContent = 'Reset';
-    help(reset, 'Back to the look the error map starts with.');
-    reset.addEventListener('click', (e) => {
-      e.stopPropagation?.();
-      this.setErrorDisplay(kind === 'error' ? ERROR_DISPLAY
-        : { agree: ERROR_DISPLAY.agree, solidAt: ERROR_DISPLAY.solidAt });
-    });
-    const foot = el('span', 'foot');
-    foot.append(reset);
-    ui.root.append(foot);
-    ui.reset = reset;
-    return ui;
   }
 
-  /** A legend's Display panel as the settings and its pane say: shown or not, and every value. */
+  /** A legend's Display panel as the look and its pane say: shown or not, and every value. */
   _syncDisplay(layer, ui) {
-    if (!ui) return;
-    const open = !!layer.pane.displayOpen;
-    ui.root.hidden = !open;
-    ui.button.textContent = open ? 'Display ▾' : 'Display ▸';
-    ui.button.setAttribute('aria-pressed', String(open));
-    if (!open) return;
-    const look = this.errorDisplay;
-    const active = typeof document === 'undefined' ? null : document.activeElement;
-    for (const [key, v] of Object.entries(ui.values)) {
-      if (v.buttons) {
-        for (const b of v.buttons) {
-          const on = b.dataset.value === String(look[key]);
-          b.classList.toggle('on', on);
-          b.setAttribute('aria-pressed', String(on));
-        }
-      } else if (v.input && v.out) {
-        if (active !== v.input) v.input.value = String(look[key] * v.scale);
-        v.out.textContent = v.format(look[key]);
-      } else if (v.input) {
-        v.input.checked = !!look[key];
-      }
-    }
     const tol = Number(layer.deviation?.signed?.tolerance_um);
-    const gap = ui.values.tolerance?.buttons.find((b) => b.dataset.value === 'auto');
-    if (gap) gap.textContent = Number.isFinite(tol) && tol > 0 ? `±${umText(tol)} µm` : 'Gap';
-    if (ui.values.rimSize) ui.values.rimSize.input.disabled = !look.rims;
-    const changed = ui.kind === 'error'
-      ? Object.keys(ERROR_DISPLAY).some((k) => look[k] !== ERROR_DISPLAY[k])
-      : look.agree !== ERROR_DISPLAY.agree || look.solidAt !== ERROR_DISPLAY.solidAt;
-    ui.reset.disabled = !changed;
+    syncDisplayPanel(ui, this.errorDisplay, {
+      open: !!layer.pane.displayOpen, tolerance: Number.isFinite(tol) ? tol : null,
+    });
   }
 
   /** The opacities a Difference map follows (2.81.0): the Display panel's Agreeing and Solid from. */
   _diffLook() {
-    return { agree: this.errorDisplay.agree, solidAt: this.errorDisplay.solidAt };
+    return Object.fromEntries(DIFF_KEYS.map((k) => [k, this.errorDisplay[k]]));
   }
 
   /** A Difference map colored again in place after a Display setting changed (else painted again). */
@@ -3967,7 +3852,11 @@ export class CompareView {
     const display = this._displayPanel(layer, 'diff');
     const tools = el('div', 'diff-tools');
     tools.append(display.button);
-    layer.legend.append(bar, labels, stats);
+    // The brief stage (2.82.0): the difference in one line.
+    const brief = el('div', 'legend-brief');
+    brief.textContent = `difference ${diff.mean_abs_um.toFixed(3)} µm mean |d| · p95 ${diff.p95_abs_um.toFixed(3)}`
+      + ` · max ${diff.max_abs_um.toFixed(2)} µm`;
+    layer.legend.append(brief, bar, labels, stats);
     layer.legendRefs = { kind: 'diff', bar, display };
 
     // Each source rendering held to the cell's own annotations — the discs
@@ -4649,6 +4538,7 @@ export class CompareView {
         spots: !!pane.spots,
         bySection: !!pane.bySection,
         displayOpen: !!pane.displayOpen,
+        legendStage: pane.legendStage,
         zRange: pane.zRange ? { ...pane.zRange } : null,
       })),
       sync: this.syncEnabled,
@@ -4684,13 +4574,15 @@ export class CompareView {
         pane.spots = kept.spots;
         pane.bySection = kept.bySection;
         pane.displayOpen = kept.displayOpen;
+        pane.legendStage = legendStage(kept.legendStage);
         pane.zRange = kept.zRange;
         this._resetPane(pane, kept.layers, { editing: kept.editing });
       }
       this._refreshDiffEditors();
       this.errorScale = saved.errorScale;
       this.errorThreshold = saved.errorThreshold;
-      this.errorDisplay = saved.errorDisplay;
+      // Render compare's own copy of the look, taken only by a browser with none of its own yet.
+      this._look.adopt(saved.errorDisplay);
       if (saved.shift) {
         this._shift.display = saved.shift.display;
         this._shift.touched = true;

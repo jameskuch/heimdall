@@ -195,6 +195,31 @@ def test_deviation_map_is_the_deviation_point_by_point():
     assert deviation_map(fat_mesh, np.zeros((0, 3)), np.zeros(0)) is None
 
 
+
+def test_each_displayed_rim_point_names_its_annotation_and_one_annotations_points_run_around_it():
+    """``rim_ring`` (2.82.0): the viewer joins each annotation's displayed rim points into a
+    line, so a disc's points are consecutive, all at its section, in order around it (each
+    step the same angle), and numbered as the discs, then the outlines; thinned for the
+    browser, every k-th still runs in order."""
+    from sbfsem.geometry import meshdiff
+    from sbfsem.geometry.primitives import sphere as ball
+
+    z = np.arange(-1.5, 1.51, 0.5)
+    centers = np.column_stack([np.zeros_like(z), np.zeros_like(z), z])
+    radii = np.sqrt(4.0 - z ** 2)
+    square = np.array([[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]])
+    found = meshdiff.deviation_map(ball(2.0, divisions=32), centers, radii, [(square, 0.25)])
+    ring = found.rim_ring
+    assert ring.dtype == np.int32 and len(ring) == len(found.rim_um)
+    assert list(dict.fromkeys(ring.tolist())) == list(range(len(z) + 1)), "each a run, in order"
+    for k in range(len(z)):
+        pts = found.rim_xyz[ring == k]
+        assert np.allclose(pts[:, 2], z[k])
+        angles = np.unwrap(np.arctan2(pts[:, 1], pts[:, 0]))
+        assert np.allclose(np.diff(angles), 2 * np.pi / len(pts))
+    assert np.allclose(found.rim_xyz[ring == len(z)][:, :2], square)
+
+
 def test_a_dense_outline_is_thinned_for_the_enclosure_test_and_the_browser(monkeypatch):
     """Outline vertices arrive every ~0.016 um; past a cap every k-th stands
     for the rest in the enclosure test and in what an error map ships.  The
@@ -214,6 +239,10 @@ def test_a_dense_outline_is_thinned_for_the_enclosure_test_and_the_browser(monke
     assert thinned.annotation_exterior_um == pytest.approx(full.annotation_exterior_um, abs=0.01)
     shown = meshdiff.deviation_map(mesh, np.zeros((0, 3)), np.zeros(0), polygons)
     assert shown.n_rims == 84_000 and shown.rim_stride == 17 and len(shown.rim_um) <= 5_000
+    # Thinned, each outline's points are still one run, in order (2.82.0: joined into lines).
+    assert len(shown.rim_ring) == len(shown.rim_um) and np.all(np.diff(shown.rim_ring) >= 0)
+    first = shown.rim_xyz[shown.rim_ring == 0]
+    assert np.all(np.diff(np.unwrap(np.arctan2(first[:, 1], first[:, 0]))) > 0)
 
 
 def _outline_stack(count=40, points=300, seed=5):

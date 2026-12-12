@@ -1,0 +1,394 @@
+// Tests for rendererror.js: the 3D render's error map (2.82.0).  A cell's surface measured as drawn,
+// painted only on that very mesh, one scale for every cell, Hide within, the shared look (the
+// Display panel's changes repaint it in place), the rims, the legend, and what it refuses.
+//
+// Run: node tests/js/test_rendererror.mjs
+
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+const jsDir = process.env.SBFSEM_JS_DIR
+  || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'sbfsem_web', 'static', 'js');
+
+// -- a fake DOM: what the legend and the Display panel use ------------------------------------
+class FakeClassList {
+  constructor() { this.set = new Set(); }
+  add(c) { this.set.add(c); }
+  remove(c) { this.set.delete(c); }
+  contains(c) { return this.set.has(c); }
+  toggle(c, on) { if (on ?? !this.set.has(c)) this.set.add(c); else this.set.delete(c); }
+}
+class FakeEl {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase(); this.children = []; this.listeners = new Map(); this.attrs = new Map();
+    this.dataset = {}; this.classList = new FakeClassList(); this.hidden = false; this.disabled = false;
+    this.textContent = ''; this.value = ''; this.checked = false; this.type = ''; this.style = {};
+  }
+  set className(v) { this.classList = new FakeClassList(); for (const c of String(v).split(/\s+/)) if (c) this.classList.add(c); }
+  get className() { return [...this.classList.set].join(' '); }
+  append(...nodes) { this.children.push(...nodes); for (const n of nodes) n.parentElement = this; }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  addEventListener(type, fn) { if (!this.listeners.has(type)) this.listeners.set(type, []); this.listeners.get(type).push(fn); }
+  fire(type, event = {}) { for (const fn of this.listeners.get(type) || []) fn(event); }
+}
+globalThis.document = { createElement: (tag) => new FakeEl(tag), activeElement: null };
+
+const E = await import(pathToFileURL(path.join(jsDir, 'rendererror.js')).href);
+const L = await import(pathToFileURL(path.join(jsDir, 'errorlook.js')).href);
+
+const cases = [];
+const test = (name, fn) => cases.push([name, fn]);
+
+function memoryStore() {
+  const items = new Map();
+  return { items, getItem: (k) => (items.has(k) ? items.get(k) : null), setItem: (k, v) => { items.set(k, String(v)); } };
+}
+
+/** A renderer that records what the map asks of it. */
+function fakeRenderer() {
+  const r = {
+    calls: [], rims: new Map(), painted: new Map(),
+    recolorMesh(key, rgba) { r.calls.push(['recolorMesh', key]); if (!r.painted.has(key)) return false; r.painted.set(key, rgba); return true; },
+    setRims(key, xyz, rgba, opts) { r.calls.push(['setRims', key, opts.style]); r.rims.set(key, { rgba, ...opts }); return {}; },
+    recolorRims(key, rgba) { r.calls.push(['recolorRims', key]); const o = r.rims.get(key); if (!o) return false; o.rgba = rgba; return true; },
+    removePoints(key) { r.calls.push(['removePoints', key]); r.rims.delete(key); },
+    setStyle(key, style) { r.calls.push(['setStyle', key, style.visible]); },
+  };
+  return r;
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** A mesh of four vertices, and a measurement of it: two agree, one 0.4 um too big, one 0.3 um too small. */
+function meshAndResult(id = 'm1') {
+  const mesh = { mesh_id: id, n_vertices: 4, n_faces: 2 };
+  const result = {
+    mesh_id: id, n_vertices: 4,
+    vertex_signed_um: [0, 0.01, 0.4, -0.3],
+    vertex_um: [0, 0.01, 0.4, 0.3],
+    signed_scale_um: 0.4, scale_um: 0.4,
+    signed: { tolerance_um: 0.035, too_big_share: 0.25, too_small_share: 0.25, too_big_mean_um: 0.4,
+      too_small_mean_um: 0.3, mean_signed_um: 0.02, hidden_share: 0 },
+    rim_xyz: [0, 0, 0, 1, 0, 0, 0, 1, 0], rim_signed_um: [0, 0.2, -0.2], rim_ring: [0, 0, 0], rim_um: [0, 0.2, 0.2],
+    rim_stride: 1, n_rims: 3,
+    deviation: { surface_um: 0.18, annotation_um: 0.13, mean_um: 0.15, p95_um: 0.38, max_um: 0.4, n_discs: 1, n_curves: 0 },
+  };
+  return { mesh, result };
+}
+
+function setup({ result = null, fail = null, storage = memoryStore() } = {}) {
+  const renderer = fakeRenderer();
+  const host = new FakeEl('div');
+  const draws = [];
+  const asked = [];
+  const look = new L.LookStore(null);
+  let resolve = null;
+  const map = new E.RenderErrorMap({
+    renderer, host, look, storage,
+    measure: (record, options, { signal }) => {
+      asked.push({ record, options, signal });
+      if (fail) return Promise.reject(fail);
+      if (result) return Promise.resolve(result);
+      return new Promise((ok) => { resolve = ok; });
+    },
+    draw: (record, mesh, rgba) => {
+      draws.push({ key: record.key, mesh, rgba });
+      if (rgba) renderer.painted.set(record.key, rgba); else renderer.painted.delete(record.key);
+    },
+  });
+  return { map, renderer, host, draws, asked, look, storage, resolve: (v) => resolve(v) };
+}
+
+const cell = (key = 'i:943', on = true) => ({ key, id: 943, source: 'i', visible: true, display: { showError: on } });
+
+test('a cell that shows its map is measured with the options that drew it, then painted on that mesh', async () => {
+  const { mesh, result } = meshAndResult();
+  const s = setup({ result });
+  const record = cell();
+  s.map.surfaceDrawn(record, mesh, { technique: 'voxel2' });
+  assert.equal(s.asked.length, 1);
+  assert.deepEqual(s.asked[0].options, { technique: 'voxel2' });
+  await flush();
+  assert.equal(s.map.statusOf(record.key).status, 'ready');
+  assert.equal(s.draws.length, 1);
+  assert.equal(s.draws[0].mesh, mesh);
+  assert.equal(s.draws[0].rgba.length, 16, 'four numbers a vertex');
+  // Within the tolerance is faint, past it solid at the scale.
+  assert.equal(s.draws[0].rgba[3], L.ERROR_DISPLAY.agree);
+  assert.equal(s.draws[0].rgba[11], 1);
+  const rims = s.renderer.rims.get(record.key);
+  assert.equal(rims.style, 'dots');
+  assert.equal(rims.rgba.length, 12);
+  assert.deepEqual(rims.ring, [0, 0, 0]);
+  // The legend shows, with the numbers of this map.
+  const legend = s.map.legend;
+  assert.equal(legend.root.hidden, false);
+  assert.ok(legend.name.textContent.startsWith('Error map · c943'));
+  assert.ok(legend.stats.textContent.includes('too big 25 %'));
+  assert.equal(legend.pin.value, '0.40');
+  assert.equal(legend.left.textContent, '−0.40');
+});
+
+test('a cell that does not show its map is drawn plain and never measured; the legend stays hidden', () => {
+  const { mesh, result } = meshAndResult();
+  const s = setup({ result });
+  s.map.surfaceDrawn(cell('i:1', false), mesh, {});
+  assert.equal(s.asked.length, 0);
+  assert.equal(s.draws.length, 0);
+  assert.equal(s.map.legend, null);
+});
+
+test('another copy of the surface than the one on screen is refused, and the panel is told why', async () => {
+  const { mesh, result } = meshAndResult();
+  const s = setup({ result: { ...result, mesh_id: 'other' } });
+  s.map.surfaceDrawn(cell(), mesh, {});
+  await flush();
+  const st = s.map.statusOf('i:943');
+  assert.equal(st.status, 'failed');
+  assert.match(st.message, /another copy/);
+  assert.equal(s.draws.length, 0);
+  assert.ok(!E.paintsMesh(mesh, { ...result, n_vertices: 5 }));
+  assert.ok(E.paintsMesh(mesh, result));
+});
+
+test('a surface the server would not measure as drawn is left plain and says why, without asking', () => {
+  const { mesh, result } = meshAndResult();
+  const s = setup({ result });
+  s.map.surfaceDrawn(cell(), mesh, {}, { measurable: false, reason: 'Not while the surface is cut.' });
+  assert.equal(s.asked.length, 0);
+  assert.deepEqual(s.map.statusOf('i:943'), { status: 'unavailable', message: 'Not while the surface is cut.', result: null });
+  assert.equal(s.map.legend.bar.hidden, true, 'no map: the legend names the cell and why, without a bar');
+  assert.match(s.map.legend.state.textContent, /cut/);
+});
+
+test('a failed measurement says what failed; an aborted one says nothing', async () => {
+  const { mesh } = meshAndResult();
+  const s = setup({ fail: new Error('server said no') });
+  s.map.surfaceDrawn(cell(), mesh, {});
+  await flush();
+  assert.equal(s.map.statusOf('i:943').status, 'failed');
+  assert.equal(s.map.statusOf('i:943').message, 'server said no');
+  const t = setup({ fail: Object.assign(new Error('stopped'), { name: 'AbortError' }) });
+  t.map.surfaceDrawn(cell(), mesh, {});
+  await flush();
+  assert.equal(t.map.statusOf('i:943').status, 'measuring', 'left as it was: the next draw decides');
+});
+
+test('turning it off draws the surface plain and takes the rims away; on again paints from the map it has', async () => {
+  const { mesh, result } = meshAndResult();
+  const s = setup({ result });
+  const record = cell();
+  s.map.surfaceDrawn(record, mesh, {});
+  await flush();
+  record.display.showError = false;
+  s.map.setShown(record, false);
+  assert.equal(s.draws.at(-1).rgba, null);
+  assert.ok(!s.renderer.rims.has(record.key));
+  assert.equal(s.map.legend.root.hidden, true);
+  record.display.showError = true;
+  s.map.setShown(record, true);
+  assert.equal(s.asked.length, 1, 'the same surface: not measured again');
+  assert.ok(s.draws.at(-1).rgba);
+});
+
+test('a new surface is measured again; the old measurement is stopped and never paints the new mesh', async () => {
+  const first = meshAndResult('m1');
+  const second = meshAndResult('m2');
+  const s = setup();
+  const record = cell();
+  s.map.surfaceDrawn(record, first.mesh, {});
+  const old = s.asked[0];
+  s.map.surfaceDrawn(record, second.mesh, {});
+  assert.ok(old.signal.aborted);
+  assert.equal(s.asked.length, 2);
+  s.resolve(second.result);
+  await flush();
+  assert.equal(s.map.statusOf('i:943').status, 'ready');
+  assert.equal(s.draws.at(-1).mesh, second.mesh);
+  // cancel(): a rebuild starts; the measuring stops and the cell waits for its next surface.
+  const t = setup();
+  t.map.surfaceDrawn(record, first.mesh, {});
+  t.map.cancel(record.key);
+  assert.ok(t.asked[0].signal.aborted);
+  assert.equal(t.map.statusOf(record.key).status, 'waiting');
+});
+
+test('every cell is drawn at one scale: the largest map\'s, or the one typed, and the typed one is kept', async () => {
+  const a = meshAndResult('a');
+  const b = meshAndResult('b');
+  b.result.signed_scale_um = 0.8;
+  const storage = memoryStore();
+  const results = { 'i:1': a.result, 'i:2': b.result };
+  const renderer = fakeRenderer();
+  const map = new E.RenderErrorMap({
+    renderer, host: new FakeEl('div'), look: new L.LookStore(null), storage,
+    measure: (record) => Promise.resolve(results[record.key]),
+    draw: (record, mesh, rgba) => { if (rgba) renderer.painted.set(record.key, rgba); },
+  });
+  map.surfaceDrawn(cell('i:1'), a.mesh, {});
+  map.surfaceDrawn(cell('i:2'), b.mesh, {});
+  await flush();
+  assert.equal(map.scale(), 0.8);
+  // c1's 0.4 um vertex is drawn at c2's scale: short of solid at 0.8, fainter still pinned at 2.
+  const at08 = renderer.painted.get('i:1')[11];
+  assert.ok(at08 > 0.5 && at08 < 1, String(at08));
+  map.setScale(2);
+  assert.equal(map.scale(), 2);
+  assert.ok(renderer.painted.get('i:1')[11] < at08, 'pinned far past it, the 0.4 um vertex is fainter');
+  assert.equal(JSON.parse(storage.getItem(E.SETTINGS_KEY)).scale, 2);
+  map.setScale(null);
+  assert.equal(map.scale(), 0.8);
+  assert.equal(E.sharedScale([], null), 1);
+});
+
+test('Hide within ghosts what is nearer than it, in place, and is kept for the next page', async () => {
+  const { mesh, result } = meshAndResult();
+  const s = setup({ result });
+  s.map.surfaceDrawn(cell(), mesh, {});
+  await flush();
+  const before = s.draws.length;
+  s.map.setThreshold(0.35);
+  assert.equal(s.draws.length, before, 'colored again where it is: no new surface');
+  const rgba = s.renderer.painted.get('i:943');
+  assert.ok(Math.abs(rgba[15] - L.ERROR_DISPLAY.ghost) < 1e-6, 'the 0.3 um vertex is within 0.35: a ghost');
+  assert.equal(rgba[11], 1, 'the 0.4 um vertex is past it');
+  assert.equal(s.map.legend.out.textContent, '0.35 µm');
+  assert.ok(s.map.legend.row.classList.contains('on'));
+  const kept = new E.RenderErrorMap({ renderer: fakeRenderer(), host: new FakeEl('div'), look: new L.LookStore(null),
+    storage: s.storage, measure: () => null, draw: () => {} });
+  assert.equal(kept.threshold, 0.35);
+  // The slider sets it as a share of the scale.
+  s.map.legend.slider.value = String(E.THRESHOLD_STEPS / 2);
+  s.map.legend.slider.fire('input');
+  assert.equal(s.map.threshold, 0.2);
+});
+
+test('the shared look repaints in place; a rim change draws the rims again, as a line when asked', async () => {
+  const { mesh, result } = meshAndResult();
+  const s = setup({ result });
+  s.map.surfaceDrawn(cell(), mesh, {});
+  await flush();
+  const draws = s.draws.length;
+  s.renderer.calls.length = 0;
+  s.look.set({ agree: 0 });
+  assert.equal(s.draws.length, draws);
+  assert.equal(s.renderer.painted.get('i:943')[3], 0);
+  assert.ok(s.renderer.calls.some(([k]) => k === 'recolorRims'));
+  assert.ok(!s.renderer.calls.some(([k]) => k === 'setRims'), 'colors only: the rims are colored again, not drawn');
+  s.look.set({ rimStyle: 'line', rimSize: 2, rimStroke: 1, rimStrokeColor: '#112233' });
+  const rims = s.renderer.rims.get('i:943');
+  assert.equal(rims.style, 'line');
+  assert.equal(rims.size, 2);
+  assert.equal(rims.stroke, 1);
+  assert.equal(rims.strokeColor, '#112233');
+  s.look.set({ rimPaint: 'fixed', rimColor: '#ffffff' });
+  assert.deepEqual([...s.renderer.rims.get('i:943').rgba.slice(0, 4)], [1, 1, 1, 1]);
+  s.look.set({ rims: false });
+  assert.ok(!s.renderer.rims.has('i:943'));
+  // By size: the bar runs from 0.
+  s.look.set({ colors: 'size' });
+  assert.equal(s.map.legend.left.textContent, '0');
+  assert.match(s.map.legend.middle.textContent, /^off by/);
+});
+
+test('the Display panel in the legend sets the shared look and opens and closes, kept for the next page', async () => {
+  const { mesh, result } = meshAndResult();
+  const s = setup({ result });
+  s.map.surfaceDrawn(cell(), mesh, {});
+  await flush();
+  const panel = s.map.legend.display;
+  assert.equal(panel.root.hidden, true);
+  panel.button.fire('click', { stopPropagation() {} });
+  assert.equal(panel.root.hidden, false);
+  assert.equal(JSON.parse(s.storage.getItem(E.SETTINGS_KEY)).displayOpen, true);
+  panel.values.rimStyle.buttons[1].fire('click', { stopPropagation() {} });
+  assert.equal(s.look.get().rimStyle, 'line');
+  assert.equal(panel.names.Size.textContent, 'Width', 'a line has a width, a dot a size');
+});
+
+test('a cell let go of takes its rims and its measurement with it; the legend goes with the last', async () => {
+  const { mesh } = meshAndResult();
+  const s = setup();
+  s.map.surfaceDrawn(cell(), mesh, {});
+  const asked = s.asked[0];
+  s.map.forget('i:943');
+  assert.ok(asked.signal.aborted);
+  assert.ok(s.renderer.calls.some(([k, key]) => k === 'removePoints' && key === 'i:943'));
+  assert.equal(s.map.legend.root.hidden, true);
+  assert.equal(s.map.statusOf('i:943').status, 'off');
+});
+
+test('kept settings are made safe', () => {
+  assert.deepEqual(E.keptSettings(null), { threshold: 0, scale: null, displayOpen: false, stage: 'brief' });
+  assert.deepEqual(E.keptSettings({ threshold: -1, scale: 'x', displayOpen: 'yes', stage: 'tiny' }),
+    { threshold: 0, scale: null, displayOpen: false, stage: 'brief' });
+  assert.deepEqual(E.keptSettings({ threshold: 0.12345, scale: 0.5, displayOpen: true, stage: 'hidden' }),
+    { threshold: 0.123, scale: 0.5, displayOpen: true, stage: 'hidden' });
+});
+
+test('the legend opens brief: the error in a line or two; ▴ shows the settings, ▾▾ leaves a chip with the overall error', async () => {
+  const { mesh, result } = meshAndResult();
+  const s = setup({ result });
+  s.map.surfaceDrawn(cell(), mesh, {});
+  await flush();
+  const g = s.map.legend;
+  assert.ok(g.root.classList.contains('stage-brief'));
+  assert.equal(g.brief.textContent.split('\n').length, 2);
+  assert.match(g.brief.textContent, /^too big 25 % \(0\.400\) · too small 25 % \(0\.300\)/);
+  assert.match(g.brief.textContent, /error 0\.150 µm mean/);
+  assert.equal(g.stage.chip.hidden, true);
+  g.stage.more.fire('click', { stopPropagation() {} });
+  assert.equal(s.map.stage, 'full');
+  assert.ok(g.root.classList.contains('stage-full') && !g.root.classList.contains('stage-brief'));
+  assert.equal(g.stage.more.disabled, true, 'nothing more to show');
+  g.stage.less.fire('click', { stopPropagation() {} });
+  g.stage.less.fire('click', { stopPropagation() {} });
+  assert.equal(s.map.stage, 'hidden');
+  assert.equal(g.root.hidden, true);
+  assert.equal(g.stage.chip.hidden, false);
+  assert.equal(g.stage.chip.textContent, '▴ c943 error 0.150 µm');
+  assert.equal(JSON.parse(s.storage.getItem(E.SETTINGS_KEY)).stage, 'hidden');
+  g.stage.chip.fire('click', { stopPropagation() {} });
+  assert.equal(s.map.stage, 'brief');
+  assert.equal(g.root.hidden, false);
+  assert.equal(g.stage.chip.hidden, true);
+  // A cell's map turned off takes the chip with the legend.
+  const record = s.map.cells.get('i:943').record;
+  s.map.setStage('hidden');
+  record.display.showError = false;
+  s.map.setShown(record, false);
+  assert.equal(g.stage.chip.hidden, true);
+});
+
+test('Display → Surface and Lighting draw the surface again with the look; colors and opacity recolor it', async () => {
+  const { mesh, result } = meshAndResult();
+  const s = setup({ result });
+  s.map.surfaceDrawn(cell(), mesh, {});
+  await flush();
+  const draws = s.draws.length;
+  s.look.set({ fill: 'wire' });
+  assert.equal(s.draws.length, draws + 1, 'drawn again');
+  s.look.set({ lighting: 'flat' });
+  assert.equal(s.draws.length, draws + 2);
+  s.look.set({ opacity: 0.5 });
+  assert.equal(s.draws.length, draws + 2, 'only colored again');
+  assert.equal(s.renderer.painted.get('i:943')[11], 0.5, 'the solid red vertex at half');
+  s.look.set({ bigColor: '#00ff00' });
+  const rgba = s.renderer.painted.get('i:943');
+  assert.deepEqual([rgba[8], rgba[9], rgba[10]], [0, 1, 0], 'too big in the color picked');
+  assert.match(s.map.legend.bar.style.background, /rgba\(0,255,0,0\.5\) 100%/);
+});
+
+let failed = 0;
+for (const [name, fn] of cases) {
+  try {
+    await fn();
+    console.log(`ok   ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.log(`FAIL ${name}\n${error.stack || error}`);
+  }
+}
+console.log(failed ? `${failed} of ${cases.length} failed` : `${cases.length} passed`);
+process.exit(failed ? 1 : 0);

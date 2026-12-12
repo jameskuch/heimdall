@@ -53,6 +53,8 @@ import {
 import { ConflictPanel } from './conflictpanel.js';
 
 import { Renderer3D } from './render3d.js';
+import { RenderErrorMap } from './rendererror.js';
+import { lookFinish, surfaceParts } from './errorlook.js';
 import { CompareView } from './compare.js';
 import { readSettings as readCompareSettings, writeSettings as writeCompareSettings } from './comparesettings.js';
 import { ReportDialog } from './reportdialog.js';
@@ -227,6 +229,8 @@ async function applyOpenLink(request) {
 }
 
 let renderer;
+// The 3D render's error map (2.82.0): a cell's surface held to its annotations, per cell.
+let errorMap = null;
 let shifts;       // the Position shift layer's controller (shiftcontrol.js)
 let moves;        // manual moves of annotations (movecontrol.js)
 let network;
@@ -541,6 +545,8 @@ async function applyHistory(snap) {
         await addToScene(record, { frame: false });
       } else if (displayChanged) {
         const d = normalizeDisplay(record.display);
+        // An undone or redone Error map switch (2.82.0).
+        if (!!d.showError !== (errorMap?.statusOf(record.key).status !== 'off')) errorMap?.setShown(record, !!d.showError);
         renderer.setSurface(record.key, d.showSurface);
         renderer.setWireframe(record.key, d.showWireframe);
         // The cell's Z range is a display setting like the rest: undoing or
@@ -691,6 +697,17 @@ async function boot() {
       const record = pick.synapse ? state.neurons.get(pick.key) : null;
       if (record) await showSynapsePick(record, pick.synapse, pick.locationId);
     },
+  });
+  errorMap = new RenderErrorMap({
+    renderer, host: $('viewport'),
+    measure: (record, options, { signal, onStatus }) => api.deviationJob(record.source, record.id, options, {
+      signal, onStatus, alive: () => state.neurons.has(record.key),
+    }),
+    draw: drawErrorSurface,
+    onChange: () => renderNeuronListWhenIdle(),
+    storage: (() => { try { return localStorage; } catch { return null; } })(),
+    help: (node, text) => setHelp(node, text),
+    label: (record) => `c${record.id}`,
   });
   renderer.onContextMenu = contextMenuFor;
   renderer.onHover = hoverReadout;
@@ -3336,6 +3353,40 @@ async function updateFlatNote() {
 }
 
 /**
+ * A cell's surface drawn again as it is (`mesh`), painted by its error map (`rgba`, four
+ * numbers a vertex; filled or as its wireframe, lit or flat, as the error `look` says) or plain
+ * (null), with the cell's own surface, wireframe, Z range, finish, opacity and visibility, and
+ * the camera where it was: the error map's `draw`.
+ */
+function drawErrorSurface(record, mesh, rgba, look = null) {
+  const d = normalizeDisplay(record.display);
+  const camera = renderer.cameraState();
+  renderer.setMesh(record.key, mesh, rgba
+    ? { vertexColors: rgba, opacity: record.opacity, material: materialSpec(lookFinish(look, d.material)) }
+    : { color: record.color, opacity: record.opacity, material: materialSpec(d.material) });
+  const parts = rgba ? surfaceParts(look, { surface: d.showSurface, wire: d.showWireframe })
+    : { surface: d.showSurface, wire: d.showWireframe };
+  renderer.setSurface(record.key, parts.surface);
+  renderer.setWireframe(record.key, parts.wire);
+  renderer.setZHide(record.key, zHideOf(record, d));
+  renderer.setWireframeStyle(record.key, {
+    color: d.wireframeColor || record.color, opacity: d.wireframeOpacity,
+  });
+  renderer.setStyle(record.key, { visible: record.visible });
+  renderer.restoreCamera(camera);
+}
+
+/** Why the server would measure another surface than the one drawn, or '' when it measures this one. */
+function errorMapBlocked(record, options) {
+  if (flatFor(record)) return 'Not while the view is flattened on the IPL (Display): the server measures the cell as it lies.';
+  if (drawsIplDepth(options)) {
+    return 'Not while the surface is cut or colored on the IPL (Clip IPL, Color by IPL depth): the server measures '
+      + 'the whole surface. Turn those off to see its error map.';
+  }
+  return '';
+}
+
+/**
  * Build (or fetch from this tab's cache) a cell's surface and put it, its
  * extras and its styling on screen.  Answers `'drawn'`, `'failed'` (the error
  * is on screen) or `'skipped'` (the cell went, was loaded again, or a newer
@@ -3531,6 +3582,13 @@ async function addToScene(record, {
     // After refreshExtras, so the freshly built synapse and skeleton objects
     // inherit the neuron's visibility rather than defaulting to shown.
     renderer.setStyle(record.key, { visible: record.visible });
+    // The error map (2.82.0): a cell that shows one paints this surface from its map, or measures it.
+    if (mesh.n_faces && current()) {
+      const blocked = errorMapBlocked(record, options);
+      errorMap?.surfaceDrawn(record, mesh, withIplMethod(options, currentIplMethod(), flatFor(record)), {
+        measurable: !blocked, reason: blocked,
+      });
+    }
     // A surface landing in a view that shows nothing of any cell frames it, as
     // Reset view would: a fresh page's camera at the origin, a load into a list
     // that already held a row (only a first load framed), a cell whose first build
@@ -4905,6 +4963,8 @@ function renderNeuronList() {
     list.append(neuronRow(record));
   }
   updateSelectionUi();
+  // The error map's legend shows the selected cell's numbers (2.82.0).
+  errorMap?.setFocus(state.selected ?? null);
 }
 
 /**
@@ -5595,7 +5655,11 @@ function forgetDrawn(record, { keepSurfaces = false, keepDrawn = false } = {}) {
   damagedCache.delete(record.key);
   // `keepDrawn`: what is on screen stays until the next draw replaces it, piece by
   // piece (the manual moves' Apply: the cell never leaves the screen while it builds).
-  if (keepDrawn) return;
+  if (keepDrawn) {
+    errorMap?.cancel(record.key);
+    return;
+  }
+  errorMap?.forget(record.key);
   renderer.removeAll(record.key);
   // The points a build shows while it waits live under a key of their own, which
   // removeAll does not know: a cell let go of mid-build left them on screen.
@@ -7643,6 +7707,46 @@ function cellPanel(record) {
         onSettle: (v) => { setDisplay(record.key, { wireframeOpacity: v }); persist(); },
       });
     });
+
+  // -- error map (2.82.0) ------------------------------------------------------
+  const errorState = errorMap?.statusOf(record.key) ?? { status: 'off', message: '', result: null };
+  const errorSummary = !display.showError ? 'off'
+    : errorState.status === 'ready' && errorState.result?.signed
+      ? `too big ${Math.round(100 * errorState.result.signed.too_big_share)} % · too small ${
+        Math.round(100 * errorState.result.signed.too_small_share)} %`
+      : { measuring: 'measuring…', failed: 'failed', unavailable: 'not as drawn', waiting: 'waiting' }[errorState.status]
+        ?? 'on';
+  section(panel, record, 'error', 'Error map', errorSummary, (body) => {
+    showToggle(body, 'Show error map', !!display.showError, (on) => {
+      setDisplay(record.key, { showError: on });
+      persist();
+      errorMap?.setShown(state.neurons.get(record.key) ?? record, on);
+      renderNeuronList();
+    }, 'Hold this surface to the cell\'s own annotations, as Render compare\'s error layers do: red where '
+      + 'the surface is too big (outside the annotations), blue where it is too small (inside them, short of '
+      + 'their rims), faint where they agree, and the annotations\' rims colored by how far the surface is '
+      + 'from them. The server measures the surface on screen, which can take a while on a large cell. '
+      + 'The legend over the view has the scale, the numbers, Hide within and Display, how the error is drawn '
+      + '(shared with Render compare).');
+    if (!display.showError) return;
+    const note = document.createElement('p');
+    note.className = errorState.status === 'failed' || errorState.status === 'unavailable' ? 'muted error' : 'muted';
+    note.textContent = errorState.status === 'ready'
+      ? 'Painted from its map: the color bar, Hide within and Display are in the legend at the bottom left of the view.'
+      : errorState.message || 'Waiting for the surface.';
+    body.append(note);
+    if (errorState.status === 'failed') {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'full';
+      retry.textContent = 'Measure again';
+      retry.addEventListener('click', () => {
+        errorMap?.setShown(record, false);
+        errorMap?.setShown(record, true);
+      });
+      body.append(retry);
+    }
+  });
 
   // -- annotations -----------------------------------------------------------
   section(panel, record, 'discs', 'Annotations',
@@ -10390,6 +10494,8 @@ window.sbfsem = {
   get shifts() { return shifts; },
   get moves() { return moves; },
   get compare() { return compare; },
+  /** The 3D render's error map (2.82.0). */
+  get errorMap() { return errorMap; },
   get network() { return network; },
   /** Display → Mark damaged sections: whether it is on, and the answers held, by cell key. */
   damaged() { return { on: damagedOn, answers: Object.fromEntries(damagedCache) }; },

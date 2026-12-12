@@ -2065,6 +2065,9 @@ class DeviationMap:
     ``signed_spots`` the worst places on each side past the tolerance
     (:func:`signed_spots`), and ``sections`` the same error section by section
     (:func:`section_profile`; only when the annotations' sections were given).
+    ``rim_ring`` says which annotation each displayed rim point is on, numbered
+    as ``owner`` numbers them: one annotation's points are consecutive and run in
+    order around it, so a viewer can join them into a line (2.82.0).
     """
 
     vertex_um: np.ndarray
@@ -2088,6 +2091,7 @@ class DeviationMap:
     signed: SignedError | None = None
     signed_spots: tuple[SignedSpot, ...] = ()
     sections: SectionProfile | None = None
+    rim_ring: np.ndarray | None = None
 
 
 def deviation_map(
@@ -2180,6 +2184,7 @@ def deviation_map(
         rim_stride=stride,
         n_rims=int(len(rims)),
         scale_um=scale,
+        rim_ring=rim_owner[::stride].astype(np.int32),
         axial_um=nearest.axial,
         owner=owner.astype(np.int32),
         rim_enclosed=enclosed,

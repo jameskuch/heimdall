@@ -28,9 +28,10 @@ import { DAMAGED_COLOR, damagedRingSegments } from './damaged.js';
 import { pivotEnds, staleDepth } from './pivot.js';
 import { isOutlineType } from './shifts.js';
 import {
-  FAT_FRAGMENT_SHADER, FAT_VERTEX_SHADER, TAIL_ALPHA, WIDTH_DEFAULT, fatArrows, fatColors, fatRange,
-  fatSegments, headSize, ringWidth, arrowReach, shaftRange, shaftSegments,
+  FAT_FRAGMENT_SHADER, FAT_VERTEX_SHADER, SEGMENT_FAT_VERTS, TAIL_ALPHA, WIDTH_DEFAULT, fatArrows, fatColors,
+  fatRange, fatSegments, headSize, ringWidth, arrowReach, shaftRange, shaftSegments,
 } from './fatlines.js';
+import { rimSegments } from './errorlook.js';
 
 const UP = new THREE.Vector3(0, 0, 1);
 
@@ -1196,7 +1197,8 @@ export class Renderer3D {
     const part = this._meshPart(key, 'wireframe');
     if (!part) return;
     if (color) {
-      part.material.color.set(color);
+      // A wireframe painted by an error map (vertex colors) keeps them: a color would tint them.
+      if (!part.material.vertexColors) part.material.color.set(color);
       part.userData.baseColor = color;
     }
     setOpacity(part.material, opacity);
@@ -2130,6 +2132,47 @@ export class Renderer3D {
   }
 
   removePoints(key) { this._dispose(this.points, key); }
+
+  /**
+   * An error map's rims (2.82.0, the Display panel's Rims): the rim points `xyz` (flat, the
+   * key's frame) with `colors`, four numbers a point (linear light and an opacity), drawn
+   * through the surface as `setPoints` draws them, as `style` says.  'dots': round dots `size`
+   * pixels across; 'line': each annotation's points joined in order and closed (`ring`, the
+   * server's `rim_ring`; errorlook.js `rimSegments`), `size` pixels wide, its colors running
+   * between the points.  `stroke` (pixels, 0 for none) outlines a dot, or a line along both
+   * sides, in `strokeColor`, at the opacity of what it outlines.  Without `ring` a line falls
+   * back to dots.  Held as the key's points (visibility, Z range, volume offset); `recolorRims`
+   * rewrites the colors in place.
+   */
+  setRims(key, xyz, colors, {
+    style = 'dots', size = 3, stroke = 0, strokeColor = '#000000', ring = null,
+  } = {}) {
+    this.removePoints(key);
+    const n = Math.floor((xyz?.length ?? 0) / 3);
+    if (!n || colors?.length !== n * 4) return null;
+    const line = style === 'line' && ring?.length === n;
+    const object = line
+      ? rimLines(xyz, colors, ring, { size, stroke, strokeColor })
+      : rimDots(xyz, colors, { size, stroke, strokeColor });
+    if (!object) return null;
+    object.name = key;
+    object.userData.rims = line ? 'line' : 'dots';
+    object.traverse((child) => { child.raycast = () => {}; });
+    this._place(object, this._sourceOf(key));
+    this.renderLayer.add(object);
+    this.points.set(key, object);
+    this._reachDirty = true;
+    this._applyZHide(key);
+    this._refreshBounds(this.points, key);
+    return object;
+  }
+
+  /** As recolorMesh, for rims `setRims` drew: false (nothing changed) when they were not, or another count. */
+  recolorRims(key, rgba) {
+    const object = this.points.get(key);
+    const write = object?.userData.recolor;
+    return typeof write === 'function' ? write(rgba) : false;
+  }
 
   /**
    * Line segments, one pixel wide (WebGL ignores line width) and never picked:
@@ -5825,7 +5868,8 @@ function wideLines(buffers, role) {
     renderer.getCurrentViewport(viewport);
     uniforms.resolution.value.set(Math.max(1, viewport.z), Math.max(1, viewport.w));
     const ratio = renderer.getPixelRatio();
-    uniforms.lineWidth.value = (arrows ? css : ringWidth(css)) * ratio;
+    // A rim line (2.82.0) is as wide as it is set; the rings' are thinned (ringWidth).
+    uniforms.lineWidth.value = (arrows || role === 'rims' ? css : ringWidth(css)) * ratio;
     if (arrows) {
       const head = headSize(css);
       uniforms.headLength.value = head.length * ratio;
@@ -5835,6 +5879,132 @@ function wideLines(buffers, role) {
     material.uniformsNeedUpdate = true;
   };
   return mesh;
+}
+
+// -- an error map's rims (2.82.0) ------------------------------------------------------
+
+const RIM_DOT_VERTEX = /* glsl */ `
+#include <common>
+#include <clipping_planes_pars_vertex>
+uniform float size;
+attribute vec4 rimColor;
+varying vec4 vColor;
+void main() {
+  vColor = rimColor;
+  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mvPosition;
+  gl_PointSize = size;
+  #include <clipping_planes_vertex>
+}
+`;
+
+// A round dot `size` pixels across; its outer `stroke` pixels in the stroke's color.
+const RIM_DOT_FRAGMENT = /* glsl */ `
+#include <common>
+#include <clipping_planes_pars_fragment>
+uniform float size;
+uniform float stroke;
+uniform vec3 strokeColor;
+varying vec4 vColor;
+void main() {
+  #include <clipping_planes_fragment>
+  float r = length(gl_PointCoord - 0.5) * size;
+  float R = 0.5 * size;
+  if (r > R) discard;
+  vec3 rgb = (stroke > 0.0 && r > R - stroke) ? strokeColor : vColor.rgb;
+  gl_FragColor = vec4(rgb, vColor.a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+/** Round rim dots, with an outline: a ShaderMaterial on a THREE.Points. */
+function rimDots(xyz, colors, { size, stroke, strokeColor }) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(xyz), 3));
+  const color = new THREE.BufferAttribute(Float32Array.from(colors), 4);
+  geometry.setAttribute('rimColor', color);
+  // With an outline the dot is that much bigger, so the colored part stays `size`.
+  const across = size + 2 * stroke;
+  const uniforms = {
+    size: { value: across }, stroke: { value: stroke }, strokeColor: { value: new THREE.Color(strokeColor) },
+  };
+  const material = new THREE.ShaderMaterial({
+    uniforms, vertexShader: RIM_DOT_VERTEX, fragmentShader: RIM_DOT_FRAGMENT,
+    clipping: true, transparent: true, depthTest: false, depthWrite: false,
+  });
+  const object = new THREE.Points(geometry, material);
+  object.renderOrder = 4;
+  object.onBeforeRender = (renderer) => {
+    const ratio = renderer.getPixelRatio();
+    uniforms.size.value = across * ratio;
+    uniforms.stroke.value = stroke * ratio;
+  };
+  object.userData.size = size;
+  object.userData.recolor = (rgba) => {
+    if (!rgba || rgba.length !== color.array.length) return false;
+    color.array.set(rgba);
+    color.needsUpdate = true;
+    return true;
+  };
+  return object;
+}
+
+/**
+ * The rims as wide lines: each annotation's points joined (errorlook.js `rimSegments`), `size`
+ * pixels wide, and under it, when there is a stroke, the same line `2 × stroke` wider in its color.
+ */
+function rimLines(xyz, colors, ring, { size, stroke, strokeColor }) {
+  const { positions, ends, count } = rimSegments(xyz, ring);
+  if (!count) return null;
+  const buffers = fatSegments(positions);
+  // Each wide corner takes the color of the rim point at its own end of its segment.
+  const V = SEGMENT_FAT_VERTS;
+  const source = new Int32Array(count * V);
+  for (let i = 0; i < count; i += 1) {
+    for (let v = 0; v < V; v += 1) {
+      const along = buffers.corner[(i * V + v) * 3];
+      source[i * V + v] = ends[2 * i + (along < 0.5 ? 0 : 1)];
+    }
+  }
+  const group = new THREE.Group();
+  const parts = [];
+  const make = (width, order) => {
+    const object = wideLines({ ...buffers, color: new Float32Array(buffers.position.length) }, 'rims');
+    object.userData.setWidth(width);
+    object.material.depthTest = false;
+    object.material.depthWrite = false;
+    object.renderOrder = order;
+    group.add(object);
+    parts.push(object);
+    return object;
+  };
+  const strokeLine = stroke > 0 ? make(size + 2 * stroke, 4) : null;
+  const colorLine = make(size, 5);
+  const tint = new THREE.Color(strokeColor);
+  const write = (rgba) => {
+    if (!rgba || rgba.length !== Math.floor(xyz.length / 3) * 4) return false;
+    for (const object of parts) {
+      const rgb = object.geometry.getAttribute('lineColor');
+      const alpha = object.geometry.getAttribute('lineAlpha');
+      for (let c = 0; c < source.length; c += 1) {
+        const p = 4 * source[c];
+        if (object === strokeLine) {
+          rgb.array[3 * c] = tint.r; rgb.array[3 * c + 1] = tint.g; rgb.array[3 * c + 2] = tint.b;
+        } else {
+          rgb.array[3 * c] = rgba[p]; rgb.array[3 * c + 1] = rgba[p + 1]; rgb.array[3 * c + 2] = rgba[p + 2];
+        }
+        alpha.array[c] = rgba[p + 3];
+      }
+      rgb.needsUpdate = true;
+      alpha.needsUpdate = true;
+    }
+    return true;
+  };
+  write(colors);
+  group.userData.size = size;
+  group.userData.recolor = write;
+  return group;
 }
 
 /** Distance in pixels from (px, py) to the screen segment a-b, and where

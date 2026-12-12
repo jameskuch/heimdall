@@ -1,0 +1,509 @@
+// The 3D render's error map (2.82.0): a cell's surface held to its own annotations, as Render
+// compare's error layers are, switched on per cell in its panel (Error map).
+//
+// The server measures the surface on screen (`api.deviationJob` with the options that drew it);
+// the result is painted on that very mesh only (same `mesh_id`, one signed distance a vertex),
+// by side or by size and with the rims, as the page's one look says (errorlook.js: the Display
+// panel, shared with Render compare).  One legend over the view: the color bar and its scale (one
+// for every cell with a map, the largest 98th percentile or the one typed), the numbers of the
+// selected cell's map, Hide within, and the Display panel.  A surface the server does not measure
+// as drawn (cut on the IPL, colored by strata, flattened) is left plain, and the panel says why.
+//
+// `measure(record, options, { signal, onStatus })` resolves with the result; `draw(record, mesh,
+// rgba, look)` puts the surface on screen with the cell's own look, painted (`rgba`, four numbers a
+// vertex; drawn filled or as its wireframe and lit or flat as `look` says) or plain (null); `onChange()` is called when a cell's map changes state, so the cell
+// panel can say so.  Hide within, the scale typed, whether the Display panel is open and how much of
+// the legend shows (its stage: hidden, brief or full) are kept in this browser (`SETTINGS_KEY`); whether a cell shows its map is the cell's display setting.
+
+import {
+  displayPanel, errorLook, legendBrief, legendMiddle, legendStage, legendStats, lookGradient, lookPaint, overallError,
+  rimPaint, rimStyleOf, rimsRedrawn, stageControls, surfaceRedrawn, syncDisplayPanel, syncStage,
+} from './errorlook.js';
+
+/** Hide within's slider: steps from 0 to the scale. */
+export const THRESHOLD_STEPS = 200;
+/** Where Hide within, the typed scale and the open panel are kept. */
+export const SETTINGS_KEY = 'sbfsem:render-error';
+
+/** Whether a measurement paints this mesh: the same surface, one signed distance a vertex. */
+export function paintsMesh(mesh, result) {
+  return !!mesh && !!result
+    && (mesh.mesh_id ?? null) === (result.mesh_id ?? null)
+    && mesh.n_vertices === result.n_vertices
+    && result.vertex_signed_um?.length === mesh.n_vertices;
+}
+
+/** The one scale of every map: the one typed, else the largest map's own (its 98th percentile). */
+export function sharedScale(results, pinned = null) {
+  if (pinned > 0) return pinned;
+  const own = results.map((r) => Number(r?.signed_scale_um ?? r?.scale_um)).filter((v) => v > 0);
+  return own.length ? Math.max(...own) : 1;
+}
+
+/** The kept settings made safe. */
+export function keptSettings(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const positive = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+  return {
+    threshold: Math.round((positive(r.threshold) ?? 0) * 1000) / 1000,
+    scale: positive(r.scale),
+    displayOpen: r.displayOpen === true,
+    stage: legendStage(r.stage),
+  };
+}
+
+const umText = (v) => (Number.isFinite(v) ? v.toFixed(v < 0.1 ? 3 : 2) : '—');
+
+const el = (tag, className = '', text = undefined) => {
+  const node = globalThis.document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+
+export class RenderErrorMap {
+  constructor({
+    renderer, host, measure, draw, onChange = () => {}, look = null, storage = null,
+    help = (node, text) => { node.dataset.help = text; return node; }, label = (record) => `c${record.id}`,
+  } = {}) {
+    this.renderer = renderer;
+    this.host = host;
+    this.measure = measure;
+    this.draw = draw;
+    this.onChange = onChange;
+    this.help = help;
+    this.label = label;
+    this.look = look || errorLook();
+    this.storage = storage;
+    let kept = null;
+    try { kept = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? 'null'); } catch { kept = null; }
+    const settings = keptSettings(kept);
+    this.threshold = settings.threshold;
+    this.pinned = settings.scale;
+    this.displayOpen = settings.displayOpen;
+    this.stage = settings.stage;
+    this.cells = new Map();   // key -> what the map knows of that cell
+    this.focus = null;        // the cell whose numbers the legend shows, when it has a map
+    this.legend = null;
+    this.look.subscribe((next, was) => this._recolor({
+      rimsChanged: rimsRedrawn(was, next), redraw: surfaceRedrawn(was, next),
+    }));
+  }
+
+  // -- what the app tells it ------------------------------------------------------------------
+
+  /**
+   * The app drew `record`'s surface (plain): `mesh` with `options`, the request that built it.
+   * `measurable` false (and why, `reason`) when the server would measure another surface.  A
+   * cell that shows its map is painted again from the map it has, or measured.
+   */
+  surfaceDrawn(record, mesh, options, { measurable = true, reason = '' } = {}) {
+    const cell = this._cell(record);
+    cell.mesh = mesh;
+    cell.options = options;
+    cell.measurable = measurable;
+    cell.reason = reason;
+    cell.painted = false;
+    if (this._wants(cell)) this._want(cell);
+    else this._update();
+  }
+
+  /** The cell's Error map switch changed (its display's `showError`). */
+  setShown(record, on) {
+    const cell = this._cell(record);
+    if (on) {
+      this._want(cell);
+      return;
+    }
+    this._stop(cell);
+    this._plain(cell);
+    cell.status = 'off';
+    cell.message = '';
+    this._paintAll();
+    this._changed();
+  }
+
+  /** A build of the cell starts, or it is loaded again: what is measuring stops; the map stays until the next draw. */
+  cancel(key) {
+    const cell = this.cells.get(key);
+    if (!cell) return;
+    this._stop(cell);
+    if (cell.status === 'measuring') {
+      cell.status = 'waiting';
+      cell.message = '';
+      this._changed();
+    }
+  }
+
+  /** The cell is gone: its map, its rims and its measurement with it. */
+  forget(key) {
+    const cell = this.cells.get(key);
+    if (!cell) return;
+    this._stop(cell);
+    this.renderer.removePoints(key);
+    this.cells.delete(key);
+    if (this.focus === key) this.focus = null;
+    this._paintAll();
+    this._update();
+  }
+
+  /** The legend shows the numbers of this cell's map (the selected cell), when it has one. */
+  setFocus(key) {
+    if (this.focus === key) return;
+    this.focus = key;
+    this._update();
+  }
+
+  /** The cell's visibility changed: its rims follow it (drawn under the cell's key, they do already). */
+  visibilityChanged() {
+    this._update();
+  }
+
+  /** What the cell panel says: `{ status, message, result }`; status off, waiting, measuring, ready, failed or unavailable. */
+  statusOf(key) {
+    const cell = this.cells.get(key);
+    if (!cell) return { status: 'off', message: '', result: null };
+    return { status: cell.status, message: cell.message, result: cell.result };
+  }
+
+  // -- the legend's settings ---------------------------------------------------------------------
+
+  /** Hide within: what is nearer the annotations than `um` drawn as a ghost, in every map. */
+  setThreshold(um) {
+    const v = Number(um);
+    const next = Number.isFinite(v) && v > 0 ? Math.round(v * 1000) / 1000 : 0;
+    if (next === this.threshold) return;
+    this.threshold = next;
+    this._recolor();
+    this._save();
+  }
+
+  /** The distance drawn full red and full blue in every map; null for the maps' own. */
+  setScale(um) {
+    const v = Number(um);
+    const next = um !== null && Number.isFinite(v) && v > 0 ? v : null;
+    if (next === this.pinned) return;
+    this.pinned = next;
+    this._recolor();
+    this._save();
+  }
+
+  setDisplayOpen(on) {
+    this.displayOpen = !!on;
+    this._update();
+    this._save();
+  }
+
+  /** How much of the legend shows: hidden (the chip alone), brief or full (errorlook.js `LEGEND_STAGES`). */
+  setStage(stage) {
+    this.stage = legendStage(stage);
+    this._update();
+    this._save();
+  }
+
+  /** The scale every map is drawn at now. */
+  scale() {
+    return sharedScale(this._ready().map((c) => c.result), this.pinned);
+  }
+
+  // -- inside ---------------------------------------------------------------------------------
+
+  _cell(record) {
+    let cell = this.cells.get(record.key);
+    if (!cell) {
+      cell = {
+        key: record.key, record, mesh: null, options: null, measurable: true, reason: '', result: null,
+        status: 'off', message: '', controller: null, buffers: {}, painted: false, rimsDrawn: false,
+      };
+      this.cells.set(record.key, cell);
+    }
+    cell.record = record;
+    return cell;
+  }
+
+  _wants(cell) { return !!cell.record.display?.showError; }
+
+  _ready() {
+    return [...this.cells.values()].filter((c) => this._wants(c) && c.status === 'ready'
+      && paintsMesh(c.mesh, c.result));
+  }
+
+  _want(cell) {
+    if (!cell.mesh) {
+      cell.status = 'waiting';
+      cell.message = 'waiting for the surface';
+    } else if (!cell.measurable) {
+      this._stop(cell);
+      this._plain(cell);
+      cell.status = 'unavailable';
+      cell.message = cell.reason;
+    } else if (paintsMesh(cell.mesh, cell.result)) {
+      cell.status = 'ready';
+      cell.message = '';
+      this._paintAll();
+    } else if (cell.status !== 'measuring' || cell.measuring !== cell.mesh) {
+      this._measure(cell);
+      return;
+    }
+    this._changed();
+  }
+
+  async _measure(cell) {
+    this._stop(cell);
+    const controller = new AbortController();
+    cell.controller = controller;
+    cell.measuring = cell.mesh;
+    cell.status = 'measuring';
+    cell.message = 'measuring against the annotations…';
+    this._changed();
+    const mesh = cell.mesh;
+    try {
+      const result = await this.measure(cell.record, cell.options, {
+        signal: controller.signal,
+        onStatus: (job) => {
+          if (cell.controller !== controller) return;
+          const stage = job?.progress?.stage || job?.stage;
+          cell.message = stage ? `measuring: ${stage}` : 'measuring against the annotations…';
+          this._changed();
+        },
+      });
+      if (cell.controller !== controller) return;
+      cell.controller = null;
+      cell.measuring = null;
+      if (cell.mesh !== mesh) return;
+      if (!paintsMesh(mesh, result)) {
+        cell.status = 'failed';
+        cell.message = result?.vertex_signed_um?.length
+          ? 'The server measured another copy of this surface than the one on screen. Rebuild the cell, '
+            + 'then turn the error map off and on.'
+          : 'The measurement came back without a signed distance for each vertex.';
+        this._changed();
+        return;
+      }
+      cell.result = result;
+      cell.status = 'ready';
+      cell.message = '';
+      if (this.focus === null) this.focus = cell.key;
+      this._paintAll();
+      this._changed();
+    } catch (error) {
+      if (cell.controller !== controller) return;
+      cell.controller = null;
+      cell.measuring = null;
+      if (error?.aborted || error?.name === 'AbortError') return;
+      cell.status = 'failed';
+      cell.message = String(error?.detail || error?.message || error);
+      this._changed();
+    }
+  }
+
+  _stop(cell) {
+    const c = cell.controller;
+    cell.controller = null;
+    cell.measuring = null;
+    try { c?.abort(); } catch { /* already over */ }
+  }
+
+  _options(cell) {
+    const look = this.look.get();
+    const tol = Number(cell.result?.signed?.tolerance_um);
+    return {
+      tolerance: look.tolerance !== 'off' && Number.isFinite(tol) && tol > 0 ? tol : 0,
+      threshold: this.threshold,
+      agree: look.agree, solidAt: look.solidAt, ghost: look.ghost,
+    };
+  }
+
+  _buffers(cell, scale) {
+    const look = this.look.get();
+    const dev = cell.result;
+    const opts = this._options(cell);
+    const b = cell.buffers;
+    b.surface = lookPaint(dev.vertex_signed_um, scale, b.surface, opts, look);
+    b.rims = dev.rim_signed_um?.length && dev.rim_signed_um.length === (dev.rim_xyz?.length ?? 0) / 3
+      ? rimPaint(dev.rim_signed_um, scale, b.rims, opts, look) : null;
+    return b;
+  }
+
+  /** Every cell that shows a ready map painted at the one scale; a cell that no longer does, plain. */
+  _paintAll() {
+    const scale = this.scale();
+    for (const cell of this.cells.values()) {
+      if (this._wants(cell) && cell.status === 'ready' && paintsMesh(cell.mesh, cell.result)) {
+        this._paint(cell, scale, { redrawRims: true });
+      } else if (cell.painted) {
+        this._plain(cell);
+      }
+    }
+    this._update();
+  }
+
+  _paint(cell, scale, { redrawRims = false } = {}) {
+    const b = this._buffers(cell, scale);
+    const inPlace = cell.painted && this.renderer.recolorMesh?.(cell.key, b.surface);
+    if (!inPlace) {
+      this.draw(cell.record, cell.mesh, b.surface, this.look.get());
+      cell.painted = true;
+      redrawRims = true;
+    }
+    this._rims(cell, b.rims, redrawRims);
+    cell.paintedScale = scale;
+  }
+
+  _rims(cell, rgba, redraw) {
+    const look = this.look.get();
+    const dev = cell.result;
+    if (!look.rims || !rgba || !dev?.rim_xyz?.length) {
+      this.renderer.removePoints(cell.key);
+      cell.rimsDrawn = false;
+      return;
+    }
+    if (!redraw && cell.rimsDrawn && this.renderer.recolorRims?.(cell.key, rgba)) return;
+    this.renderer.setRims(cell.key, dev.rim_xyz, rgba, { ...rimStyleOf(look), ring: dev.rim_ring ?? null });
+    // A new object, shown until told otherwise: a hidden cell's rims stay hidden.
+    this.renderer.setStyle(cell.key, { visible: cell.record.visible !== false });
+    cell.rimsDrawn = true;
+  }
+
+  _plain(cell) {
+    this.renderer.removePoints(cell.key);
+    cell.rimsDrawn = false;
+    if (cell.painted && cell.mesh) this.draw(cell.record, cell.mesh, null, this.look.get());
+    cell.painted = false;
+  }
+
+  /** Every map colored again where it is (a look, Hide within or the scale changed). */
+  _recolor({ rimsChanged = false, redraw = false } = {}) {
+    const scale = this.scale();
+    for (const cell of this._ready()) {
+      // Filled or not, lit or not (Display → Surface, Lighting): drawn again, not only colored.
+      if (redraw) cell.painted = false;
+      this._paint(cell, scale, { redrawRims: rimsChanged });
+    }
+    this._update();
+  }
+
+  _changed() {
+    this._update();
+    this.onChange();
+  }
+
+  _save() {
+    try {
+      this.storage?.setItem(SETTINGS_KEY, JSON.stringify({
+        threshold: this.threshold, scale: this.pinned, displayOpen: this.displayOpen, stage: this.stage,
+      }));
+    } catch { /* full or refused: this page only */ }
+  }
+
+  // -- the legend --------------------------------------------------------------------------------
+
+  _build() {
+    const L = el('div', 'compare-legend render-error-legend stage-brief');
+    L.hidden = true;
+    const stage = stageControls({ onStage: (s) => this.setStage(s), help: this.help });
+    const title = el('div', 'render-error-title');
+    const name = el('span', 'name');
+    const state = el('span', 'state');
+    title.append(name, state);
+    // The brief stage's line or two: the error and nothing to set.
+    const brief = el('div', 'legend-brief');
+    const bar = el('div', 'diff-bar');
+    const labels = el('div', 'diff-labels');
+    const left = el('span');
+    const middle = el('span');
+    const right = el('span');
+    const pin = el('input', 'error-scale');
+    pin.type = 'number';
+    pin.min = '0.01';
+    pin.step = '0.05';
+    this.help(pin, 'The distance drawn full red (too big) and full blue (too small), in every cell\'s error map. '
+      + 'Clear it to go back to automatic (the largest 98th percentile among the maps on screen).');
+    pin.addEventListener('change', () => {
+      const v = Number(pin.value);
+      this.setScale(pin.value === '' || !(v > 0) ? null : v);
+    });
+    right.append(pin);
+    labels.append(left, middle, right);
+    const row = el('div', 'error-threshold');
+    const within = el('span', 'hide-within');
+    const word = el('span', '', 'Hide within ±');
+    const slider = el('input');
+    slider.type = 'range';
+    slider.min = '0'; slider.max = String(THRESHOLD_STEPS); slider.step = '1';
+    slider.setAttribute('aria-label', 'Hide the error map within this distance of the annotations');
+    const out = el('output');
+    this.help(row, 'Drag to keep only the worst of the map: surface and rim points nearer the annotations than '
+      + 'this, on either side, are drawn as a ghost (Display → Hidden), so what is left is what is at least '
+      + 'this far off, still in its place on the cell. Every cell\'s map follows it. At the left it hides '
+      + 'nothing. It changes the picture only: the numbers are of the whole surface.');
+    slider.addEventListener('input', () => this.setThreshold(Number(slider.value) / THRESHOLD_STEPS * this.scale()));
+    within.append(word, slider, out);
+    const display = displayPanel({
+      kind: 'error', help: this.help,
+      onChange: (patch) => this.look.set(patch),
+      onToggle: () => this.setDisplayOpen(!this.displayOpen),
+    });
+    const buttons = el('span', 'error-buttons');
+    buttons.append(display.button);
+    row.append(within, buttons);
+    const stats = el('div', 'diff-stats');
+    L.append(stage.tab, title, brief, bar, labels, row, display.root, stats);
+    this.host.append(L, stage.chip);
+    this.legend = { root: L, stage, name, state, brief, bar, labels, left, middle, pin, row, slider, out, display, stats };
+    return this.legend;
+  }
+
+  /** The legend as the maps are: hidden while no cell shows one. */
+  _update() {
+    const wanted = [...this.cells.values()].filter((c) => this._wants(c));
+    if (!wanted.length) {
+      if (this.legend) {
+        this.legend.root.hidden = true;
+        syncStage(this.legend.stage, this.legend.root, this.stage, { shown: false });
+      }
+      return;
+    }
+    const g = this.legend || this._build();
+    const ready = this._ready();
+    const focus = ready.find((c) => c.key === this.focus) || ready[0] || null;
+    // Hidden, the chip says the overall error of the cell the legend is of.
+    const overall = focus ? overallError(focus.result) : null;
+    syncStage(g.stage, g.root, this.stage, {
+      shown: true, chip: overall !== null ? `${this.label(focus.record)} error ${overall.toFixed(3)} µm` : 'error map',
+    });
+    g.root.hidden = this.stage === 'hidden';
+    const busy = wanted.filter((c) => c.status === 'measuring');
+    const failed = wanted.filter((c) => c.status === 'failed' || c.status === 'unavailable');
+    g.name.textContent = focus
+      ? `Error map · ${this.label(focus.record)}${ready.length > 1 ? ` (${ready.length} cells)` : ''}`
+      : 'Error map';
+    g.state.textContent = busy.length
+      ? ` · ${busy.map((c) => `${this.label(c.record)} ${c.message}`).join(' · ')}`
+      : failed.length && !ready.length ? ` · ${this.label(failed[0].record)}: ${failed[0].message}` : '';
+    const has = !!focus;
+    for (const part of [g.bar, g.labels, g.row, g.stats, g.brief]) part.hidden = !has;
+    if (!has) {
+      syncDisplayPanel(g.display, this.look.get(), { open: false });
+      return;
+    }
+    const look = this.look.get();
+    const scale = this.scale();
+    const opts = this._options(focus);
+    g.bar.style.background = lookGradient(scale, opts, look);
+    g.brief.textContent = legendBrief(focus.result, { sides: true }).join('\n');
+    g.left.textContent = look.colors === 'size' ? '0' : `−${scale.toFixed(2)}`;
+    g.middle.textContent = legendMiddle({ sides: true, look, unit: this.pinned ? 'µm (pinned)' : 'µm' });
+    if (globalThis.document?.activeElement !== g.pin) g.pin.value = scale.toFixed(2);
+    if (globalThis.document?.activeElement !== g.slider) {
+      g.slider.value = String(Math.round(Math.min(1, this.threshold / scale) * THRESHOLD_STEPS));
+    }
+    g.out.textContent = this.threshold > 0 ? `${umText(this.threshold)} µm` : 'off';
+    g.row.classList.toggle('on', this.threshold > 0);
+    const { text, help } = legendStats(focus.result, { sides: true, look });
+    g.stats.textContent = text;
+    if (help) this.help(g.stats, help);
+    const tol = Number(focus.result?.signed?.tolerance_um);
+    syncDisplayPanel(g.display, look, { open: this.displayOpen, tolerance: Number.isFinite(tol) ? tol : null });
+  }
+}

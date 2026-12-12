@@ -24,7 +24,7 @@ import { DEFAULT_RENDER, pick } from './renderoptions.js';
 import { paneOptions, VIEW_FIELDS } from './compareoptions.js';
 import { normalizeRegistration } from './registrations.js';
 import { normalizeShiftDisplay } from './shifts.js';
-import { AGREE_OPACITY, HIDDEN_OPACITY, SOLID_AT } from './errorpaint.js';
+import { legendStage, normalizeErrorDisplay } from './errorlook.js';
 import {
   MAX_LAYERS, MAX_PANES, MIN_PANES, clampOpacity, newLayerStyle, normalizeHex, normalizeZRange,
 } from './comparelayers.js';
@@ -102,47 +102,10 @@ const positive = (value) => {
 };
 const index = (value, below) => (Number.isInteger(value) && value >= 0 && value < below ? value : null);
 
-/**
- * How Render compare draws the error (2.81.0, the legend's Display panel), one setting for every
- * error layer: `colors` by side (blue too small, red too big) or by size (gray, amber, red,
- * the side dropped); `agree`, the opacity of what agrees; `solidAt`, the share of the way to
- * the scale where the color is solid; `ghost`, the opacity of what Hide within hides;
- * `tolerance`, 'auto' (half the gap between annotated sections, the server's) or 'off' (the
- * color starts at 0); `rims`, the annotations' rim points drawn, `rimSize` pixels across.
- * The Difference map follows `agree` and `solidAt`.  The defaults are the look of 2.72.0.
- */
-export const ERROR_DISPLAY = Object.freeze({
-  colors: 'side', agree: AGREE_OPACITY, solidAt: SOLID_AT, ghost: HIDDEN_OPACITY,
-  tolerance: 'auto', rims: true, rimSize: 3,
-});
-
-/** Each Display setting's range and the step it is kept to: [low, high, step]. */
-export const ERROR_DISPLAY_RANGES = Object.freeze({
-  agree: [0, 1, 0.005], solidAt: [0.05, 1, 0.01], ghost: [0, 0.5, 0.005], rimSize: [1, 10, 1],
-});
-
-/** A Display setting brought into its range and onto its step; `otherwise` for one that is not a number. */
-export function displayNumber(key, value, otherwise = ERROR_DISPLAY[key]) {
-  const [low, high, step] = ERROR_DISPLAY_RANGES[key];
-  const v = typeof value === 'number' ? value : Number.NaN;
-  if (!Number.isFinite(v)) return otherwise;
-  const on = Math.round(Math.min(high, Math.max(low, v)) / step) * step;
-  return Number(on.toFixed(3));
-}
-
-/** Kept Display settings made safe: every key from what it accepts, the default for the rest. */
-export function normalizeErrorDisplay(raw) {
-  const r = isObject(raw) ? raw : {};
-  return {
-    colors: r.colors === 'size' ? 'size' : 'side',
-    agree: displayNumber('agree', r.agree),
-    solidAt: displayNumber('solidAt', r.solidAt),
-    ghost: displayNumber('ghost', r.ghost),
-    tolerance: r.tolerance === 'off' ? 'off' : 'auto',
-    rims: bool(r.rims, true),
-    rimSize: displayNumber('rimSize', r.rimSize),
-  };
-}
+// How Render compare draws the error (2.81.0, the legend's Display panel): the page's one look
+// since 2.82.0, kept in errorlook.js and shared with the 3D render's error map.  Exported again
+// here for the callers that knew it from this module.
+export { ERROR_DISPLAY, ERROR_DISPLAY_RANGES, displayNumber, normalizeErrorDisplay } from './errorlook.js';
 
 /**
  * A kept layer made safe, as a layer config (`slot`: its place in the pane, for the
@@ -179,7 +142,7 @@ export function restoredLayer(raw, slot = 0) {
 /**
  * Kept settings made safe, or null when there are none to put back (nothing kept,
  * another version, no pane that holds a layer):
- * `{ panes: [{ layers, editing, shift, spots, bySection, displayOpen, zRange }], sync, focus, errorScale,
+ * `{ panes: [{ layers, editing, shift, spots, bySection, displayOpen, legendStage, zRange }], sync, focus, errorScale,
  * errorThreshold, errorDisplay, shift }`,
  * where `shift` is `{ display }` when the Position shift strip's settings were the
  * person's own, else null (the strip then starts from the compared cell's).  A
@@ -209,6 +172,7 @@ export function restoredSettings(raw) {
       spots: bool(rawPane.spots, false),
       bySection: bool(rawPane.bySection, false),
       displayOpen: bool(rawPane.displayOpen, false),
+      legendStage: legendStage(rawPane.legendStage),
       zRange,
     });
   }

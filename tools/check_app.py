@@ -2396,13 +2396,17 @@ COMPARE = 'window.sbfsem.compare'
 TECHS = ['voxel2', 'original', 'tube', 'closedcurve']
 
 
-def _compare_tab(c: Chrome, panes: int) -> None:
-    """Open Render compare with `panes` panes (the page's own tab button and Panes box)."""
+def _compare_tab(c: Chrome, panes: int, stage: str = 'full') -> None:
+    """Open Render compare with `panes` panes (the page's own tab button and Panes box).
+
+    Every pane's legend is put at `stage` (2.82.0: a page opens them brief); the sections written before
+    the stages reach into the full legend, so they get it unless they ask for another."""
     js(c, "document.querySelector('[data-view=compare]').click()")
     c.settle(3)
     js(c, """(() => { const s = document.getElementById('compare-panes'); s.value = '%d';
         s.dispatchEvent(new Event('change', { bubbles: true })); })()""" % panes)
     c.settle(3)
+    js(c, f"{COMPARE}.panes.forEach((p) => {COMPARE}.setLegendStage(p, {json.dumps(stage)}))")
 
 
 def _xy(c: Chrome, expression: str, scroll: bool = True):
@@ -3513,7 +3517,8 @@ def errordisplay(c: Chrome, r: Report, ctx):
           if (al === 1 && s[k] < 0 && R > B + 0.3) amber += 1;
         }}
         return {{ n: a.count, within, withinMax: +withinMax.toFixed(4), blue, amber, minAlpha: +minAlpha.toFixed(4),
-          points: pts ? {{ size: pts.material.size, n: pts.geometry.getAttribute('position').count }} : null }}; }})"""
+          points: pts ? {{ size: pts.userData.size, style: pts.userData.rims,
+            n: pts.geometry ? pts.geometry.getAttribute('position').count : null }} : null }}; }})"""
     surfaces = f"""{COMPARE}.panes.map((p) => {{ let id = null; p.renderer.scene.traverse((o) => {{
         if (o.userData.part === 'surface' && o.parent?.name === p.layers[0].key) id = o.uuid; }}); return id; }})"""
     meshes = js(c, surfaces)
@@ -3607,6 +3612,235 @@ def errordisplay(c: Chrome, r: Report, ctx):
             js(c, f'{COMPARE} && [{COMPARE}.errorDisplay, {COMPARE}.panes.map((p) => p.displayOpen)]'))
     js(c, f"{COMPARE}.setErrorDisplay({{ colors: 'side', agree: 0.125, solidAt: 0.5, ghost: 0.04, tolerance: 'auto', rims: true, rimSize: 3 }})")
     boot(c, ctx.url)            # a clean page for the next section
+
+ERRMAP = 'window.sbfsem.errorMap'
+
+
+def rendererror(c: Chrome, r: Report, ctx):
+    r.start('3D render: a cell\'s error map, its legend and the shared Display panel, with a real mouse (2.82.0)')
+    boot(c, ctx.url)
+    c.emulate('mac', 1440, 900)
+    _dismiss_offer(c)
+    key = load(c, ctx.cell)
+    k = json.dumps(key)
+
+    def center(expr):
+        b = js(c, f"(() => {{ const b = ({expr}).getBoundingClientRect(); return [b.left + b.width / 2, "
+                  f"b.top + b.height / 2]; }})()")
+        return b[0], b[1]
+
+    def click(x, y):
+        for kind, b in (('mouseMoved', 0), ('mousePressed', 1), ('mouseReleased', 0)):
+            c.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left', buttons=b, clickCount=1)
+            time.sleep(0.03)
+
+    sec = """((name) => [...document.querySelectorAll('.cell-section')]
+        .find((s) => s.querySelector('.sec-name')?.textContent === name))"""
+    # What the GPU holds: the surface's color attribute and the rims.
+    gpu = f"""(() => {{ const R = window.sbfsem.renderer; let surf = null;
+        R.meshes.get({k})?.traverse((o) => {{ if (o.userData.part === 'surface') surf = o; }});
+        const a = surf?.geometry.getAttribute('color'); const p = R.points.get({k});
+        let red = 0, faint = 0;
+        if (a && a.itemSize === 4) for (let i = 0; i < a.count; i += 1) {{
+          const R0 = a.array[4 * i], B = a.array[4 * i + 2], al = a.array[4 * i + 3];
+          if (al === 1 && R0 > B + 0.3) red += 1; if (al < 0.2) faint += 1; }}
+        return {{ size: a ? a.itemSize : null, n: a ? a.count : 0, red, faint,
+          rims: p ? {{ kind: p.userData.rims, size: p.userData.size, parts: p.children?.length ?? 0, visible: p.visible }} : null }}; }})()"""
+    js(c, "document.querySelector('#neuron-list > .neuron-item .chev').click()")
+    c.settle(1)
+    click(*center(f"{sec}('Error map').querySelector('.section-head')"))
+    c.settle(1)
+    click(*center(f"{sec}('Error map').querySelector('input[type=checkbox]')"))
+    ready = c.wait_for(f"{ERRMAP}.statusOf({k}).status === 'ready' && !!window.sbfsem.renderer.points.get({k})", 240)
+    c.settle(2)
+    painted = js(c, gpu)
+    legend = js(c, """(() => { const g = document.querySelector('.render-error-legend');
+        return g && { hidden: g.hidden, text: g.innerText }; })()""")
+    summary = js(c, f"{sec}('Error map').querySelector('.sec-summary').textContent")
+    r.check('the Error map switch measures the surface on screen and paints it: four numbers a vertex, red where it '
+            'is too big, faint where it agrees, the rims as 3 px dots; the panel and the legend give the numbers',
+            ready and painted['size'] == 4 and painted['red'] > 0 and painted['faint'] > 0
+            and painted['rims'] and painted['rims']['kind'] == 'dots' and painted['rims']['size'] == 3
+            and legend and not legend['hidden'] and 'too big' in legend['text'] and summary.startswith('too big'),
+            {'gpu': painted, 'legend': legend, 'summary': summary})
+    # The legend opens brief (2.82.0): its ▴ shows the settings.
+    brief = js(c, """(() => { const g = document.querySelector('.render-error-legend');
+        return { brief: g.classList.contains('stage-brief'), height: Math.round(g.getBoundingClientRect().height) }; })()""")
+    click(*center(f"{ERRMAP}.legend.stage.more"))
+    c.settle(1)
+    r.check('the legend opens brief, a few lines tall; ▴ opens it full',
+            brief['brief'] and brief['height'] <= 70 and js(c, f'{ERRMAP}.stage') == 'full', brief)
+    disp = "document.querySelector('.render-error-legend .display-toggle')"
+    click(*center(disp))
+    c.settle(1)
+    panel = "document.querySelector('.render-error-legend .error-display')"
+    line = f"[...{panel}.querySelectorAll('button')].find((b) => b.textContent === 'Line')"
+    click(*center(line))
+    c.settle(1)
+    stroke = f"[...{panel}.querySelectorAll('input[type=range]')].find((s) => s.getAttribute('aria-label').startsWith('Width of the outline'))"
+    js(c, f"(() => {{ const s = {stroke}; s.value = '3'; s.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()")
+    c.settle(1)
+    lined = js(c, gpu)
+    shared = js(c, "(() => { try { return JSON.parse(localStorage.getItem('sbfsem:error-display')); } catch (e) { return null; } })()")
+    r.check('Display → Line joins each annotation\'s rim into a line, a 1.5 px stroke adds the dark line under it, '
+            'the surface is not built again, and the look is the page\'s one (what Render compare reads)',
+            lined['rims'] and lined['rims']['kind'] == 'line' and lined['rims']['parts'] == 2
+            and lined['n'] == painted['n'] and shared and shared.get('rimStyle') == 'line'
+            and shared.get('rimStroke') == 1.5 and js(c, f"{COMPARE}.errorDisplay.rimStyle") == 'line',
+            {'gpu': lined['rims'], 'look': shared})
+    one = f"[...{panel}.querySelectorAll('button')].find((b) => b.textContent === 'One color')"
+    click(*center(one))
+    c.settle(1)
+    fixed = js(c, f"""(() => {{ const p = window.sbfsem.renderer.points.get({k});
+        const m = p?.children.find((x) => x.renderOrder === 5); const a = m?.geometry.getAttribute('lineColor');
+        return a ? [...a.array.slice(0, 3)].map((v) => +v.toFixed(3)) : null; }})()""")
+    r.check('One color draws every rim white (the default color), solid', fixed == [1, 1, 1], fixed)
+    # Hide within, dragged: what is nearer than it goes faint.
+    x0, x1, y = js(c, """(() => { const b = document.querySelector('.render-error-legend .error-threshold input[type=range]')
+        .getBoundingClientRect(); return [b.left + 2, b.left + b.width * 0.5, b.top + b.height / 2]; })()""")
+    c.send('Input.dispatchMouseEvent', type='mouseMoved', x=x0, y=y, button='none', buttons=0)
+    c.send('Input.dispatchMouseEvent', type='mousePressed', x=x0, y=y, button='left', buttons=1, clickCount=1)
+    for i in range(1, 9):
+        c.send('Input.dispatchMouseEvent', type='mouseMoved', x=x0 + (x1 - x0) * i / 8, y=y, button='left', buttons=1)
+        time.sleep(0.02)
+    c.send('Input.dispatchMouseEvent', type='mouseReleased', x=x1, y=y, button='left', buttons=0, clickCount=1)
+    c.settle(1)
+    hid = js(c, gpu)
+    # Half way is where the color turns solid (Solid from 50 %): every solid red vertex is past it and stays.
+    r.check('Hide within, dragged half way, leaves more of the surface faint and keeps the solid red, in place',
+            js(c, f'{ERRMAP}.threshold') > 0 and hid['faint'] > painted['faint'] and 0 < hid['red'] <= painted['red']
+            and hid['n'] == painted['n'], {'before': painted, 'after': hid, 'threshold': js(c, f'{ERRMAP}.threshold')})
+    if ctx.shots:
+        folder = Path(ctx.shots)
+        folder.mkdir(parents=True, exist_ok=True)
+        js(c, "document.querySelector('#reset-view, [data-action=reset-view]')?.click()")
+        for width in (1440, 1024):
+            for scheme in ('dark', 'light'):
+                c.emulate('mac', width, 900, scheme)
+                c.settle(2)
+                (folder / f'rendererror-{width}-{scheme}.png').write_bytes(c.shot())
+        c.emulate('mac', 1440, 900)
+        c.settle(1)
+    # Off: plain again, the rims and the legend gone; on: painted from the map it has, not measured again.
+    asked = js(c, "performance.getEntriesByType('resource').filter((e) => e.name.includes('mesh-deviation-job')).length")
+    click(*center(f"{sec}('Error map').querySelector('input[type=checkbox]')"))
+    c.settle(1)
+    plain = js(c, gpu)
+    off_legend = js(c, "document.querySelector('.render-error-legend').hidden")
+    click(*center(f"{sec}('Error map').querySelector('input[type=checkbox]')"))
+    c.wait_for(f"{ERRMAP}.statusOf({k}).status === 'ready' && !!window.sbfsem.renderer.points.get({k})", 30)
+    c.settle(1)
+    again = js(c, gpu)
+    asked_after = js(c, "performance.getEntriesByType('resource').filter((e) => e.name.includes('mesh-deviation-job')).length")
+    r.check('off draws the surface plain, without rims or legend; on again paints it from the map it has, '
+            'without measuring it again',
+            plain['size'] is None and plain['rims'] is None and off_legend and again['size'] == 4
+            and again['rims'] and asked_after == asked, {'plain': plain, 'again': again, 'asked': [asked, asked_after]})
+    js(c, f"{COMPARE}.setErrorDisplay({{ colors: 'side', agree: 0.125, solidAt: 0.5, ghost: 0.04, tolerance: 'auto', "
+          f"rims: true, rimSize: 3, rimStyle: 'dots', rimStroke: 0, rimPaint: 'error' }}); {ERRMAP}.setThreshold(0); "
+          f"{ERRMAP}.setStage('brief')")
+    boot(c, ctx.url)            # a clean page for the next section
+
+
+def legendstages(c: Chrome, r: Report, ctx):
+    r.start('compare: the error legend\'s three stages and the Display panel\'s surface, with a real mouse (2.82.0)')
+    boot(c, ctx.url)
+    c.emulate('mac', 1440, 900)
+    key = load(c, ctx.cell)
+    _compare_tab(c, 2, stage='brief')
+    js(c, """(() => { const p = document.getElementById('compare-cell'); p.value = %s;
+        p.dispatchEvent(new Event('change', { bubbles: true })); })()""" % json.dumps(key))
+    for pane, tech in ((0, 'voxel2'), (1, 'tube')):
+        js(c, """(() => { const t = %s.panes[%d].techSelect; t.value = '%s';
+            t.dispatchEvent(new Event('change', { bubbles: true })); })()""" % (COMPARE, pane, tech))
+    js(c, f'{COMPARE}.setErrorThreshold(0); {COMPARE}.setErrorAll(true)')
+    _click_js(c, "document.getElementById('compare-build')")
+    measured = c.wait_for(f"{COMPARE}.panes.every((p) => p.layers[0].deviation && p.layers[0].legendRefs?.hide)"
+                          f" && !{COMPARE}.running", 300)
+    c.settle(2)
+
+    def center(expr):
+        b = js(c, f"(() => {{ const b = ({expr}).getBoundingClientRect(); return [b.left + b.width / 2, "
+                  f"b.top + b.height / 2]; }})()")
+        return b[0], b[1]
+
+    def click(x, y):
+        for kind, b in (('mouseMoved', 0), ('mousePressed', 1), ('mouseReleased', 0)):
+            c.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left', buttons=b, clickCount=1)
+            time.sleep(0.03)
+
+    pane = f'{COMPARE}.panes[0]'
+    box = f"""(() => {{ const p = {pane}; const l = p.legend.getBoundingClientRect(); const e = p.el.getBoundingClientRect();
+        const ch = p.stage.chip.getBoundingClientRect();
+        return {{ stage: p.legendStage, hidden: p.legend.hidden, height: Math.round(l.height),
+          chip: p.stage.chip.hidden ? null : {{ text: p.stage.chip.textContent, left: Math.round(ch.left - e.left),
+            bottom: Math.round(e.bottom - ch.bottom) }},
+          brief: p.layers[0].legendRefs.brief.textContent }}; }})()"""
+    shots = Path(ctx.shots) if ctx.shots else None
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+
+    def shoot(name):
+        if not shots:
+            return
+        for width in (1440, 1024):
+            for scheme in ('dark', 'light'):
+                c.emulate('mac', width, 900, scheme)
+                c.settle(2)
+                clip = js(c, f"""(() => {{ const b = {pane}.el.getBoundingClientRect();
+                    return {{ x: b.left, y: b.top, width: b.width, height: b.height, scale: 1 }}; }})()""")
+                (shots / f'legendstage-{name}-{width}-{scheme}.png').write_bytes(c.shot(clip=clip))
+        c.emulate('mac', 1440, 900)
+        c.settle(1)
+
+    brief = js(c, box)
+    r.check('a pane\'s legend opens brief: the error in two lines, no taller than 50 px, no chip',
+            measured and brief['stage'] == 'brief' and not brief['hidden'] and brief['height'] <= 50
+            and len(brief['brief'].split('\n')) == 2 and brief['chip'] is None, brief)
+    shoot('brief')
+    click(*center(f'{pane}.stage.more'))
+    c.settle(1)
+    full = js(c, box)
+    r.check('▴ opens the full legend: the bar, Hide within and its buttons, taller',
+            full['stage'] == 'full' and full['height'] > brief['height'] + 20, full)
+    click(*center(f'{pane}.layers[0].legendRefs.display.button'))
+    c.settle(1)
+    shoot('full')
+    panel = f'{pane}.layers[0].legendRefs.display.root'
+    click(*center(f"[...{panel}.querySelectorAll('button')].find((b) => b.textContent === 'Wire')"))
+    c.settle(1)
+    parts = f"""(() => {{ const p = {pane}; const l = p.layers[0]; const out = {{}};
+        p.renderer.scene.traverse((o) => {{ if (o.parent?.name === l.key && o.userData.part) out[o.userData.part] = o.visible; }});
+        let surf = null; p.renderer.scene.traverse((o) => {{ if (o.userData.part === 'surface' && o.parent?.name === l.key) surf = o; }});
+        out.unlit = !!surf?.material?.userData?.unlit || surf?.material?.type === 'MeshBasicMaterial';
+        return out; }})()"""
+    wired = js(c, parts)
+    click(*center(f"[...{panel}.querySelectorAll('button')].find((b) => b.textContent === 'Flat')"))
+    c.settle(1)
+    flat = js(c, parts)
+    r.check('Display → Surface Wire draws the error on the wireframe only, in every error pane; Flat draws it unlit',
+            wired.get('surface') is False and wired.get('wireframe') is True
+            and js(c, f"{COMPARE}.errorDisplay.fill") == 'wire' and js(c, f"{COMPARE}.errorDisplay.lighting") == 'flat',
+            {'wire': wired, 'flat': flat})
+    js(c, f"{COMPARE}.setErrorDisplay({{ fill: 'solid', lighting: 'lit' }})")
+    click(*center(f'{pane}.stage.less'))
+    c.settle(1)
+    click(*center(f'{pane}.stage.less'))
+    c.settle(1)
+    hidden = js(c, box)
+    r.check('▾ twice hides the legend and leaves the chip at the bottom left of the pane: ▴ and the overall error',
+            hidden['stage'] == 'hidden' and hidden['hidden'] and hidden['chip']
+            and hidden['chip']['text'].startswith('▴ error ') and hidden['chip']['text'].endswith(' µm')
+            and hidden['chip']['left'] <= 16 and hidden['chip']['bottom'] <= 16
+            and js(c, f'!{COMPARE}.panes[1].legend.hidden'), hidden)
+    shoot('hidden')
+    click(*center(f'{pane}.stage.chip'))
+    c.settle(1)
+    back = js(c, box)
+    r.check('the chip opens the legend brief again', back['stage'] == 'brief' and not back['hidden'] and back['chip'] is None, back)
+    js(c, f"{COMPARE}.setErrorDisplay({{ fill: 'solid', lighting: 'lit' }})")
+    boot(c, ctx.url)            # a clean page for the next section
+
 
 def comparetoolbar(c: Chrome, r: Report, ctx):
     r.start('compare: the text under the grid does not resize it')
@@ -6417,6 +6651,8 @@ SECTIONS = {
     'sectionstrip': sectionstrip,
     'difffaint': difffaint,
     'errordisplay': errordisplay,
+    'rendererror': rendererror,
+    'legendstages': legendstages,
     'comparetoolbar': comparetoolbar,
     'helpmovie': helpmovie,
     'settings': settings,
@@ -6462,7 +6698,7 @@ def main() -> int:
                         help='a large traced cell of --big-source, too big for a fine Outline detail')
     parser.add_argument('--big-source', default='RPC1')
     parser.add_argument('--only', help='comma list of: ' + ', '.join(SECTIONS))
-    parser.add_argument('--shots', help='annodepth, sectionstrip, difffaint and errordisplay: write their pictures into this folder')
+    parser.add_argument('--shots', help='annodepth, sectionstrip, difffaint, errordisplay, rendererror and legendstages: write their pictures into this folder')
     parser.add_argument('--launch-real-viking', action='store_true',
                         help="viking: hand the launch tab's viking:// and viking-test:// links to the operating "
                              "system, which starts Viking and Viking Test where they are installed (on a Mac with "

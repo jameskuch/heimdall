@@ -837,7 +837,9 @@ def test_the_job_result_and_the_old_routes_keep_their_shape(web):
     assert old <= set(result)
     assert set(result) - old == {"axial_um", "rim_enclosed", "surface", "annotations", "z_profile", "spots", "bias",
                                  "vertex_signed_um", "rim_signed_um", "signed_scale_um", "signed",
-                                 "signed_spots", "signed_sections"}
+                                 "signed_spots", "signed_sections", "rim_ring"}
+    # One annotation a displayed rim point, a run of points each (2.82.0).
+    assert len(result["rim_ring"]) == len(result["rim_um"])
     assert {"tolerance_um", "too_big_share", "too_small_share", "too_big_mean_um", "too_small_mean_um",
             "mean_signed_um", "hidden_share"} == set(result["signed"])
     assert {"quantiles", "hist", "floor_um", "mean_um"} <= set(result["surface"])
