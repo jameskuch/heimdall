@@ -1,6 +1,7 @@
 // What to build when a cell's render fails because of its settings, best first.
 //
-// Unless expert render mode is on (Settings), the 3D view builds these one after
+// Unless Settings → Rendering says to leave such a cell unbuilt (expert render mode until
+// 2.86.0), the 3D view builds these one after
 // another, keeps the first that draws a surface on the cell and says so; with it
 // on, a cell is built exactly as set, and the render panel marks the settings and
 // offers these as the ways to fix them (renderconflicts.js).  Render compare builds

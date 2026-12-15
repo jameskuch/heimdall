@@ -791,12 +791,30 @@ LAYOUT = """(() => {
     page: document.documentElement.scrollHeight - innerHeight,
     chart: box(svg), chartBox: box(document.getElementById('strata-chart')),
     fsCells: box(document.getElementById('fs-cells')), volume: box(document.querySelector('.volume-panel')),
+    bar: box(document.querySelector('.statusbar')), height: innerHeight,
+    density: document.documentElement.dataset.density, chip: document.getElementById('tier-chip').textContent,
+    topbar: !!document.querySelector('.topbar'), sidebar: box(document.querySelector('.sidebar')),
+    viewport: box(document.getElementById('viewport')),
   };
 })()"""
 
+# 2.86.0: the tier each audited size is laid out for (layout.js; the user's D2).
+TIERS_AT = {(1024, 560): 'compact', (1190, 620): 'compact', (1280, 560): 'compact', (1536, 730): 'compact',
+            (1920, 960): 'regular', (2560, 1300): 'spacious'}
+
+
+def real_click(c: Chrome, expr: str) -> None:
+    """A click of the mouse on what `expr` names (a gesture, which window.open needs)."""
+    x, y = js(c, f"(() => {{ const b = ({expr}).getBoundingClientRect(); return [b.left + b.width / 2, "
+                 f"b.top + b.height / 2]; }})()")
+    for kind, b in (('mouseMoved', 0), ('mousePressed', 1), ('mouseReleased', 0)):
+        c.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left', buttons=b, clickCount=1)
+        time.sleep(0.03)
+
 
 def layout(c: Chrome, r: Report, ctx):
-    r.start('layout: the tab row on one line, the Stratification chart in view, the folding panels (2.85.0)')
+    r.start('layout: the tab row on one line, the Stratification chart in view, the folding panels (2.85.0), '
+            'the bar along the bottom and the size tiers (2.86.0)')
     boot(c, ctx.url)
     js(c, '__hold()')
     load(c, ctx.cell, mesh=False)
@@ -819,36 +837,61 @@ def layout(c: Chrome, r: Report, ctx):
             r.check(f'{width} x {height}, {scheme}: the tabs on one row, the chart whole and in view, no page scroll',
                     one_row and in_view and m['page'] <= 0 and 'strata' not in m['folded'],
                     {k: m[k] for k in ('tabs', 'tabTops', 'folded', 'page', 'chart', 'chartBox')})
+            # 2.86.0: no title bar; a 22 px bar along the bottom; the tier for the size, said on its chip.
+            tier = TIERS_AT[(width, height)]
+            bar = m['bar']
+            r.check(f'{width} x {height}, {scheme}: no title bar, the bar along the bottom 22 px, laid out {tier}',
+                    not m['topbar'] and bar is not None and abs(bar['height'] - 22) <= 1
+                    and abs(bar['bottom'] - m['height']) <= 0.5 and m['density'] == tier
+                    and m['chip'] == tier.capitalize(), {k: m[k] for k in ('topbar', 'bar', 'height', 'density', 'chip')})
     c.emulate('mac', 1190, 620, scheme='dark')
     c.settle(4)
     m = js(c, LAYOUT)
-    r.check('at 1190 px the row folds Settings into the » menu, and only that',
-            m['more'] and m['folded'] == ['settings'], m['folded'])
+    # ≡ Cells is in the row at every size since 2.86.0: at 1190 px with the list shown, Analyses folds too.
+    r.check('at 1190 px the row folds Analyses and Settings into the » menu, and only those',
+            m['more'] and sorted(m['folded']) == ['settings', 'stats'], m['folded'])
     js(c, "document.querySelector('.tab-more').click()")
     c.settle(2)
     items = js(c, "[...document.querySelectorAll('.tab-menu button')].map((b) => b.textContent.trim())")
-    r.check('the » menu lists the folded tab', items == ['Settings'], items)
-    js(c, "document.querySelector('.tab-menu button').click()")
+    r.check('the » menu lists the folded tabs', sorted(items) == ['Analyses', 'Settings'], items)
+    js(c, "[...document.querySelectorAll('.tab-menu button')].find((b) => b.textContent.trim() === 'Settings').click()")
     c.settle(3)
     m = js(c, LAYOUT)
     shown = js(c, "document.querySelector('.tab.active').dataset.view")
-    r.check('choosing it shows Settings, in the row, and folds Analyses instead',
-            shown == 'settings' and m['folded'] == ['stats'] and max(m['tabTops']) - min(m['tabTops']) < 12,
+    r.check('choosing it shows Settings, in the row, with the tabs on one line',
+            shown == 'settings' and 'settings' not in m['folded'] and max(m['tabTops']) - min(m['tabTops']) < 12,
             {'shown': shown, 'folded': m['folded']})
 
-    # The statistics fold to a line of medians, and stay folded across a reload; the chart takes the room.
+    # The statistics start folded below Spacious (D3, 2.86.0), to a line of medians; opened, they take the
+    # chart's room; folded again, the fold is kept.
     js(c, "document.querySelector('.tab[data-view=\"strata\"]').click()")
     c.settle(4)
-    before = js(c, LAYOUT)['chart']['height']
-    js(c, "document.querySelector('[data-drawer=\"strata-stats\"] .drawer-head').click()")
+    stats = "document.querySelector('[data-drawer=\"strata-stats\"]')"
+    started = js(c, f"{stats}.classList.contains('open')")
+    summary = js(c, f"{stats}.querySelector('.drawer-summary').textContent")
+    folded_h = js(c, LAYOUT)['chart']['height']
+    r.check('at 1190 x 620 (Compact) the statistics start folded, their line naming each cell\'s median',
+            started is False and summary.count('median') == 2 and f'c{ctx.cell}' in summary,
+            {'open': started, 'summary': summary})
+    js(c, f"{stats}.querySelector('.drawer-head').click()")
     c.settle(4)
-    summary = js(c, "document.querySelector('[data-drawer=\"strata-stats\"] .drawer-summary').textContent")
-    after = js(c, LAYOUT)['chart']['height']
-    r.check('folding the statistics gives the chart their room, and the line names each cell\'s median',
-            after > before + 40 and summary.count('median') == 2 and f'c{ctx.cell}' in summary,
-            {'before': before, 'after': after, 'summary': summary})
-    r.check('the fold is kept', js(c, "localStorage.getItem('sbfsem:drawer:strata-stats')") == '0')
-    js(c, "document.querySelector('[data-drawer=\"strata-stats\"] .drawer-head').click()")
+    open_h = js(c, LAYOUT)['chart']['height']
+    js(c, f"{stats}.querySelector('.drawer-head').click()")
+    c.settle(4)
+    r.check('opened, they take room from the chart; folded again, it has it back and the fold is kept',
+            open_h < folded_h - 40 and abs(js(c, LAYOUT)['chart']['height'] - folded_h) < 2
+            and js(c, "localStorage.getItem('sbfsem:drawer:strata-stats')") == '0',
+            {'folded': folded_h, 'open': open_h})
+    # A panel a person has set stays as set when the window moves to Spacious; one they have not opens.
+    js(c, "localStorage.removeItem('sbfsem:drawer:strata-method')")
+    c.emulate('mac', 2560, 1300, scheme='dark')
+    c.settle(3)
+    moved = js(c, """({ stats: document.querySelector('[data-drawer="strata-stats"]').classList.contains('open'),
+        density: document.documentElement.dataset.density })""")
+    r.check('at Spacious the statistics stay folded, as the person left them', moved == {'stats': False, 'density': 'spacious'}, moved)
+    js(c, "localStorage.removeItem('sbfsem:drawer:strata-stats')")
+    c.emulate('mac', 1190, 620, scheme='dark')
+    c.settle(3)
 
     # The Connectivity query folds to its line once a query has answered.
     js(c, "document.querySelector('.tab[data-view=\"connectivity\"]').click()")
@@ -867,10 +910,25 @@ def layout(c: Chrome, r: Report, ctx):
     r.check('a click on its line opens it again',
             js(c, "document.querySelector('[data-drawer=\"cx-query\"]').classList.contains('open')") is True)
 
-    # Full screen: ≡ Cells sits in the tab row (it covered the Volume label, fixed over the page), and the
-    # notice it gives is taken back when full screen ends.
+    # ≡ Cells hides and shows the cell list at every size (2.86.0), and the choice is kept.
     js(c, "document.querySelector('.tab[data-view=\"render\"]').click()")
     c.settle(2)
+    before = js(c, LAYOUT)
+    js(c, "document.getElementById('fs-cells').click()")
+    c.settle(3)
+    hidden = js(c, LAYOUT)
+    r.check('≡ Cells hides the cell list in a window, and the 3D view takes its room',
+            before['sidebar'] is not None and hidden['sidebar'] is None
+            and hidden['viewport']['width'] > before['viewport']['width'] + 250
+            and js(c, "document.getElementById('fs-cells').getAttribute('aria-pressed')") == 'false'
+            and js(c, "localStorage.getItem('sbfsem:cell-list')") == 'hidden',
+            {'before': before['viewport'], 'after': hidden['viewport']})
+    js(c, "document.getElementById('fs-cells').click()")
+    c.settle(2)
+    r.check('… and shows it again', js(c, LAYOUT)['sidebar'] is not None)
+
+    # Full screen is the browser's alone: the cell list stays as it was, the bar along the bottom stays,
+    # and the notice it gives is taken back when it ends.
     # The page takes a window as large as its screen for full screen (fullscreen.js); a resize tells it.
     c.emulate('mac', 1180, 600, scheme='dark')
     c.settle(2)
@@ -879,12 +937,14 @@ def layout(c: Chrome, r: Report, ctx):
     entered = c.wait_for("document.body.classList.contains('fullscreen')", 10)
     r.check('a window as large as its screen is full screen', entered)
     if entered:
-        js(c, "document.getElementById('fs-cells').click()")
         c.settle(3)
         m = js(c, LAYOUT)
-        r.check('in full screen, ≡ Cells does not cover the cell list\'s Volume label, and the tabs keep one row',
-                m['fsCells'] is not None and m['volume'] is not None and m['fsCells']['left'] >= m['volume']['right']
-                and max(m['tabTops']) - min(m['tabTops']) < 12, {'fsCells': m['fsCells'], 'volume': m['volume'], 'tabs': m['tabTops']})
+        r.check('in full screen the cell list stays, the bar along the bottom too, and the tabs keep one row',
+                m['sidebar'] is not None and m['bar'] is not None and abs(m['bar']['bottom'] - m['height']) <= 0.5
+                and m['fsCells']['left'] >= m['volume']['right'] and max(m['tabTops']) - min(m['tabTops']) < 12,
+                {k: m[k] for k in ('sidebar', 'bar', 'fsCells', 'volume', 'tabTops')})
+        r.check('the Full screen button says Exit full screen',
+                js(c, "document.getElementById('fullscreen-btn').textContent") == 'Exit full screen')
         notice = js(c, "document.getElementById('status').textContent")
         c.emulate('mac', 1180, 600, scheme='dark')
         c.wait_for("!document.body.classList.contains('fullscreen')", 10)
@@ -892,6 +952,33 @@ def layout(c: Chrome, r: Report, ctx):
         status = js(c, "document.getElementById('status').textContent")
         r.check('leaving full screen takes its notice back', notice.startswith('Full screen')
                 and not status.startswith('Full screen'), {'in': notice, 'after': status})
+    c.emulate('mac', 1190, 620, scheme='dark')
+    c.settle(2)
+
+    # The status line's history: what it said, with times, newest last; a busy line that only moved on
+    # replaces the last.
+    # One message a moment, as the page says them: what is written over in the same moment is never seen.
+    js(c, """(async () => { const s = document.getElementById('status');
+        for (const [t, k] of [['c1: building… 10 %', 'status busy'], ['c1: building… 90 %', 'status busy'],
+                              ['c1: drawn with Hybrid', 'status'], ['Viking answered 503', 'status error']]) {
+          s.className = k; s.textContent = t; await new Promise((r) => setTimeout(r, 60)); } })()""", wait=True)
+    c.settle(1)
+    js(c, "document.getElementById('status-history').click()")
+    c.settle(1)
+    log = js(c, """[...document.querySelectorAll('#status-log .status-log-line')].slice(-3).map((l) => ({
+        time: l.querySelector('time').textContent, text: l.textContent, cls: l.className }))""")
+    r.check('▴ lists what the status line said, with times: the progress once, the error marked',
+            len(log) == 3 and log[0]['text'].endswith('c1: building… 90 %') and log[1]['text'].endswith('drawn with Hybrid')
+            and 'error' in log[2]['cls'] and all(re.match(r'^\d\d:\d\d:\d\d$', x['time']) for x in log), log)
+    js(c, "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
+    r.check('Escape closes it', js(c, "document.getElementById('status-log').hidden") is True)
+    # The tier's chip opens Settings at Layout.
+    js(c, "document.getElementById('tier-chip').click()")
+    c.settle(2)
+    r.check('the tier\'s chip opens Settings at Layout',
+            js(c, "document.querySelector('.tab.active').dataset.view") == 'settings'
+            and js(c, "document.activeElement?.id") == 'layout-tier')
+    c.emulate('mac', 1440, 900)
     js(c, '__release()')
 
 
@@ -4348,7 +4435,8 @@ def helpmovie(c: Chrome, r: Report, ctx):
 
 
 def settings(c: Chrome, r: Report, ctx):
-    r.start('settings: the debug tab')
+    r.start('settings: the debug tab, in sections, the server\'s live (2.86.0)')
+    c.emulate('mac', 1440, 900)
     boot(c, ctx.url)
     _dismiss_offer(c)
     where = js(c, """(() => {
@@ -4363,7 +4451,79 @@ def settings(c: Chrome, r: Report, ctx):
     js(c, "document.querySelector('[data-view=settings]').click()")
     shown = c.wait_for("document.querySelectorAll('#settings-panel .card').length >= 4"
                        " && !!document.querySelector('.settings-server table')", 15)
-    r.check('it shows its four cards, the server\'s with its tools (an open server: everyone is an admin)', shown)
+    r.check('it shows its five sections, the server\'s with its tools (an open server: everyone is an admin)', shown)
+    # 2.86.0: the server's at the top right, beside Your settings; one column, the server's first, when narrow.
+    place = """(() => { const b = (s) => document.querySelector(s).getBoundingClientRect();
+        const server = b('.settings-server'), you = b('.settings-you'), volumes = b('.settings-volumes');
+        return { right: server.left > you.right, top: Math.round(server.top - you.top),
+                 first: server.bottom <= you.top + 1, under: volumes.top >= Math.max(server.bottom, you.bottom) }; })()"""
+    wide = js(c, place)
+    r.check('This server is at the top right, beside Your settings, the volumes under both',
+            wide['right'] and abs(wide['top']) <= 1 and wide['under'], wide)
+    c.emulate('mac', 1000, 800)
+    c.settle(2)
+    narrow = js(c, place)
+    c.emulate('mac', 1440, 900)
+    c.settle(2)
+    r.check('in a narrow tab it is first, above Your settings', narrow['first'], narrow)
+    sections = js(c, """[...document.querySelectorAll('#settings-panel .settings-section')].map((s) => ({
+        name: s.dataset.drawer, open: s.classList.contains('open'),
+        summary: s.querySelector('.drawer-summary').textContent }))""")
+    r.check('at 1440 x 900 (Regular) This server and Your settings are open, the rest folded to a line',
+            [(x['name'], x['open']) for x in sections] == [('settings-server', True), ('settings-you', True),
+             ('settings-browser', False), ('settings-volumes', False), ('settings-correction-log', False)]
+            and all(x['summary'] for x in sections if not x['open']), sections)
+    account = js(c, "document.getElementById('settings-account').textContent")
+    r.check('Your settings say who is signed in (an open server: nobody, sign-in off), no Sign out',
+            account.startswith('Sign-in is off') and js(c, "document.querySelector('.settings-account a').hidden") is True,
+            account)
+    # The server's card is asked again every 5 s while the tab is shown, and not once it is not.
+    live = "document.querySelector('.settings-live').textContent"
+    first = js(c, live)
+    again = c.wait_for(f"{live} !== {json.dumps(first)}", 12)
+    r.check('the server\'s card is asked again every few seconds while Settings is shown', again, [first, js(c, live)])
+    spark = c.wait_for("!document.querySelector('.settings-spark').hidden", 12)
+    r.check('… with the memory of the last minutes drawn', spark,
+            js(c, "document.querySelector('.settings-spark')?.textContent"))
+    js(c, """window.__asked = 0; window.__fetch = window.__fetch || window.fetch;
+        window.fetch = (u, ...a) => { if (String(u).includes('/api/admin/status')) window.__asked += 1;
+                                      return window.__fetch(u, ...a); };
+        document.querySelector('[data-view=render]').click();""")
+    time.sleep(11)
+    asked = js(c, "window.__asked")
+    js(c, "window.fetch = window.__fetch; document.querySelector('[data-view=settings]').click()")
+    c.settle(2)
+    r.check('… and not asked while another tab is shown', asked == 0, asked)
+    # Rendering: a restore with default renders, and for every cell; what to do with an unbuildable cell.
+    js(c, "document.getElementById('restore-defaults').click()")
+    own = js(c, "[localStorage.getItem('sbfsem:restore-defaults'), document.getElementById('restore-defaults-all').disabled]")
+    js(c, "document.getElementById('restore-defaults-all').click()")
+    every = js(c, "localStorage.getItem('sbfsem:restore-defaults')")
+    js(c, "document.getElementById('restore-defaults').click()")
+    off = js(c, "[localStorage.getItem('sbfsem:restore-defaults'), document.getElementById('restore-defaults-all').checked,"
+                " document.getElementById('restore-defaults-all').disabled]")
+    r.check('Restore with default renders is kept, its second box only with it, and both go with it',
+            own == ['own', False] and every == 'all' and off == [None, False, True], [own, every, off])
+    js(c, """(() => { const s = document.getElementById('expert-render'); s.value = 'mark';
+        s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+    marked = js(c, "localStorage.getItem('sbfsem:expert-render')")
+    js(c, """(() => { const s = document.getElementById('expert-render'); s.value = 'fallback';
+        s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+    r.check('"Leave it unbuilt" keeps the old expert key, "Build it with settings that work" clears it',
+            marked == '1' and js(c, "localStorage.getItem('sbfsem:expert-render')") is None, marked)
+    # Layout: a tier chosen by hand lays the page out for it, says so, and Auto follows the window again.
+    js(c, """(() => { const s = document.getElementById('layout-tier'); s.value = 'spacious';
+        s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+    chosen = js(c, """({ density: document.documentElement.dataset.density, chip: document.getElementById('tier-chip').textContent,
+        text: document.getElementById('layout-size').textContent, kept: localStorage.getItem('sbfsem:layout-tier') })""")
+    js(c, """(() => { const s = document.getElementById('layout-tier'); s.value = 'auto';
+        s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+    back = js(c, "[document.documentElement.dataset.density, localStorage.getItem('sbfsem:layout-tier')]")
+    r.check('Layout: Spacious chosen lays the page out so and says the size; Auto follows the window again',
+            chosen['density'] == 'spacious' and chosen['chip'] == 'Spacious' and chosen['kept'] == 'spacious'
+            and chosen['text'].startswith('1440 × 900 CSS px') and chosen['text'].endswith('Spacious (chosen)')
+            and back == ['regular', None], [chosen, back])
+    js(c, "document.querySelector('[data-drawer=\"settings-browser\"] .drawer-head').click()")
     state = js(c, "document.querySelector('#settings-panel p[data-state]')?.dataset.state")
     r.check('the page is the build the server serves (on a freshly started server)', state == 'same', state)
     button = "[...document.querySelectorAll('#settings-panel button')].find((b) => b.textContent === %s)"
@@ -4419,7 +4579,9 @@ OUTLINE_ROWS = """[...document.querySelectorAll('#correction-log .settings-outli
 
 
 def correctionlog(c: Chrome, r: Report, ctx):
-    r.start('correctionlog: the Settings tab says Viking no longer runs the curve fit, and why the log is empty')
+    r.start('correctionlog: the Settings tab says Viking no longer runs the curve fit, a line per cell with its time, '
+            'saved as .txt and .csv, in a window of its own')
+    c.emulate('mac', 1440, 900)
     boot(c, ctx.url)
     _dismiss_offer(c)
     # The cheapest surface: the log reads the annotations, not the render.
@@ -4431,19 +4593,46 @@ def correctionlog(c: Chrome, r: Report, ctx):
     r.check('c1178 loads on the residual field, its copy named for it', copy == 'neighbor.1' and mode == 'neighbor',
             [copy, mode])
     js(c, "document.querySelector('[data-view=settings]').click()")
+    log = "document.querySelector('[data-drawer=\"settings-correction-log\"]')"
+    js(c, f"if (!{log}.classList.contains('open')) {log}.querySelector('.drawer-head').click()")
     said = c.wait_for("/no cell loaded on this server has a curve-fit correction/i.test("
                       "document.querySelector('#correction-log p[role=status]')?.textContent || '')", 60)
     card = js(c, """(() => { const card = document.getElementById('correction-log');
+        const line = [...card.querySelectorAll('.settings-log-line')].find((l) => l.textContent.includes('c1178'));
         return { intro: card.querySelector('p.settings-text').textContent,
                  status: card.querySelector('p[role=status]').textContent,
                  rows: card.querySelectorAll('tbody tr[data-location]').length,
-                 body: card.querySelector('.settings-log').textContent }; })()""")
-    r.check('the card says first that Viking no longer runs a curve fit, and the status says why nothing is listed',
-            bool(said) and 'no longer runs a curve fit' in card['intro'] and 'no longer runs a curve fit' in card['status']
+                 line: line?.textContent || '', title: line?.title || '',
+                 time: line?.querySelector('time')?.dateTime || '',
+                 summary: card.querySelector('.drawer-summary').textContent,
+                 scroll: getComputedStyle(card.querySelector('.settings-log-scroll')).overflowY }; })()""")
+    r.check('the card says first that Viking no longer runs a curve fit, once, and the status that nothing is listed',
+            bool(said) and 'no longer runs a curve fit' in card['intro'] and 'no longer runs a curve fit' not in card['status']
             and card['rows'] == 0, card)
-    r.check('c1178 is listed as not checked, with the reason',
-            'c1178 (Inferior Monkey, Residual field)' in card['body']
-            and 'no longer runs a curve fit' in card['body'], card['body'])
+    r.check('c1178 has a line of its own: its time (UTC on hover), volume, correction and the reason on hover',
+            'Inferior Monkey c1178' in card['line'] and 'Residual field' in card['line']
+            and re.match(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$', card['time'] or '') is not None
+            and 'no longer runs a curve fit' in card['title'] and card['scroll'] == 'auto', card)
+
+    # Saved as a text file and a .csv: what the browser is handed to download.
+    js(c, """window.__saved = []; window.__click = window.__click || HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () {
+          if (this.download) window.__saved.push(fetch(this.href).then((r) => r.text()).then((t) => [this.download, t]));
+          else window.__click.call(this); };""")
+    for label in ('Save .txt', 'Save .csv'):
+        js(c, "[...document.querySelectorAll('#correction-log button')].find((b) => b.textContent === %s).click()"
+           % json.dumps(label))
+    saved = js(c, "Promise.all(window.__saved)", wait=True)
+    js(c, "HTMLAnchorElement.prototype.click = window.__click")
+    names = [n for n, _ in saved]
+    text = dict(saved)
+    txt = next((t for n, t in saved if n.endswith('.txt')), '')
+    csv = next((t for n, t in saved if n.endswith('.csv')), '')
+    r.check('Save .txt and Save .csv hand over the log: a line per cell with its time in UTC, a row per cell',
+            len(saved) == 2 and all(n.startswith('sbfsem-correction-log-') for n in names)
+            and 'Time (UTC)' in txt and 'c1178' in txt and csv.startswith('time_utc,volume,')
+            and ',1178,neighbor.1,' in csv, {'names': names, 'txt': txt[:400], 'csv': csv[:300]})
+    del text
 
     def ratio(text: str) -> None:
         js(c, """(() => { const i = document.getElementById('correction-log-ratio'); i.value = %s;
@@ -4459,6 +4648,27 @@ def correctionlog(c: Chrome, r: Report, ctx):
     r.check('a ratio that is not a number is refused and the last one holds',
             said['value'] == '20' and said['status'].startswith('Not a number'), said)
     ratio('4')
+
+    # In a window of its own (2.86.0): ⧉ moves the log there, a button waits in the bar along the bottom,
+    # and closing the window brings the log back.
+    real_click(c, f"{log}.querySelector('.drawer-pop')")
+    out = c.wait_for(f"!{log}.contains(document.getElementById('correction-log-ratio'))"
+                     " && !!document.querySelector('#taskbar [data-panel]')", 15)
+    inside = js(c, """(() => { const w = window.open('', 'sbfsem-panel-settings-correction-log');
+        return { path: w.location.pathname, ratio: !!w.document.getElementById('correction-log-ratio'),
+                 lines: w.document.querySelectorAll('.settings-log-line').length, title: w.document.title,
+                 sheet: w.getComputedStyle(w.document.querySelector('.settings-log-scroll')).overflowY }; })()""")
+    r.check('⧉ moves the log into a window of its own, styled, and puts its button in the bar along the bottom',
+            bool(out) and inside['path'] == '/static/panel-window.html' and inside['ratio'] and inside['lines'] >= 1
+            and inside['title'].startswith('Correction log') and inside['sheet'] == 'auto', inside)
+    js(c, "window.open('', 'sbfsem-panel-settings-correction-log').close()")
+    back = c.wait_for(f"{log}.contains(document.getElementById('correction-log-ratio'))"
+                      " && !document.querySelector('#taskbar [data-panel]')", 10)
+    r.check('closing the window brings the log back to the tab, its button gone', bool(back))
+    js(c, "document.getElementById('correction-log-ratio').dispatchEvent(new Event('change', { bubbles: true }))")
+    c.settle(1)
+    r.check('… working: a change of its ratio is heard',
+            js(c, "!!document.querySelector('#correction-log p[role=status]').textContent"))
 
     c.emulate('mac', 480, 900)
     c.settle(2)

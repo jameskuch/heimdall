@@ -1295,6 +1295,9 @@ class CorrectionLogCellDTO(BaseModel):
     note: str = ""
     service_version: str | None = None
     stos_group: str | None = None
+    #: When this copy was corrected on this server (or read from a file), UTC,
+    #: ISO 8601 with ``Z``; None for a copy held from before 2.86.0.
+    checked_utc: str | None = None
     n_annotations: int = 0
     n_moved: int = 0
     n_next_to_wider: int = 0

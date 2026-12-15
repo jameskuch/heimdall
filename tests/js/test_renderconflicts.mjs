@@ -192,7 +192,7 @@ test('a build that came back empty marks the technique and offers what draws the
   assert.deepEqual(got.suggestions.map((s) => s.set.method), ['closedcurve', 'closedcurve']);
   assert.deepEqual(got.suggestions.map((s) => s.set.pixel_size_um), [0.25, undefined]);
   assert.equal(got.suggestions[0].best, true);
-  assert.match(got.note, /^Expert render mode/);
+  assert.match(got.note, /^Left unbuilt when settings cannot build a cell \(Settings → Rendering\)/);
 });
 
 test('every technique is marked once its build failed, not only the outline and field ones', () => {
@@ -234,7 +234,7 @@ test('several cells: the count, and each one\'s reason', () => {
 
 test('in expert mode an Outline detail past a limit is said to be refused, not fitted', () => {
   const got = rc.renderConflicts([{ name: 'c16137', estimate: curve() }], cc, { expert: true });
-  assert.match(got.note, /^Expert render mode builds them as set/);
+  assert.match(got.note, /^Left unbuilt when settings cannot build a cell \(Settings → Rendering\): they are built as set/);
 });
 
 let failed = 0;

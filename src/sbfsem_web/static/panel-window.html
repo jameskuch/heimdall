@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!--
+  The page a panel's window of its own opens on (static/js/popout.js, 2.86.0), before the
+  page that opened it moves the panel in and gives it the style sheets.  A real page of
+  this site, not about:blank, for the reasons render-window.html gives.  It closes itself
+  once the tab that opened it has gone.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SBFSEM-pytools panel</title>
+</head>
+<body class="panel-window">
+<script>
+  setInterval(() => {
+    let gone = true;
+    try { gone = !window.opener || window.opener.closed; } catch { /* gone */ }
+    if (gone) window.close();
+  }, 500);
+</script>
+</body>
+</html>

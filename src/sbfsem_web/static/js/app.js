@@ -76,6 +76,7 @@ import { NetworkView, SYNAPSE_COLORS } from './network.js';
 import { ConnectivityView, querySummary } from './connectivity.js';
 import {
   SettingsPanel, pageAssets, savedRatio, expertRender, STALE_RELOAD_KEY, fromBrowserCache, staleStart,
+  restoreDefaults, restoreRenderChoice,
   iplMethod, IPL_METHOD_CHOICES,
 } from './settings.js';
 import { fillLinkedNeuronsCard, sortableHead, sortRows } from './linkedneurons.js';
@@ -90,8 +91,11 @@ import {
 } from './graphapp.js';
 import * as session from './session.js';
 import { browserShortcut, toggleFullscreen, watchFullscreen } from './fullscreen.js';
-import { Drawer } from './drawer.js';
+import { Drawer, retierDrawers } from './drawer.js';
 import { TabStrip } from './tabstrip.js';
+import { watchTier, sizeText as windowSizeText, tierText, TIER_LABELS } from './layout.js';
+import { StatusBar } from './statusbar.js';
+import { PanelWindows } from './popout.js';
 import { installColorPicker } from './colorpicker.js';
 import { installSelectPicker } from './selectpicker.js';
 import { buildSkeletonCheck, skeletonCheckSummary, forgetSkeletonCheck } from './skeletoncheck.js';
@@ -243,6 +247,20 @@ let network;
 let connectivity;
 let settings;     // the Settings tab's debug tools (settings.js)
 let tabStrip = null;   // the tab row on one line, the rest in its » menu (tabstrip.js)
+let statusBar = null;  // the bar along the bottom (statusbar.js)
+let panelWindows = null;   // panels moved into windows of their own (popout.js)
+// The size tier (layout.js), on <html> as data-density before any panel is made, so the
+// panels start open or folded for it (drawer.js `openAt`).  A change of tier opens or
+// folds the panels a person has not set, and says so on the status bar's chip.
+let tierReady = false;
+const layoutTier = watchTier({
+  onChange: (tier) => {
+    if (!tierReady) return;
+    retierDrawers(tier);
+    showTier();
+    tabStrip?.fit();
+  },
+});
 let compare;
 let display;
 let viewCube;   // the view cube in the viewport's corner (viewcube.js)
@@ -617,8 +635,8 @@ function showRenderError(record, options, reason, { failure = null, exhausted = 
   if (options.clip_ipl !== undefined && options.clip_ipl !== null) {
     knobs.push(`clip ${options.clip_ipl} ${options.keep_above ? 'above' : 'below'}`);
   }
-  // What to do next depends on whose failure it was: the settings' (expert render
-  // mode left it failed, and the Render panel marks them), every fallback's too,
+  // What to do next depends on whose failure it was: the settings' (Settings left it
+  // unbuilt, and the Render panel marks them), every fallback's too,
   // or nobody's settings at all (the network, a restart).
   let next;
   if (exhausted) {
@@ -680,6 +698,8 @@ function clearRenderError(record) {
 
 // -- boot ------------------------------------------------------------------
 async function boot() {
+  // The bar along the bottom first, so its history hears everything the page says.
+  initStatusBar();
   // A page the browser showed from its own copy, of a build the server has since
   // replaced, reloads itself before anything is drawn.
   if (await reloadIfStale()) return;
@@ -889,6 +909,10 @@ async function boot() {
       if (source === state.source && keys.includes('flip_z')) applyVolumeDisplay(source, ['flip_z']);
     },
     iplThickness: (source, { ask = true } = {}) => (ask || iplThickness.has(source) ? askIplThickness(source) : null),
+    // The account the server stamped the page with (no longer shown in a title bar).
+    account: { user: stampedUser() },
+    layout: layoutTier,
+    panels: panelWindows,
   });
 
   try {
@@ -929,7 +953,7 @@ async function boot() {
   const auto = session.takeRestoreNextLoad();
   const saved = session.load();
   if (saved && saved.neurons.length) {
-    if (auto) await restoreSession(saved);
+    if (auto) await restoreSession(saved, { automatic: true });
     else offerSavedSession(saved);
   } else if (saved) {
     // A saved session with no cells is a tab its user cleared: it comes back
@@ -1162,9 +1186,19 @@ async function offerServerCells() {
  * redeploy: the annotations are still in the on-disk OData cache, so a load
  * that took ~14s from Viking takes ~0.1s now.
  */
-async function restoreSession(saved, { workspace = false } = {}) {
+/**
+ * Put a saved session back: its cells, their looks, the view.  `workspace`: a file
+ * opened (Files → Open…); `automatic`: the reload the page asked for itself (a new
+ * version, a reset in Settings).  Otherwise it is a person's Restore, which Settings →
+ * Rendering can make build each cell with default renders, quick to build (2.86.0):
+ * `restoreRenderChoice` decides, and the session is saved with what was built.
+ */
+async function restoreSession(saved, { workspace = false, automatic = false } = {}) {
   restoring = true;
   const failures = [];
+  const renders = restoreRenderChoice(restoreMode(), { workspace, automatic });
+  const base = renders === 'saved' ? null : normalizeRender(startupRender() ?? DEFAULT_RENDER);
+  let changed = 0;   // cells restored with other render settings than the session saved
   try {
     // A workspace's Flip Z is the sender's, not a choice made in this browser.
     applySessionShell(saved, { seed: !workspace });
@@ -1220,12 +1254,22 @@ async function restoreSession(saved, { workspace = false } = {}) {
         // A technique the app no longer offers (2.57.0) loads as the one it is read as.
         // A cell drawn with other settings than it asked for keeps them while its
         // annotations are the ones they drew (2.59.0).
-        const kept = savedFallback(entry, detail.summary);
+        // With default renders (Settings → Rendering) nothing of the saved settings is
+        // kept, not even a fallback: the cell starts as a new load of it would ('start'),
+        // or from the defaults even when it has a render of its own ('defaults').
+        const kept = renders === 'saved' ? savedFallback(entry, detail.summary) : { render: null, fallback: null };
         const retired = kept.render ? retiredNote(kept.render) : '';
         if (retired) statusEl.textContent = `c${entry.id}: ${retired}`;
         let render = kept.render && keptHybrid(normalizeRender(kept.render), detail.summary);
+        if (renders !== 'saved') {
+          render = (renders === 'start' ? startingRender(detail, base)
+            : renderForAnnotations(detail.summary, base)).render;
+          if (!entry.render || effectiveSignature(normalizeRender(entry.render)) !== effectiveSignature(render)) {
+            changed += 1;
+          }
+        }
         const method = (render && render.method) || 'cylinder';
-        if (seedsSavedRender(entry, method)) {
+        if (renders === 'saved' && seedsSavedRender(entry, method)) {
           const seeded = renderForAnnotations(detail.summary, render);
           if (seeded.note) {
             render = seeded.render;
@@ -1321,6 +1365,9 @@ async function restoreSession(saved, { workspace = false } = {}) {
         ? `Restored ${saved.neurons.length - failures.length} of ${saved.neurons.length}`
           + ` neurons from ${when} (c${failures.join(', c')} unavailable)`
         : `Restored ${saved.neurons.length} neuron(s) from ${when}`;
+    if (renders !== 'saved' && changed) {
+      statusEl.textContent += `; ${changed} with default renders (Settings → Rendering)`;
+    }
     statusEl.className = failures.length && !strip.stopped ? 'status error' : 'status';
   } finally {
     restoring = false;
@@ -1734,6 +1781,7 @@ function bindEvents() {
   $('clear-all').addEventListener('click', clearAllCells);
   initSidebarResizer();
   initPickReadout();
+  initCellList();
   initFullscreen();
   installColorPicker({ palette: PALETTE });
   installSelectPicker();
@@ -1750,6 +1798,8 @@ function bindEvents() {
   window.addEventListener('beforeunload', () => session.saveNow(state, renderer, uiFlags()));
 
   tabStrip = new TabStrip(document.querySelector('.tabs'));
+  tierReady = true;
+  window.addEventListener('resize', () => showTier());
   for (const tab of document.querySelectorAll('.tab')) {
     tab.addEventListener('click', async (event) => {
       // A tab clicked with the pointer does not keep the focus: the browser drew its own
@@ -2527,7 +2577,7 @@ async function fitPixelForPane(record, options) {
 
 // -- settings that draw the cell ---------------------------------------------------
 // A cell its settings cannot build is built with the next settings that may draw
-// it (renderfallback.js), unless expert render mode is on (Settings).  The cell
+// it (renderfallback.js), unless Settings → Rendering says to leave it unbuilt.  The cell
 // keeps the first that does until its annotations change (state.upsertNeuron), a
 // notice names it with a button to build the cell as set after all, and the
 // cell's row is marked.
@@ -2596,7 +2646,7 @@ function noteFellBack(record) {
   fellBack.push({ key: record.key, at: now });
   const listed = fellBack.map((x) => state.neurons.get(x.key)).filter((r) => r?.fallback);
   if (!listed.length) return;
-  const keeps = ' until its annotations change; expert render mode (Settings) builds settings as set.';
+  const keeps = ' until its annotations change; Settings → Rendering can leave such a cell unbuilt instead.';
   const [one] = listed;
   showRenderNotice(
     listed.length === 1 ? `c${one.id} is drawn with ${one.fallback.text}`
@@ -3224,13 +3274,20 @@ async function heavyBuildsAgreed(records, options, askIn) {
 // -- scene -----------------------------------------------------------------
 
 /**
- * Whether expert render mode is on (Settings): render settings are built
- * exactly as set, and a cell they cannot build is left failed with the
- * settings marked, instead of built with settings that work.
+ * Whether Settings → Rendering says to leave a cell unbuilt when its settings cannot build
+ * it ("expert render mode" until 2.86.0): render settings are built exactly as set, and a
+ * cell they cannot build is left failed with the settings marked, instead of built with
+ * settings that work.
  */
 function isExpert() {
   if (settings) return settings.expert;
   try { return expertRender(window.localStorage); } catch { return false; }
+}
+
+/** How a person's Restore builds the session's cells (Settings → Rendering): 'off', 'own' or 'all'. */
+function restoreMode() {
+  if (settings) return settings.restoreMode;
+  try { return restoreDefaults(window.localStorage); } catch { return 'off'; }
 }
 
 /**
@@ -3415,7 +3472,7 @@ function errorMapBlocked(record, options) {
  *
  * A build that fails because of its settings (renderfallback.failureOf) is built
  * again with the next settings that may draw the cell, and the cell keeps the
- * first that does (`fallBack`), unless expert render mode is on or the cell is
+ * first that does (`fallBack`), unless Settings leaves such a cell unbuilt or the cell is
  * to be built as set once ("Build as I set it"): then it is left failed, and the
  * Render panel marks its settings.
  */
@@ -5600,56 +5657,80 @@ function initSidebarResizer() {
   });
 }
 
-// -- full screen -------------------------------------------------------------
-// The browser's own full screen (F11, ⌃⌘F, Firefox's ⌘⇧F) is inferred by
-// fullscreen.js; the toolbar button and `f` ask for it through the Fullscreen
-// API. Either way the page reclaims the title bar and, unless the user keeps
-// it, the cell list (asked for 2026-09-17).
+// -- the bar along the bottom, the cell list, full screen ----------------------
+// The title bar went in 2.86.0 (the layout audit's D1): the status line is in the bar
+// along the bottom with what it said before, the panels in windows of their own, the
+// size tier and Full screen.  ≡ Cells shows and hides the cell list at every size, and
+// full screen is the browser's alone: the page is laid out the same in it, for its size.
 
-const FS_SIDEBAR_KEY = 'sbfsem:fullscreen-sidebar';
+/** The user the server stamped the page with, or null (login off, or a page not served by shell()). */
+function stampedUser() {
+  const user = $('whoami')?.dataset.user || '';
+  return user && !user.startsWith('__') ? user : null;
+}
+
+function initStatusBar() {
+  panelWindows = new PanelWindows({
+    taskbar: $('taskbar'),
+    onBlocked: (title) => flareStatus(`The browser did not open a window for ${title}: allow pop-ups for this site`),
+  });
+  statusBar = new StatusBar({
+    status: statusEl,
+    historyButton: $('status-history'),
+    historyList: $('status-log'),
+    tierButton: $('tier-chip'),
+    onTier: () => { activateView('settings'); settings?.showLayout(); },
+  });
+  showTier();
+}
+
+/** The tier's chip: its name, and on hover what the page measured. */
+function showTier() {
+  if (!statusBar) return;
+  const now = layoutTier.info();
+  statusBar.showTier(TIER_LABELS[now.tier], `Laid out for ${tierText(now.choice, now.tier)}: `
+    + `${windowSizeText(now.width, now.height, now.ratio)}. Click for Settings → Layout`);
+}
+
+const CELL_LIST_KEY = 'sbfsem:cell-list';
+
+function initCellList() {
+  const button = $('fs-cells');
+  if (!button) return;
+  const show = (shown, { keep = true } = {}) => {
+    document.body.classList.toggle('cells-hidden', !shown);
+    button.setAttribute('aria-pressed', String(shown));
+    button.title = shown ? 'Hide the cell list' : 'Show the cell list';
+    if (keep) {
+      try { localStorage.setItem(CELL_LIST_KEY, shown ? 'shown' : 'hidden'); } catch { /* not kept: fine */ }
+    }
+  };
+  let kept = null;
+  try { kept = localStorage.getItem(CELL_LIST_KEY); } catch { /* storage refused */ }
+  show(kept !== 'hidden', { keep: false });
+  button.addEventListener('click', () => show(document.body.classList.contains('cells-hidden')));
+}
+
 let fullscreenNoticeShown = false;
 let fullscreenNotice = '';   // the line said on entering full screen, taken back on leaving it
 
 function initFullscreen() {
   const button = $('fullscreen-btn');
-  const cells = $('fs-cells');
   button?.addEventListener('click', () => toggleFullscreen());
-  cells?.addEventListener('click', () => {
-    const on = document.body.classList.toggle('fs-sidebar');
-    cells.setAttribute('aria-pressed', String(on));
-    // Remembered: someone who wants the list in full screen wants it every time.
-    try { localStorage.setItem(FS_SIDEBAR_KEY, on ? '1' : '0'); } catch { /* fine */ }
-  });
   renderer.onToggleFullscreen = () => toggleFullscreen();
-  // The status line lives in the title bar, which full screen hides; it
-  // moves to the end of the tab strip for the duration and back afterwards.
-  const statusHome = statusEl.parentElement;
-  const statusNext = statusEl.nextSibling;
-  const tabs = document.querySelector('.tabs');
   watchFullscreen((on) => {
     document.body.classList.toggle('fullscreen', on);
-    if (on && tabs) tabs.append(statusEl);
-    else if (!on && statusHome && statusEl.parentElement !== statusHome) {
-      statusHome.insertBefore(statusEl, statusNext);
-    }
-    if (on) {
-      let keep = false;
-      try { keep = localStorage.getItem(FS_SIDEBAR_KEY) === '1'; } catch { /* fine */ }
-      document.body.classList.toggle('fs-sidebar', keep);
-      cells?.setAttribute('aria-pressed', String(keep));
-    } else {
-      document.body.classList.remove('fs-sidebar');
-    }
     if (button) {
       button.textContent = on ? 'Exit full screen' : 'Full screen';
+      button.setAttribute('aria-pressed', String(on));
       button.title = on
         ? `Back to the browser window (f, or the browser's ${browserShortcut()})`
-        : 'Fill the screen: the title bar goes and the cell list folds away behind ≡ Cells (f). '
-          + `The browser's own full screen (${browserShortcut()}) does the same`;
+        : `Fill the screen with the page (f, or the browser's ${browserShortcut()}): it is laid out for the `
+          + 'screen as for any window of that size, and ≡ Cells still shows or hides the cell list';
     }
     if (on && !fullscreenNoticeShown) {
       fullscreenNoticeShown = true;
-      fullscreenNotice = `Full screen — ≡ Cells shows the cell list; f or ${browserShortcut()} leaves`;
+      fullscreenNotice = `Full screen — f or ${browserShortcut()} leaves`;
       statusEl.textContent = fullscreenNotice;
       statusEl.className = 'status';
     }
@@ -8560,6 +8641,7 @@ function activateView(view, { cell = null } = {}) {
   }
   if (view === 'table' && tableSignature() !== tableFor) drawTable();
   if (view === 'settings') settings?.show();
+  else settings?.hide();
 }
 
 /**

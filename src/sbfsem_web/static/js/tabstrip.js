@@ -44,7 +44,9 @@ export function foldOrder(count, { end = -1, never = [] } = {}) {
 
 /**
  * The room a status line in the row keeps while the tabs are fitted: it shrinks with an
- * ellipsis, so it is never measured, but a few words of it stay (full screen).
+ * ellipsis, so it is never measured, but a few words of it stay.  Full screen moved the
+ * status line into the row until 2.86.0; it lives in the bar along the bottom now, and
+ * this stays for a row that is given one.
  */
 export const STATUS_ROOM_PX = 140;
 
@@ -91,7 +93,7 @@ export class TabStrip {
       requestAnimationFrame(() => { queued = false; this.fit(); });
     };
     new ResizeObserver(later).observe(nav);
-    // The status line and ≡ Cells come and go with full screen (app.js).
+    // Whatever else the row is given comes and goes with it.
     new MutationObserver(later).observe(nav, { childList: true });
     this.fit();
   }

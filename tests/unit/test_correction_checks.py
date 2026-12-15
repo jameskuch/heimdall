@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -530,6 +531,9 @@ def test_the_log_lists_each_loaded_copy_and_its_pulls_at_the_ratio_asked(client)
     unchecked = cells[10]
     assert not unchecked["checked"] and unchecked["pulls"] == []
     assert unchecked["note"] == cc.NO_CURVE_FIT
+    # Each line of the Settings tab's log carries when its copy was read here (2.86.0): UTC, to the second.
+    for cell in (checked, unchecked):
+        assert re.fullmatch(r"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ", cell["checked_utc"]), cell["checked_utc"]
     assert "Viking's service no longer runs a curve fit" in unchecked["note"]
 
     tighter = client.get("/api/correction-log?ratio=4.2").json()

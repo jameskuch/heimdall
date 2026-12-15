@@ -42,24 +42,47 @@ body {
   flex-direction: column;
 }
 
-.topbar {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 16px; padding: 10px 16px;
-  background: var(--panel); border-bottom: 1px solid var(--line);
+/* -- the bar along the bottom (2.86.0; statusbar.js) --------------------------
+   The title bar is gone (the layout audit's D1, docs/context/ui-audit-2026-12-15.md):
+   its name did nothing, its account is in Settings, and its status line is here, on
+   every tab and in full screen alike, 22 px tall.  ▴ lists what the line said before;
+   the middle holds a button per panel in a window of its own; the right the size tier
+   and Full screen. */
+.statusbar {
+  flex: none; display: flex; align-items: center; gap: 6px; height: 22px; min-width: 0;
+  padding: 0 4px 0 2px; position: relative;
+  background: var(--panel); border-top: 1px solid var(--line);
 }
-.topbar h1 { font-size: 16px; margin: 0; letter-spacing: 0.2px; flex: none; }
-.topbar h1 span { color: var(--muted); font-weight: 400; }
-.topbar-meta {
-  display: flex; align-items: center; justify-content: flex-end; gap: 10px;
-  flex: 1; min-width: 0;
+.statusbar-btn {
+  flex: none; height: 18px; padding: 0 7px; font-size: 11px; line-height: 16px;
+  border-radius: 3px; white-space: nowrap;
 }
+#status-history { width: 20px; padding: 0; font-size: 10px; }
+#status-history[aria-expanded="true"] { border-color: var(--accent); }
+.taskbar { display: flex; gap: 4px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.taskbar-btn { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
+.tier-chip { color: var(--muted); }
+/* The history: over the page's bottom left, see-through enough to keep the render in view. */
+.status-log {
+  position: absolute; left: 2px; bottom: 23px; z-index: 60;
+  width: min(760px, calc(100vw - 8px)); max-height: min(50vh, 420px); overflow: auto;
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+  font: 12px/1.5 var(--mono); color: var(--ink);
+}
+.status-log-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.status-log-line time { color: var(--muted); margin-right: 4px; }
+.status-log-line.error { color: var(--danger); }
+.status-log-line.busy { color: var(--accent); }
 /* One line, always: a long message used to wrap, which made the bar taller
    and moved and resized the render under the pointer (a 150-character
    "Selected: ..." at 1024 px: bar 17 -> 35 px, viewport 559 -> 535 px).  The
-   full text is the element's tooltip (app.js). */
+   full text is the element's tooltip (app.js), and ▴ keeps it. */
 .status {
   font-size: 12px; color: var(--muted); font-family: var(--mono);
-  flex: 0 1 auto; min-width: 0; text-align: right;
+  flex: 1 1 auto; min-width: 0; text-align: left;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .status.busy { color: var(--accent); }
@@ -68,10 +91,9 @@ body {
    usual gray in under two and a half seconds (asked for 2026-09-22 for
    "Viking client can only be run on Windows", where no window opens, no tab
    appears and there is no error to notice).  `transform`, never `font-size`:
-   a taller top bar moves the render down under the pointer, which is the
-   fault the one-line status was made to fix.  The right edge is the anchor
-   because the status sits at the right end of the bar, in the tab strip
-   too. */
+   a taller bar moves the render under the pointer, which is the fault the
+   one-line status was made to fix.  The left edge is the anchor: the status
+   starts the bar along the bottom (2.86.0). */
 @keyframes status-flare {
   0%   { transform: scale(1);    color: var(--danger); }
   20%  { transform: scale(1.28); color: var(--danger); }
@@ -83,16 +105,10 @@ body {
   0%, 70% { color: var(--danger); }
   100%    { color: var(--muted); }
 }
-.status.flare { animation: status-flare 2.4s ease-out both; transform-origin: right center; }
+.status.flare { animation: status-flare 2.4s ease-out both; transform-origin: left center; }
 @media (prefers-reduced-motion: reduce) {
   .status.flare { animation-name: status-flare-still; }
 }
-.whoami {
-  font-size: 12px; color: var(--muted);
-  padding-left: 10px; border-left: 1px solid var(--line);
-}
-.signout { font-size: 12px; color: var(--accent); text-decoration: none; }
-.signout:hover { text-decoration: underline; }
 
 /* The cell panel's width is a variable the resizer drags; 300px is the floor. */
 .layout {
@@ -525,7 +541,6 @@ kbd {
 #view-render .viewport-tools > * { flex: none; }
 /* Full screen (and Exit full screen: the same button) sits at the right end
    of the bar, on whichever row the wrap leaves it. */
-#view-render .viewport-tools > #fullscreen-btn { margin-left: auto; }
 .viewport-tools .field, .table-tools .field { margin: 0; }
 /* The Stratification tab's number boxes (Bins, Ticks every): as wide as their numbers. */
 #view-strata .field input[type="number"] { width: 64px; min-width: 0; flex: none; }
@@ -577,6 +592,9 @@ kbd {
 .drawer.open > .drawer-bar .drawer-summary { display: none; }
 .drawer-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .drawer-info { flex: none; font-size: 12px; color: var(--muted); cursor: help; }
+.drawer-pop { flex: none; font-size: 13px; }
+.drawer-pop:hover { color: var(--accent); }
+.drawer-pop[aria-pressed="true"] { color: var(--accent); }
 .drawer-info:hover, .drawer-info:focus-visible { color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .drawer-head .caret { transition: none; } }
 
@@ -607,9 +625,69 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 10%, transparent);
 .card svg { display: block; width: 100%; height: auto; }
 
 /* The Settings tab (settings.js): debug tools, in the Analyses cards' grid. */
-.settings-panel { grid-template-columns: repeat(auto-fill, minmax(min(440px, 100%), 1fr)); }
-.settings-panel .settings-note,
-.settings-panel .settings-server { grid-column: 1 / -1; }
+/* The Settings tab (2.86.0): sections that fold to a title and a line, the server's at
+   the top right, the person's own and this browser's beside it, the volumes and the
+   log under both; one column, the server's first, where the tab is narrow. */
+#view-settings { container-type: inline-size; container-name: settings; }
+.settings-panel {
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 38%);
+  grid-template-areas: "note note" "main server" "volumes volumes" "log log";
+  align-items: start;
+}
+.settings-panel > .settings-note { grid-area: note; }
+.settings-panel > .settings-server { grid-area: server; }
+.settings-panel > .settings-main { grid-area: main; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.settings-panel > .settings-volumes { grid-area: volumes; }
+.settings-panel > .settings-log-section { grid-area: log; }
+@container settings (max-width: 820px) {
+  .settings-panel { grid-template-columns: minmax(0, 1fr); grid-template-areas: "note" "server" "main" "volumes" "log"; }
+}
+.settings-section { padding: 0; }
+.settings-section > .drawer-bar { min-height: 32px; }
+.settings-section > .drawer-bar .drawer-head { font-size: 13px; padding: 7px 12px; border-radius: var(--radius) var(--radius) 0 0; }
+.settings-section:not(.open) > .drawer-bar .drawer-head { border-radius: var(--radius); }
+.settings-section > .drawer-body { padding: 4px 12px 12px; overflow: visible; }
+.settings-section.popped > .drawer-bar .drawer-summary { display: inline; }
+.settings-section h4 { margin: 12px 0 4px; font-size: 12px; color: var(--muted); font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.04em; }
+.settings-section h4:first-child { margin-top: 4px; }
+.settings-server { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.settings-account { align-items: center; gap: 10px; font-size: 13px; }
+.settings-account .settings-text { margin: 0; font-size: 13px; }
+a.button-link {
+  display: inline-block; padding: 3px 10px; border: 1px solid var(--line); border-radius: 4px;
+  font-size: 12px; color: var(--ink); text-decoration: none; background: var(--panel);
+}
+a.button-link:hover { border-color: var(--accent); }
+.settings-sub { margin-left: 22px; margin-top: 4px; }
+.settings-live { margin-bottom: 4px; }
+.settings-spark { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; }
+.settings-spark svg { width: 160px; height: 28px; flex: none; }
+.settings-spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.settings-spark .settings-text { margin: 0; }
+.settings-server-table th { width: 1%; }
+.settings-builds { font: 12px/1.5 var(--mono); max-height: 9em; overflow: auto; }
+.settings-build.running { color: var(--accent); }
+.settings-about > summary { font-size: 12px; color: var(--muted); cursor: pointer; margin: 2px 0 4px; }
+/* The log: a line per copy of a cell, then the tables, scrolling in a box that can be
+   made taller by its corner; in a window of its own, the window's height. */
+.settings-log-scroll {
+  max-height: min(55vh, 520px); overflow: auto; resize: vertical; min-height: 80px;
+  border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; margin-top: 6px;
+}
+.settings-log-lines { font: 12px/1.6 var(--mono); }
+.settings-log-line { display: flex; gap: 10px; white-space: nowrap; }
+.settings-log-line > time { color: var(--muted); flex: none; }
+.settings-log-line > .settings-log-where { flex: none; }
+.settings-log-line > .muted { flex: none; }
+.settings-log-line > .settings-log-result { white-space: normal; min-width: 0; }
+.settings-log-line.checked > .settings-log-result { color: var(--ink); }
+.settings-log-lines + .settings-log:not(:empty) { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+/* A panel in a window of its own (popout.js): its body fills the window. */
+body.panel-window { display: block; height: auto; min-height: 100%; padding: 0 14px 14px; overflow: auto; }
+.panel-window-head h2 { font-size: 14px; margin: 10px 0 6px; }
+body.panel-window .drawer-body { padding: 0; }
+body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .settings-note { font-size: 12px; border-color: var(--accent); }
 .settings-text { margin: 0 0 6px; font-size: 12px; line-height: 1.45; }
 .settings-text[data-state="differs"] { color: var(--warn); font-weight: 600; }
@@ -624,10 +702,8 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 10%, transparent);
 .settings-table input[type="checkbox"] { margin: 2px 0 0; }
 .settings-panel button.danger { color: var(--danger); }
 .settings-panel button.danger:disabled { color: var(--muted); }
-/* The Correction log: the whole row, its wide table scrolling inside the card. */
-.settings-panel .settings-wide { grid-column: 1 / -1; }
 .settings-actions label { align-self: center; font-size: 12px; }
-/* A checkbox and its words, side by side (expert render mode). */
+/* A checkbox and its words, side by side (Rendering's restore choices). */
 .settings-check {
   display: inline-flex; align-items: center; gap: 6px; margin-top: 8px;
   font-size: 13px; cursor: pointer;
@@ -903,31 +979,22 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 10%, transparent);
 .context-menu button:hover { background: var(--accent); color: var(--accent-ink); }
 tr.ctx-target { outline: 1px solid var(--accent); outline-offset: -1px; }
 
-/* -- narrow viewports ------------------------------------------------------ */
-/* -- full screen ----------------------------------------------------------
-   body.fullscreen: the browser is full screen (F11, ⌃⌘F, Firefox's ⌘⇧F, the
-   toolbar's Full screen button, or f). The title bar goes; the status line
-   floats over the empty right end of the tab strip; the cell list folds away
-   behind ≡ Cells (body.fs-sidebar brings it back). The renderer follows its
-   container, so the viewport grows by the bar and the list. */
-body.fullscreen .topbar { display: none; }
-/* The status line moves into the tab strip (app.js), last in the row and
-   pushed right; on a narrow screen it wraps under the tabs instead of
-   covering them. */
-body.fullscreen .tabs .status {
-  margin-left: auto; align-self: center; padding: 0 4px 6px; flex: 1 1 0; min-width: 0;
+/* -- the cell list hidden ------------------------------------------------------
+   body.cells-hidden: ≡ Cells, the tab row's first item, hid the list (2.86.0; until then
+   only full screen folded it).  Full screen is the browser's alone now: the page is laid
+   out the same in it, by its size tier.  One column: with the list and its handle out of
+   the flow, the content is the first grid item, and a `0 0 1fr` template would put it in
+   the 0 track. */
+body.cells-hidden .layout { grid-template-columns: 1fr; }
+body.cells-hidden .sidebar,
+body.cells-hidden .sidebar-resizer { display: none; }
+#fs-cells {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; padding: 4px 9px; align-self: center; margin: 0 6px 6px 0;
 }
-/* One column: with the list and its handle out of the flow, the content is
-   the first grid item, and a `0 0 1fr` template would put it in the 0 track. */
-body.fullscreen:not(.fs-sidebar) .layout { grid-template-columns: 1fr; }
-body.fullscreen:not(.fs-sidebar) .sidebar,
-body.fullscreen:not(.fs-sidebar) .sidebar-resizer { display: none; }
-/* ≡ Cells is the first item of the tab row (2.85.0).  Fixed over the page's corner
-   until then, it covered the Volume label once the list was shown, and the row kept
-   88 px of padding to clear it even then. */
-#fs-cells { display: none; font-size: 12px; padding: 4px 9px; align-self: center; margin: 0 6px 6px 0; }
-body.fullscreen #fs-cells { display: inline-flex; align-items: center; gap: 4px; }
-body.fullscreen #fs-cells[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); }
+#fs-cells[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); }
+
+/* -- narrow viewports ------------------------------------------------------ */
 
 /* The sidebar is a fixed 300px track, so below about 420px the grid overflows
    and the whole page renders as a squeezed column with a horizontal scrollbar.
@@ -944,14 +1011,13 @@ body.fullscreen #fs-cells[aria-pressed="true"] { border-color: var(--accent); co
 }
 @media (max-width: 480px) {
   .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  /* Full screen without the cell list leaves the content as the only child: its row is the 1fr one. */
-  body.fullscreen:not(.fs-sidebar) .layout { grid-template-rows: 1fr; }
+  /* Without the cell list the content is the only child: its row is the 1fr one. */
+  body.cells-hidden .layout { grid-template-rows: 1fr; }
   .sidebar {
     border-right: none;
     border-bottom: 1px solid var(--line);
     max-height: 45vh;
   }
-  .topbar { flex-wrap: wrap; gap: 6px; }
 }
 
 /* -- per-synapse-type rows ------------------------------------------------- */

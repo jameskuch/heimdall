@@ -1,16 +1,21 @@
-// The Settings tab: debug tools kept out of the way of the work.
+// The Settings tab (rebuilt in 2.86.0, the user's request of 2026-12-15): sections that
+// fold (drawer.js), grouped by whose they are, the server's at the top right.
 //
-// Expert render mode (whether a failed render is rebuilt with settings that work,
-// or left failed with its settings marked), how IPL depth is measured (along the
-// layers' normals, or straight along Z as MATLAB did), the Volumes card (each volume's
-// scale, sections, transforms, correction, damaged sections and IPL), three cards for this browser (which build the page is, clearing its cached
-// files, resetting what it saved), the Correction log (annotations Viking's
-// curve fit pulled toward a much wider linked one, in every loaded cell this
-// account may see: /api/correction-log; since Viking's service stopped running the
-// fit on 2026-10-27, only a cell read from a file saved before then), and one for
-// the server (its state,
-// clearing its cached renders, replacing its build processes, restarting it),
-// which only an admin is offered: the server decides, through /api/admin/whoami.
+//   Your settings   the account (who is signed in, Sign out), rendering (a restored
+//                   session with default renders; what to do with a cell its settings
+//                   cannot build), how IPL depth is measured, and the layout's size tier
+//                   (layout.js)
+//   This browser    the page's build against the server's, clearing its cached files,
+//                   and what it saved, with a reset
+//   This server     its build, memory (with its last minutes), machine, cells, surfaces
+//                   and builds by name, asked again every few seconds while the tab is
+//                   shown; an admin's tools (clear its cached renders, replace its build
+//                   processes, restart it): the server decides, through /api/admin/whoami
+//   Volumes         each volume's scale, sections, transforms, correction, damaged
+//                   sections and IPL, and their defaults for a Reviewer
+//   Correction log  a line per loaded cell with its time (/api/correction-log), the
+//                   annotations Viking's curve fit pulled and the outlines it moved, saved
+//                   as .txt or .csv, and able to move into a window of its own (popout.js)
 //
 // The rules are pure and exported, so node can test them (tests/js/test_settings.mjs);
 // SettingsPanel is the view, and touches the page only when it is shown.
@@ -18,6 +23,8 @@
 import { sectionRanges } from './damaged.js';
 import { MODE_LABELS, correctionSetting } from './regstatus.js';
 import { FIELD_BY_KEY } from './renderoptions.js';
+import { Drawer, makeDrawer } from './drawer.js';
+import { TIERS, TIER_LABELS, sizeText, tierText } from './layout.js';
 
 /**
  * Everything this site keeps in the browser, by what it is for.  `keys` are
@@ -33,9 +40,10 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem.session.v1', 'sbfsem.restore.auto'], prefixes: ['sbfsem.session.v1.tab.'],
   },
   {
-    id: 'expert-render', label: 'Expert render mode',
-    help: 'Whether render settings are built exactly as set, even when a cell cannot be built with them',
-    keys: ['sbfsem:expert-render'],
+    id: 'render-prefs', label: 'Render preferences',
+    help: 'Whether a restored session starts with default renders, and whether a cell its settings cannot '
+      + 'build is left unbuilt (Settings → Your settings → Rendering)',
+    keys: ['sbfsem:expert-render', 'sbfsem:restore-defaults'],
   },
   {
     id: 'ipl-method', label: 'IPL depth measured',
@@ -54,17 +62,19 @@ export const STORAGE_GROUPS = [
   },
   {
     id: 'layout', label: 'Layout',
-    help: "The cell panel's width, the full-screen sidebar, the render options' level, whether "
-      + 'they are open or in a window, and where that window was, and which panels are folded '
-      + '(Stratification’s statistics and method note)',
+    help: "The size tier, whether the cell list is shown and how wide, the render options' level, whether "
+      + 'they are open or in a window, and where that window was, which panels are folded, and where '
+      + 'panels in windows of their own were',
     // render-dock-height: the docked options' height, 2.56.0 to 2.60.0, cleared with the rest.
     // render-window-alive: when the options' window last said it holds them;
     // render-window-here (this tab's session): the options are in this tab's window (2.69.0).
-    keys: ['sbfsem:sidebar-width', 'sbfsem:fullscreen-sidebar', 'sbfsem:render-panel',
+    // layout-tier, cell-list and the panels' windows: 2.86.0.
+    keys: ['sbfsem:sidebar-width', 'sbfsem:fullscreen-sidebar', 'sbfsem:render-panel', 'sbfsem:layout-tier',
+      'sbfsem:cell-list',
       'sbfsem:render-window', 'sbfsem:render-window-alive', 'sbfsem:render-window-here',
       'sbfsem:render-dock-height', 'sbfsem:render-level'],
     // drawer.js (2.85.0): each folding panel's open or folded, `sbfsem:drawer:<name>`.
-    prefixes: ['sbfsem:drawer:'],
+    prefixes: ['sbfsem:drawer:', 'sbfsem:panel-window:'],
   },
   { id: 'swatches', label: 'Saved colors', help: "The color picker's saved swatches", keys: ['sbfsem:swatches'] },
   {
@@ -299,6 +309,54 @@ export function restartPhase(beforeInstance, answer, elapsedS, limitS = RESTART_
   return answer ? 'stopping' : 'down';
 }
 
+/** The machine in a line: "4 cores · load 0.31 / 0.40 / 0.52 · 12,034 of 15,622 MB free". */
+export function machineText(machine) {
+  if (!machine) return '—';
+  const parts = [];
+  if (machine.cpus) parts.push(plural(machine.cpus, 'core'));
+  if (machine.load) parts.push(`load ${machine.load.map((v) => v.toFixed(2)).join(' / ')}`);
+  if (machine.memory_free_mb != null && machine.memory_total_mb != null) {
+    parts.push(`${machine.memory_free_mb.toLocaleString('en-US')} of ${machine.memory_total_mb.toLocaleString('en-US')} MB free`);
+  }
+  return parts.join(' · ') || '—';
+}
+
+/** The builds running and waiting, by name: one line each, oldest first. */
+export function activeBuildLines(builds) {
+  return (builds?.active || []).map((j) => {
+    const what = j.kind === 'mesh' ? '' : ` (${j.kind})`;
+    const state = j.status === 'running'
+      ? `running ${formatDuration(j.seconds)}${j.stage ? `: ${j.stage}` : ''}`
+      : `waiting ${formatDuration(j.seconds)}${j.waiting === 'memory' ? ' for memory'
+        : j.waiting === 'machine' ? ' for the machine' : ''}`;
+    return { text: `${j.label || 'a build'}${what} · ${state}`, title: `About ${j.weight_mb} MB at its peak`, status: j.status };
+  });
+}
+
+/** The server in a few words, for its folded line. */
+export function serverSummary(status) {
+  if (!status) return '';
+  const builds = status.builds || {};
+  const memory = status.service_memory_bytes ?? status.memory?.process_rss_bytes;
+  return [status.version, status.uptime_s != null ? `up ${formatDuration(status.uptime_s)}` : '',
+    memory != null ? formatBytes(memory) : '',
+    status.builds ? `${builds.running ?? 0} building, ${builds.queued ?? 0} waiting` : '']
+    .filter(Boolean).join(' · ');
+}
+
+/** The points of a small line chart of `values` in a `width` x `height` box ('x,y x,y …'). */
+export function sparkPoints(values, width, height) {
+  const finite = values.filter(Number.isFinite);
+  if (finite.length < 2) return '';
+  const lo = Math.min(...finite);
+  const hi = Math.max(...finite);
+  const span = hi - lo || 1;
+  const step = width / (values.length - 1);
+  return values.map((v, i) => (Number.isFinite(v)
+    ? `${(i * step).toFixed(1)},${(height - 1 - ((v - lo) / span) * (height - 2)).toFixed(1)}` : null))
+    .filter(Boolean).join(' ');
+}
+
 /** The rows of the server card, from /api/admin/status. */
 export function serverRows(status) {
   const mem = status.memory || {};
@@ -310,9 +368,11 @@ export function serverRows(status) {
     ['Version', `${status.version} · assets ${status.assets}`],
     ['Instance', `${status.instance} · up ${formatDuration(status.uptime_s)} · pid ${status.pid}`
       + (status.supervised ? ' · run by systemd' : ' · not run by systemd')],
+    ['Started', status.started_at ? localStamp(new Date(status.started_at * 1000).toISOString()) : '—'],
     ['Memory', status.service_memory_bytes != null
       ? `${formatBytes(serviceMemory)} for the service and its build processes`
       : `${formatBytes(serviceMemory)} for this process`],
+    ['Machine', machineText(status.machine)],
     ['Cells', `${mem.neurons_loaded ?? '—'} loaded · ${mem.copies_held ?? '—'} copies · `
       + `${(mem.annotations_held ?? 0).toLocaleString('en-US')} annotations`],
     ['Surfaces in memory', `${mem.meshes_cached ?? '—'} of ${mem.mesh_cache_limit ?? '—'} · ${formatBytes(mem.mesh_bytes)}`],
@@ -327,18 +387,95 @@ export function serverRows(status) {
   ];
 }
 
-// -- expert render mode -----------------------------------------------------------
+// -- render preferences ---------------------------------------------------------------
+// "Expert render mode" until 2.86.0.  The render options gained levels of their own,
+// Simple to Expert (2.56.0), and the two Experts meant different things, so the
+// choice is named for what it does.  The key and its '1' are as they were.
 
-/** Where expert render mode is kept in this browser ('1' on; anything else, or nothing, off). */
+/** Where the choice is kept in this browser: '1' leaves a cell unbuilt; anything else, or nothing, falls back. */
 export const EXPERT_RENDER_KEY = 'sbfsem:expert-render';
 
-/** The checkbox's hover help: what each setting does with a render that fails. */
-export const EXPERT_RENDER_HELP = 'On: render settings are applied verbatim, even when a cell cannot '
-  + 'be rendered with them. The cell is left without a surface, and the Render panel marks the '
-  + 'settings to change (black, red text) with ways to fix them, best first.\n\n'
-  + 'Off (the default): a render that fails is built again with settings that work (the '
-  + "technique's defaults, Voxel remesh, Hybrid, then Closed curve), the cell keeps the first that "
-  + 'draws it until its annotations change, and a notice says what changed.';
+/** What may happen to a cell its render settings cannot build: `[value, label]`. */
+export const FAILURE_CHOICES = Object.freeze([
+  ['fallback', 'Build it with settings that work (default)'],
+  ['mark', 'Leave it unbuilt and mark its settings'],
+]);
+
+/** The choice's hover help. */
+export const FAILURE_HELP = 'What happens when a cell cannot be built with its render settings (a Closed curve '
+  + 'too fine for the server, settings that make no surface).\n\n'
+  + 'Build it with settings that work (the default): it is built again with the next settings that draw it (the '
+  + "technique's defaults, Voxel remesh, Hybrid, then Closed curve), keeps the first that does until its "
+  + 'annotations change, and a notice says what changed, with a button to build it as set after all.\n\n'
+  + 'Leave it unbuilt and mark its settings: the settings are built exactly as set. A cell they cannot build '
+  + 'is left without a surface, and its render options mark the settings to change (black, red text) with '
+  + 'ways to fix them, best first.';
+// Kept for the code and pages that knew it by its old name.
+export const EXPERT_RENDER_HELP = FAILURE_HELP;
+
+/** Where the restored session's renders are chosen in this browser: 'own' or 'all' (nothing: as saved). */
+export const RESTORE_KEY = 'sbfsem:restore-defaults';
+
+/**
+ * How Restore builds a session's cells (2.86.0, the user's request of 2026-12-15):
+ * 'off' as they were saved, 'own' as a cell newly loaded starts (its remembered or
+ * attached render, else the defaults), 'all' with the defaults even then.
+ */
+export function restoreDefaults(store) {
+  let value = null;
+  try { value = store?.getItem(RESTORE_KEY) ?? null; } catch { /* refused */ }
+  return value === 'own' || value === 'all' ? value : 'off';
+}
+
+/** Keep the restore choice ('off' as nothing); false when this browser will not keep it. */
+export function setRestoreDefaults(store, mode) {
+  try {
+    if (mode === 'own' || mode === 'all') store.setItem(RESTORE_KEY, mode);
+    else store.removeItem(RESTORE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What a restore builds each cell with: 'saved' (as the session saved it), 'start' (as a
+ * cell newly loaded starts: its remembered or attached render, else the defaults) or
+ * 'defaults'.  A workspace or a file opened (`workspace`) and the reload the page asked
+ * for itself (`automatic`: a new version deployed, a reset in Settings) always come back
+ * as saved: they are the work a person kept, or the same visit going on.
+ */
+export function restoreRenderChoice(mode, { workspace = false, automatic = false } = {}) {
+  if (workspace || automatic) return 'saved';
+  if (mode === 'all') return 'defaults';
+  if (mode === 'own') return 'start';
+  return 'saved';
+}
+
+/** The restore choice's hover help: how it meets the renders kept for cells and the files. */
+export const RESTORE_HELP = 'On: Restore, when you come back to the site, builds each cell with the default render '
+  + 'settings, which are quick to build, instead of the settings it had when the session was saved. A cell with a '
+  + 'render of its own (one kept for it with Remember in its render options, or one attached to it on the server) '
+  + 'still starts with that, unless the second box is ticked too.\n\n'
+  + 'Only the render settings change: the cells, their colors, opacity and visibility, and the view come back as '
+  + 'saved. The session is saved with the defaults from then on; to keep a cell\'s own settings for every load, '
+  + 'Remember them.\n\n'
+  + 'Never changed: a workspace opened with Files → Open…, a Render compare file opened with Open…, and the '
+  + 'reload after a new version is deployed or after a reset here. They come back exactly as saved.\n\n'
+  + 'The defaults are your startup default (Set as startup default in the render options), else the app\'s '
+  + '(Voxel remesh), seeded for what each cell\'s annotations can render.';
+
+/** The restore choice in a few words, for the section's folded line. */
+export function restoreWords(mode) {
+  return { off: 'restores as saved', own: 'restores with defaults', all: 'restores with defaults for every cell' }[mode]
+    || 'restores as saved';
+}
+
+/** The size tier's hover help. */
+export const TIER_HELP = 'How the page is laid out for the room it has. Auto, the default, follows the window\'s '
+  + 'size in CSS px, which counts the system\'s scaling and the browser\'s zoom: Compact below 1280 × 760 (either '
+  + 'way), Spacious from 1800 × 1000, Regular between. The tier decides which panels start folded (open at '
+  + 'Spacious) and how tight the tab row and toolbars are. A panel you open or fold stays as you left it.';
 
 // -- how IPL depth is measured ------------------------------------------------------
 
@@ -478,7 +615,7 @@ export function correctionLogView(log, { volumeName = (s) => s } = {}) {
   for (const cell of log?.cells || []) {
     const mode = MODE_LABELS[cell.mode] || cell.mode;
     const base = { source: cell.source, cellId: cell.neuron_id, copy: cell.copy_tag, mode,
-      volume: volumeName(cell.source), service: cell.service_version || '' };
+      volume: volumeName(cell.source), service: cell.service_version || '', at: cell.checked_utc || null };
     if (!cell.checked) {
       unchecked.push({ ...base, note: cell.note || 'Not checked' });
       continue;
@@ -509,6 +646,115 @@ export function correctionLogView(log, { volumeName = (s) => s } = {}) {
     });
   }
   return { ratio, checked, unchecked };
+}
+
+const two = (n) => String(n).padStart(2, '0');
+
+/** "2026-12-15 14:03:21", local, from an ISO time; '—' for none. */
+export function localStamp(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(+d)) return '—';
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} `
+    + `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+/** A note's first clause: the log's line says it, its hover the rest. */
+export function firstClause(note) {
+  const text = String(note || '');
+  const cut = text.indexOf(';');
+  return cut > 0 ? text.slice(0, cut) : text;
+}
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The log as lines, one per copy of a cell, oldest first (2.86.0: the user asked for
+ * times and lines): `{ at, volume, source, cellId, copy, mode, service, checked, result,
+ * title, pulls, off }`.  `at` is when the copy was corrected here (UTC ISO, or null).
+ */
+export function logLines(view) {
+  const line = (c, checked, result, title) => ({
+    at: c.at || null, volume: c.volume, source: c.source, cellId: c.cellId, copy: c.copy, mode: c.mode,
+    service: c.service, checked, result, title,
+    pulls: checked ? c.rows.length : 0, off: checked ? c.outlines.rows.length : 0,
+  });
+  const lines = [
+    ...view.checked.map((c) => line(c, true,
+      `${plural(c.rows.length, 'pull')} toward a wider annotation, ${plural(c.outlines.rows.length, 'outline')} moved off`,
+      [c.summary, c.outlines.summary].filter(Boolean).join('. '))),
+    ...view.unchecked.map((c) => line(c, false, firstClause(c.note), c.note)),
+  ];
+  return lines.sort((a, b) => (a.at || '').localeCompare(b.at || '')
+    || a.volume.localeCompare(b.volume) || a.cellId - b.cellId);
+}
+
+/**
+ * The log as a text file: a heading, one aligned line per copy with its time in UTC,
+ * and every pull and outline of the checked cells.  `now` a Date; `where` the site;
+ * `server` its version.
+ */
+export function logText(view, { now = new Date(), where = '', server = '' } = {}) {
+  const lines = logLines(view);
+  const cols = [
+    ['Time (UTC)', (l) => l.at || '—'],
+    ['Volume', (l) => l.volume],
+    ['Cell', (l) => `c${l.cellId}`],
+    ['Copy', (l) => l.copy],
+    ['Correction', (l) => l.mode],
+    ['Result', (l) => (l.checked ? l.result : l.title)],
+  ];
+  const widths = cols.slice(0, -1).map(([name, get]) => Math.max(name.length, ...lines.map((l) => String(get(l)).length)));
+  const row = (cells) => cells.map((c, i) => (i < widths.length ? String(c).padEnd(widths[i]) : c)).join('  ');
+  const out = [
+    'SBFSEM-pytools correction log',
+    `Saved ${localStamp(now.toISOString())} (${now.toISOString().replace(/\.\d{3}Z$/, 'Z')})`
+      + `${where ? ` from ${where}` : ''}${server ? `, server ${server}` : ''}`,
+    `Listed: annotations pulled toward a linked one at least ${formatRatio(view.ratio)} as wide`,
+    NO_FIT_NOW,
+    '',
+    row(cols.map(([name]) => name)),
+    ...lines.map((l) => row(cols.map(([, get]) => get(l)))),
+  ];
+  for (const c of view.checked) {
+    if (!c.rows.length && !c.outlines.rows.length) continue;
+    out.push('', `c${c.cellId} (${c.volume}, ${c.mode}, copy ${c.copy}): ${c.summary}`);
+    for (const r of c.rows) {
+      out.push(`  ${r.locationId} on Z ${r.z}: r ${r.r} µm, moved ${r.move} µm toward ${r.neighborId} `
+        + `(r ${r.neighborR} µm, ${r.ratio}), ${r.frac} of the way`
+        + (r.movedWith.length ? `, with ${r.movedWith.join(', ')}` : ''));
+    }
+    if (c.outlines.rows.length) out.push(`  ${c.outlines.summary}`);
+    for (const r of c.outlines.rows) {
+      out.push(`  outline ${r.locationId} on Z ${r.z}: moved ${r.move} µm, overlap ${r.overlap}, off ${r.off}, `
+        + `toward ${r.neighborId} by ${r.step} µm (${r.cause})`);
+    }
+  }
+  return `${out.join('\n')}\n`;
+}
+
+const csvCell = (v) => {
+  const text = v == null ? '' : String(v);
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+
+/** The log's lines as a .csv: one row per copy, its time in UTC. */
+export function logCsv(view) {
+  const head = ['time_utc', 'volume', 'source', 'cell', 'copy', 'correction', 'service', 'checked', 'pulls',
+    'outlines_moved_off', 'result'];
+  const rows = logLines(view).map((l) => [l.at || '', l.volume, l.source, l.cellId, l.copy, l.mode, l.service,
+    l.checked ? 'yes' : 'no', l.pulls, l.off, l.checked ? l.result : l.title]);
+  return `${[head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n')}\n`;
+}
+
+/** The log in a few words, for its folded line. */
+export function logSummary(view) {
+  const lines = logLines(view);
+  if (!lines.length) return 'no cell loaded on this server';
+  const checked = lines.filter((l) => l.checked).length;
+  const latest = lines.map((l) => l.at).filter(Boolean).pop();
+  return `${plural(lines.length, 'cell')} · ${checked} checked`
+    + (latest ? ` · latest ${localStamp(latest)}` : '');
 }
 
 /** A checked cell's outlines moved off their linked outlines: its summary and rows. */
@@ -864,6 +1110,9 @@ function el(tag, props = {}, children = []) {
 }
 
 const NOTE_KEY = 'sbfsem.settings.note';
+/** How often the server is asked while the tab is shown, and how many answers the memory line keeps (5 min). */
+export const SERVER_POLL_MS = 5000;
+export const SERVER_SERIES = 60;
 
 function browserStore(name) {
   try {
@@ -883,7 +1132,10 @@ export class SettingsPanel {
    * reloads must not be written back by the page on its way out).
    */
   /**
-   * `onExpertChange(on)`: expert render mode was switched (the render panel says it).
+   * `onExpertChange(on)`: what to do with a cell its settings cannot build was changed (on:
+   * leave it unbuilt; the render panel says it).  `account`: `{ user }`, as the server
+   * stamped the page.  `layout`: the size tier's watcher (layout.js `watchTier`).
+   * `panels`: the windows panels move into (popout.js `PanelWindows`), for the log's ⧉.
    * `annotations`: what the Correction log's rows do in the page:
    * `{ loaded(source, cellId), select(source, cellId, locationId), load(source, cellId),
    * viking(source), openInViking(source, cellId, locationId), volumeName(source) }`.
@@ -896,8 +1148,14 @@ export class SettingsPanel {
   constructor({
     root, api, assets, beforeReload = () => {}, stopSaving = () => {}, annotations = null, onRatioChange = null,
     onExpertChange = null, onIplMethodChange = null, volumes = () => [], iplThickness = null,
-    onVolumesChange = null,
+    onVolumesChange = null, account = null, layout = null, panels = null,
   }) {
+    this.account = account || { user: null };
+    this.layout = layout;
+    this.panels = panels;
+    this.shown = false;
+    this.pollTimer = 0;
+    this.memorySeries = [];
     this.root = root;
     this.api = api;
     this.assets = assets;
@@ -920,65 +1178,126 @@ export class SettingsPanel {
     this.built = false;
   }
 
-  /** Called when the tab is shown: every card is read again. */
+  /** Called when the tab is shown: every section is read again, and the server's every few seconds. */
   async show() {
     if (!this.built) this._build();
+    this.shown = true;
+    this._drawLayout();
+    this._startPolling();
     await Promise.all([this._refreshBuild(), this._refreshStorage(), this._refreshVolumes(), this._refreshLog(),
-      this._refreshServer()]);
+      this._refreshServer({ whoami: true })]);
+  }
+
+  /** Called when another tab is shown: the server is no longer asked. */
+  hide() {
+    this.shown = false;
+    clearInterval(this.pollTimer);
+    this.pollTimer = 0;
+  }
+
+  _startPolling() {
+    if (this.pollTimer) return;
+    this.pollTimer = setInterval(() => {
+      // Not while the browser's tab is hidden, nor while a server call is still out.
+      if (!this.shown || document.hidden || this.polling) return;
+      this._refreshServer();
+    }, SERVER_POLL_MS);
+    if (!this.onVisible) {
+      this.onVisible = () => { if (this.shown && !document.hidden) this._refreshServer(); };
+      document.addEventListener('visibilitychange', this.onVisible);
+    }
   }
 
   _build() {
     this.built = true;
     this.root.replaceChildren();
+    this.drawers = {};
     const note = this._takeNote();
     if (note) this.root.append(el('div', { class: 'card settings-note', role: 'status', text: note }));
+    // The server's at the top right (first, when the tab is one column wide); the
+    // person's own settings and this browser's beside it; the volumes and the log under.
+    this.serverBody = el('div', { class: 'settings-server-body' });
+    this._section('server', 'This server', [this.serverBody], { open: 'true', className: 'settings-server' });
+    const main = el('div', { class: 'settings-main' });
+    this.root.append(main);
+    this._section('you', 'Your settings', [...this._buildAccount(), ...this._buildRendering(), ...this._buildLayout()],
+      { open: 'true', className: 'settings-you', parent: main });
+    this._section('browser', 'This browser', this._buildBrowser(), { open: 'spacious', className: 'settings-browser',
+      parent: main });
+    this._section('volumes', 'Volumes', this._buildVolumes(), { open: 'spacious', className: 'settings-volumes' });
+    this._section('correction-log', 'Correction log', this._buildLog(),
+      { open: 'spacious', className: 'settings-log-section', id: 'correction-log', popout: !!this.panels });
+    this._summaries();
+  }
 
-    this._buildRendering();
-    this._buildVolumes();
+  /** A section that folds to its title and a line saying what is in it (drawer.js). */
+  _section(name, title, children, { open, className, id = null, popout = false, parent = this.root }) {
+    const { section, body } = makeDrawer(document, {
+      name: `settings-${name}`, title, open, popout, id, className: `card settings-section ${className}`,
+    });
+    body.append(...children);
+    parent.append(section);
+    const drawer = new Drawer(section, { onPop: popout ? (d) => this._popOut(d, title) : null });
+    this.drawers[name] = drawer;
+    return drawer;
+  }
 
-    this.buildText = el('p', { class: 'settings-text' });
-    this.root.append(el('section', { class: 'card' }, [
-      el('h3', { text: 'This page' }),
-      this.buildText,
-      el('div', { class: 'row settings-actions' }, [
-        el('button', { type: 'button', text: 'Check again', onclick: () => this._refreshBuild() }),
-        el('button', { type: 'button', text: 'Copy details', title: 'Copy this page’s build, the server’s and the browser, for a bug report',
-          onclick: () => this._copyDetails() }),
-      ]),
-    ]));
+  /** Move a section's body into a window of its own, or bring that window to the front. */
+  _popOut(drawer, title) {
+    const ok = this.panels.popOut({
+      id: drawer.name, title: `${title} · SBFSEM-pytools`, node: drawer.body,
+      onChange: (out) => drawer.markPopped(out),
+    });
+    if (!ok) this.logStatus.textContent = 'The browser did not open a window (its pop-up blocker?): allow pop-ups for this site and try again.';
+  }
 
-    this.root.append(el('section', { class: 'card' }, [
-      el('h3', { text: 'Cached files' }),
-      el('p', { class: 'settings-text', text: 'Drops what this browser has cached of the site (the page, its scripts and styles) '
-        + 'and reloads, so the page is the build the server serves. Your sessions, saved settings and sign-in stay.' }),
-      el('div', { class: 'row settings-actions' }, [
-        el('button', { type: 'button', text: 'Clear cached files and reload', onclick: () => this._clearBrowserCache() }),
-      ]),
-    ]));
+  /** The folded sections' lines. */
+  _summaries() {
+    const d = this.drawers;
+    if (!d) return;
+    const who = this.me ? (this.me.user || (this.me.login ? 'not signed in' : 'sign-in off')) : (this.account.user || '');
+    const tier = this.layout ? tierText(this.layout.info().choice, this.layout.info().tier) : '';
+    d.you.summary([who && `${who}${this.me?.admin ? ' (admin)' : ''}`, restoreWords(this.restoreMode),
+      this.expert ? 'unbuildable cells left unbuilt' : '', tier && `layout ${tier}`].filter(Boolean).join(' · '));
+    if (this.rows) {
+      const total = this.rows.reduce((sum, row) => sum + row.bytes, 0);
+      const check = buildCheck(this.assets, this.server);
+      d.browser.summary(`${check.state === 'same' ? 'page is the server’s build' : check.state === 'differs'
+        ? 'page is an older build' : 'build not checked'} · ${this.rows.length} kinds of saved items, ${formatBytes(total)}`);
+    }
+  }
 
-    this.storageBody = el('tbody');
-    this.storageTotal = el('p', { class: 'settings-text muted' });
-    this.resetButton = el('button', { type: 'button', text: 'Reset the ticked items and reload', disabled: true,
-      onclick: () => this._resetStorage() });
-    this.root.append(el('section', { class: 'card' }, [
-      el('h3', { text: 'Saved in this browser' }),
-      el('table', { class: 'settings-table' }, [this.storageBody]),
-      this.storageTotal,
-      el('div', { class: 'row settings-actions' }, [this.resetButton]),
-    ]));
+  // -- your settings ------------------------------------------------------------
 
-    this._buildLog();
+  _buildAccount() {
+    this.accountText = el('span', { class: 'settings-text', id: 'settings-account' });
+    this.signOut = el('a', { class: 'button-link', href: '/logout', text: 'Sign out', hidden: true,
+      title: 'Sign out of this site; your sessions and saved settings stay in this browser' });
+    this._drawAccount();
+    return [el('h4', { text: 'Account' }), el('div', { class: 'row settings-account' }, [this.accountText, this.signOut])];
+  }
 
-    this.serverCard = el('section', { class: 'card settings-server' });
-    this.root.append(this.serverCard);
+  _drawAccount() {
+    if (!this.accountText) return;
+    const me = this.me;
+    const user = me ? me.user : this.account.user;
+    this.accountText.replaceChildren(...(user
+      ? ['Signed in as ', el('strong', { text: user }), me?.admin ? ' · admin of this server' : '']
+      : [me && !me.login ? 'Sign-in is off on this server: anyone who reaches it can use it.' : 'Not signed in.']));
+    this.signOut.hidden = !user;
   }
 
   _buildRendering() {
     const store = browserStore('localStorage');
-    this.expertBox = el('input', {
-      id: 'expert-render', type: 'checkbox', checked: expertRender(store),
-      onchange: () => this._expertChanged(),
-    });
+    const restore = restoreDefaults(store);
+    this.restoreBox = el('input', { id: 'restore-defaults', type: 'checkbox', checked: restore !== 'off',
+      onchange: () => this._restoreChanged() });
+    this.restoreAllBox = el('input', { id: 'restore-defaults-all', type: 'checkbox', checked: restore === 'all',
+      disabled: restore === 'off', onchange: () => this._restoreChanged() });
+    this.restoreStatus = el('p', { class: 'settings-text muted', role: 'status' });
+    this.failureSelect = el('select', { id: 'expert-render', onchange: () => this._expertChanged() },
+      FAILURE_CHOICES.map(([value, label]) => el('option', { value, text: label })));
+    this.failureSelect.value = expertRender(store) ? 'mark' : 'fallback';
     this.expertStatus = el('p', { class: 'settings-text muted', role: 'status' });
     this.iplSelect = el('select', { id: 'ipl-method', onchange: () => this._iplMethodChanged() },
       IPL_METHOD_CHOICES.map(([value, label]) => el('option', {
@@ -986,17 +1305,106 @@ export class SettingsPanel {
       })));
     this.iplSelect.value = iplMethod(store);
     this.iplStatus = el('p', { class: 'settings-text muted', role: 'status' });
-    this.root.append(el('section', { class: 'card' }, [
-      el('h3', { text: 'Rendering' }),
-      el('label', { class: 'settings-check', 'data-help': EXPERT_RENDER_HELP }, [
-        this.expertBox, 'Enable expert render mode',
+    return [
+      el('h4', { text: 'Rendering' }),
+      el('label', { class: 'settings-check', 'data-help': RESTORE_HELP }, [
+        this.restoreBox, 'Restore sessions with default renders (faster)',
+      ]),
+      el('label', { class: 'settings-check settings-sub', 'data-help': RESTORE_HELP }, [
+        this.restoreAllBox, 'Also for cells with a render of their own (remembered here or attached on the server)',
+      ]),
+      this.restoreStatus,
+      el('label', { class: 'settings-field', 'data-help': FAILURE_HELP }, [
+        'When settings cannot build a cell ', this.failureSelect,
       ]),
       this.expertStatus,
       el('label', { class: 'settings-field', 'data-help': IPL_METHOD_HELP }, [
         'IPL depth measured ', this.iplSelect,
       ]),
       this.iplStatus,
-    ]));
+    ];
+  }
+
+  _restoreChanged() {
+    const on = this.restoreBox.checked;
+    this.restoreAllBox.disabled = !on;
+    if (!on) this.restoreAllBox.checked = false;
+    const mode = !on ? 'off' : this.restoreAllBox.checked ? 'all' : 'own';
+    this.restoreMode_ = mode;
+    const kept = setRestoreDefaults(browserStore('localStorage'), mode);
+    this.restoreStatus.textContent = kept ? ''
+      : 'This browser will not keep site data (a private window, or storage turned off): '
+        + 'the choice holds until the page is reloaded.';
+    this._summaries();
+  }
+
+  /** How a person's Restore builds the cells: 'off', 'own' or 'all' (what this page uses even when not kept). */
+  get restoreMode() {
+    return this.restoreMode_ ?? restoreDefaults(browserStore('localStorage'));
+  }
+
+  _buildLayout() {
+    this.tierSelect = el('select', { id: 'layout-tier', onchange: () => this._tierChanged() }, [
+      el('option', { value: 'auto', text: 'Auto: follow the window (default)' }),
+      ...TIERS.map((t) => el('option', { value: t, text: TIER_LABELS[t] })),
+    ]);
+    this.tierText = el('p', { class: 'settings-text muted', id: 'layout-size' });
+    window.addEventListener('resize', () => { if (this.shown) this._drawLayout(); });
+    return [
+      el('h4', { text: 'Layout' }),
+      el('label', { class: 'settings-field', 'data-help': TIER_HELP }, ['Size ', this.tierSelect]),
+      this.tierText,
+    ];
+  }
+
+  _drawLayout() {
+    if (!this.tierSelect || !this.layout) return;
+    const now = this.layout.info();
+    this.tierSelect.value = now.choice;
+    this.tierText.textContent = `${sizeText(now.width, now.height, now.ratio)} · ${tierText(now.choice, now.tier)}`;
+    this._summaries();
+  }
+
+  _tierChanged() {
+    const kept = this.layout?.choose(this.tierSelect.value);
+    this._drawLayout();
+    if (kept === false) {
+      this.tierText.textContent += '. This browser will not keep it: it holds until the page is reloaded.';
+    }
+  }
+
+  /** Open the section at Layout and point at it: the status bar's tier chip does this. */
+  showLayout() {
+    if (!this.built) return;
+    this.drawers.you.set(true);
+    this.tierSelect.scrollIntoView({ block: 'nearest' });
+    this.tierSelect.focus();
+  }
+
+  // -- this browser ------------------------------------------------------------------
+
+  _buildBrowser() {
+    this.buildText = el('p', { class: 'settings-text' });
+    this.storageBody = el('tbody');
+    this.storageTotal = el('p', { class: 'settings-text muted' });
+    this.resetButton = el('button', { type: 'button', text: 'Reset the ticked items and reload', disabled: true,
+      onclick: () => this._resetStorage() });
+    return [
+      el('h4', { text: 'This page' }),
+      this.buildText,
+      el('div', { class: 'row settings-actions' }, [
+        el('button', { type: 'button', text: 'Check again', onclick: () => this._refreshBuild() }),
+        el('button', { type: 'button', text: 'Copy details', title: 'Copy this page’s build, the server’s, the window '
+          + 'and the browser, for a bug report', onclick: () => this._copyDetails() }),
+        el('button', { type: 'button', text: 'Clear cached files and reload', title: 'Drops what this browser has cached '
+          + 'of the site (the page, its scripts and styles) and reloads, so the page is the build the server serves. '
+          + 'Your sessions, saved settings and sign-in stay.', onclick: () => this._clearBrowserCache() }),
+      ]),
+      el('h4', { text: 'Saved in this browser' }),
+      el('div', { class: 'settings-scroll' }, el('table', { class: 'settings-table' }, [this.storageBody])),
+      this.storageTotal,
+      el('div', { class: 'row settings-actions' }, [this.resetButton]),
+    ];
   }
 
   _buildVolumes() {
@@ -1020,8 +1428,7 @@ export class SettingsPanel {
         this.volumeHistoryBody,
       ])),
     ]);
-    this.root.append(el('section', { class: 'card settings-wide' }, [
-      el('h3', { text: 'Volumes' }),
+    return [
       el('p', { class: 'settings-text', text: 'Each volume you may open, as this server reads it. Hover a value for '
         + 'where it comes from; the scale and damaged sections are Viking’s, asked each time this tab is shown. '
         + 'A Reviewer on a volume in Viking, or a site admin, may change its defaults for everyone.' }),
@@ -1042,7 +1449,7 @@ export class SettingsPanel {
         ]),
       ]),
       this.volumeHistory,
-    ]));
+    ];
   }
 
   _toggleVolumeEditing() {
@@ -1128,6 +1535,11 @@ export class SettingsPanel {
     this.volumeEditButton.textContent = this.editingVolumes ? 'Done' : 'Change defaults';
     this.volumeEditNote.hidden = !this.editingVolumes;
     this._drawVolumeHistory();
+    const changed = this.volumeSettings?.history?.length || 0;
+    this.drawers?.volumes?.summary(rows.length
+      ? `${plural(rows.length, 'volume')} you may open`
+        + (changed ? ` · ${plural(changed, 'change')} to their defaults` : '') + (mayEdit ? ' · you may change some' : '')
+      : 'the list has not arrived yet');
     if (!rows.length) {
       this.volumeBody.replaceChildren(el('tr', {}, el('td', {
         class: 'muted', colspan: VOLUME_COLUMNS.length, text: 'The volume list has not arrived yet.' })));
@@ -1202,17 +1614,18 @@ export class SettingsPanel {
   }
 
   _expertChanged() {
-    const on = this.expertBox.checked;
+    const on = this.failureSelect.value === 'mark';
     const kept = setExpertRender(browserStore('localStorage'), on);
     this.expertStatus.textContent = kept ? ''
       : 'This browser will not keep site data (a private window, or storage turned off): '
         + 'the choice holds until the page is reloaded.';
     this.onExpertChange?.(on);
+    this._summaries();
   }
 
-  /** Whether the checkbox is ticked: what this page uses even when the browser would not keep it. */
+  /** Whether a cell its settings cannot build is left unbuilt: what this page uses even when not kept. */
   get expert() {
-    return this.expertBox ? this.expertBox.checked : expertRender(browserStore('localStorage'));
+    return this.failureSelect ? this.failureSelect.value === 'mark' : expertRender(browserStore('localStorage'));
   }
 
   _buildLog() {
@@ -1225,32 +1638,71 @@ export class SettingsPanel {
       onkeydown: (event) => { if (event.key === 'Enter') this._ratioChanged(); },
     });
     this.logStatus = el('p', { class: 'settings-text muted', role: 'status' });
+    this.logLines = el('div', { class: 'settings-log-lines', role: 'log', 'aria-label': 'Correction log, a line per cell' });
     this.logBody = el('div', { class: 'settings-log' });
-    this.root.append(el('section', { class: 'card settings-wide', id: 'correction-log' }, [
-      el('h3', { text: 'Correction log' }),
-      el('p', { class: 'settings-text', text: NO_FIT_NOW }),
-      el('p', { class: 'settings-text', text: 'Annotations Viking’s section correction (Curve fit, or Field + fit) '
-        + 'moved toward a much wider annotation linked to them, in the cells loaded on this server that you may see. '
-        + 'Viking’s curve fit takes a soma’s or a large outline’s center as a point of the process, so a thin process '
-        + 'leaving it is pulled toward that center: halfway when its neighbors are a section either side, '
-        + 'a third, two thirds or three quarters of the way when they are not. An annotation that moved past '
-        + 'the wider one (more than 1 of the way) is not this bug and is not listed. '
-        + 'A second table lists the traced outlines the correction moved off the outlines linked to them: '
-        + 'the fit takes an outline’s centroid as a point of the process, so where an outline takes in a lobe or '
-        + 'the base of a branch, the next one is moved toward that lobe though the membranes line up. '
-        + 'A row selects its annotation in the 3D view; ↗ shows it in Viking.' }),
+    this.logIntro = el('p', { class: 'settings-text', text: NO_FIT_NOW });
+    return [
+      this.logIntro,
+      el('details', { class: 'settings-about' }, [
+        el('summary', { text: 'What it lists' }),
+        el('p', { class: 'settings-text', text: 'Annotations Viking’s section correction (Curve fit, or Field + fit) '
+          + 'moved toward a much wider annotation linked to them, in the cells loaded on this server that you may see. '
+          + 'Viking’s curve fit takes a soma’s or a large outline’s center as a point of the process, so a thin process '
+          + 'leaving it is pulled toward that center: halfway when its neighbors are a section either side, '
+          + 'a third, two thirds or three quarters of the way when they are not. An annotation that moved past '
+          + 'the wider one (more than 1 of the way) is not this bug and is not listed. '
+          + 'A second table lists the traced outlines the correction moved off the outlines linked to them: '
+          + 'the fit takes an outline’s centroid as a point of the process, so where an outline takes in a lobe or '
+          + 'the base of a branch, the next one is moved toward that lobe though the membranes line up. '
+          + 'Each line is a copy of a cell, with the time this server corrected it; a table row selects its '
+          + 'annotation in the 3D view; ↗ shows it in Viking.' }),
+      ]),
       el('div', { class: 'row settings-actions' }, [
         el('label', { for: 'correction-log-ratio', text: 'Wider by at least' }),
         this.ratioInput,
         el('span', { class: 'settings-unit', text: '×' }),
         el('button', { type: 'button', text: 'Refresh', onclick: () => this._refreshLog() }),
+        el('button', { type: 'button', text: 'Save .txt', title: 'The log as a text file: a line per cell, its time '
+          + 'in UTC, and every pull and outline', onclick: () => this._saveLog('txt') }),
+        el('button', { type: 'button', text: 'Save .csv', title: 'A row per cell, for a spreadsheet',
+          onclick: () => this._saveLog('csv') }),
       ]),
       el('p', { class: 'settings-text muted', id: 'correction-log-ratio-help', text: 'This ratio sets only what this '
         + 'log lists. It does not change Viking’s correction: the corrections service does not take one yet. '
         + `Default ${RATIO_LIMITS.fallback}×; kept in this browser.` }),
       this.logStatus,
-      this.logBody,
-    ]));
+      el('div', { class: 'settings-log-scroll' }, [this.logLines, this.logBody]),
+    ];
+  }
+
+  /** The log, as last asked, to a file on this computer. */
+  _saveLog(kind) {
+    if (!this.logView) return;
+    const now = new Date();
+    const text = kind === 'csv' ? logCsv(this.logView)
+      : logText(this.logView, { now, where: window.location.host, server: this.server?.version || '' });
+    const stamp = now.toISOString().slice(0, 19).replace(/[:T]/g, (c) => (c === 'T' ? '-' : ''));
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([text], { type: kind === 'csv' ? 'text/csv' : 'text/plain' }));
+    link.download = `sbfsem-correction-log-${stamp}.${kind}`;
+    link.ownerDocument.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  }
+
+  /** A line per copy of a cell, oldest first, its time local (UTC on hover). */
+  _drawLogLines(view) {
+    const lines = logLines(view);
+    this.logLines.replaceChildren(...(lines.length ? lines.map((l) => el('div', {
+      class: `settings-log-line${l.checked ? ' checked' : ''}`, title: l.title,
+    }, [
+      el('time', { datetime: l.at || null, text: l.at ? localStamp(l.at) : '—', title: l.at ? `${l.at} (UTC)` : 'Not known: corrected before 2.86.0' }),
+      el('span', { class: 'settings-log-where', text: `${l.volume} c${l.cellId}` }),
+      el('span', { class: 'muted', text: `${l.mode}${l.copy ? ` · ${l.copy}` : ''}` }),
+      el('span', { class: 'settings-log-result', text: l.result }),
+    ])) : [el('div', { class: 'muted settings-log-line', text: 'No cell is loaded on this server.' })]));
+    this.logLines.scrollTop = this.logLines.scrollHeight;
   }
 
   /** The outlines table: one block of rows per cell, a long one folded to {@link OUTLINE_ROWS_FOLDED} rows. */
@@ -1345,13 +1797,16 @@ export class SettingsPanel {
     this.limits = { min: log.min_ratio, max: log.max_ratio };
     const page = this.annotations || {};
     const view = correctionLogView(log, { volumeName: page.volumeName || ((s) => s) });
+    this.logView = view;
+    this._drawLogLines(view);
+    this.drawers?.['correction-log']?.summary(logSummary(view));
     const pulled = view.checked.reduce((sum, c) => sum + c.rows.length, 0);
     const off = view.checked.reduce((sum, c) => sum + c.outlines.rows.length, 0);
     this.logStatus.textContent = view.checked.length
       ? `${pulled} pull${pulled === 1 ? '' : 's'} toward an annotation ${formatRatio(view.ratio)} as wide or wider, `
         + `and ${off} traced outline${off === 1 ? '' : 's'} moved off the outlines linked to them, `
         + `in ${view.checked.length} loaded cell${view.checked.length === 1 ? '' : 's'} with a curve fit.`
-      : `No cell loaded on this server has a curve-fit correction. ${NO_FIT_NOW}`;
+      : 'No cell loaded on this server has a curve-fit correction (see above).';
     const blocks = [];
     if (view.checked.length) {
       const head = el('tr', {}, ['Volume', 'Cell', 'Mode', 'Service', 'Location', 'Z', 'r µm', 'Moved µm',
@@ -1386,10 +1841,6 @@ export class SettingsPanel {
         el('table', { class: 'settings-table settings-log-table' }, [el('thead', {}, [head]), body])]));
       const outlines = this._outlineTable(view.checked, log.outline_rule || OUTLINE_RULE);
       if (outlines) blocks.push(...outlines);
-    }
-    if (view.unchecked.length) {
-      blocks.push(el('p', { class: 'settings-text muted', text: 'Not checked: ' + view.unchecked.map((c) =>
-        `c${c.cellId} (${c.volume}, ${c.mode}): ${c.note}`).join('; ') + '.' }));
     }
     this.logBody.replaceChildren(...blocks);
   }
@@ -1459,6 +1910,7 @@ export class SettingsPanel {
     const check = buildCheck(this.assets, server);
     this.buildText.textContent = check.text;
     this.buildText.dataset.state = check.state;
+    this._summaries();
   }
 
   async _copyDetails() {
@@ -1466,7 +1918,8 @@ export class SettingsPanel {
       `page build: ${this.assets || 'unknown'}`,
       `server build: ${this.server ? `${this.server.version} · ${this.server.assets} · instance ${this.server.instance}` : 'no answer'}`,
       `browser: ${navigator.userAgent}`,
-      `window: ${window.innerWidth}×${window.innerHeight} @${window.devicePixelRatio}`,
+      `window: ${window.innerWidth}×${window.innerHeight} @${window.devicePixelRatio}`
+        + (this.layout ? ` · ${tierText(this.layout.info().choice, this.layout.info().tier)}` : ''),
       `time: ${new Date().toISOString()}`,
     ];
     try {
@@ -1516,6 +1969,7 @@ export class SettingsPanel {
     const total = this.rows.reduce((sum, row) => sum + row.bytes, 0);
     this.storageTotal.textContent = `${formatBytes(total)} in all. A reset removes the ticked items from every tab of this site, then reloads.`;
     this.resetButton.disabled = true;
+    this._summaries();
   }
 
   _resetStorage() {
@@ -1533,37 +1987,77 @@ export class SettingsPanel {
     window.location.reload();
   }
 
-  async _refreshServer() {
-    const card = this.serverCard;
-    let me;
+  /**
+   * Ask the server how it is, and draw it.  `whoami`: ask who this is first (when the tab
+   * is shown); otherwise the answer from then stands.  Called every few seconds while the
+   * tab is shown (SERVER_POLL_MS).
+   */
+  async _refreshServer({ whoami = false } = {}) {
+    this.polling = true;
     try {
-      me = await this.api.adminWhoami();
-    } catch (error) {
-      card.replaceChildren(el('h3', { text: 'This server' }), el('p', { class: 'settings-text', text: `No answer: ${error.message}` }));
-      return;
+      if (whoami || !this.me) {
+        try {
+          this.me = await this.api.adminWhoami();
+        } catch (error) {
+          this._drawServerError(error);
+          return;
+        }
+        this._drawAccount();
+      }
+      const asked = performance.now();
+      let status;
+      try {
+        status = this.me.admin ? await this.api.adminStatus() : await this.api.build();
+      } catch (error) {
+        this._drawServerError(error);
+        return;
+      }
+      const ms = Math.round(performance.now() - asked);
+      if (this.me.admin) this.status = status;
+      else this.server = status;
+      this._drawServer(status, ms);
+    } finally {
+      this.polling = false;
+      this._summaries();
     }
-    if (!me.admin) {
-      card.replaceChildren(el('h3', { text: 'This server' }), el('p', { class: 'settings-text muted', text:
-        `The server's tools (clear its cached renders, replace its build processes, restart it) need an admin account. `
-        + `You are signed in as ${me.user || 'nobody'}; the server names its admins in ${me.admin_setting}.` }));
-      return;
-    }
-    let status;
-    try {
-      status = await this.api.adminStatus();
-    } catch (error) {
-      card.replaceChildren(el('h3', { text: 'This server' }), el('p', { class: 'settings-text', text: `No answer: ${error.message}` }));
-      return;
-    }
-    this.status = status;
+  }
+
+  _drawServerError(error) {
+    this.serverMode = 'error';
+    this.serverBody.replaceChildren(el('p', { class: 'settings-text', role: 'status',
+      text: `No answer: ${error.message}. Asked again in ${SERVER_POLL_MS / 1000} s.` }));
+    this.drawers?.server.summary('no answer');
+  }
+
+  /** The card's frame, once per kind of answer; its values are written again on each answer. */
+  _frameServer(admin) {
+    const mode = admin ? 'admin' : 'public';
+    if (this.serverMode === mode) return;
+    this.serverMode = mode;
+    this.memorySeries = [];
+    // Not a live region: it changes every few seconds, and would be read out each time.
+    this.serverLive = el('p', { class: 'settings-text muted settings-live' });
+    this.serverSpark = el('div', { class: 'settings-spark', hidden: true });
+    this.serverRowsBody = el('tbody');
+    this.serverBuilds = el('div', { class: 'settings-builds' });
     this.serverText = el('p', { class: 'settings-text', role: 'status' });
-    const restartHelp = status.supervised
-      ? 'Down for about 10 s for everyone; every open page is asked to reload and gets its session back. Builds running now are lost.'
-      : 'This server was not started by systemd, so it would not come back: restart it where it was started.';
-    card.replaceChildren(
-      el('h3', { text: 'This server' }),
-      el('table', { class: 'settings-table' }, [el('tbody', {}, serverRows(status).map(([name, value]) =>
-        el('tr', {}, [el('th', { text: name }), el('td', { text: value })])))]),
+    const parts = [this.serverLive, this.serverSpark,
+      el('table', { class: 'settings-table settings-server-table' }, [this.serverRowsBody])];
+    if (!admin) {
+      parts.push(el('p', { class: 'settings-text muted', text: 'The server’s state and tools (clear its cached '
+        + 'renders, replace its build processes, restart it) need an admin account; the server names its '
+        + `admins in ${this.me?.admin_setting || 'its settings'}.` }));
+      this.serverBody.replaceChildren(...parts);
+      return;
+    }
+    this.restartHelp = el('p', { class: 'settings-text muted' });
+    this.recycleButton = el('button', { type: 'button', text: 'Replace build processes',
+      title: 'Builds running now finish in the old processes; the next one starts in new ones, which hold nothing',
+      onclick: () => this._recycle() });
+    this.restartButton = el('button', { type: 'button', class: 'danger', text: 'Restart the server',
+      onclick: () => this._restart() });
+    parts.push(
+      el('h4', { text: 'Builds by name' }), this.serverBuilds,
       el('div', { class: 'row settings-actions' }, [
         el('button', { type: 'button', text: 'Refresh', onclick: () => this._refreshServer() }),
         el('button', { type: 'button', text: 'Clear surfaces in memory',
@@ -1572,15 +2066,70 @@ export class SettingsPanel {
         el('button', { type: 'button', class: 'danger', text: 'Clear surfaces in memory and on disk',
           title: 'Every surface is built from scratch on its next request, for everyone using this server',
           onclick: () => this._clearRenders(true) }),
-        el('button', { type: 'button', text: 'Replace build processes', disabled: !status.pool?.build_processes,
-          title: 'Builds running now finish in the old processes; the next one starts in new ones, which hold nothing',
-          onclick: () => this._recycle() }),
-        el('button', { type: 'button', class: 'danger', text: 'Restart the server', disabled: !status.supervised,
-          title: restartHelp, onclick: () => this._restart() }),
+        this.recycleButton,
+        this.restartButton,
       ]),
-      el('p', { class: 'settings-text muted', text: restartHelp }),
+      this.restartHelp,
       this.serverText,
     );
+    this.serverBody.replaceChildren(...parts);
+  }
+
+  _drawServer(status, ms) {
+    const admin = !!this.me?.admin;
+    this._frameServer(admin);
+    const rows = admin ? serverRows(status) : [
+      ['Version', `${status.version} · assets ${status.assets}`],
+      ['Instance', `${status.instance}${status.started_at ? ` · up ${formatDuration(Date.now() / 1000 - status.started_at)}` : ''}`],
+      ['Started', status.started_at ? localStamp(new Date(status.started_at * 1000).toISOString()) : '—'],
+    ];
+    this.serverRowsBody.replaceChildren(...rows.map(([name, value]) =>
+      el('tr', {}, [el('th', { text: name }), el('td', { text: value })])));
+    this.serverLive.textContent = `Live: asked every ${SERVER_POLL_MS / 1000} s while this tab is shown · `
+      + `last ${new Date().toLocaleTimeString('en-US', { hour12: false })}, answered in ${ms} ms`;
+    this.drawers?.server.summary(admin ? serverSummary(status) : `${status.version} · ${status.instance}`);
+    if (!admin) return;
+    // Memory over the last minutes, as this page heard it.
+    const memory = status.service_memory_bytes ?? status.memory?.process_rss_bytes;
+    if (Number.isFinite(memory)) {
+      this.memorySeries.push(memory);
+      if (this.memorySeries.length > SERVER_SERIES) this.memorySeries.shift();
+    }
+    this._drawSpark();
+    const builds = activeBuildLines(status.builds);
+    this.serverBuilds.replaceChildren(...(builds.length
+      ? builds.map((b) => el('div', { class: `settings-build ${b.status}`, title: b.title, text: b.text }))
+      : [el('div', { class: 'muted', text: 'None running or waiting.' })]));
+    this.recycleButton.disabled = !status.pool?.build_processes;
+    this.restartButton.disabled = !status.supervised;
+    const help = status.supervised
+      ? 'Down for about 10 s for everyone; every open page is asked to reload and gets its session back. Builds running now are lost.'
+      : 'This server was not started by systemd, so it would not come back: restart it where it was started.';
+    this.restartButton.title = help;
+    this.restartHelp.textContent = help;
+  }
+
+  /** The service's memory over the last minutes, as a line with its least and most. */
+  _drawSpark() {
+    const values = this.memorySeries;
+    this.serverSpark.hidden = values.length < 2;
+    if (values.length < 2) return;
+    const width = 160;
+    const height = 28;
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
+    svg.setAttribute('aria-hidden', 'true');
+    const line = document.createElementNS(ns, 'polyline');
+    line.setAttribute('points', sparkPoints(values, width, height));
+    svg.append(line);
+    const lo = Math.min(...values);
+    const hi = Math.max(...values);
+    const span = formatDuration(((values.length - 1) * SERVER_POLL_MS) / 1000);
+    this.serverSpark.replaceChildren(svg, el('span', { class: 'settings-text muted', text:
+      `Memory, last ${span}: ${formatBytes(lo)} to ${formatBytes(hi)}, now ${formatBytes(values[values.length - 1])}` }));
   }
 
   async _clearRenders(disk) {

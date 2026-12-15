@@ -2,6 +2,37 @@
 
 The interface opens on the 3D render tab with nothing loaded.
 
+## The page's frame
+
+Since 2.86.0 there is no title bar. Along the bottom of the window runs a bar 22 px tall,
+the same on every tab and in full screen:
+
+- **▴** lists what the status line said before: the last 50 messages, each with its time,
+  newest last (a progress line that only moved on, *c1178: building… 34 %* then *61 %*, is
+  kept once; errors are red). Esc or a click elsewhere closes it.
+- The **status line** says what the page is doing and what it last did. It is one line;
+  hover it for the whole message.
+- In the middle, a button for each panel moved into a window of its own (the Correction
+  log's ⧉ in Settings, since 2.86.0): a click brings that window to the front. Closing the
+  window puts the panel back where it was.
+- At the right, the **size tier** the page is laid out for, and **Full screen**.
+
+**The size tier.** What fits on a screen depends on the screen's size and on the scaling
+the system and the browser apply: a 4K monitor at 200 % and a laptop at 100 % can both give
+the page 1,920 × 960 CSS px. The page measures its window in CSS px, which counts both,
+and picks a tier: **Compact** below 1,280 wide or 760 tall, **Spacious** from 1,800 × 1,000,
+**Regular** between (the Windows VM at 168 %, 1,190 × 620, is Compact; a 14-inch MacBook,
+1,512 × 868, Regular). Panels that fold start folded at Compact and Regular and open at
+Spacious; one you open or fold stays as you left it, at every size. The chip's hover says
+the size measured; a click opens *Settings → Your settings → Layout*, where the tier can be
+chosen by hand (Auto follows the window, and is the default).
+
+**≡ Cells**, the first button of the tab row, shows and hides the cell list at every size
+(full screen only, until 2.86.0); the render, the charts and the tables take its room. The
+choice is kept in this browser.
+
+**The account** (who is signed in, and Sign out) is in *Settings → Your settings*.
+
 ## Loading neurons
 
 **Structure ID** takes a Viking ID and loads it into the selected volume.
@@ -1320,8 +1351,8 @@ without building:
   When the limit is the server's memory and **Join gaps** or the smoothing (Smooth
   discs, Smooth outlines) is on, each of which only adds memory, it is marked too, and
   the fix with it off names the finer size that then fits. Applied as set, each cell
-  is built at the finest size that fits it, as before, and a notice says which (in
-  expert render mode, as set, which the server refuses).
+  is built at the finest size that fits it, as before, and a notice says which (with
+  *Leave it unbuilt* in Settings, as set, which the server refuses).
 - **Voxel remesh and Hybrid's one field: a typed Detail µm the build would
   contour coarser.** The whole-cell grid's voxel is held to the raw triangles the
   **Face cap** allows (three for each one kept, at most 10 million), to the field
@@ -1349,10 +1380,13 @@ under the default cap and can go no finer than 0.042 µm, where it fills the 10 
 A render can fail because of its settings: it builds nothing (a disc technique on a
 cell whose annotations no link joins, or Closed curve on annotations narrower than
 about two voxels), the server refuses it (an outline raster too fine), the build runs
-out of the server's memory, or it breaks. Since 2.26.0 what happens next is the
-**expert render mode** checkbox's, in Settings (*Rendering*).
+out of the server's memory, or it breaks. Since 2.26.0 what happens next is chosen in
+*Settings → Your settings → Rendering*, under **When settings cannot build a cell** (until
+2.86.0 a checkbox called *expert render mode*, renamed when the render options gained an
+Expert level of their own, which means something else; a browser that had it on has
+*Leave it unbuilt* chosen).
 
-**Off (the default): the app builds settings that work.** It builds the cell again
+**Build it with settings that work (the default).** It builds the cell again
 with the next of these that may draw it, and the cell keeps the first that does:
 
 1. what mends that failure in the same technique: the Outline detail the server says
@@ -1385,7 +1419,7 @@ traced*. A failure that is not the settings' (the network, a restart) is never
 answered with other settings; the banner says to try again. Render compare builds its
 panes as set either way.
 
-**On: settings are built as set**, even when a cell cannot be built with them. The
+**Leave it unbuilt and mark its settings: settings are built as set**, even when a cell cannot be built with them. The
 cell is left without a surface and the banner says so; while the render panel holds
 those settings for the selected cell, the controls to change are marked black with red
 text, under any technique, and the row at the top of the panel lists the same ways to
@@ -2276,7 +2310,7 @@ file saved under the curve fit, which Viking's service no longer runs). Under
 **Curve fit** or **Field + fit**, the section also says which of the cell's
 annotations Viking's curve fit pulled
 toward a much wider linked one, the cell's own rows of the Settings tab's
-[Correction log](#settings-debug-tools), whether the layer is on or not: *Curve fit
+[Correction log](#settings), whether the layer is on or not: *Curve fit
 pulled 3 annotations toward one 4× as wide or wider:* followed by their Location IDs
 (Inferior Monkey c1178 under Field + fit: 1328721, 2028495 and 690259). A Location ID
 selects that annotation in the 3D view, drawn yellow; its hover says how far it moved,
@@ -2757,21 +2791,17 @@ with Sync cameras (see *The pivot point* under [Render compare](#render-compare)
 
 ### Full screen
 
-**Full screen**, at the right end of the render toolbar (or `f` with the render focused), fills
-the screen through the browser's Fullscreen API (the other tabs' full screen is the
-browser's own, below). The browser's own full
-screen does the same: **F11** in Chrome, Edge and Firefox on Windows and
-Linux; on macOS **⌃⌘F** in Chrome, Edge and Safari and **⌘⇧F** (or ⌃⌘F) in
-Firefox; recent macOS also has the globe/fn key with F. The page notices
-either way (the `display-mode: fullscreen` media query in Chromium and
-Firefox, or a viewport the size of the screen) and reclaims the space: the
-title bar goes, the status line floats over the right end of the tab row,
-and the cell list folds away so the render has the whole width. **≡ Cells**,
-the tab row's first button, brings the list back (since 2.85.0 it sits in the
-row, beside the list, rather than over its Volume label), and that choice is
-remembered for the next full screen. The line the page shows on entering full
-screen is taken back when it ends. Leave with `f`, the Full screen button, Esc (Fullscreen
-API only) or the browser's shortcut. Safari with *Always Show Toolbar in Full
+**Full screen**, at the right end of the bar along the bottom (or `f` with the render
+focused), fills the screen through the browser's Fullscreen API, on every tab. The
+browser's own full screen does the same: **F11** in Chrome, Edge and Firefox on Windows
+and Linux; on macOS **⌃⌘F** in Chrome, Edge and Safari and **⌘⇧F** (or ⌃⌘F) in Firefox;
+recent macOS also has the globe/fn key with F. Since 2.86.0 the page is laid out in full
+screen as in any window of that size, by its size tier (*The page's frame*, above): the
+bar along the bottom stays, and the cell list stays as **≡ Cells** left it (until then
+full screen hid a title bar, moved the status line into the tab row and folded the cell
+list). The line the page shows on entering full screen is taken back when it ends. Leave
+with `f`, the button (*Exit full screen*), Esc (Fullscreen API only) or the browser's
+shortcut. Safari with *Always Show Toolbar in Full
 Screen* on keeps its toolbar, which the page cannot see past; the button
 and `f` work there regardless.
 
@@ -4730,26 +4760,57 @@ any warnings (no first branch point found, for one).
 The API is `GET /api/neurons/{source}/{id}/synapse-distances` and
 `.../synapse-distances.{csv,xlsx,box.png,…}` ([api.md](api.md)).
 
-## Settings: debug tools
+## Settings
 
-The last tab, set apart at the far end of the tab row, holds tools for when something
-looks wrong rather than for the work itself. When the window is too narrow for every tab (since 2.85.0),
-the row stays one line and the tabs that do not fit go into a **»** menu at its end:
-Settings first, then the work tabs from the last one back. The tab being shown, and
-the pair 3D render | GraphApp, are never in it.
+The last tab, set apart at the far end of the tab row. When the window is too narrow for
+every tab (since 2.85.0), the row stays one line and the tabs that do not fit go into a
+**»** menu at its end: Settings first, then the work tabs from the last one back. The tab
+being shown, and the pair 3D render | GraphApp, are never in it.
 
-- **This page** says whether the page you have is the build the server serves. When it
-  is not ("This page was loaded as 2.7.1-…, and the server now serves 2.7.2-…"), reload;
-  this is the first thing to look at when a fix seems not to have arrived. *Copy details*
-  puts both builds, the browser and the window size on the clipboard for a bug report.
-- **Rendering**: *Enable expert render mode* builds render settings as set, even when a
-  cell cannot be built with them, and marks the settings to change; off (the default), a
-  render that fails is built again with settings that work, which the cell keeps (*When a
-  render fails*). Kept in this browser; its hover says both. *IPL depth measured*: along
-  the layers' normals (the default) or straight along Z (MATLAB's column), for the
-  Stratification tab and its files, Color by IPL depth, Clip IPL and a clipped export
-  (*Stratification*). Switching it measures again at once: the chart, and every cell
-  colored or clipped by depth. Kept in this browser.
+Since 2.86.0 the tab is in sections that fold to their title and a line saying what is in
+them: **This server** at the top right (first, where the tab is narrow), **Your settings**
+and **This browser** beside it, **Volumes** and the **Correction log** under them. Each
+opens or folds with a click on its title, and stays as you leave it. Below Spacious (*The
+page's frame*) only This server and Your settings start open.
+
+- **Your settings**
+  - *Account*: who is signed in, with **Sign out** (in the title bar until 2.86.0), or that
+    sign-in is off on this server.
+  - *Rendering*: **Restore sessions with default renders (faster)**: when you come back to
+    the site and press Restore, each cell is built with the default render settings, quick
+    to build, instead of the settings it had when the session was saved. A cell with a
+    render of its own (kept for it with *Remember* in its render options, or attached to it
+    on the server) still starts with that, unless **Also for cells with a render of their
+    own** is ticked too. Only the render settings change: the cells, their colors, opacity
+    and visibility, and the view come back as saved, and the session is saved with the
+    defaults from then on (to keep a cell's own settings for every load, *Remember* them).
+    The defaults are your startup default (*Set as startup default*), else the app's,
+    seeded for what each cell's annotations can render. Never changed by it: a workspace
+    opened with *Files → Open…*, a Render compare file opened with *Open…*, and the reload
+    after a new version is deployed or after a reset here: those come back exactly as
+    saved. The status line says how many cells were restored with default renders.
+    **When settings cannot build a cell**: *Build it with settings that work* (the default)
+    or *Leave it unbuilt and mark its settings* (*When a render fails*; *expert render
+    mode* until 2.86.0). **IPL depth measured**: along the layers' normals (the default) or
+    straight along Z (MATLAB's column), for the Stratification tab and its files, Color by
+    IPL depth, Clip IPL and a clipped export (*Stratification*); switching it measures
+    again at once. Each is kept in this browser.
+  - *Layout*: the size tier, Auto (the default) or chosen, and what the page measured,
+    such as *1190 × 620 CSS px at 1.68× · Compact (auto)*.
+- **This browser**
+  - *This page* says whether the page you have is the build the server serves. When it is
+    not ("This page was loaded as 2.7.1-…, and the server now serves 2.7.2-…"), reload;
+    this is the first thing to look at when a fix seems not to have arrived. *Copy details*
+    puts both builds, the browser, the window size and its tier on the clipboard for a bug
+    report. *Clear cached files and reload* has the browser drop what it cached of the site
+    (the page, its scripts and styles) and reloads. Your sessions, saved settings and
+    sign-in stay, and the page comes back to this tab saying it was done.
+  - *Saved in this browser* lists what the site keeps in your browser, by what it is for
+    (saved sessions, render defaults and preferences, layout, saved colors, the
+    Connectivity query, the dropdown style, the Viking programs seen), with its size. Tick
+    what to reset and press *Reset the ticked items and reload*: it is removed from every
+    tab of the site. Resetting saved sessions means the next load starts with no cells.
+    This is the cure for a setting saved in the browser that keeps coming back wrong.
 - **Volumes** (since 2.45.0) has a row for each volume you may open: what Viking calls it,
   who owns it (*Organization*, since 2.51.0 as Viking's Identity Server names it: the
   organizational unit of its volume tree that holds the volume, such as *Jones Lab* for RC1;
@@ -4777,16 +4838,14 @@ the pair 3D render | GraphApp, are never in it.
   a volume's note. *Every parameter: JSON · CSV* opens the list of every parameter of a
   volume: what it means, its unit, where it comes from, and whether it can be changed here.
   That list is open without a sign-in, for Viking's developers to read.
-- **Cached files**: *Clear cached files and reload* has the browser drop what it cached of
-  the site (the page, its scripts and styles) and reloads. Your sessions, saved settings
-  and sign-in stay, and the page comes back to this tab saying it was done.
-- **Saved in this browser** lists what the site keeps in your browser, by what it is for
-  (saved sessions, render defaults, layout, saved colors, the Connectivity query, the
-  dropdown style, the Viking programs seen), with its size. Tick what to reset and press
-  *Reset the ticked items and reload*: it is removed from every tab of the site. Resetting
-  saved sessions means the next load starts with no cells. This is the cure for a setting
-  saved in the browser that keeps coming back wrong.
-- **Correction log** lists the annotations Viking's section correction (Curve fit, or
+- **Correction log** (since 2.86.0) has a line for each copy of a cell loaded on the
+  server that you may see, oldest first: the time this server corrected it (local; hover
+  for UTC; a copy corrected before 2.86.0 shows —), its volume and cell, the correction and
+  copy, and what was found (hover for the whole note). The lines and the tables under them
+  scroll in a box you can make taller by its corner. **Save .txt** saves the log as a text
+  file (a line per cell with its time in UTC, then every pull and outline); **Save .csv** a
+  row per cell. **⧉** moves the log into a window of its own, with a button in the bar
+  along the bottom; closing the window puts it back. It lists the annotations Viking's section correction (Curve fit, or
   Field + fit) moved toward a much wider annotation linked to them, in every cell loaded on
   the server that you may see. Viking's service stopped running the curve fit on
   2026-10-27, and since 2.42.0 every cell is corrected by the residual field alone, so the
@@ -4827,17 +4886,22 @@ the pair 3D render | GraphApp, are never in it.
   A cell's own pulls are also listed in its panel's
   [Position shift](#position-shift-where-each-annotation-was-and-where-it-is-drawn) section,
   at this ratio.
-- **This server** is shown in full to an admin (the server lists them in
-  `SBFSEM_ADMIN_USERS`; on a local checkout everyone is one): the version, how long it
-  has been up, its memory, the cells and surfaces it holds, its disk cache, its build
-  processes and the build queue. Its buttons act for everyone using the server:
+- **This server** (at the top right) is asked again every 5 s while the tab is shown, and
+  not while another tab or another browser tab is; its first line says when it last
+  answered and how long it took. To an admin (the server lists them in
+  `SBFSEM_ADMIN_USERS`; on a local checkout everyone is one) it shows the version, when it
+  started and how long it has been up, its memory (with a line of the last 5 minutes), the
+  machine (cores, load, free memory), the cells and surfaces it holds, its disk cache, its
+  build processes and the build queue, and under *Builds by name* each build running or
+  waiting (the cell, volume and technique, its stage and how long). Its buttons act for
+  everyone using the server:
   *Clear surfaces in memory* (each is read again from the disk cache, or built, on its next
   request), *Clear surfaces in memory and on disk* (every cell is built from scratch),
   *Replace build processes* (builds running now finish first) and *Restart the server*
   (down for about 10 s; every open page is asked to reload and gets its session back;
   builds running are lost). Each asks first. Restart is offered only where systemd runs
-  the server, since nothing else would start it again. Anyone else sees why the server's
-  tools are not offered, and under which account they are signed in.
+  the server, since nothing else would start it again. Anyone else sees the version, the
+  instance and when it started, and why the server's tools are not offered.
 
 ## Export
 

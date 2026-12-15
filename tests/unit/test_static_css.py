@@ -129,11 +129,12 @@ def test_the_layout_grid_has_a_track_for_every_visible_child():
         count(body, len(children) - (1 if hidden else 0))
 
 
-def test_full_screen_without_the_list_gives_the_content_the_one_row_at_480_px():
+def test_the_list_hidden_gives_the_content_the_one_row_at_480_px():
     """The content is then the layout's only child: left in the ``auto`` row of the
-    two-row narrow grid it is 0 px tall (measured at 400 px wide: 400 x 0)."""
+    two-row narrow grid it is 0 px tall (measured at 400 px wide: 400 x 0).  ≡ Cells
+    hides the list at every size since 2.86.0 (full screen only until then)."""
     narrow = _block(CSS, "@media (max-width: 480px)")
-    assert re.search(r"body\.fullscreen:not\(\.fs-sidebar\)\s+\.layout\s*\{\s*grid-template-rows:\s*1fr;", narrow)
+    assert re.search(r"body\.cells-hidden\s+\.layout\s*\{\s*grid-template-rows:\s*1fr;", narrow)
 
 
 def test_the_skeleton_checks_failure_line_reads_on_the_dark_panel():

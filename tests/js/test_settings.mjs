@@ -20,7 +20,10 @@ const {
   RATIO_KEY, RATIO_LIMITS, parseRatio, formatRatio, correctionLogView,
   savedRatio, pullTitle, cellPullsView, PULLS_HELP,
   OUTLINE_RULE, OUTLINE_CAUSES, OUTLINE_IDS_SHOWN, outlineTitle, outlineRuleText, outlinesHelp,
-  EXPERT_RENDER_KEY, EXPERT_RENDER_HELP, expertRender, setExpertRender,
+  EXPERT_RENDER_KEY, EXPERT_RENDER_HELP, expertRender, setExpertRender, FAILURE_CHOICES,
+  RESTORE_KEY, RESTORE_HELP, restoreDefaults, setRestoreDefaults, restoreRenderChoice, restoreWords,
+  localStamp, firstClause, logLines, logText, logCsv, logSummary,
+  machineText, activeBuildLines, serverSummary, sparkPoints,
   STALE_RELOAD_KEY, fromBrowserCache, staleStart,
   IPL_METHOD_KEY, IPL_METHOD_CHOICES, IPL_METHOD_DEFAULT, IPL_METHOD_HELP, iplMethod, setIplMethod,
   VOLUME_COLUMNS, volumeRows, organizationCell, damagedCell, iplCell, VOLUME_EDITS, settingText, changedTitle, historyRows,
@@ -177,6 +180,33 @@ test('the server card reads the status the server sends', () => {
   assert.equal(local.get('Surfaces on disk'), 'no disk cache');
   assert.match(local.get('Build processes'), /none: builds run in the server process/);
   assert.match(local.get('Instance'), /not run by systemd/);
+  assert.equal(local.get('Machine'), '—', 'an older server says nothing of its machine');
+  assert.equal(local.get('Started'), '—');
+});
+
+test('the server card says the machine, the builds by name and a short summary', () => {
+  assert.equal(machineText({ cpus: 4, load: [0.31, 0.4, 0.525], memory_total_mb: 15622, memory_free_mb: 12034 }),
+    '4 cores · load 0.31 / 0.40 / 0.53 · 12,034 of 15,622 MB free');
+  assert.equal(machineText({ cpus: 1, load: null, memory_total_mb: null, memory_free_mb: null }), '1 core');
+  assert.equal(machineText(null), '—');
+  const lines = activeBuildLines({ active: [
+    { kind: 'mesh', label: 'c1178 NeitzInferiorMonkey voxel2', status: 'running', stage: 'decimating', seconds: 41, weight_mb: 900 },
+    { kind: 'deviation', label: 'c943 RC1', status: 'queued', waiting: 'memory', seconds: 3, weight_mb: 400 },
+  ] });
+  assert.deepEqual(lines.map((l) => l.text), [
+    'c1178 NeitzInferiorMonkey voxel2 · running 41 s: decimating',
+    'c943 RC1 (deviation) · waiting 3 s for memory',
+  ]);
+  assert.equal(lines[0].title, 'About 900 MB at its peak');
+  assert.deepEqual(activeBuildLines({}), []);
+  assert.deepEqual(activeBuildLines(undefined), []);
+  assert.equal(serverSummary({ version: '2.86.0', uptime_s: 7260, service_memory_bytes: 1553 * 1024 ** 2,
+    builds: { running: 1, queued: 0 } }), '2.86.0 · up 2 h 1 min · 1.5 GB · 1 building, 0 waiting');
+  assert.equal(serverSummary(null), '');
+  // The memory line: from the least at the bottom to the most at the top, left to right.
+  assert.equal(sparkPoints([1, 3, 2], 100, 20), '0.0,19.0 50.0,1.0 100.0,10.0');
+  assert.equal(sparkPoints([5], 100, 20), '', 'one answer draws no line');
+  assert.equal(sparkPoints([4, 4], 10, 10), '0.0,9.0 10.0,9.0', 'a flat line sits at the bottom');
 });
 
 // -- the Correction log ------------------------------------------------------
@@ -193,7 +223,7 @@ test('the ratio box takes a number within the limits, and refuses what is not on
   assert.equal(groupOf(RATIO_KEY).id, 'correction-log', 'the saved ratio has a group');
 });
 
-test('expert render mode is off unless this browser keeps it on, and is listed with what is kept', () => {
+test('a cell its settings cannot build is built with settings that work unless this browser keeps "leave it"', () => {
   const store = new FakeStorage();
   assert.equal(expertRender(store), false);
   assert.equal(expertRender(null), false);
@@ -204,10 +234,43 @@ test('expert render mode is off unless this browser keeps it on, and is listed w
   assert.equal(setExpertRender(store, false), true);
   assert.equal(store.getItem(EXPERT_RENDER_KEY), null, 'off is no entry at all');
   assert.equal(setExpertRender(new BlockedStorage(), true), false);
-  assert.equal(groupOf(EXPERT_RENDER_KEY).id, 'expert-render');
-  // The hover says both settings.
-  assert.match(EXPERT_RENDER_HELP, /^On: render settings are applied verbatim/);
-  assert.match(EXPERT_RENDER_HELP, /Off \(the default\)/);
+  assert.equal(groupOf(EXPERT_RENDER_KEY).id, 'render-prefs');
+  // The choice is named for what it does, the default first (2.86.0: the render options
+  // have an Expert level of their own); the hover says both.
+  assert.deepEqual(FAILURE_CHOICES.map(([v]) => v), ['fallback', 'mark']);
+  assert.match(FAILURE_CHOICES[0][1], /\(default\)$/);
+  assert.match(EXPERT_RENDER_HELP, /Build it with settings that work \(the default\)/);
+  assert.match(EXPERT_RENDER_HELP, /Leave it unbuilt and mark its settings: the settings are built exactly as set/);
+});
+
+test('a restore builds as saved unless this browser keeps default renders, and never a file or the page\'s own reload', () => {
+  const store = new FakeStorage();
+  assert.equal(restoreDefaults(store), 'off');
+  assert.equal(restoreDefaults(null), 'off');
+  assert.equal(restoreDefaults(new BlockedStorage()), 'off');
+  assert.equal(restoreDefaults(new FakeStorage({ [RESTORE_KEY]: 'everything' })), 'off', 'an unknown value is off');
+  assert.equal(setRestoreDefaults(store, 'own'), true);
+  assert.equal(restoreDefaults(store), 'own');
+  assert.equal(setRestoreDefaults(store, 'all'), true);
+  assert.equal(restoreDefaults(store), 'all');
+  assert.equal(setRestoreDefaults(store, 'off'), true);
+  assert.equal(store.getItem(RESTORE_KEY), null, 'off is no entry at all');
+  assert.equal(setRestoreDefaults(new BlockedStorage(), 'own'), false);
+  assert.equal(groupOf(RESTORE_KEY).id, 'render-prefs');
+  // A person's Restore: as saved, as a new load of each cell starts, or the defaults for all.
+  assert.equal(restoreRenderChoice('off'), 'saved');
+  assert.equal(restoreRenderChoice('own'), 'start');
+  assert.equal(restoreRenderChoice('all'), 'defaults');
+  // A workspace or file opened, and the reload after a deploy or a reset, come back as saved.
+  for (const mode of ['own', 'all']) {
+    assert.equal(restoreRenderChoice(mode, { workspace: true }), 'saved');
+    assert.equal(restoreRenderChoice(mode, { automatic: true }), 'saved');
+  }
+  assert.match(RESTORE_HELP, /Remember/);
+  assert.match(RESTORE_HELP, /Render compare file/);
+  assert.match(RESTORE_HELP, /saved with the defaults from then on/);
+  assert.equal(restoreWords('all'), 'restores with defaults for every cell');
+  assert.equal(restoreWords('nonsense'), 'restores as saved');
 });
 
 test('IPL depth is measured along the normals unless this browser keeps the column', () => {
@@ -274,6 +337,57 @@ test('the log view names each cell with its volume and mode, and keeps the unche
   assert.match(c476.summary, /^None pulled: 1 moved annotation next to one 4× as wide or wider/);
   assert.deepEqual(view.unchecked.map((c) => [c.cellId, c.mode, c.note]),
     [[943, 'Residual field', 'Not checked: this mode has no curve fit']]);
+});
+
+test('the log is a line per copy of a cell, oldest first, with its time', () => {
+  const stamped = { ...LOG, cells: [
+    { ...LOG.cells[0], checked_utc: '2026-12-15T14:03:21Z' },
+    { ...LOG.cells[1], checked_utc: '2026-12-15T09:00:00Z' },
+    { ...LOG.cells[2], checked_utc: null,
+      note: 'Not checked: this mode has no curve fit; the field alone pulls nothing this way' },
+  ] };
+  const view = correctionLogView(stamped);
+  const lines = logLines(view);
+  assert.deepEqual(lines.map((l) => [l.cellId, l.at, l.checked]),
+    [[943, null, false], [476, '2026-12-15T09:00:00Z', true], [1178, '2026-12-15T14:03:21Z', true]],
+    'a copy with no time first (corrected before times were kept), then by time');
+  assert.equal(lines[2].result, '1 pull toward a wider annotation, 0 outlines moved off');
+  assert.equal(lines[0].result, 'Not checked: this mode has no curve fit', 'the line says the note\'s first clause');
+  assert.match(lines[0].title, /the field alone pulls nothing/, 'its hover the whole note');
+  assert.equal(firstClause('a; b; c'), 'a');
+  assert.equal(firstClause(''), '');
+  // Local time on the page (the test runs in whatever zone the machine has).
+  const d = new Date('2026-12-15T14:03:21Z');
+  const two = (n) => String(n).padStart(2, '0');
+  assert.equal(localStamp('2026-12-15T14:03:21Z'),
+    `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`);
+  assert.equal(localStamp(null), '—');
+  assert.equal(localStamp('not a time'), '—');
+  assert.match(logSummary(view), /^3 cells · 2 checked · latest /);
+  assert.equal(logSummary(correctionLogView({ ratio: 4, cells: [] })), 'no cell loaded on this server');
+});
+
+test('the log saves as text with its times in UTC and every pull, and as a .csv a row per copy', () => {
+  const stamped = { ...LOG, cells: [
+    { ...LOG.cells[0], checked_utc: '2026-12-15T14:03:21Z' },
+    { ...LOG.cells[2], checked_utc: '2026-12-15T09:00:00Z', note: 'Not checked: no fit, "none"' },
+  ] };
+  const view = correctionLogView(stamped);
+  const text = logText(view, { now: new Date('2026-12-15T15:00:00.123Z'), where: 'sbfsem-tools.com', server: '2.86.0' });
+  const lines = text.split('\n');
+  assert.equal(lines[0], 'SBFSEM-pytools correction log');
+  assert.match(lines[1], /\(2026-12-15T15:00:00Z\) from sbfsem-tools\.com, server 2\.86\.0$/);
+  assert.match(lines[2], /at least 4× as wide$/);
+  const head = lines.findIndex((l) => l.startsWith('Time (UTC)'));
+  assert.ok(head > 0);
+  assert.match(lines[head + 1], /^2026-12-15T09:00:00Z {2}RC1 +c943 +neighbor\.1 +Residual field +Not checked: no fit, "none"$/);
+  assert.match(lines[head + 2], /^2026-12-15T14:03:21Z {2}NeitzInferiorMonkey +c1178 /);
+  assert.ok(text.includes('  1328721 on Z 1160: r 0.74 µm, moved 10.64 µm toward 1557441 (r 9.89 µm, 13×), 0.49 of the way, with 1328723'));
+  assert.ok(text.endsWith('\n'));
+  const csv = logCsv(view).trim().split('\n');
+  assert.equal(csv[0], 'time_utc,volume,source,cell,copy,correction,service,checked,pulls,outlines_moved_off,result');
+  assert.equal(csv[1], '2026-12-15T09:00:00Z,RC1,RC1,943,neighbor.1,Residual field,,no,0,0,"Not checked: no fit, ""none"""');
+  assert.match(csv[2], /^2026-12-15T14:03:21Z,NeitzInferiorMonkey,NeitzInferiorMonkey,1178,curvefit\.1,Curve fit \(retired\),1\.2\.0,yes,1,0,/);
 });
 
 test('an empty or missing log is drawn as nothing to show', () => {

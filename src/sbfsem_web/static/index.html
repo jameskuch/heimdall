@@ -27,29 +27,13 @@
   <button id="restore-yes" class="primary">Restore</button>
   <button id="restore-no">Discard</button>
 </div>
-<header class="topbar">
-  <h1>SBFSEM<span>-pytools</span></h1>
-  <div class="topbar-meta">
-    <span id="status" class="status" role="status" aria-live="polite">ready</span>
-    <!-- Stamped by the server with the signed-in user; empty when login is off. -->
-    <span id="whoami" class="whoami" data-user="__SBFSEM_USER__" hidden></span>
-    <!-- Stamped by /open with what a deep link asked for; empty otherwise. -->
-    <span id="open-link" data-open="__SBFSEM_OPEN__" hidden></span>
-    <a id="signout" class="signout" href="/logout" hidden>Sign out</a>
-    <script>
-      (() => {
-        const who = document.getElementById("whoami");
-        if (who.dataset.user) {
-          who.textContent = who.dataset.user;
-          who.hidden = false;
-          document.getElementById("signout").hidden = false;
-        }
-      })();
-    </script>
-  </div>
-</header>
+<!-- No title bar (2.86.0, the layout audit's D1): the status line is in the bar along the
+     bottom, the account in Settings → Your settings.  Stamped by the server: the signed-in
+     user (empty when login is off), and what a deep link (/open) asked for. -->
+<span id="whoami" data-user="__SBFSEM_USER__" hidden></span>
+<span id="open-link" data-open="__SBFSEM_OPEN__" hidden></span>
 <main class="layout">
-  <aside class="sidebar" aria-label="Neurons">
+  <aside id="sidebar" class="sidebar" aria-label="Neurons">
     <!-- The volume, loading and the cell list scroll together. -->
     <div id="sidebar-top" class="sidebar-top">
     <section class="panel volume-panel">
@@ -145,11 +129,10 @@
 
   <section class="content">
     <nav class="tabs" role="tablist">
-      <!-- Full screen only: the cell list folds away, and this brings it back.  The first
-           item of the row (2.85.0): fixed over the page's corner, it covered the Volume
-           label once the list was shown. -->
-      <button id="fs-cells" type="button" aria-pressed="false"
-              title="Show or hide the cell list while in full screen">&#9776; Cells</button>
+      <!-- Shows and hides the cell list, at every size (2.86.0; full screen only until
+           then).  The first item of the row. -->
+      <button id="fs-cells" type="button" aria-pressed="true" aria-controls="sidebar"
+              title="Show or hide the cell list (\)">&#9776; Cells</button>
       <!-- One view in two looks (graphapp.js): the 3D render, and the same cells, camera and
            zoom as MATLAB's GraphApp drew a neuron.  Two tabs drawn as one. -->
       <span class="tab-pair">
@@ -576,11 +559,6 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           </span>
           <button id="snapshot">Snapshot</button>
           <button id="video-btn" title="Record the view to a video file">Video…</button>
-          <!-- Last, and pushed to the right end of whichever row it lands on
-               (app.css): entering and leaving full screen is the same button
-               in the same place. -->
-          <button id="fullscreen-btn" type="button"
-                  title="Fill the screen: the title bar goes and the cell list folds away behind ≡ Cells (f). The browser's own full screen (F11, ⌃⌘F) does the same">Full screen</button>
         </div>
         </div>
       </div>
@@ -787,7 +765,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
         <!-- The panels under the chart fold to their header (drawer.js).  They get what
              the chart leaves, at most half the tab, and scroll inside it. -->
         <div class="strata-panels">
-          <section class="drawer" data-drawer="strata-stats" data-open="true">
+          <section class="drawer" data-drawer="strata-stats" data-open="spacious">
             <div class="drawer-bar">
               <button class="drawer-head" type="button" aria-expanded="true" aria-controls="strata-stats-body"><span
                       class="caret" aria-hidden="true">&#9656;</span><span class="drawer-title">Statistics</span><span
@@ -853,6 +831,17 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
     </div>
   </section>
 </main>
+<!-- The bar along the bottom (2.86.0; statusbar.js): what the page is doing and what it
+     said before, the panels in windows of their own, the size tier, full screen. -->
+<footer class="statusbar" aria-label="Status">
+  <button id="status-history" class="statusbar-btn" type="button" aria-expanded="false" aria-controls="status-log"
+          title="What the status line said before: the last 50 messages, with their times">&#9652;</button>
+  <span id="status" class="status" role="status" aria-live="polite">ready</span>
+  <div id="status-log" class="status-log" role="log" aria-label="Status history" hidden></div>
+  <div id="taskbar" class="taskbar" role="group" aria-label="Panels in windows of their own"></div>
+  <button id="tier-chip" class="statusbar-btn tier-chip" type="button">Regular</button>
+  <button id="fullscreen-btn" class="statusbar-btn" type="button">Full screen</button>
+</footer>
 
 <dialog id="save-dialog" class="dlg dlg-wide">
   <form method="dialog" class="dlg-body">

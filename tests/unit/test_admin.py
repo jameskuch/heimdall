@@ -59,6 +59,10 @@ def test_everyone_is_an_admin_where_no_sign_in_is_configured(open_client):
     for key in ("version", "assets", "instance", "uptime_s", "memory", "disk_cache", "pool", "builds"):
         assert key in body, key
     assert body["supervised"] is False
+    # The Settings tab's This server (2.86.0): the machine, and the builds by name (none here).
+    machine = body["machine"]
+    assert machine["cpus"] >= 1 and set(machine) == {"cpus", "load", "memory_total_mb", "memory_free_mb"}
+    assert body["builds"]["active"] == []
 
 
 def test_a_signed_in_user_not_named_gets_none_of_the_servers_tools(signed_in):

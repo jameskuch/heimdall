@@ -166,7 +166,33 @@ def status(request: Request) -> dict:
         "disk_cache": service.disk_cache_report(),
         "pool": service.build_pool_report(),
         "builds": jobs.load() if jobs is not None else None,
+        "machine": _machine(),
     }
+
+
+def _machine() -> dict:
+    """The machine the service runs on, for the Settings tab's This server (2.86.0): its
+    cores, its load over 1, 5 and 15 minutes, and its memory, total and free to give
+    without swapping (``MemAvailable``); None for what the system does not say (macOS
+    has no ``/proc/meminfo``)."""
+    total = free = None
+    try:
+        with open("/proc/meminfo", encoding="ascii") as fh:
+            for line in fh:
+                name, _, rest = line.partition(":")
+                if name in ("MemTotal", "MemAvailable"):
+                    mb = int(rest.split()[0]) / 1024.0
+                    if name == "MemTotal":
+                        total = round(mb)
+                    else:
+                        free = round(mb)
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        load = [round(x, 2) for x in os.getloadavg()]
+    except OSError:
+        load = None
+    return {"cpus": os.cpu_count(), "load": load, "memory_total_mb": total, "memory_free_mb": free}
 
 
 @router.post("/admin/clear-renders")

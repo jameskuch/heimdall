@@ -230,6 +230,11 @@ __all__ = ["SbfsemService", "NeuronNotLoadedError", "canonical_method"]
 log = logging.getLogger(__name__)
 
 
+def _utc_now() -> str:
+    """Now, UTC, to the second, as ISO 8601 with ``Z``: a time this server made, unambiguous."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class NeuronNotLoadedError(KeyError):
     """The requested neuron is not in the service's cache."""
 
@@ -1700,6 +1705,15 @@ class SbfsemService:
         return {"requested": True, "applied": True, **summary}
 
     def _correct(self, neuron: Neuron, mode: str = "neighbor") -> dict:
+        """Apply Viking's section correction in ``mode``; the status the cell shows,
+        with when it was asked for here (``checked_utc``: the Settings tab's
+        Correction log gives each line its time, 2.86.0)."""
+        checked = _utc_now()
+        status = self._correct_now(neuron, mode)
+        status["checked_utc"] = checked
+        return status
+
+    def _correct_now(self, neuron: Neuron, mode: str = "neighbor") -> dict:
         """Apply Viking's section correction in ``mode``; the status the cell shows."""
         volume_name = neuron.volume.viking_name
         if not volume_name:
@@ -2216,6 +2230,10 @@ class SbfsemService:
             neuron.correction_status = {
                 "requested": True, "applied": True, "mode": "neighbor",
                 **(neuron.section_correction or {}), "note": "As saved in the file"}
+        read_status = getattr(neuron, "correction_status", None)
+        if read_status:
+            # Read from a file: the log's time is when it was read here, not when it was saved.
+            neuron.correction_status = {**read_status, "checked_utc": _utc_now()}
         saved = getattr(neuron, "correction_status", None) or {}
         if (saved.get("applied") and saved.get("mode") in FIT_MODES
                 and getattr(neuron, "correction_pulls", None) is None):
@@ -4720,7 +4738,8 @@ class SbfsemService:
         cell = dto(
             source=key.source, neuron_id=key.neuron_id, copy_tag=tag, mode=mode,
             checked=found is not None, service_version=corrected.get("service_version") or None,
-            stos_group=corrected.get("stos_group"), **(extra or {}))
+            stos_group=corrected.get("stos_group"), checked_utc=status.get("checked_utc"),
+            **(extra or {}))
         if not status.get("applied"):
             cell.note = str(status.get("note") or "Not applied")
         elif mode not in FIT_MODES:

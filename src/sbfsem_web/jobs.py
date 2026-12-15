@@ -121,6 +121,9 @@ def box_available_mb() -> float | None:
 #: for its 16 GB box (deploy/sbfsem-web.service), and a different box scales it.
 DEFAULT_MEMORY_MB = _env_int("SBFSEM_MESH_MEMORY_MB", 1700)
 
+#: How many queued and running jobs the load report lists by name.
+ACTIVE_LISTED = 20
+
 
 @dataclass
 class MeshJob:
@@ -136,6 +139,8 @@ class MeshJob:
     weight_mb: float = 0.0
     started: float | None = None
     finished: float | None = None
+    #: When it was asked for (a queued job's age, for the Settings tab's This server).
+    created: float = field(default_factory=time.time)
     #: Seconds this job spent blocked at the memory gate.
     gate_seconds: float = 0.0
     #: Where the running build has got to: a stage ("contouring"), and its
@@ -369,9 +374,18 @@ class MeshJobStore:
             for j in self._jobs.values():
                 if j.status in ("queued", "running"):
                     by_kind.setdefault(j.kind, {"queued": 0, "running": 0})[j.status] += 1
+            now = time.time()
+            # What is building and waiting now, oldest first, for the Settings tab's
+            # This server (2.86.0): the job's own label (its cell, volume and technique).
+            active = sorted((j for j in self._jobs.values() if j.status in ("queued", "running")),
+                            key=lambda j: j.started or j.created)
             return {
                 "workers": self.workers,
                 "memory_mb": self.memory_mb,
+                "active": [{"kind": j.kind, "label": j.label, "status": j.status, "stage": j.stage,
+                            "waiting": j.waiting if j.status == "queued" else None,
+                            "seconds": round(now - (j.started or j.created), 1),
+                            "weight_mb": round(j.weight_mb)} for j in active[:ACTIVE_LISTED]],
                 "running": self._running,
                 "running_mb": round(self._running_mb),
                 "queued": len(queued),

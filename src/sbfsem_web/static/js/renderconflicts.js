@@ -18,7 +18,8 @@
 //
 // And, after Apply, for every technique: a selected cell whose build with these
 // very settings failed (built nothing, was refused, ran out of memory, broke).
-// Those are what expert render mode leaves failed; without it the app has built
+// Those are what "Leave it unbuilt" (Settings → Rendering, expert render mode until
+// 2.86.0) leaves failed; without it the app has built
 // the fixes in turn already (renderfallback.js), so one is marked only when none
 // of them built the cell either.
 //
@@ -103,7 +104,7 @@ function curveConflicts(entries, options, { expert = false } = {}) {
     reasons,
     suggestions,
     note: expert
-      ? 'Expert render mode builds them as set, and the server refuses a size past its limits.'
+      ? 'Left unbuilt when settings cannot build a cell (Settings → Rendering): they are built as set, and the server refuses a size past its limits.'
       : 'Applied as set, each of them is built at the finest size that fits it, and a notice says which.',
   };
 }
@@ -127,11 +128,11 @@ function failedConflicts(entries, options, { expert = false } = {}) {
     reasons: failed.map((x) => failureReason(x.name, x.failure, x.summary)),
     suggestions,
     // Whether the app tried the fixes already (`exhausted`), leaves them to the
-    // person (expert render mode), or was asked to build as set this once.
+    // person (Settings → Rendering: Leave it unbuilt), or was asked to build as set this once.
     note: first.failure.exhausted
       ? 'The app built each of these in turn, and none drew the cell either.'
       : expert
-        ? 'Expert render mode (Settings) builds settings as set: pick a fix, and Apply builds it.'
+        ? 'Left unbuilt when settings cannot build a cell (Settings → Rendering): pick a fix, and Apply builds it.'
         : 'Built as set this once: pick a fix, or Apply and the app builds these in turn until one draws it.',
   };
 }
@@ -232,7 +233,7 @@ function fieldConflicts(entries, options) {
  * Each entry is `{ name, estimate, failure, summary }`: the server's estimate
  * (`undefined` while one is out), and when the cell's last build with these very
  * settings failed, how (renderfallback.failureOf) and the cell's summary.  A
- * failure is said before an estimate: it happened.  `expert`: expert render mode
+ * failure is said before an estimate: it happened.  `expert`: Settings → Rendering's "Leave it unbuilt"
  * is on, which changes what Apply does and so what the note says.
  * `{ keys, headline, reasons, suggestions: [{ text, detail, set, best }], note }`:
  * `keys` are the controls to mark; a suggestion's `set` is the options it changes.
