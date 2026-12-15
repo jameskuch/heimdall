@@ -117,6 +117,15 @@ PARAMETERS: tuple[VolumeParameter, ...] = (
                     "volume table", "read-only", api=_VOLUMES),
     VolumeParameter("display_name", "Volume", "text", "What the page calls the volume",
                     "volume table", "read-only", api=_VOLUMES),
+    VolumeParameter("kind", "Source", "choice",
+                    "Where the volume comes from: Viking, or another source this server reads "
+                    "(webknossos), named in its sources file and listed only to the accounts named "
+                    "there", "server", "read-only", choices=("viking", "webknossos"), api=_VOLUMES),
+    VolumeParameter("surface", "Surface", "choice",
+                    "Where a cell's surface comes from: built here from its annotations by the "
+                    "technique asked for, or the source's own mesh whatever the technique (a cell "
+                    "with no annotations)", "server", "read-only", choices=("annotations", "source"),
+                    api=_VOLUMES),
     VolumeParameter("viking_name", "Viking name", "text",
                     "What Viking's Identity Server calls the volume: the name its permissions, "
                     "Open in Viking and /open links use", "volume table", "read-only", api=_VOLUMES),

@@ -61,6 +61,7 @@ from ..analysis.stratification import (
     ipl_depth,
     synapse_stratification,
 )
+from ..core.external import ExternalVolume, NotFromViking, external_volumes
 from ..core.frames import TYPECODE_DISC, is_outline
 from ..core.moves import ManualMove, moved_copy, moves_token, normalize_moves
 from ..core.structure import Neuron
@@ -957,6 +958,9 @@ class SbfsemService:
     # -- infrastructure ----------------------------------------------------
     def client(self, source) -> ODataClient:
         volume = Volumes.from_str(source)
+        if isinstance(volume, ExternalVolume):
+            raise NotFromViking(f"{volume.display_name} is a {volume.kind} volume: "
+                                "Viking does not serve it")
         with self._lock:
             if volume.source not in self._clients:
                 from ..io.cache import DiskCache
@@ -1326,7 +1330,9 @@ class SbfsemService:
 
     # -- volumes -----------------------------------------------------------
     def list_volumes(self) -> list[VolumeInfoDTO]:
-        return [self.volume_info(v) for v in Volumes]
+        """Viking's volumes, then those from other sources the service was given
+        (every one: who may see which is the web layer's to decide)."""
+        return [self.volume_info(v) for v in (*Volumes, *external_volumes())]
 
     def volume_info(self, source) -> VolumeInfoDTO:
         volume = Volumes.from_str(source)
@@ -1353,6 +1359,8 @@ class SbfsemService:
             default_registration=values["default_registration"],
             display_defaults={"flip_z": values["flip_z"]},
             note=values["note"],
+            kind=volume.kind if isinstance(volume, ExternalVolume) else "viking",
+            surface="source" if isinstance(volume, ExternalVolume) else "annotations",
         )
 
     def builtin_volume_settings(self, source) -> dict[str, Any]:
@@ -1360,6 +1368,10 @@ class SbfsemService:
         Flip Z, its lab's (else the service's) section correction, the service's live
         registration, and no note."""
         volume = Volumes.from_str(source)
+        if isinstance(volume, ExternalVolume):
+            # Nothing of Viking's applies: its cells are where the source has them.
+            return {"flip_z": volume.flip_z, "default_correction": "off",
+                    "default_registration": False, "note": ""}
         return {
             "flip_z": volume.flip_z,
             "default_correction": self.lab_corrections.get(volume.lab or "", self.correction_mode),
@@ -1372,7 +1384,7 @@ class SbfsemService:
         changes made from the Settings tab over them."""
         volume = Volumes.from_str(source)
         builtin = self.builtin_volume_settings(volume)
-        if self.volume_settings is None:
+        if self.volume_settings is None or isinstance(volume, ExternalVolume):
             return builtin
         return self.volume_settings.effective(volume.source, builtin)
 
@@ -1417,6 +1429,8 @@ class SbfsemService:
         annotation.
         """
         volume = Volumes.from_str(source)
+        if isinstance(volume, ExternalVolume):
+            return self._load_external(neuron_id, volume, refresh=refresh)
         key = _Key(volume.source, int(neuron_id))
         want = (self.default_correction(volume) if section_corrections is None
                 else correction_mode(section_corrections))
@@ -1466,6 +1480,32 @@ class SbfsemService:
             with self._lock:
                 self._store(key, neuron, tag)
         return self._held(key, tag, neuron_id, volume, moves)
+
+    def _load_external(self, neuron_id: int, volume: ExternalVolume, *,
+                       refresh: bool = False) -> NeuronDetailDTO:
+        """Load a cell of a volume from outside Viking (:mod:`sbfsem.core.external`).
+
+        It has no section transforms, no section correction and no manual moves:
+        one copy, at the source's own positions (``off.0``).  A held copy is used
+        until ``refresh``; the source has no freshness stamp to compare with.
+        """
+        key = _Key(volume.source, int(neuron_id))
+        tag = copy_tag("off", False)
+        with self._lock:
+            held = None if refresh else self._copies.get(key, {}).get(tag)
+        if held is None:
+            with self._lock:
+                gate = self._loading.setdefault(key, threading.Lock())
+            with gate:
+                with self._lock:
+                    held = None if refresh else self._copies.get(key, {}).get(tag)
+                if held is None:
+                    neuron = _external_loader(volume)(volume, int(neuron_id))
+                    neuron.loaded_synapses = False
+                    neuron.source_token = _source_token(volume)
+                    with self._lock:
+                        self._store(key, neuron, tag)
+        return self._held(key, tag, neuron_id, volume)
 
     #: Seconds a copy's answer from Viking holds (:meth:`_viking_newer`): the
     #: loads of one cell in a burst (a session restored, a Registration switched)
@@ -1810,6 +1850,11 @@ class SbfsemService:
             except (NeuronNotLoadedError, ValueError) as exc:
                 out.append(exc)
                 continue
+            if isinstance(neuron.volume, ExternalVolume):
+                # No stamp to compare with: never stale, and nothing to ask Viking.
+                out.append(FreshnessDTO(loaded=None, live=None,
+                                        loaded_count=int(len(neuron.nodes)), live_count=None))
+                continue
             out.append(None)
             by_volume.setdefault(neuron.source, []).append((index, neuron))
 
@@ -1911,6 +1956,9 @@ class SbfsemService:
                          hybrid_sheet: tuple[int, int] | None = None) -> float:
         if neuron is None:
             neuron = self.neuron(neuron_id, source)
+        if isinstance(neuron.volume, ExternalVolume):
+            # Read, not built: the reply and its arrays, a few tens of megabytes.
+            return SOURCE_MESH_PEAK_MB
         cells = neuron.get_cell_nodes()
         n = max(1, len(cells))
         method = str(method).lower()
@@ -3062,7 +3110,13 @@ class SbfsemService:
         Every path that needs a mesh goes through here — the JSON endpoint, the
         glTF stream and every binary exporter — so a ``.glb`` or ``.stl`` of a
         mesh already on screen is free rather than a second full rebuild.
+
+        A cell of a volume from outside Viking has no annotations to build from:
+        its surface is the source's own (:meth:`_source_mesh`), whatever the
+        technique and options asked for.
         """
+        if isinstance(neuron.volume, ExternalVolume):
+            return self._source_mesh(neuron)
         method = canonical_method(method)
         options = self._mesh_options(**(options or {}))
         # Every option that changes the geometry is part of the key, or two
@@ -3165,6 +3219,49 @@ class SbfsemService:
             # the arenas back rather than carrying them for the process lifetime.
             # No-op off glibc.
             trim_memory()
+            return mesh
+
+    def _source_mesh(self, neuron: Neuron) -> Mesh:
+        """A cell's surface as its source has it (a webKnossos mesh file), read
+        once and kept like a built one: in memory for this copy of the cell, and
+        on disk under what it was read from (:func:`_source_token`)."""
+        volume = neuron.volume
+        if not isinstance(volume, ExternalVolume):
+            raise TypeError(f"{volume} is a Viking volume: its surfaces are built, not read")
+        disk_key: tuple = ("source-mesh", volume.source, int(neuron.id),
+                           getattr(neuron, "source_token", None) or _source_token(volume),
+                           SOURCE_MESH_VERSION)
+        memo = (*disk_key, getattr(neuron, "load_serial", None))
+        with self._lock:
+            mesh = self._meshes.get(memo)
+            if mesh is not None:
+                self._meshes.move_to_end(memo)
+                return mesh
+        mesh_id = hashlib.sha1(repr(disk_key).encode("utf-8")).hexdigest()[:12]
+        with self._single_flight(disk_key) as flight:
+            with self._lock:
+                mesh = self._meshes.get(memo)
+                if mesh is not None:
+                    return mesh
+            if flight[2] is not None:
+                raise flight[2]
+            if self._disk_meshes is not None:
+                mesh = self._disk_meshes.get(disk_key)
+                if mesh is not None:
+                    mesh.meta.setdefault("technique", "source")
+                    self._name_mesh(mesh, mesh_id)
+                    self._cache_mesh(memo, mesh)
+                    return mesh
+            progress.report(f"reading the surface from {volume.kind}")
+            try:
+                mesh = _external_mesher(volume)(volume, int(neuron.id))
+            except Exception as exc:
+                flight[2] = exc
+                raise
+            self._name_mesh(mesh, mesh_id)
+            self._cache_mesh(memo, mesh)
+            if self._disk_meshes is not None and not mesh.is_empty:
+                self._disk_meshes.put(disk_key, mesh)
             return mesh
 
     @staticmethod
@@ -4802,7 +4899,7 @@ class SbfsemService:
         out.n_links_over = sum(c.n_links_over for c in found)
         return out
 
-    def _volume_damaged(self, volume: Volumes) -> tuple[
+    def _volume_damaged(self, volume: Volumes | ExternalVolume) -> tuple[
             str | None, str | None, datetime | None, list[int] | None, str]:
         """``(volume_name, stos_group, built_utc, damaged, note)``: the damaged
         sections the set a correction of ``volume`` would use lists, asked of the
@@ -5870,6 +5967,43 @@ def _closed_curve_dtos(neuron, z_section: int | None,
             )
         )
     return out
+
+
+#: What reading a source's own surface is priced at by the build gate (MB):
+#: the STL reply and the welded arrays of a cell of a few million triangles.
+SOURCE_MESH_PEAK_MB = 64.0
+
+#: The version of how a source's own surface is read (welded, scaled to
+#: microns).  A change in that reading bumps it, as GEOMETRY_VERSION does for
+#: built surfaces, so a surface kept on disk is not served after it.
+SOURCE_MESH_VERSION = 1
+
+
+def _source_token(volume: ExternalVolume) -> str:
+    """What a cell of ``volume`` is read from: its source, dataset, layer,
+    mapping and mesh file.  A surface on disk is kept under it, so one read
+    under another mapping or mesh file is never served for this one."""
+    return "|".join(str(part) for part in (
+        volume.kind, volume.url, volume.dataset, volume.layer, volume.mapping or "",
+        volume.mesh_file or ""))
+
+
+def _external_loader(volume: ExternalVolume):
+    """The function that loads a cell of ``volume`` as a Neuron."""
+    if volume.kind == "webknossos":
+        from ..sources.webknossos import load_cell
+
+        return load_cell
+    raise NotFromViking(f"{volume.display_name}: no reader for {volume.kind} volumes")
+
+
+def _external_mesher(volume: ExternalVolume):
+    """The function that reads a cell's surface (microns) from ``volume``'s source."""
+    if volume.kind == "webknossos":
+        from ..sources.webknossos import client_for
+
+        return lambda vol, segment_id: client_for(vol).mesh(segment_id)
+    raise NotFromViking(f"{volume.display_name}: no reader for {volume.kind} volumes")
 
 
 def cell_freshness(neuron) -> tuple[datetime | None, int]:

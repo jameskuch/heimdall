@@ -17,6 +17,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
+from .external import ExternalVolume
+from .external import lookup as lookup_external
+
 __all__ = [
     "Volumes",
     "VolumeInfo",
@@ -249,10 +252,19 @@ class Volumes(Enum):
 
     # -- construction ------------------------------------------------------
     @classmethod
-    def from_str(cls, source: str | Volumes) -> Volumes:
-        """Accept a volume name, abbreviation or ``Volumes`` member."""
+    def from_str(cls, source: str | Volumes | ExternalVolume) -> Volumes | ExternalVolume:
+        """Accept a volume name, abbreviation or ``Volumes`` member.
+
+        A volume from outside Viking that the service registered
+        (:mod:`sbfsem.core.external`) is returned as its
+        :class:`~sbfsem.core.external.ExternalVolume`, which answers the same
+        questions; with none registered, only ``Volumes`` members come back.
+        """
         if isinstance(source, cls):
             return source
+        external = lookup_external(source)
+        if external is not None:
+            return external
         return cls(validate_source(source))
 
     # -- facts -------------------------------------------------------------
@@ -338,7 +350,7 @@ class Volumes(Enum):
         return self.value
 
 
-def validate_source(source: str | Volumes) -> str:
+def validate_source(source: str | Volumes | ExternalVolume) -> str:
     """Match a name or abbreviation to a canonical volume name.
 
     Ports ``util/import/validateSource.m``.  The MATLAB version fell through
@@ -346,11 +358,16 @@ def validate_source(source: str | Volumes) -> str:
     """
     if isinstance(source, Volumes):
         return source.value
+    if isinstance(source, ExternalVolume):
+        return source.name
     if not isinstance(source, str):
         raise TypeError(f"source must be a string or Volumes member, got {type(source).__name__}")
     try:
         return _ALIAS_LOOKUP[source.strip().lower()]
     except KeyError:
+        external = lookup_external(source)
+        if external is not None:
+            return external.name
         raise ValueError(f"Unknown volume source: {source!r}") from None
 
 

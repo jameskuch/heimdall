@@ -29,6 +29,13 @@ class VolumeInfoDTO(BaseModel):
     n_sections: int | None = None
     volume_scale: list[float]
     service_root: str | None = None
+    #: Where the volume comes from: ``"viking"``, or another source
+    #: (``"webknossos"``, :mod:`sbfsem.core.external`).
+    kind: str = "viking"
+    #: Where a cell's surface comes from: ``"annotations"`` (built here from its
+    #: discs and outlines, by the technique asked for) or ``"source"`` (the
+    #: source's own mesh, whatever the technique; the cell has no annotations).
+    surface: str = "annotations"
     #: The Viking Identity Server's name for this volume (``RC2``, ``NM``):
     #: what "Open in Viking" and ``/open`` links speak.  ``None`` when the
     #: identity server does not know the volume (the bundled demo).

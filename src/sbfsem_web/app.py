@@ -32,10 +32,12 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from sbfsem import __version__
+from sbfsem.core.external import NotFromViking
 from sbfsem.io.cache import default_cache_dir
 from sbfsem.service.facade import SbfsemService
 from sbfsem.service.volume_settings import VolumeSettingsStore
 
+from . import sources
 from .api.admin import finish_restart
 from .api.admin import router as admin_router
 from .api.routes import router
@@ -515,6 +517,9 @@ async def lifespan(app: FastAPI):
         os.environ.get("SBFSEM_VOLUME_SETTINGS_DIR") or Path.home() / ".sbfsem" / "volume-settings")
     volume_settings.ensure_base()
     log.info("volume settings directory: %s", volume_settings.base)
+    # The volumes from outside Viking (webKnossos), from the file
+    # SBFSEM_SOURCES_FILE names; none without it (sbfsem_web/sources.py).
+    sources.configure()
     app.state.service = SbfsemService(
         offline=os.environ.get("SBFSEM_OFFLINE", "").lower() in ("1", "true", "yes"),
         # Explicit, so the built-mesh cache lives beside the OData one even
@@ -597,6 +602,7 @@ async def lifespan(app: FastAPI):
     finally:
         app.state.mesh_jobs.close()
         app.state.service.close()
+        sources.close()
         # Last: after a restart asked for in the Settings tab, the exit code the unit restarts for.
         finish_restart(app)
 
@@ -619,6 +625,13 @@ def create_app() -> FastAPI:
     app.include_router(volume_settings_router)
     app.include_router(router)
     app.include_router(admin_router)
+
+    @app.exception_handler(NotFromViking)
+    async def not_from_viking(request: Request, exc: NotFromViking):
+        """A route that only a Viking volume can answer, asked of one from another
+        source (webKnossos): what the volume lacks, not a server error."""
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+
     app.state.auth = AuthManager()
     app.state.viking = VikingAuth(app.state.auth.auth_dir)
 

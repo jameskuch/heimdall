@@ -34,6 +34,7 @@ from starlette.concurrency import run_in_threadpool
 from sbfsem.analysis.correction_checks import DEFAULT_RATIO as PULL_DEFAULT_RATIO
 from sbfsem.analysis.correction_checks import MAX_RATIO as PULL_MAX_RATIO
 from sbfsem.analysis.correction_checks import MIN_RATIO as PULL_MIN_RATIO
+from sbfsem.core.external import external_volumes
 from sbfsem.core.volumes import validate_source
 from sbfsem.io.corrections import correction_mode
 from sbfsem.io.odata import ODataError
@@ -89,6 +90,7 @@ from .. import mesh_binary
 from ..json_response import EncodedJSON, SafeJSONResponse, SafeJSONRouter, json_float_parts
 from ..library import validate_library_doc
 from ..saves import MAX_CELL_ID, CellRenderStore, LibraryStore, QuotaError, SaveError, SaveStore
+from ..sources import readable as readable_external
 
 log = logging.getLogger(__name__)
 
@@ -104,8 +106,16 @@ def _require_volume(request: Request, source: str) -> None:
     and by the routes whose body can *omit* it or carry several (``POST
     /neurons`` defaults to Inferior Monkey; the freshness batch names one per
     cell): a guard that reads only what a request says cannot see what the
-    route will assume.  Inert unless a Viking session is driving the request.
+    route will assume.  For Viking's volumes, inert unless a Viking session is
+    driving the request.  A volume from outside Viking (``sbfsem_web.sources``)
+    is checked always, and answered 404 to anyone who may not open it, as if it
+    were not there.
     """
+    external = readable_external(request, source)
+    if external is not None:
+        if not external:
+            raise HTTPException(status_code=404, detail=f"Unknown volume source: {source!r}")
+        return
     session = getattr(request.state, "viking_session", None)
     if session is None or not request.app.state.viking.config.gate_volumes:
         return
@@ -198,11 +208,14 @@ async def _volume_access_guard(request: Request) -> None:
     source in the query string and a list of cells, so a new one has to be
     put on a side, and passes for the way it is spelled.
 
-    Inert unless a Viking session is driving the request: with the built-in
-    login, or with no login at all, every volume stays as open as it was.
+    For Viking's volumes, inert unless a Viking session is driving the request:
+    with the built-in login, or with no login at all, every one stays as open as
+    it was.  When the service has volumes from outside Viking, every request is
+    read, whoever sends it: those are closed to all but their readers.
     """
     session = getattr(request.state, "viking_session", None)
-    if session is None or not request.app.state.viking.config.gate_volumes:
+    viking_gate = session is not None and request.app.state.viking.config.gate_volumes
+    if not viking_gate and not external_volumes():
         return
     for named in await _volumes_named(request):
         _require_volume(request, named)
@@ -402,11 +415,12 @@ def list_volumes(request: Request):
     the identity server decides.  The bundled demo volume has no counterpart
     there and is always listed.
     """
-    volumes = _with_organizations(request, service(request).list_volumes())
+    volumes = [v for v in _with_organizations(request, service(request).list_volumes())
+               if readable_external(request, v.name) is not False]
     session = getattr(request.state, "viking_session", None)
     if session is None or not request.app.state.viking.config.gate_volumes:
         return volumes
-    return [v for v in volumes if session.may_read(v.name)]
+    return [v for v in volumes if v.kind != "viking" or session.may_read(v.name)]
 
 
 def _with_organizations(request: Request, volumes: list[VolumeInfoDTO]) -> list[VolumeInfoDTO]:

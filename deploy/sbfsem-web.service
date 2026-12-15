@@ -56,6 +56,12 @@ Environment=SBFSEM_AUTH_DIR=/srv/sbfsem/auth
 # Who may use the Settings tab's server tools (clear cached renders, replace
 # the build processes, restart): built-in or Viking user names, comma-separated.
 Environment=SBFSEM_ADMIN_USERS=jkuchen
+# Volumes from outside Viking (webKnossos), read when the service starts; none
+# while the file is absent.  It names who may open each (nobody else sees it)
+# and is kept beside users.json, owned by the service and mode 0600.  Its
+# tokens are best put in /etc/sbfsem/secrets.env and named in it as "env:NAME"
+# (docs/deployment.md, "Volumes from outside Viking").
+Environment=SBFSEM_SOURCES_FILE=/srv/sbfsem/auth/sources.json
 #
 # Sign-in through the Viking Identity Server.  Off unless the file below sets
 # SBFSEM_VIKING_AUTH=1 *and* supplies the client secret, so a server that has

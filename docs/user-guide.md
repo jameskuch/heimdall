@@ -72,6 +72,19 @@ several cells at once*), which load against the selected volume.
 Each loaded neuron gets a row in the sidebar: a visibility checkbox, a color
 swatch, a ↻ that re-fetches it from Viking, and an ✕ to unload it.
 
+### Volumes from webKnossos
+
+A server can also offer volumes from webKnossos, each to the accounts named for
+it; the **Volume** menu lists them after Viking's to those accounts only. A cell
+there is a segment, or an agglomerate of segments under the dataset's mapping:
+type its ID in the structure box and **Load**. Its surface is the dataset's own
+mesh, read from webKnossos as it is, so the render options do not change it; the
+render panel says so where it lists the annotations. Such a cell has no
+annotations, so there are no rings, outlines, skeleton or synapses to show, and
+what needs Viking (Find, Update from Viking, the network, who annotated it) is
+not offered for it or answers that the volume has none. Its microns are the
+dataset's voxels times its voxel size, as Viking's are.
+
 ### Cells edited in Viking
 
 Annotations are cached on the server so a cell loads in a fraction of a

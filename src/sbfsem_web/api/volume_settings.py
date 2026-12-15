@@ -35,6 +35,7 @@ from fastapi import Body, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from sbfsem import __version__
+from sbfsem.core.external import ExternalVolume
 from sbfsem.core.volumes import Volumes
 from sbfsem.service.volume_settings import (
     EDIT_PERMISSIONS,
@@ -133,8 +134,11 @@ def volume_settings(request: Request, limit: int = Query(200, ge=0, le=2000)):
 @router.put("/volumes/{source}/settings")
 def change_volume_settings(request: Request, source: str, body: Any = _BODY):
     """Change a volume's settings for everyone: a Reviewer's on it, or a site admin's."""
-    volume = Volumes.from_str(_source(source))
-    _require_volume(request, volume.source)
+    found = Volumes.from_str(_source(source))
+    _require_volume(request, found.source)
+    if isinstance(found, ExternalVolume):
+        raise HTTPException(status_code=404, detail=f"{found.display_name} has no settings to change here")
+    volume = found
     declared = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     changes = body.get("changes") if isinstance(body, dict) else None
     if declared != "application/json" or not isinstance(changes, dict) or not changes:

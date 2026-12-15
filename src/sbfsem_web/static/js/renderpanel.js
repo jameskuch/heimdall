@@ -146,9 +146,18 @@ const count = (n, one) => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : '
  * What a cell was annotated with, and what the technique makes of it:
  * `{ text, warn }`.  `warn` is said when the cell has traced outlines and the
  * technique draws them as discs (the render audit, 2026-12-11: Voxel remesh
- * reads every outline as a disc of its stored radius).
+ * reads every outline as a disc of its stored radius).  `surfaceFrom` names the
+ * source whose own mesh a cell is drawn with (`'webKnossos'`), when it is.
  */
-export function annotationNote(summary, options, techniqueName = '') {
+export function annotationNote(summary, options, techniqueName = '', { surfaceFrom = '' } = {}) {
+  // A cell of a volume from another source (webKnossos) has no annotations, and its
+  // surface is the source's own mesh: no technique builds it here.
+  if (surfaceFrom) {
+    return {
+      text: `none: the surface is ${surfaceFrom}'s own mesh`,
+      warn: 'The render options do not change it.',
+    };
+  }
   const discs = Number(summary?.n_disc_annotations) || 0;
   const curves = Number(summary?.n_curve_annotations) || 0;
   if (!discs && !curves) return { text: '', warn: '' };

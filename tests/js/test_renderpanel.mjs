@@ -166,6 +166,13 @@ test('the annotation note says what a disc technique does to traced outlines', (
   assert.deepEqual(rp.annotationNote(null, DEFAULT_RENDER), { text: '', warn: '' });
 });
 
+test('a cell drawn with its source\'s own mesh says so, whatever the technique', () => {
+  const note = rp.annotationNote({ n_disc_annotations: 0 }, DEFAULT_RENDER, 'Voxel remesh',
+    { surfaceFrom: 'webKnossos' });
+  assert.equal(note.text, "none: the surface is webKnossos's own mesh");
+  assert.equal(note.warn, 'The render options do not change it.');
+});
+
 test('a render of its own is told from its start, by what the build reads', () => {
   const base = { ...DEFAULT_RENDER };
   assert.deepEqual(rp.customRender(base, base), { custom: false, changes: [] });

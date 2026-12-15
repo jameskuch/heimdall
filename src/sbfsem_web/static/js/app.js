@@ -921,8 +921,10 @@ async function boot() {
     const select = $('volume');
     // Label is the display name; the value stays the wire identifier, which
     // is what every API path and cache key uses.
+    // Viking's volumes, then those from other sources this account may open
+    // (webKnossos: the server lists them only to their readers).
     select.replaceChildren(...volumes
-      .filter((v) => v.is_odata)
+      .filter((v) => v.is_odata || isSourceSurface(v))
       .map((v) => new Option(v.display_name, v.name)));
     refreshVolumeNotes();
     // The saved session may name a volume this account can no longer open --
@@ -2875,7 +2877,9 @@ function updatePanelHeader() {
   // The annotations step: what the cell was traced with, and what the technique
   // makes of traced outlines.
   const options = readControls();
-  const note = one ? annotationNote(one.summary, options, techniqueLabel(options)) : { text: '', warn: '' };
+  const note = one
+    ? annotationNote(one.summary, options, techniqueLabel(options), { surfaceFrom: surfaceSourceName(one.source) })
+    : { text: '', warn: '' };
   $('rp-annotations').textContent = note.text;
   $('rp-annotations-warn').textContent = note.warn;
   $('rp-annotations-warn').hidden = !note.warn;
@@ -3848,6 +3852,24 @@ function annoWireParams(display) {
     lines: display.annoWireLines,
     ring_spacing_um: display.annoWireSpacing,
   };
+}
+
+/**
+ * Whether a volume's cells are drawn from its source's own surface (webKnossos)
+ * rather than built here from annotations: they have no annotations, so what is
+ * drawn from annotations (rings, outlines, skeleton, synapses) is not asked for.
+ * `volume` is an entry of `state.volumes`, or a volume's name.
+ */
+function isSourceSurface(volume) {
+  const entry = typeof volume === 'string' ? state.volumes?.find((v) => v.name === volume) : volume;
+  return entry?.surface === 'source';
+}
+
+/** The name of the source whose own surface `source`'s cells are drawn with ('webKnossos'), else ''. */
+function surfaceSourceName(source) {
+  const entry = state.volumes?.find((v) => v.name === source);
+  if (!isSourceSurface(entry)) return '';
+  return { webknossos: 'webKnossos' }[entry.kind] ?? entry.kind;
 }
 
 /** Whether a cell has closed-curve annotations to draw as outlines. */

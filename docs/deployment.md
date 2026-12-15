@@ -679,6 +679,46 @@ as loopback, so this is not reachable from outside -- as long as every proxied
 `/static/vendor/` location passed a client's own header through, and a request
 for a vendored library claiming to come from `127.0.0.1` skipped the login.
 
+### Volumes from outside Viking
+
+A volume from another source -- a webKnossos dataset, so far -- is named in the
+file `SBFSEM_SOURCES_FILE` names (`/srv/sbfsem/auth/sources.json` on the server,
+any path on a Mac). It is read when the service starts, so restart after a change;
+a file that cannot be read is logged and leaves Viking's volumes served as before.
+Each volume is listed, and answered, only to the accounts its `readers` names (built-in
+or Viking user names, any case) and to requests from the machine itself; everyone else
+gets the 404 an unknown volume gets. Viking's permissions say nothing about these
+volumes (`docs/context/data-sources-plan-2026-12-15.md` §5).
+
+```json
+{"webknossos": {"url": "https://webknossos.org", "volumes": [
+  {"name": "WkPrimateRetina", "display_name": "Primate retina (webKnossos)",
+   "dataset": "<the dataset's ID, from its URL>", "layer": "segmentation",
+   "mapping": "agglomerate_view_70", "mesh_file": "meshfile_mag_2-2-1",
+   "animal": "monkey", "lab": "Neitz", "readers": ["jkuchen"],
+   "token": "env:SBFSEM_WK_TOKEN_PRIMATE_RETINA"}]}}
+```
+
+The token is the dataset's **sharing token**: read-only, for that one dataset, and
+withdrawn from the dataset's settings in webKnossos (Sharing & Permissions) when it
+is renewed. Its owner copies it from there; it is never typed into the app. `env:NAME`
+reads it from the environment, so on the server it goes in `/etc/sbfsem/secrets.env`
+(root only) and the sources file holds no secret; written into the file instead, the file
+must be the service's alone:
+
+```bash
+sudo install -m 0600 -o sbfsem -g sbfsem /dev/null /srv/sbfsem/auth/sources.json
+sudoedit /srv/sbfsem/auth/sources.json          # the volumes, as above
+sudoedit /etc/sbfsem/secrets.env                # SBFSEM_WK_TOKEN_PRIMATE_RETINA=<token>
+sudo systemctl restart sbfsem-web
+```
+
+The token never reaches a browser, a log or an error message: it travels in the query
+string webKnossos asks for, and `sbfsem/sources/webknossos.py` keeps URLs that carry it
+out of both. A cell's surface is read from the dataset's mesh file and kept like a built
+render (`SBFSEM_CACHE_DIR/meshes/`), under the dataset, layer, mapping and mesh file it
+was read from.
+
 ### MeshLab remeshing on the server
 
 `deploy/bootstrap.sh` installs pymeshlab (the optional `[meshlab]` extra;
@@ -744,6 +784,7 @@ defaults, and go in the unit or in `/etc/sbfsem/secrets.env` (the unit's
 | `SBFSEM_LIBRARY_DIR` | `~/.sbfsem/library` | shared materials and gradients |
 | `SBFSEM_VOLUME_SETTINGS_DIR` | `~/.sbfsem/volume-settings` | per-volume defaults changed from Settings → Volumes (`overrides.json`) and the log of every change (`audit.jsonl`); not a cache, never clear it |
 | `SBFSEM_AUTH_DIR` | `~/.sbfsem/auth` | `users.json`, the session key, Viking sessions; login is on iff `users.json` exists |
+| `SBFSEM_SOURCES_FILE` | none | the volumes from outside Viking (webKnossos datasets), who may open each, and their tokens (below, "Volumes from outside Viking"); without it, or with no file there, there are none |
 | `SBFSEM_ADMIN_USERS` | none | user names (built-in or Viking, comma-separated, any case) offered the Settings tab's server tools: clear cached renders, replace the build processes, restart the service. With no sign-in configured everyone is offered them, and so is any request from the machine itself |
 
 A directory the service writes must be in the unit's `ReadWritePaths=`, created

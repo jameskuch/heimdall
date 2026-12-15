@@ -29,6 +29,9 @@ def _auth_off(tmp_path_factory):
     # within 3e-14 um, not bit for bit; on one it is the same bytes every run,
     # which the tests that compare builds byte for byte need (2.55.0).
     patch.setenv("SBFSEM_POISSON_THREADS", "1")
+    # No volumes from outside Viking unless a test names its own sources file:
+    # a developer's own (webKnossos, with a token) never reaches the suite.
+    patch.delenv("SBFSEM_SOURCES_FILE", raising=False)
     yield
     patch.undo()
 

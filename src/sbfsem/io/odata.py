@@ -64,6 +64,7 @@ from typing import Any, NamedTuple
 
 import httpx
 
+from ..core.external import ExternalVolume, NotFromViking
 from ..core.volumes import Volumes
 from .cache import DiskCache
 
@@ -245,7 +246,10 @@ class ODataClient:
         client: httpx.Client | None = None,
         offline: bool = False,
     ):
-        self.volume = Volumes.from_str(source)
+        volume = Volumes.from_str(source)
+        if isinstance(volume, ExternalVolume):
+            raise NotFromViking(f"{volume.display_name} is a {volume.kind} volume: Viking does not serve it")
+        self.volume: Volumes = volume
         self.source = self.volume.source
         self.timeout = timeout
         self.cache = cache if cache is not None else DiskCache()
