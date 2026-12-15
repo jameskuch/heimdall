@@ -74,7 +74,8 @@ export const STORAGE_GROUPS = [
       'sbfsem:cell-list',
       'sbfsem:render-window', 'sbfsem:render-window-alive', 'sbfsem:render-window-here',
       'sbfsem:render-dock-height', 'sbfsem:render-level'],
-    // drawer.js (2.85.0): each folding panel's open or folded, `sbfsem:drawer:<name>`.
+    // drawer.js (2.85.0): each folding panel's open or folded, `sbfsem:drawer:<name>`; since 2.90.0
+    // the Analyses cards, the controls hint and the marker table's too.
     prefixes: ['sbfsem:drawer:', 'sbfsem:panel-window:'],
   },
   { id: 'swatches', label: 'Saved colors', help: "The color picker's saved swatches", keys: ['sbfsem:swatches'] },

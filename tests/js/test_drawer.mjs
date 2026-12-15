@@ -14,7 +14,9 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const jsDir = process.env.SBFSEM_JS_DIR
   || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'sbfsem_web', 'static', 'js');
-const { Drawer, keptOpen, keepOpen, DRAWER_KEY } = await import(pathToFileURL(path.join(jsDir, 'drawer.js')).href);
+const {
+  Drawer, Fold, foldCard, setAllIn, drawersIn, retierDrawers, keptOpen, keepOpen, DRAWER_KEY,
+} = await import(pathToFileURL(path.join(jsDir, 'drawer.js')).href);
 
 const storage = (map = new Map()) => ({
   map,
@@ -35,6 +37,7 @@ function section({ name = 'stats', open = 'true', keep } = {}) {
   const body = { hidden: false };
   const summaryEl = { textContent: '', title: '' };
   const el = {
+    isConnected: true,
     dataset: { drawer: name, open, ...(keep === undefined ? {} : { keep }) },
     classList: {
       contains: (c) => classes.has(c),
@@ -120,6 +123,131 @@ test('the summary is the folded line and its tooltip', () => {
   d.summary('c1178 median 0.0006 · c8232 median 0.9271');
   assert.equal(s.summaryEl.textContent, 'c1178 median 0.0006 · c8232 median 0.9271');
   assert.equal(s.summaryEl.title, s.summaryEl.textContent);
+});
+
+/** A host and a button for a Fold (2.90.0), as much of them as it touches. */
+function part() {
+  const classes = new Set();
+  const attrs = {};
+  const listeners = [];
+  const host = {
+    isConnected: true,
+    classList: {
+      contains: (c) => classes.has(c),
+      toggle: (c, on) => { if (on) classes.add(c); else classes.delete(c); },
+      add: (c) => classes.add(c),
+    },
+  };
+  const button = {
+    setAttribute: (k, v) => { attrs[k] = v; },
+    addEventListener: (type, fn) => { if (type === 'click') listeners.push(fn); },
+    click: () => listeners.forEach((fn) => fn()),
+  };
+  return { host, button, attrs, classes };
+}
+
+test('a Fold starts as `open` says for the tier, and a click is kept', () => {
+  const store = storage();
+  const p = part();
+  const f = new Fold(p.host, { name: 'nav-hint', button: p.button, open: 'spacious', store, tier: 'compact' });
+  assert.equal(f.isOpen, false);
+  assert.equal(p.attrs['aria-expanded'], 'false');
+  assert.equal(store.map.size, 0, 'starting writes nothing');
+  p.button.click();
+  assert.equal(f.isOpen, true);
+  assert.equal(p.attrs['aria-expanded'], 'true');
+  assert.equal(store.map.get(`${DRAWER_KEY}nav-hint`), '1');
+  const again = part();
+  assert.equal(new Fold(again.host, { name: 'nav-hint', button: again.button, open: 'spacious', store, tier: 'compact' }).isOpen, true);
+});
+
+test('a new tier opens or folds what a person has not set, and leaves what they set', () => {
+  const store = storage();
+  const loose = part();
+  const set = part();
+  const a = new Fold(loose.host, { name: 'tier-a', button: loose.button, open: 'spacious', store, tier: 'regular' });
+  const b = new Fold(set.host, { name: 'tier-b', button: set.button, open: 'spacious', store, tier: 'regular' });
+  set.button.click();       // opened by hand
+  set.button.click();       // and folded again: kept folded
+  retierDrawers('spacious');
+  assert.equal(a.isOpen, true);
+  assert.equal(b.isOpen, false);
+  retierDrawers('compact');
+  assert.equal(a.isOpen, false);
+  // A Drawer follows the tier the same way, by its data-open.
+  const s = section({ name: 'tier-drawer', open: 'spacious' });
+  const d = new Drawer(s.el, { store, tier: 'regular' });
+  assert.equal(d.isOpen, false);
+  retierDrawers('spacious');
+  assert.equal(d.isOpen, true);
+  assert.equal(store.map.has(`${DRAWER_KEY}tier-drawer`), false, 'a new tier is not a choice');
+});
+
+test('Fold all and Open all set every part within the root, and keep it', () => {
+  const store = storage();
+  const inside = [part(), part()];
+  const outside = part();
+  const root = { contains: (el) => inside.some((p) => p.host === el) };
+  const folds = inside.map((p, i) => new Fold(p.host, { name: `all-${i}`, button: p.button, open: 'true', store }));
+  const other = new Fold(outside.host, { name: 'all-out', button: outside.button, open: 'true', store });
+  assert.equal(drawersIn(root).length, 2);
+  assert.equal(setAllIn(root, false), 2);
+  assert.deepEqual(folds.map((f) => f.isOpen), [false, false]);
+  assert.equal(other.isOpen, true, 'outside the root: untouched');
+  assert.equal(store.map.get(`${DRAWER_KEY}all-0`), '0');
+  assert.equal(setAllIn(root, false), 0, 'nothing left to fold');
+  assert.equal(setAllIn(root, true), 2);
+});
+
+test('a part taken off the page leaves the list', () => {
+  const p = part();
+  new Fold(p.host, { name: 'gone', button: p.button, store: storage() });
+  const root = { contains: (el) => el === p.host };
+  assert.equal(drawersIn(root).length, 1);
+  p.host.isConnected = false;
+  assert.equal(drawersIn(root).length, 0);
+});
+
+test('foldCard puts the title in a button and folds the card by its class', () => {
+  const made = [];
+  const node = (tag) => {
+    const classes = new Set();
+    const attrs = {};
+    const listeners = [];
+    const el = {
+      tag, textContent: '', children: [], className: '', type: '', isConnected: true,
+      classList: {
+        contains: (c) => classes.has(c),
+        toggle: (c, on) => { if (on) classes.add(c); else classes.delete(c); },
+        add: (c) => classes.add(c),
+      },
+      setAttribute: (k, v) => { attrs[k] = v; },
+      getAttribute: (k) => attrs[k],
+      addEventListener: (type, fn) => { if (type === 'click') listeners.push(fn); },
+      click: () => listeners.forEach((fn) => fn()),
+      append: (...kids) => { el.children.push(...kids); el.textContent += kids.map((k) => k.textContent).join(''); },
+      replaceChildren: (...kids) => { el.children = [...kids]; el.textContent = kids.map((k) => k.textContent).join(''); },
+    };
+    made.push(el);
+    return el;
+  };
+  const doc = { createElement: node };
+  const card = node('div');
+  card.ownerDocument = doc;
+  const heading = node('h3');
+  heading.textContent = 'Morphology — c943';
+  card.firstElementChild = heading;
+  const store = storage();
+  const fold = foldCard(card, { name: 'an-morphology', open: 'true', store, tier: 'compact' });
+  const button = heading.children[0];
+  assert.equal(button.tag, 'button');
+  assert.equal(button.className, 'card-fold');
+  assert.equal(heading.textContent, '▸Morphology — c943');
+  assert.ok(card.classList.contains('fold-card'));
+  assert.equal(fold.isOpen, true);
+  button.click();
+  assert.equal(card.classList.contains('open'), false);
+  assert.equal(store.map.get(`${DRAWER_KEY}an-morphology`), '0');
 });
 
 let failed = 0;

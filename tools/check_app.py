@@ -797,13 +797,28 @@ LAYOUT = """(() => {
     more: !document.querySelector('.tab-more').hidden,
     page: document.documentElement.scrollHeight - innerHeight,
     chart: box(svg), chartBox: box(document.getElementById('strata-chart')),
-    fsCells: box(document.getElementById('fs-cells')), volume: box(document.querySelector('.volume-panel')),
+    cellsHide: box(document.getElementById('cells-hide')), cellsShow: box(document.getElementById('cells-show')),
+    volume: box(document.querySelector('.volume-panel')), volumeBox: box(document.getElementById('volume')),
     bar: box(document.querySelector('.statusbar')), height: innerHeight,
     density: document.documentElement.dataset.density, chip: document.getElementById('tier-chip').textContent,
     topbar: !!document.querySelector('.topbar'), sidebar: box(document.querySelector('.sidebar')),
     viewport: box(document.getElementById('viewport')),
+    toolRows: [...document.querySelectorAll('.tool-row')].filter((r) => r.getClientRects().length)
+      .map((r) => ({ id: r.id, height: Math.round(r.getBoundingClientRect().height),
+        over: r.scrollWidth - r.clientWidth,
+        // The tops of the items, but for a line of words that may take a row of its own (Render compare's).
+        spread: (() => { const tops = [...r.children].filter((e) => e.getClientRects().length
+          && e.dataset.fold !== 'line').map((e) => e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2);
+          return Math.round(Math.max(...tops) - Math.min(...tops)); })(),
+        line: !!r.querySelector('[data-fold="line"]'),
+        folded: [...document.querySelectorAll('.tool-menu')].find((m) => m.getAttribute('aria-label')
+          === r.querySelector('.tool-more').getAttribute('aria-label'))?.children.length ?? 0 })),
   };
 })()"""
+
+#: 2.90.0: the toolbars that stay one row, by the tab that shows each.
+TOOL_ROWS = {'render': 'render-tools', 'compare': 'compare-tools', 'network': 'net-tools',
+             'connectivity': 'cx-matrix-tools', 'strata': 'strata-tools'}
 
 # 2.86.0: the tier each audited size is laid out for (layout.js; the user's D2).
 TIERS_AT = {(1024, 560): 'compact', (1190, 620): 'compact', (1280, 560): 'compact', (1536, 730): 'compact',
@@ -821,7 +836,8 @@ def real_click(c: Chrome, expr: str) -> None:
 
 def layout(c: Chrome, r: Report, ctx):
     r.start('layout: the tab row on one line, the Stratification chart in view, the folding panels (2.85.0), '
-            'the bar along the bottom and the size tiers (2.86.0)')
+            'the bar along the bottom and the size tiers (2.86.0), one-row toolbars, more folding panels and the '
+            'cell list\'s ◀ and ▶ (2.90.0)')
     boot(c, ctx.url)
     js(c, '__hold()')
     load(c, ctx.cell, mesh=False)
@@ -851,16 +867,30 @@ def layout(c: Chrome, r: Report, ctx):
                     not m['topbar'] and bar is not None and abs(bar['height'] - 22) <= 1
                     and abs(bar['bottom'] - m['height']) <= 0.5 and m['density'] == tier
                     and m['chip'] == tier.capitalize(), {k: m[k] for k in ('topbar', 'bar', 'height', 'density', 'chip')})
+    # 2.90.0: every toolbar one row at every size (the 3D render's was three rows at 1024 px, two up to
+    # about 1,900), what does not fit in its ⋯ menu.
+    for width, height in ((1024, 560), (1190, 620), (1280, 560), (1536, 730), (1920, 960), (2560, 1300)):
+        c.emulate('mac', width, height, scheme='dark')
+        rows = {}
+        for view, row in TOOL_ROWS.items():
+            js(c, "document.querySelector('.tab[data-view=\"%s\"]').click()" % view)
+            c.settle(2)
+            rows[view] = next((t for t in js(c, LAYOUT)['toolRows'] if t['id'] == row), None)
+        # Render compare's progress keeps its own row where 760 px are not left beside the controls (2.6x).
+        r.check(f'{width} x {height}: every toolbar\'s controls are one row, nothing cut off', all(
+            t is not None and t['spread'] < 8 and t['over'] <= 0 and (t['line'] or t['height'] <= 50)
+            for t in rows.values()), rows)
+    js(c, "document.querySelector('.tab[data-view=\"strata\"]').click()")
     c.emulate('mac', 1190, 620, scheme='dark')
     c.settle(4)
     m = js(c, LAYOUT)
-    # ≡ Cells is in the row at every size since 2.86.0: at 1190 px with the list shown, Analyses folds too.
-    r.check('at 1190 px the row folds Analyses and Settings into the » menu, and only those',
-            m['more'] and sorted(m['folded']) == ['settings', 'stats'], m['folded'])
+    # ≡ Cells left the row in 2.90.0 (◀ on the list now): at 1190 px with the list shown, Settings alone folds.
+    r.check('at 1190 px the row folds Settings into the » menu, and only it',
+            m['more'] and m['folded'] == ['settings'], m['folded'])
     js(c, "document.querySelector('.tab-more').click()")
     c.settle(2)
     items = js(c, "[...document.querySelectorAll('.tab-menu button')].map((b) => b.textContent.trim())")
-    r.check('the » menu lists the folded tabs', sorted(items) == ['Analyses', 'Settings'], items)
+    r.check('the » menu lists the folded tabs', items == ['Settings'], items)
     js(c, "[...document.querySelectorAll('.tab-menu button')].find((b) => b.textContent.trim() === 'Settings').click()")
     c.settle(3)
     m = js(c, LAYOUT)
@@ -916,23 +946,107 @@ def layout(c: Chrome, r: Report, ctx):
     c.settle(1)
     r.check('a click on its line opens it again',
             js(c, "document.querySelector('[data-drawer=\"cx-query\"]').classList.contains('open')") is True)
+    # 2.90.0: Intermediate nodes folds to a strip down the right, Paths to its line, below Spacious; a click
+    # on a cell of the matrix opens Paths to list its paths.
+    panes = js(c, """(() => { const n = document.querySelector('[data-drawer="cx-nodes"]');
+        const p = document.querySelector('[data-drawer="cx-paths"]');
+        return { nodes: n.classList.contains('open'), nodesWidth: Math.round(n.getBoundingClientRect().width),
+                 paths: p.classList.contains('open'), pathsHeight: Math.round(p.getBoundingClientRect().height),
+                 note: document.getElementById('cx-paths-note').textContent }; })()""")
+    r.check('at Compact Intermediate nodes is a strip 30 px wide and Paths a line, its count on it',
+            panes['nodes'] is False and panes['nodesWidth'] <= 32 and panes['paths'] is False
+            and panes['pathsHeight'] <= 32 and 'path' in panes['note'], panes)
+    js(c, "document.querySelector('#cx-matrix td.cx-cell[title]')?.click()")
+    c.settle(2)
+    r.check('a click on a cell of the matrix opens Paths to list it, without keeping that',
+            js(c, "document.querySelector('[data-drawer=\"cx-paths\"]').classList.contains('open')") is True
+            and js(c, "localStorage.getItem('sbfsem:drawer:cx-paths')") is None,
+            js(c, "document.getElementById('cx-paths-title').textContent"))
+    js(c, "document.getElementById('cx-clear').click()")
 
-    # ≡ Cells hides and shows the cell list at every size (2.86.0), and the choice is kept.
+    # The cell list's ◀, right of the Volume box, hides it; a strip down the window's left edge, ▶ at its
+    # top, brings it back (2.90.0, the user's design; ≡ Cells in the tab row in 2.86.0).  Kept.
     js(c, "document.querySelector('.tab[data-view=\"render\"]').click()")
     c.settle(2)
     before = js(c, LAYOUT)
-    js(c, "document.getElementById('fs-cells').click()")
+    hide, box = before['cellsHide'], before['volumeBox']
+    r.check('◀ is on the cell list, right of the Volume box and level with it, the edge strip not shown',
+            hide is not None and box is not None and hide['left'] >= box['right'] and hide['right'] <= before['sidebar']['right']
+            and abs((hide['top'] + hide['bottom']) / 2 - (box['top'] + box['bottom']) / 2) <= 3
+            and before['cellsShow'] is None
+            and js(c, "document.getElementById('cells-hide').title") == 'Hide cells panel',
+            {'hide': hide, 'volume': box})
+    js(c, "document.getElementById('cells-hide').click()")
     c.settle(3)
     hidden = js(c, LAYOUT)
-    r.check('≡ Cells hides the cell list in a window, and the 3D view takes its room',
-            before['sidebar'] is not None and hidden['sidebar'] is None
+    edge = hidden['cellsShow']
+    r.check('pressed, the list goes; ▶ is a strip down the left edge, and the 3D view takes the rest',
+            hidden['sidebar'] is None and edge is not None and edge['left'] == 0 and edge['width'] <= 18
+            and edge['bottom'] >= hidden['bar']['top'] - 1 and edge['top'] <= hidden['tabs']['top'] + 1
             and hidden['viewport']['width'] > before['viewport']['width'] + 250
-            and js(c, "document.getElementById('fs-cells').getAttribute('aria-pressed')") == 'false'
+            and js(c, "document.getElementById('cells-show').title") == 'Expand cells panel'
+            and js(c, "document.getElementById('cells-show').getAttribute('aria-expanded')") == 'false'
+            and js(c, "document.activeElement?.id") == 'cells-show'
             and js(c, "localStorage.getItem('sbfsem:cell-list')") == 'hidden',
-            {'before': before['viewport'], 'after': hidden['viewport']})
-    js(c, "document.getElementById('fs-cells').click()")
+            {'edge': edge, 'before': before['viewport'], 'after': hidden['viewport']})
+    real_click(c, "document.getElementById('cells-show')")
     c.settle(2)
-    r.check('… and shows it again', js(c, LAYOUT)['sidebar'] is not None)
+    back = js(c, LAYOUT)
+    r.check('▶ brings it back, the strip gone and the focus on ◀',
+            back['sidebar'] is not None and back['cellsShow'] is None
+            and js(c, "document.activeElement?.id") == 'cells-hide'
+            and js(c, "localStorage.getItem('sbfsem:cell-list')") == 'shown')
+
+    # 2.90.0: the 3D render's ⋯ holds what does not fit; it opens upward, a button in it acts and closes it.
+    real_click(c, "document.querySelector('#render-tools .tool-more')")
+    c.settle(1)
+    menu = js(c, """(() => { const m = [...document.querySelectorAll('.tool-menu')].find((x) => !x.hidden);
+        if (!m) return null; const b = m.getBoundingClientRect();
+        const t = document.getElementById('render-tools').getBoundingClientRect();
+        return { items: [...m.children].map((e) => e.id || e.className), bottom: b.bottom, toolsTop: t.top }; })()""")
+    r.check('at 1190 x 620 the 3D render\'s ⋯ opens above the toolbar with the viewpoints in it',
+            menu is not None and 'view-presets' in ' '.join(menu['items']) and menu['bottom'] <= menu['toolsTop'], menu)
+    real_click(c, "document.querySelector('.tool-menu [data-viewpoint=\"xy1\"]')")
+    c.settle(1)
+    r.check('XY1 in it turns the view and closes the menu',
+            js(c, "[...document.querySelectorAll('.tool-menu')].every((m) => m.hidden)") is True)
+    # The hint starts as its ? below Spacious; GraphApp's options as their line.
+    hint = js(c, """({ open: document.getElementById('nav-hint').classList.contains('open'),
+        shown: document.getElementById('nav-hint').getClientRects().length > 0,
+        expanded: document.getElementById('hint-toggle').getAttribute('aria-expanded') })""")
+    r.check('at Compact the controls hint starts folded into its ?', hint == {'open': False, 'shown': False,
+                                                                             'expanded': 'false'}, hint)
+    js(c, "document.querySelectorAll('.tab-pair .tab')[1].click()")
+    c.settle(3)
+    graph = js(c, """(() => { const g = document.getElementById('graph-tools');
+        return { open: g.classList.contains('open'), height: Math.round(g.getBoundingClientRect().height),
+                 line: document.getElementById('graph-tools-summary').textContent }; })()""")
+    r.check('GraphApp\'s options start as one line saying what is on', graph['open'] is False
+            and graph['height'] <= 32 and 'marker' in graph['line'], graph)
+    js(c, "document.querySelectorAll('.tab-pair .tab')[0].click()")
+    c.settle(2)
+    # Analyses and Settings: Fold all and Open all.
+    js(c, "document.querySelector('.tab[data-view=\"stats\"]').click()")
+    c.wait_for("document.querySelectorAll('#analysis-cards .fold-card').length >= 4", 60)
+    js(c, "document.getElementById('analyses-fold-all').click()")
+    folded_cards = js(c, """[...document.querySelectorAll('#analysis-cards .fold-card')].map((c) =>
+        [c.classList.contains('open'), Math.round(c.getBoundingClientRect().height)])""")
+    js(c, "document.getElementById('analyses-open-all').click()")
+    opened_cards = js(c, "[...document.querySelectorAll('#analysis-cards .fold-card')].map((c) => c.classList.contains('open'))")
+    r.check('Analyses: Fold all folds every card to its title, Open all opens them',
+            all(not o and h <= 48 for o, h in folded_cards) and all(opened_cards), [folded_cards, opened_cards])
+    js(c, "document.querySelector('.tab[data-view=\"settings\"]').click()")
+    c.settle(2)
+    js(c, "document.getElementById('settings-open-all').click()")
+    all_open = js(c, "[...document.querySelectorAll('#settings-panel .settings-section')].map((s) => s.classList.contains('open'))")
+    js(c, "document.getElementById('settings-fold-all').click()")
+    all_folded = js(c, "[...document.querySelectorAll('#settings-panel .settings-section')].map((s) => s.classList.contains('open'))")
+    r.check('Settings: Open all and Fold all', len(all_open) >= 5 and all(all_open) and not any(all_folded),
+            [all_open, all_folded])
+    js(c, """Object.keys(localStorage).filter((k) => k.startsWith('sbfsem:drawer:'))
+        .forEach((k) => localStorage.removeItem(k))""")
+    js(c, "document.querySelector('.tab[data-view=\"render\"]').click()")
+    c.settle(2)
 
     # Full screen is the browser's alone: the cell list stays as it was, the bar along the bottom stays,
     # and the notice it gives is taken back when it ends.
@@ -948,8 +1062,8 @@ def layout(c: Chrome, r: Report, ctx):
         m = js(c, LAYOUT)
         r.check('in full screen the cell list stays, the bar along the bottom too, and the tabs keep one row',
                 m['sidebar'] is not None and m['bar'] is not None and abs(m['bar']['bottom'] - m['height']) <= 0.5
-                and m['fsCells']['left'] >= m['volume']['right'] and max(m['tabTops']) - min(m['tabTops']) < 12,
-                {k: m[k] for k in ('sidebar', 'bar', 'fsCells', 'volume', 'tabTops')})
+                and m['cellsHide'] is not None and max(m['tabTops']) - min(m['tabTops']) < 12,
+                {k: m[k] for k in ('sidebar', 'bar', 'cellsHide', 'tabTops')})
         r.check('the Full screen button says Exit full screen',
                 js(c, "document.getElementById('fullscreen-btn').textContent") == 'Exit full screen')
         notice = js(c, "document.getElementById('status').textContent")
@@ -1402,8 +1516,10 @@ def graphapp(c: Chrome, r: Report, ctx):
         clicks(spot['x'], spot['y'], 3)
         c.settle(1)
         got = lit()
+        # 2.87.0: the status line names the yellow annotation and what ↑ and ↓ do from it.
         r.check('a triple click there selects it once, as one click does',
-                got['id'] == spot['id'] and not got['menu'] and got['status'].startswith('Selected:'), got)
+                got['id'] == spot['id'] and not got['menu']
+                and got['status'].startswith(('Selected:', f"Yellow annotation {spot['id']}")), got)
         js(c, f'{R}.clearSelection()')
     else:
         r.skip('one click on a dot selects its annotation', 'no lone annotation dot on screen')
@@ -3162,8 +3278,9 @@ TOOLBAR_WIDTHS = (480, 700, 900, 1000, 1140, 1440, 1920)
 # line, 750 px with the gap between them, so both read in full beside the controls.  The window that leaves this
 # much follows the controls: 1,639 px with the five of 2.6.1, 1,849 px since Report... (2.21.0) and
 # Registrations... (2.24.0) made them 210 px wider, about 1,890 px (1,893 with c8232) since the Annotations
-# toggle stacked over Error (2.63.0) widened that item to the longer word.  So the check holds the switch to where the controls end,
-# not to a window width.
+# toggle stacked over Error (2.63.0) widened that item to the longer word, and about 2,040 px since Save... and
+# Open... (2.84.0) came after Error.  So the check holds the switch to where the controls end, not to a window width:
+# the last of them, since 2.90.0 (the Error box until then, which Save... and Open... had passed).
 TOOLBAR_TEXT_ROOM = 760
 
 # The grid, the render in it and the toolbar under it at this moment: heights, where the controls end, where the
@@ -3176,7 +3293,9 @@ TOOLBAR_PROBE = r"""(() => {
   const summary = $('compare-summary');
   const status = $('compare-status');
   const texts = bar.querySelector('.compare-texts');
-  const last = $('compare-error').closest('label').getBoundingClientRect();
+  // The last control shown in the row (the Error box until 2.90.0; Save... and Open... came after it in 2.84.0).
+  const controls = [...bar.children].filter((e) => e !== texts && e.getClientRects().length);
+  const last = controls.map((e) => e.getBoundingClientRect()).reduce((a, e) => (e.right > a.right ? e : a));
   const button = $('compare-build').getBoundingClientRect();
   const b = bar.getBoundingClientRect();
   const cut = (e) => e.scrollWidth > e.clientWidth + 1;
@@ -3219,7 +3338,7 @@ def _dismiss_offer(c: Chrome, seconds: float = 3.0) -> None:
         c.settle(2)
 
 
-def _beside_from(c: Chrome, narrow: int = 1440, wide: int = 1920) -> int:
+def _beside_from(c: Chrome, narrow: int = 1440, wide: int = 2400) -> int:
     """The narrowest window, between `narrow` (text under the controls) and `wide` (beside them), at which the toolbar
     puts the text beside the controls: found by halving, on the page as it stands."""
     while wide - narrow > 1:
@@ -4303,13 +4422,13 @@ def comparetoolbar(c: Chrome, r: Report, ctx):
 
     # -- where the text is --------------------------------------------------------------------------------
     plain = {w: samples[(w, 'idle, dark')] for w in widths}
-    # The narrowest window that leaves the text its room between the end of the controls (the Error box, which does
-    # not move with the window's width once the controls are one line) and the toolbar's inner right edge.
+    # The narrowest window that leaves the text its room between the end of the controls (the last of them, which does
+    # not move with the window's width once nothing is in the ⋯ menu) and the toolbar's inner right edge.
     wide = plain[1920]
     expected = math.ceil(wide['controlsRight'] + wide['gap'] + TOOLBAR_TEXT_ROOM + wide['padRight'] - 0.05)
     r.check(f'the text is a row of its own, under the controls, where less than {TOOLBAR_TEXT_ROOM} px are left beside them '
-            '(a window narrower than about 1,890 px), and beside the controls where that much is left, at 1920 px '
-            'among them, which pays nothing for it; the layouts change within a pixel of where the controls end plus '
+            '(a window narrower than about 2,040 px since Save… and Open…), and beside the controls where that much is '
+            'left; the layouts change within a pixel of where the controls end plus '
             f'{TOOLBAR_TEXT_ROOM} px',
             all(plain[w]['below'] is (w < edge) for w in widths) and abs(edge - expected) <= 1,
             {'beside from': edge, 'expected': expected, 'controls end at': wide['controlsRight'],
@@ -5396,7 +5515,7 @@ OVERLAY = """(() => {
     overlay: box(document.querySelector('#view-render .viewport-overlay')),
     readouts: box(document.querySelector('#view-render .readouts')),
     table: table.hidden ? null : box(table), move: move.hidden ? null : box(move),
-    folded: getComputedStyle(document.getElementById('hint-toggle')).display !== 'none',
+    folded: getComputedStyle(document.getElementById('nav-hint')).position === 'absolute',
     hint: box(document.getElementById('nav-hint')),
     text: groups('pick-text'), location: groups('pick-location'),
     past: [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1
@@ -5412,6 +5531,10 @@ def narrow(c: Chrome, r: Report, ctx):
     load(c, 1178, source='NeitzInferiorMonkey', mesh=False)
     # The soma's annotation: 1328721, a thin one the curve fit pulled toward it, was used until it was
     # deleted in Viking (gone by 2026-12-12).
+    # The hint starts folded below Spacious (2.90.0); opened, it sits beside the wide readout.  The marker
+    # table is kept open, as a person who opened it would: below Regular it starts folded.
+    js(c, "document.getElementById('nav-hint').classList.contains('open') || document.getElementById('hint-toggle').click()")
+    js(c, "localStorage.setItem('sbfsem:drawer:marker-table', '1')")
     chosen = typed(c, 1557441, 60)
     c.wait_for("!document.getElementById('marker-table').hidden && "
                "document.getElementById('pick-location').querySelectorAll('.pick-group').length === 2", 30)

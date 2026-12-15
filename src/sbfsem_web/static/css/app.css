@@ -494,10 +494,12 @@ fieldset.groupbox legend {
    and the readout's widest field reaches about 400px ("Cone pedicles (cped)
    c12345  µm 123.45, ..."), so under 760px of overlay -- a window of about
    1090px with the sidebar at its default -- the hint is left a tall column.
-   There it folds into a "?" that opens it under the readout, across the full
-   width. */
+   There it opens under the readout, across the full width.  Since 2.90.0 the "?"
+   shows at every width, and the hint starts folded into it below the Spacious size
+   tier (app.js initHintToggle; kept once a person opens or folds it). */
+.hint:not(.open) { display: none; }
 .hint-toggle {
-  display: none; flex: none; align-self: flex-start; pointer-events: auto;
+  display: block; flex: none; align-self: flex-start; pointer-events: auto;
   font-size: 12px; line-height: inherit; color: inherit; min-width: 24px;
   background: rgba(0,0,0,0.35); border: none; border-radius: 6px; padding: 4px 8px;
 }
@@ -982,19 +984,27 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 tr.ctx-target { outline: 1px solid var(--accent); outline-offset: -1px; }
 
 /* -- the cell list hidden ------------------------------------------------------
-   body.cells-hidden: ≡ Cells, the tab row's first item, hid the list (2.86.0; until then
-   only full screen folded it).  Full screen is the browser's alone now: the page is laid
-   out the same in it, by its size tier.  One column: with the list and its handle out of
-   the flow, the content is the first grid item, and a `0 0 1fr` template would put it in
-   the 0 track. */
-body.cells-hidden .layout { grid-template-columns: 1fr; }
+   body.cells-hidden: ◀ beside the Volume box hid the list (2.90.0, the user's design; the
+   tab row's ≡ Cells in 2.86.0, full screen only before).  The list and its handle leave
+   the flow and a strip down the window's left edge takes their place, ▶ at its top: a
+   click anywhere on it brings the list back.  Two columns, the strip and the content. */
+.cells-edge { display: none; }
+body.cells-hidden .layout { grid-template-columns: var(--cells-edge-w) 1fr; }
 body.cells-hidden .sidebar,
 body.cells-hidden .sidebar-resizer { display: none; }
-#fs-cells {
-  display: inline-flex; align-items: center; gap: 4px;
-  font-size: 12px; padding: 4px 9px; align-self: center; margin: 0 6px 6px 0;
+:root { --cells-edge-w: 16px; }
+body.cells-hidden .cells-edge {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+  width: var(--cells-edge-w); min-width: 0; height: 100%; padding: 15px 0 0; margin: 0;
+  border: none; border-right: 1px solid var(--line); border-radius: 0;
+  background: var(--panel); color: var(--muted); font-size: 11px; line-height: 1; cursor: pointer;
 }
-#fs-cells[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); }
+body.cells-hidden .cells-edge:hover { background: var(--hover); color: var(--accent); }
+.cells-edge:focus-visible, .cells-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cells-toggle {
+  flex: none; padding: 4px 7px; font-size: 10px; line-height: 1; color: var(--muted);
+}
+.cells-toggle:hover { color: var(--accent); }
 
 /* -- narrow viewports ------------------------------------------------------ */
 
@@ -1013,7 +1023,7 @@ body.cells-hidden .sidebar-resizer { display: none; }
 }
 @media (max-width: 480px) {
   .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  /* Without the cell list the content is the only child: its row is the 1fr one. */
+  /* Without the cell list, the edge strip and the content share the one row. */
   body.cells-hidden .layout { grid-template-rows: 1fr; }
   .sidebar {
     border-right: none;
@@ -1225,8 +1235,8 @@ body.cells-hidden .sidebar-resizer { display: none; }
 .scope-inline.pending { color: var(--accent); }
 
 /* -- volume selector, now at the top of the sidebar ------------------------ */
-.volume-panel { padding-block: 10px; }
-.volume-panel .field { margin: 0; }
+.volume-panel { padding-block: 10px; display: flex; align-items: center; gap: 6px; }
+.volume-panel .field { margin: 0; flex: 1; min-width: 0; }
 .volume-panel select { flex: 1; }
 
 /* -- save / open dialogs --------------------------------------------------- */
@@ -2556,7 +2566,7 @@ table.cx-matrix tbody tr:hover th.cx-row { background: color-mix(in srgb, var(--
 /* -- Network tab: legend and hover readout ---------------------------------- */
 .net-legend {
   flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
-  padding: 6px 12px; background: var(--panel); border-top: 1px solid var(--line); font-size: 12px;
+  padding: 2px 12px 8px; background: var(--panel); font-size: 12px;
 }
 .net-type { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
 .net-type .swatch { display: inline-block; width: 16px; height: 4px; border-radius: 2px; }
@@ -3052,3 +3062,102 @@ body.rp-window .render-panel { flex: 1 1 auto; max-height: none; min-height: 0; 
    answer nothing until the page that loads takes them back. */
 body.rp-window.rp-waiting { cursor: progress; }
 body.rp-window.rp-waiting .render-panel { opacity: 0.5; pointer-events: none; transition: opacity 0.2s 0.3s; }
+
+/* -- one-row toolbars and more panels that fold (2.90.0; the layout audit's stage 3) --------
+   A toolbar keeps its order on one row; what does not fit goes into a ⋯ menu at its end, the
+   least used first (toolrow.js; each item's data-fold).  The 3D render's toolbar was three
+   rows at 1024 px wide and two up to about 1,900 px. */
+.tool-row { flex-wrap: nowrap !important; overflow: hidden; }
+.tool-row > * { flex: none; }
+.tool-row > [data-fold="shrink"] {
+  flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* Render compare's progress: beside the controls where 760 px are left, a line of its own under
+   them where not (its basis decides, as since 2.6x); the controls stay one row. */
+.tool-row.tool-row-line { flex-wrap: wrap !important; }
+.tool-row > [data-fold="line"] { flex: 1 1 760px; min-width: 0; }
+/* The 3D render's panel buttons fold last, on a window too narrow for anything else; the
+   divider has no use in the menu. */
+.tool-menu .tool-divider { display: none; }
+.tool-more {
+  flex: none; margin-left: auto; padding: 3px 10px; font-size: 15px; line-height: 1.1;
+  letter-spacing: 1px;
+}
+.tool-more.open { border-color: var(--accent); color: var(--accent); }
+.menu-pop.tool-menu {
+  z-index: 8; align-items: stretch; gap: 4px; padding: 8px 10px; font-size: 12px;
+  min-width: 170px; max-width: min(440px, 92vw); overflow-y: auto;
+}
+.tool-menu > * { flex: none; }
+.tool-menu .check, .tool-menu .field { margin: 0; padding: 3px 4px; font-size: 12px; }
+.tool-menu .field { justify-content: space-between; flex-wrap: nowrap; }
+.tool-menu input[type="number"] { width: 64px; }
+.tool-menu .field input[type="text"] { width: 150px; }
+/* The named viewpoints stay a ganged row inside the menu. */
+.tool-menu .view-presets { padding: 3px 4px; }
+.tool-menu .view-presets button {
+  border: 1px solid var(--line); background: var(--panel); text-align: center; padding: 3px 7px;
+}
+.tool-menu .view-presets button:hover { border-color: var(--accent); background: var(--panel); }
+
+/* Panels that fold to a line of what is on (drawer.js): GraphApp's options, Render compare's
+   Position shift, the Network's link types.  Each hides with what it holds. */
+.graph-drawer, .compare-shift-drawer, .net-legend-drawer {
+  flex: none; min-height: 0; background: var(--panel); border-top: 1px solid var(--line);
+}
+.graph-drawer .drawer-body.graph-tools {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 2px 12px 8px;
+  overflow: visible;
+}
+.graph-drawer .drawer-body.graph-tools .check, .graph-drawer .drawer-body.graph-tools .field { margin: 0; }
+.compare-shift-drawer:has(#compare-shifts[hidden]) { display: none; }
+.compare-shift-drawer .compare-shifts { border-top: none; padding-top: 2px; }
+.compare-shift-drawer .shift-strip-title { display: none; }
+.net-legend-drawer:has(#net-legend[hidden]) { display: none; }
+/* Controls in a panel's bar that only act on what it shows open. */
+.drawer:not(.open) > .drawer-bar > .drawer-open-only { display: none; }
+.drawer.open > .drawer-bar .drawer-summary.drawer-summary-always { display: inline; }
+.drawer-bar > .field, .drawer-bar > .check { margin: 0; font-size: 12px; }
+.drawer-bar > button:not(.drawer-head):not(.drawer-pop) { font-size: 12px; padding: 2px 8px; }
+
+/* Connectivity: Intermediate nodes folds to a strip down the matrix's right side, Paths to
+   its line at the foot of the tab. */
+.cx-pane.drawer > .drawer-bar, .cx-paths-pane.drawer > .drawer-bar {
+  background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12px;
+}
+.cx-nodes-pane.drawer:not(.open) { flex: none; width: 30px; }
+.cx-nodes-pane.drawer:not(.open) > .drawer-bar {
+  flex: 1; flex-direction: column; align-items: stretch; padding: 0; border-bottom: none;
+}
+.cx-nodes-pane.drawer:not(.open) > .drawer-bar > .drawer-head {
+  writing-mode: vertical-rl; flex: 1; align-items: center; padding: 10px 6px;
+}
+.cx-paths-pane.drawer:not(.open) { max-height: none; }
+.cx-paths-pane.drawer:not(.open) > .drawer-bar { border-bottom: none; }
+
+/* Analyses: every card folds to its title; Fold all and Open all over them. */
+.cards-actions {
+  flex: none; display: flex; justify-content: flex-end; gap: 6px; padding: 8px 12px 0;
+}
+.cards-actions button { font-size: 12px; padding: 2px 10px; }
+.card .card-fold {
+  display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 0; margin: 0;
+  border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.card .card-fold:hover { color: var(--accent); }
+.card .card-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card .card-fold .caret { flex: none; color: var(--muted); transition: transform 0.12s; }
+.card.fold-card.open .card-fold .caret { transform: rotate(90deg); }
+.card.fold-card:not(.open) > :not(:first-child) { display: none !important; }
+.card.fold-card:not(.open) > h3 { margin: 0; }
+@media (prefers-reduced-motion: reduce) { .card .card-fold .caret { transition: none; } }
+
+/* The 3D render's marker table folds to its line of colored dots. */
+.mk-fold {
+  display: flex; align-items: center; gap: 6px; padding: 1px 4px; margin: 0 0 2px;
+  border: none; background: none; color: inherit; font-size: 11px; cursor: pointer; pointer-events: auto;
+}
+.mk-fold .caret { color: var(--muted); transition: transform 0.12s; }
+.marker-table.open .mk-fold .caret { transform: rotate(90deg); }
+.mk-fold .mk-fold-dot { color: var(--mk); }
+.marker-table:not(.open) > :not(.mk-fold) { display: none; }

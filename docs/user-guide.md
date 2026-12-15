@@ -27,9 +27,37 @@ Spacious; one you open or fold stays as you left it, at every size. The chip's h
 the size measured; a click opens *Settings → Your settings → Layout*, where the tier can be
 chosen by hand (Auto follows the window, and is the default).
 
-**≡ Cells**, the first button of the tab row, shows and hides the cell list at every size
-(full screen only, until 2.86.0); the render, the charts and the tables take its room. The
-choice is kept in this browser.
+**◀**, right of the Volume box at the top of the cell list, hides the cell list (*Hide cells
+panel*); the render, the charts and the tables take its room. A strip 16 px wide stays down
+the window's left edge, **▶** at its top: a click anywhere on it brings the list back
+(*Expand cells panel*). The choice is kept in this browser, at every size. (Since 2.90.0; in
+2.86.0 to 2.89.0 it was **≡ Cells** at the start of the tab row, and before that only full
+screen hid the list.)
+
+**Toolbars are one row** (since 2.90.0). Where a toolbar is wider than its window (the 3D
+render's, Render compare's, the Network's, Stratification's and the Connectivity matrix's),
+what does not fit goes into a **⋯** menu at its end, the least used first: in the 3D render,
+the named viewpoints, then Video, Orthographic and Axes; Undo, Redo and Reset view last. Each
+item in it works as in the row; the menu opens upward from a toolbar along the bottom, and
+closes when one is used, on Esc or on a click elsewhere. Render compare's progress text keeps
+its own line under its controls where less than 760 px are left beside them.
+
+**Panels that fold.** Besides the 2.85.0 ones (the Stratification statistics and method, the
+Connectivity query, the Settings sections), these fold to a line that says what is in them,
+and start folded at Compact and Regular, open at Spacious; one you open or fold stays as you
+left it:
+
+- the **controls hint** over the 3D view, to its **?**;
+- the **marker table** under the pick readout, to *Markers* with a dot of each marker's
+  color (folded at Compact only);
+- **GraphApp options**, to what is on (*Rings · marker medium*);
+- Render compare's **Position shift** row, to the pair it draws;
+- the Network's **Link types** legend, to how many types are drawn and left out;
+- Connectivity's **Intermediate nodes**, to a strip down the right edge, and **Paths**, to
+  its count; a click on a cell of the matrix opens Paths to list that cell's paths;
+- every **Analyses** card, to its title.
+
+The Analyses and Settings tabs have **Fold all** and **Open all** above their cards.
 
 **The account** (who is signed in, and Sign out) is in *Settings → Your settings*.
 
@@ -291,9 +319,10 @@ one. The **render options** open just right of it, over the view, from the
 toolbar (since 2.61.0; docked under the cell list from 2.56.0 to 2.60.0; see
 *The render options*, below).
 
-The bottom of the 3D view is a **fixed toolbar of view actions** — Axes,
+The bottom of the 3D view is a **toolbar of view actions** — Axes,
 View cube, Pivot, Orthographic, Undo/Redo, Reset view, the named viewpoints, Snapshot
-and Video — that never rearranges. In **Orthographic**, showing or hiding a cell
+and Video — one row at every width: what does not fit goes into its **⋯** menu, the named
+viewpoints first (since 2.90.0; it wrapped to two or three rows before). In **Orthographic**, showing or hiding a cell
 keeps the scale and where everything else is drawn (since 2.30.1: the scale used to
 follow the shown cells' extent, so hiding the larger of two cells zoomed in 8x about
 the pair and threw the other off screen), and **Reset view** takes back a zoom
@@ -2854,7 +2883,7 @@ browser's own full screen does the same: **F11** in Chrome, Edge and Firefox on 
 and Linux; on macOS **⌃⌘F** in Chrome, Edge and Safari and **⌘⇧F** (or ⌃⌘F) in Firefox;
 recent macOS also has the globe/fn key with F. Since 2.86.0 the page is laid out in full
 screen as in any window of that size, by its size tier (*The page's frame*, above): the
-bar along the bottom stays, and the cell list stays as **≡ Cells** left it (until then
+bar along the bottom stays, and the cell list stays as its **◀** and **▶** left it (until then
 full screen hid a title bar, moved the status line into the tab row and folded the cell
 list). The line the page shows on entering full screen is taken back when it ends. Leave
 with `f`, the button (*Exit full screen*), Esc (Fullscreen API only) or the browser's

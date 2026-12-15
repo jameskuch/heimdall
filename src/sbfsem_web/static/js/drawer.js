@@ -4,8 +4,10 @@
 // that a folded panel still shows there is more to see.  Whether it is open is kept
 // in the browser per panel (`data-drawer`), unless the panel says `data-keep="false"`.
 // Used for the Stratification tab's statistics and method note, the Connectivity
-// query and the Settings tab's sections; the audit's stage 3 puts every secondary
-// panel on it.
+// query, the Settings tab's sections, and since 2.90.0 (the audit's stage 3) GraphApp's
+// options, Render compare's Position shift, the Network's link types and Connectivity's
+// Intermediate nodes and Paths.  `Fold` (2.90.0) is the same for a part that is not a
+// panel: an Analyses card (its title), the 3D render's marker table and its controls hint.
 //
 //   <section class="drawer" data-drawer="name" data-open="true">
 //     <div class="drawer-bar">
@@ -56,19 +58,43 @@ const pageTier = () => globalThis.document?.documentElement?.dataset?.density ||
 
 /** Every panel made, to open or fold for a new tier (held weakly: a panel taken off the page goes). */
 const made = new Set();
+const remember = (fold) => { if (typeof WeakRef === 'function') made.add(new WeakRef(fold)); };
+
+/** The panels and folds made that are still on the page; within `root` when given. */
+export function drawersIn(root = null) {
+  const found = [];
+  for (const ref of [...made]) {
+    const drawer = ref.deref();
+    if (!drawer || !drawer.section.isConnected) { made.delete(ref); continue; }
+    if (!root || root.contains(drawer.section)) found.push(drawer);
+  }
+  return found;
+}
+
+/**
+ * Fold all, or Open all (2.90.0): every panel and fold within `root`, kept as a person's
+ * own choice.  One in a window of its own stays there.
+ */
+export function setAllIn(root, open) {
+  let changed = 0;
+  for (const drawer of drawersIn(root)) {
+    if (drawer.popped) continue;
+    if (drawer.isOpen !== open) changed += 1;
+    drawer.set(open);
+  }
+  return changed;
+}
 
 /**
  * The window moved to another size tier: each panel a person has not opened or folded
  * starts as its `data-open` says for that tier.  One they have set stays as they left it.
  */
 export function retierDrawers(tier) {
-  for (const ref of [...made]) {
-    const drawer = ref.deref();
-    if (!drawer || !drawer.section.isConnected) { made.delete(ref); continue; }
+  for (const drawer of drawersIn()) {
     if (drawer.popped) continue;
     const kept = keptOpen(drawer.store, drawer.name, null);
     if (kept !== null) continue;
-    const open = openAt(drawer.section.dataset.open, tier);
+    const open = openAt(drawer.spec, tier);
     if (open !== drawer.isOpen) drawer.set(open, { keep: false });
   }
 }
@@ -105,7 +131,7 @@ export class Drawer {
       this.markPopped(false);
     }
     this.set(keptOpen(this.store, this.name, openAt(section.dataset.open, tier)), { keep: false });
-    if (typeof WeakRef === 'function') made.add(new WeakRef(this));
+    remember(this);
     this.head.addEventListener('click', () => {
       // While it is out in its window, the header brings that window to the front.
       if (this.popped) this.onPop?.(this);
@@ -114,6 +140,9 @@ export class Drawer {
   }
 
   get isOpen() { return this.section.classList.contains('open'); }
+
+  /** When it starts open: its `data-open`. */
+  get spec() { return this.section.dataset.open; }
 
   /** Open or fold it; kept for the next visit unless `keep` is false. */
   set(open, { keep = true } = {}) {
@@ -175,4 +204,63 @@ export function makeDrawer(doc, {
   bar.append(head, ...extra);
   section.append(bar, body);
   return { section, bar, body };
+}
+
+/**
+ * A part that folds, which is not a panel (2.90.0): `host` takes the class `open`, and
+ * `button` opens and folds it.  What shows folded is the host's CSS (an Analyses card keeps
+ * its title, the marker table its line of dots).  Kept per `name` as a Drawer is, starts as
+ * `open` says for the size tier (see openAt), and follows a new tier until a person sets it.
+ */
+export class Fold {
+  constructor(host, {
+    name, button, open = 'true', store = globalThis.localStorage, tier = pageTier(), onToggle = null,
+  }) {
+    this.section = host;
+    this.name = name;
+    this.button = button;
+    this.spec = String(open);
+    this.store = store;
+    this.onToggle = onToggle;
+    this.popped = false;
+    button.setAttribute('aria-expanded', 'false');
+    this.set(keptOpen(store, name, openAt(this.spec, tier)), { keep: false });
+    remember(this);
+    button.addEventListener('click', () => this.set(!this.isOpen));
+  }
+
+  get isOpen() { return this.section.classList.contains('open'); }
+
+  set(open, { keep = true } = {}) {
+    this.section.classList.toggle('open', open);
+    this.button.setAttribute('aria-expanded', String(open));
+    if (keep) keepOpen(this.store, this.name, open);
+    this.onToggle?.(open);
+  }
+}
+
+/**
+ * Make an Analyses card fold to its title (2.90.0): the card's first child is its heading,
+ * whose words go into a button with a caret.  Everything after the heading hides while it
+ * is folded (CSS), so what fills the card later needs to know nothing of it.
+ */
+export function foldCard(card, { name, open = 'true', store, tier } = {}) {
+  const heading = card.firstElementChild;
+  const doc = card.ownerDocument;
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'card-fold';
+  const caret = doc.createElement('span');
+  caret.className = 'caret';
+  caret.setAttribute('aria-hidden', 'true');
+  caret.textContent = '▸';
+  const words = doc.createElement('span');
+  words.textContent = heading.textContent;
+  button.append(caret, words);
+  heading.replaceChildren(button);
+  card.classList.add('fold-card');
+  const options = { name, button, open };
+  if (store !== undefined) options.store = store;
+  if (tier !== undefined) options.tier = tier;
+  return new Fold(card, options);
 }

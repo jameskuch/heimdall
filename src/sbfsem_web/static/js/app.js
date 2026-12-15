@@ -91,8 +91,9 @@ import {
 } from './graphapp.js';
 import * as session from './session.js';
 import { browserShortcut, toggleFullscreen, watchFullscreen } from './fullscreen.js';
-import { Drawer, retierDrawers } from './drawer.js';
+import { Drawer, Fold, foldCard, retierDrawers, setAllIn } from './drawer.js';
 import { TabStrip } from './tabstrip.js';
+import { ToolRow } from './toolrow.js';
 import { watchTier, sizeText as windowSizeText, tierText, TIER_LABELS } from './layout.js';
 import { StatusBar } from './statusbar.js';
 import { PanelWindows } from './popout.js';
@@ -1799,6 +1800,8 @@ function bindEvents() {
   initPickReadout();
   initCellList();
   initFullscreen();
+  initToolRows();
+  bindFoldingPanels();
   installColorPicker({ palette: PALETTE });
   installSelectPicker();
 
@@ -4879,10 +4882,12 @@ function initPickReadout() {
  */
 function initHintToggle() {
   const toggle = $('hint-toggle');
-  if (!toggle) return;
+  const hint = $('nav-hint');
+  if (!toggle || !hint) return;
+  // Since 2.90.0 the "?" shows at every width and the hint starts folded into it below the
+  // Spacious size tier (the layout audit's D3); opened or folded, it stays so.
+  new Fold(hint, { name: 'nav-hint', button: toggle, open: 'spacious' });
   toggle.addEventListener('click', (e) => {
-    const open = toggle.getAttribute('aria-expanded') !== 'true';
-    toggle.setAttribute('aria-expanded', String(open));
     // The keys the hint lists are the canvas's: a mouse click on the "?" must
     // not leave them dead until the next click on the render.  A keyboard
     // activation (detail 0) keeps its place in the tab order.
@@ -5713,7 +5718,7 @@ function initSidebarResizer() {
 // -- the bar along the bottom, the cell list, full screen ----------------------
 // The title bar went in 2.86.0 (the layout audit's D1): the status line is in the bar
 // along the bottom with what it said before, the panels in windows of their own, the
-// size tier and Full screen.  ≡ Cells shows and hides the cell list at every size, and
+// size tier and Full screen.  ◀ and ▶ hide and show the cell list at every size, and
 // full screen is the browser's alone: the page is laid out the same in it, for its size.
 
 /** The user the server stamped the page with, or null (login off, or a page not served by shell()). */
@@ -5747,13 +5752,18 @@ function showTier() {
 
 const CELL_LIST_KEY = 'sbfsem:cell-list';
 
+/**
+ * The cell list's ◀ (beside the Volume box) hides it; the ▶ strip down the window's left
+ * edge brings it back (2.90.0, the user's design; the tab row's ≡ Cells from 2.86.0 to 2.89.0).
+ * Kept in this browser.  Focus goes to the other button, so the keyboard is not lost.
+ */
 function initCellList() {
-  const button = $('fs-cells');
-  if (!button) return;
+  const hide = $('cells-hide');
+  const expand = $('cells-show');
+  if (!hide || !expand) return;
   const show = (shown, { keep = true } = {}) => {
     document.body.classList.toggle('cells-hidden', !shown);
-    button.setAttribute('aria-pressed', String(shown));
-    button.title = shown ? 'Hide the cell list' : 'Show the cell list';
+    for (const button of [hide, expand]) button.setAttribute('aria-expanded', String(shown));
     if (keep) {
       try { localStorage.setItem(CELL_LIST_KEY, shown ? 'shown' : 'hidden'); } catch { /* not kept: fine */ }
     }
@@ -5761,7 +5771,85 @@ function initCellList() {
   let kept = null;
   try { kept = localStorage.getItem(CELL_LIST_KEY); } catch { /* storage refused */ }
   show(kept !== 'hidden', { keep: false });
-  button.addEventListener('click', () => show(document.body.classList.contains('cells-hidden')));
+  hide.addEventListener('click', () => { show(false); expand.focus({ preventScroll: true }); });
+  expand.addEventListener('click', () => { show(true); hide.focus({ preventScroll: true }); });
+}
+
+/**
+ * The toolbars that stay one row (2.90.0, toolrow.js; the layout audit's R5): what does
+ * not fit goes into a ⋯ menu at the row's end, the least used first (each item's data-fold).
+ */
+const toolRows = {};
+
+function initToolRows() {
+  const rows = [
+    ['render', 'render-tools', "More of the 3D render's tools"],
+    ['compare', 'compare-tools', "More of Render compare's tools"],
+    ['network', 'net-tools', "More of the network's tools"],
+    ['strata', 'strata-tools', "More of the chart's tools"],
+    ['matrix', 'cx-matrix-tools', "More of the matrix's controls"],
+  ];
+  for (const [key, id, label] of rows) {
+    const row = document.getElementById(id);
+    if (row) toolRows[key] = new ToolRow(row, { label });
+  }
+}
+
+/**
+ * The panels that fold to a line (2.90.0, drawer.js; the layout audit's R4): GraphApp's
+ * options, Render compare's Position shift, the Network's link types, Connectivity's
+ * Intermediate nodes and Paths.  Each starts open at the Spacious size tier only, and a
+ * person's own choice is kept.
+ */
+let foldingPanels = null;
+
+function bindFoldingPanels() {
+  const drawer = (name) => new Drawer(document.querySelector(`[data-drawer="${name}"]`));
+  foldingPanels = {
+    graph: drawer('graph-tools'),
+    shift: drawer('compare-shift'),
+    legend: drawer('net-legend'),
+    nodes: drawer('cx-nodes'),
+    paths: drawer('cx-paths'),
+  };
+  $('graph-tools-body').addEventListener('change', updateGraphToolsSummary);
+  updateGraphToolsSummary();
+
+  // Render compare's Position shift: the pair it draws and what the strip's chip says.
+  const shiftHost = $('compare-shifts');
+  const shiftSummary = () => {
+    const pair = shiftHost.querySelector('select')?.selectedOptions[0]?.textContent.trim();
+    const chip = shiftHost.querySelector('.status-chip:not([hidden])')?.textContent.trim();
+    foldingPanels.shift.summary([pair, chip].filter(Boolean).join(' · '));
+  };
+  new MutationObserver(shiftSummary).observe(shiftHost, { childList: true, subtree: true, characterData: true });
+  shiftHost.addEventListener('change', shiftSummary);
+
+  // Connectivity: a click on a cell of the matrix or the node table lists its paths, so
+  // the Paths panel opens to show them (not kept: folded, it starts folded next time).
+  for (const id of ['cx-matrix', 'cx-nodes']) {
+    $(id).addEventListener('click', () => queueMicrotask(() => {
+      if (!$('cx-clear').hidden && !foldingPanels.paths.isOpen) foldingPanels.paths.set(true, { keep: false });
+    }));
+  }
+
+  // Analyses: every card folds to its title; these fold or open them all.
+  $('analyses-fold-all').addEventListener('click', () => setAllIn($('analysis-cards'), false));
+  $('analyses-open-all').addEventListener('click', () => setAllIn($('analysis-cards'), true));
+  $('settings-fold-all').addEventListener('click', () => setAllIn($('settings-panel'), false));
+  $('settings-open-all').addEventListener('click', () => setAllIn($('settings-panel'), true));
+}
+
+/** GraphApp's options folded: the line says what is on. */
+function updateGraphToolsSummary() {
+  if (!foldingPanels) return;
+  const on = [['graph-discs', 'Rings'], ['graph-synapses', 'Synapses'], ['graph-unfinished', 'Unfinished'],
+    ['graph-terminals', 'Terminals'], ['graph-offedges', 'Off edges']]
+    .filter(([id]) => $(id)?.checked).map(([, words]) => words);
+  const marker = $('graph-marker')?.selectedOptions[0]?.textContent.trim().toLowerCase();
+  if (marker) on.push(`marker ${marker}`);
+  if ($('graph-segments')?.checked) on.push(`segments in ${$('graph-colormap')?.value || 'color'}`);
+  foldingPanels.graph.summary(on.join(' · '));
 }
 
 let fullscreenNoticeShown = false;
@@ -5779,7 +5867,7 @@ function initFullscreen() {
       button.title = on
         ? `Back to the browser window (f, or the browser's ${browserShortcut()})`
         : `Fill the screen with the page (f, or the browser's ${browserShortcut()}): it is laid out for the `
-          + 'screen as for any window of that size, and ≡ Cells still shows or hides the cell list';
+          + 'screen as for any window of that size, and the cell list stays shown or hidden as it was';
     }
     if (on && !fullscreenNoticeShown) {
       fullscreenNoticeShown = true;
@@ -6984,6 +7072,33 @@ let markerTableToken = 0;
  * between the two showed only beside the yellow one's own readout, so mostly
  * while stepping with the arrows).
  */
+/** The marker table folds to a line of its markers' dots (2.90.0); made once, kept per browser. */
+let markerFold = null;
+
+function markerFoldLine(host, slots) {
+  if (!markerFold) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'mk-fold';
+    button.title = 'Fold or open the marker table';
+    markerFold = new Fold(host, { name: 'marker-table', button, open: 'regular spacious' });
+  }
+  const button = markerFold.button;
+  const caret = document.createElement('span');
+  caret.className = 'caret';
+  caret.setAttribute('aria-hidden', 'true');
+  caret.textContent = '▸';
+  const dots = slots.map((slot) => {
+    const dot = document.createElement('span');
+    dot.className = 'mk-fold-dot';
+    dot.style.setProperty('--mk', renderer.markerColor(slot));
+    dot.textContent = '●';
+    return dot;
+  });
+  button.replaceChildren(caret, document.createTextNode(`Markers ${slots.length}`), ...dots);
+  return button;
+}
+
 async function renderMarkerTable() {
   const host = $('marker-table');
   if (!host) return;
@@ -7132,7 +7247,7 @@ async function renderMarkerTable() {
   const thead = document.createElement('thead');
   thead.append(head);
   table.append(thead, body);
-  host.replaceChildren(table);
+  host.replaceChildren(markerFoldLine(host, rows.map(({ slot }) => slot)), table);
   host.hidden = false;
   showArrowTarget();
 }
@@ -8904,6 +9019,8 @@ async function setGraphLook(on, { isolateKey = null } = {}) {
     if (entering) {
       $('view-render').classList.add('graph-on');
       $('graph-tools').hidden = false;
+      updateGraphToolsSummary();
+      toolRows.render?.later();   // its own controls stepped aside: more of the rest fits
       markTabs();
       renderNeuronList();
       persist();
@@ -8917,6 +9034,7 @@ async function setGraphLook(on, { isolateKey = null } = {}) {
   unisolate();
   $('view-render').classList.remove('graph-on');
   $('graph-tools').hidden = true;
+  toolRows.render?.later();
   markTabs();
   renderNeuronList();
   persist();
@@ -9571,11 +9689,13 @@ function renderNetworkLegend() {
   legend.replaceChildren();
   legend.hidden = !types.length;
   if (!types.length) return;
-  const head = document.createElement('span');
-  head.className = 'muted';
-  head.textContent = 'Links:';
-  head.dataset.help = 'Types are named from the loaded cell\'s side: ConvPost is a conventional synapse onto it, RibbonPre a ribbon synapse it makes. Arrows point from the presynaptic to the postsynaptic cell. Dashed connections are undirected links — gap junctions, adherens (Desmosome), touches, unknown — for which Viking records no direction. Untick a type to leave it out; weights and colors follow what is left.';
-  legend.append(head);
+  // Folded (2.90.0), its line counts the types and those left out; what they mean is its ⓘ.
+  const summarize = () => {
+    const left = types.filter((t) => networkHidden.has(t.type)).length;
+    foldingPanels?.legend.summary(`${types.length} type${types.length === 1 ? '' : 's'}`
+      + (left ? ` · ${left} left out` : ''));
+  };
+  summarize();
   for (const t of types) {
     const label = document.createElement('label');
     label.className = `check net-type${t.directed ? '' : ' undirected'}`;
@@ -9584,6 +9704,7 @@ function renderNetworkLegend() {
     box.checked = !networkHidden.has(t.type);
     box.addEventListener('change', () => {
       if (box.checked) networkHidden.delete(t.type); else networkHidden.add(t.type);
+      summarize();
       drawNetwork();
     });
     const swatch = document.createElement('span');
@@ -10046,7 +10167,7 @@ async function renderAnalyses() {
 
   container.append(summaryCard(record), exportCard(record));
 
-  const morphology = card(`Morphology — c${record.id}`);
+  const morphology = card(`Morphology — c${record.id}`, { name: 'an-morphology' });
   container.append(morphology);
   try {
     const m = await cellMetrics(record);
@@ -10059,13 +10180,13 @@ async function renderAnalyses() {
   // Every loaded cell side by side, whatever volume it came from: the table
   // for "dendritic length per cell, compared across volumes".
   if (state.neurons.size > 1) {
-    const all = card(`Loaded cells — ${state.neurons.size}`);
+    const all = card(`Loaded cells — ${state.neurons.size}`, { name: 'an-loaded' });
     all.classList.add('wide');
     container.append(all);
     fillLoadedCellsCard(all).catch((error) => { if (!superseded()) fail(error); });
   }
 
-  const diameter = card(`Dendrite diameter — c${record.id}`);
+  const diameter = card(`Dendrite diameter — c${record.id}`, { name: 'an-diameter' });
   container.append(diameter);
   try {
     const result = await api.dendriteDiameter(record.source, record.id);
@@ -10081,7 +10202,8 @@ async function renderAnalyses() {
 
   // getAllLinkedNeurons: every synapse, its partner, its position — the
   // table the lab exports from MATLAB, with the volume named in the file.
-  const links = card(`Linked neurons — c${record.id} (${volumeName(record.source)})`);
+  const links = card(`Linked neurons — c${record.id} (${volumeName(record.source)})`,
+    { name: 'an-links', open: 'spacious' });
   links.classList.add('wide');
   container.append(links);
   await fillLinkedNeuronsCard(links, record, {
@@ -10097,7 +10219,8 @@ async function renderAnalyses() {
 
   // How far each synapse is from the soma, the first branch point or a chosen
   // annotation, by synapse type and partner (2026-12-10, a paper revision).
-  const distances = card(`Synapse distance — c${record.id} (${volumeName(record.source)})`);
+  const distances = card(`Synapse distance — c${record.id} (${volumeName(record.source)})`,
+    { name: 'an-distance', open: 'spacious' });
   distances.classList.add('wide');
   container.append(distances);
   await fillSynapseDistanceCard(distances, record, {
@@ -10509,7 +10632,7 @@ function pickStructure(source, id) {
 }
 
 function summaryCard(record) {
-  const node = card(`c${record.id} — ${record.summary.label || 'unlabeled'}`);
+  const node = card(`c${record.id} — ${record.summary.label || 'unlabeled'}`, { name: 'an-summary' });
   node.append(kvTable([
     ['Volume', volumeLongName(record.source)],
     ['Annotations', record.summary.n_nodes],
@@ -10552,7 +10675,7 @@ function summaryCard(record) {
 const EXPORT_FORMATS = ['swc', 'json', 'dae', 'stl', 'obj', 'ply', 'glb'];
 
 function exportCard(record) {
-  const node = card('Export');
+  const node = card('Export', { name: 'an-export' });
   const actions = document.createElement('div');
   actions.className = 'actions';
   for (const fmtName of EXPORT_FORMATS) {
@@ -10580,12 +10703,17 @@ function exportCard(record) {
   return node;
 }
 
-function card(title) {
+/**
+ * A card of the Analyses tab.  With `fold` ({ name, open }) it folds to its title
+ * (2.90.0, drawer.js foldCard), kept per browser by `name`; `open` is when it starts open.
+ */
+function card(title, fold = null) {
   const node = document.createElement('div');
   node.className = 'card';
   const h = document.createElement('h3');
   h.textContent = title;
   node.append(h);
+  if (fold) foldCard(node, fold);
   return node;
 }
 
