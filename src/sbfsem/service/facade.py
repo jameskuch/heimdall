@@ -1361,12 +1361,13 @@ class SbfsemService:
             note=values["note"],
             kind=volume.kind if isinstance(volume, ExternalVolume) else "viking",
             surface="source" if isinstance(volume, ExternalVolume) else "annotations",
+            placement=values.get("placement"),
         )
 
     def builtin_volume_settings(self, source) -> dict[str, Any]:
         """The defaults a volume has before anyone changes them: the volume table's
         Flip Z, its lab's (else the service's) section correction, the service's live
-        registration, and no note."""
+        registration, no note, and no placement (the identity: the volume's own frame)."""
         volume = Volumes.from_str(source)
         if isinstance(volume, ExternalVolume):
             # Nothing of Viking's applies: its cells are where the source has them.
@@ -1377,6 +1378,7 @@ class SbfsemService:
             "default_correction": self.lab_corrections.get(volume.lab or "", self.correction_mode),
             "default_registration": self.live_registration,
             "note": "",
+            "placement": None,
         }
 
     def volume_settings_in_force(self, source) -> dict[str, Any]:

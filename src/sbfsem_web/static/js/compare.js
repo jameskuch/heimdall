@@ -46,6 +46,7 @@
 import { api } from './api.js';
 import { Renderer3D } from './render3d.js';
 import { ViewCube } from './viewcube.js';
+import { isIdentity, normalizePlacement, readPlacement } from './placement.js';
 import { ENDED as PIVOT_ENDED, pivotAtPointer } from './pivot.js';
 import { annotationsMark, loadGeneration } from './state.js';
 import { JobCard, formatElapsed } from './jobcard.js';
@@ -132,6 +133,19 @@ const SHIFT_KEY = 'cmp-shift';
 const annotationKey = (id) => `A${id}`;
 // Display → Mark damaged sections (the main page's box): its rings in a pane.
 const DAMAGED_KEY = 'cmp-damaged';
+
+/** A saved file's placements (2.89.0), each read and checked: source → placement, a bad one left out. */
+function savedPlacementsOf(state) {
+  const out = {};
+  const raw = state?.placements;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [source, value] of Object.entries(raw)) {
+    const { placement, problems } = readPlacement(value);
+    if (placement && !problems.length) out[source] = placement;
+  }
+  return out;
+}
+
 const layerKey = (id) => `L${id}`;
 
 // A pane narrower than this (px) shows its layers as dots: the names are in the
@@ -262,12 +276,18 @@ export class CompareView {
    * said so goes (the app takes its hover help down with it).
    * `level` is the 3D render panel's level, `{ get(), set(n) }`: the options panel shows
    * as many options as that panel does, and its own level buttons change both.
+   * `cells()` lists every cell the page has loaded, any volume (2.89.0): a layer may show one
+   * of them instead of the compared cell, so two volumes are compared side by side, each where
+   * its placement (`setPlacement`) puts it.
    */
   constructor(grid, {
     onStatus, summary, onRunningChange, shiftHost, caps, cell, mainSettings, sendToMain, panel,
-    errorToggle, onContextMenu, volumeInfo, estimates, fitPixel, onPivotOff, level, look,
+    errorToggle, onContextMenu, volumeInfo, estimates, fitPixel, onPivotOff, level, look, cells,
   } = {}) {
     this.grid = grid;
+    this.cells = cells || (() => []);
+    // source -> its placement in the world frame (placement.js), drawn in every pane.
+    this._placements = new Map();
     this.volumeInfo = volumeInfo || (() => null);
     this.onStatus = onStatus || (() => {});
     this.onRunningChange = onRunningChange || null;
@@ -503,6 +523,9 @@ export class CompareView {
     this.grid.append(pane.el);
 
     pane.renderer = new Renderer3D(viewport);
+    // Each volume where its placement puts it (2.89.0): a layer's key (L1, A1) names its cell's volume.
+    pane.renderer.sourceOfKey = (key) => this._keySource(pane, key);
+    for (const [source, placement] of this._placements) pane.renderer.setPlacement(source, placement);
     pane.renderer.onContextMenu = (request) => this.onContextMenu?.({
       ...request, record: this.record || this.cell(), pane: pane.index,
     });
@@ -575,6 +598,8 @@ export class CompareView {
   /** A new layer at the end of the pane, with its slot in the legend. */
   _newLayer(pane, config) {
     const id = ++this._layerSeq;
+    // The compared cell unless the layer names another loaded one (2.89.0).
+    if (config.cell === undefined) config.cell = null;
     const legend = el('div', 'legend-section');
     legend.hidden = true;
     pane.legend.append(legend);
@@ -646,6 +671,113 @@ export class CompareView {
 
   /** Is this layer still part of the page (its pane not removed, itself not removed)? */
   _owns(layer) { return this.panes.includes(layer.pane) && layer.pane.layers.includes(layer); }
+
+  // -- cells and placements (2.89.0) ------------------------------------------------
+
+  /** Draw `source`'s cells in every pane where `placement` puts them (null: its own frame). */
+  setPlacement(source, placement) {
+    if (!source) return;
+    if (placement) this._placements.set(source, placement);
+    else this._placements.delete(source);
+    for (const pane of this.panes) pane.renderer.setPlacement(source, placement);
+  }
+
+  /** The volume a pane's key belongs to: a layer's cell's, else the compared cell's for the pane's own overlays. */
+  _keySource(pane, key) {
+    const text = String(key);
+    const m = /^[LA](\d+)$/.exec(text);
+    if (m) {
+      const layer = pane.layers.find((l) => l.id === Number(m[1]));
+      if (layer) return this._layerRecord(layer)?.source ?? null;
+    }
+    if (text === SHIFT_KEY || text === DAMAGED_KEY) return (this.record ?? this.cell())?.source ?? null;
+    return undefined;
+  }
+
+  /**
+   * The cell a layer shows: the compared cell, or (`config.cell`, a cell's key) another cell the
+   * page has loaded, from any volume.  Null when that cell is not loaded any more.
+   */
+  _layerRecord(layer) {
+    const key = layer?.config?.cell;
+    const compared = this.record ?? this.cell();
+    if (!key || key === compared?.key) return this.record ?? compared;
+    return this.cells().find((r) => r.key === key) ?? null;
+  }
+
+  /** Every cell a layer shows, the compared one first (each once). */
+  _shownRecords() {
+    const out = [];
+    const add = (r) => { if (r && !out.includes(r)) out.push(r); };
+    add(this.record ?? this.cell());
+    for (const pane of this.panes) for (const layer of pane.layers) add(this._layerRecord(layer));
+    return out;
+  }
+
+  /** Whether a layer shows another cell than the compared one. */
+  _otherCell(layer) {
+    const key = layer?.config?.cell;
+    return !!key && key !== (this.record ?? this.cell())?.key;
+  }
+
+  /** The volumes the panes show: the compared cell's and each other cell's. */
+  shownSources() {
+    const out = [];
+    const add = (source) => { if (source && !out.includes(source)) out.push(source); };
+    add((this.record ?? this.cell())?.source);
+    for (const pane of this.panes) for (const layer of pane.layers) add(this._layerRecord(layer)?.source);
+    return out;
+  }
+
+  /** The page loaded or let go of a cell: each pane's Cell list follows. */
+  cellsChanged() {
+    for (const pane of this.panes) if (pane.cellSelect) this._fillCells(pane.cellSelect, this._editingLayer(pane));
+  }
+
+  /** The options of a layer's Cell select: the compared cell, then every other cell the page has. */
+  _fillCells(select, layer) {
+    const compared = this.record ?? this.cell();
+    const name = (r) => `c${r.id} · ${this.volumeInfo(r.source)?.display_name ?? r.source}`;
+    const others = this.cells().filter((r) => r.key !== compared?.key);
+    const sig = `${compared?.key ?? ''}|${others.map((r) => r.key).join(',')}|${layer.config.cell ?? ''}`;
+    if (select.dataset.sig === sig) return;
+    select.replaceChildren(new Option(compared ? `The compared cell (${name(compared)})` : 'The compared cell', ''));
+    for (const r of others) select.append(new Option(name(r), r.key));
+    const own = layer.config.cell;
+    if (own && own !== compared?.key && !others.some((r) => r.key === own)) {
+      select.append(new Option(`${own} (not loaded now)`, own));
+    }
+    select.dataset.sig = sig;
+    select.value = own && own !== compared?.key ? own : '';
+  }
+
+  /**
+   * Show another loaded cell in a layer (a key), or the compared cell again (null).  What the layer
+   * held is taken off at once (it was another cell); Compare builds the new one.
+   */
+  setLayerCell(layer, key) {
+    if (layer.config.tech === 'diff') return;
+    const next = key || null;
+    if ((layer.config.cell ?? null) === next) return;
+    layer.config.cell = next;
+    const { pane } = layer;
+    pane.renderer.removeAll(layer.key);
+    pane.renderer.removeDiscs(annotationKey(layer.id));
+    Object.assign(layer, {
+      mesh: null, builtRequest: null, builtOptions: null, builtKey: null, builtGen: null,
+      builtRegistration: null, builtCopy: null, builtSummary: null, missed: '', deviation: null,
+      colored: false, painted: null, annotationsDrawn: null, annotationsCopy: null,
+    });
+    this._legendHide(layer);
+    this._renderChip(layer);
+    this._syncEditor(pane);
+    if (this._optionsLayer() === layer) this._syncOptions();
+    this._touch(layer);
+    const record = this._layerRecord(layer);
+    this.onStatus(`${this._where(layer)} now shows ${record ? `c${record.id} · `
+      + `${this.volumeInfo(record.source)?.display_name ?? record.source}` : 'a cell that is not loaded'}`
+      + '. Press Compare to build it.');
+  }
 
   /** Add a render layer after the pane's last: a copy of `source`'s options in the next color. */
   addLayer(pane, source = null) {
@@ -1087,6 +1219,7 @@ export class CompareView {
     pane.annotationsBox = null;
     pane.colorInput = null;
     pane.registrationSelect = null;
+    pane.cellSelect = null;
     pane.retryButton = null;
     pane.moveLeft = null;
     pane.moveRight = null;
@@ -1105,6 +1238,18 @@ export class CompareView {
       color.addEventListener('input', () => this.setLayerColor(layer, color.value));
       pane.colorInput = color;
       row('Color', color);
+
+      const cell = document.createElement('select');
+      cell.className = 'layer-cell';
+      this._fillCells(cell, layer);
+      help(cell, 'Which cell this layer shows: the compared cell, or another cell this page has loaded, from '
+        + 'any volume (load it in the 3D render first). Each volume is drawn where its placement puts it '
+        + '(Display & context → Volumes: move, turn and scale), so cells from RC1 and the Inferior Monkey can '
+        + 'be compared side by side or one over the other. Its error map and annotations are its own cell’s; '
+        + 'a Difference compares two renderings of one cell.');
+      cell.addEventListener('change', () => this.setLayerCell(layer, cell.value || null));
+      pane.cellSelect = cell;
+      row('Cell', cell);
 
       const registration = document.createElement('select');
       registration.className = 'layer-registration';
@@ -1228,6 +1373,7 @@ export class CompareView {
     }
     if (pane.techSelect && pane.techSelect.value !== config.tech) pane.techSelect.value = config.tech;
     if (pane.colorInput && pane.colorInput.value !== config.color) pane.colorInput.value = config.color;
+    if (pane.cellSelect) this._fillCells(pane.cellSelect, layer);
     if (pane.registrationSelect) {
       this._fillRegistrations(pane.registrationSelect);
       const tag = registrationTag(config.registration) ?? '';
@@ -2015,8 +2161,9 @@ export class CompareView {
   /** The layer holds a surface built with the settings it shows now, for the
    * load of the cell that was compared: nothing to rebuild. */
   _meshCurrent(layer) {
-    return !!layer.mesh && !!this.record && layer.config.tech !== 'diff'
-      && layer.builtGen === this.record.loadGen
+    const record = this._layerRecord(layer);
+    return !!layer.mesh && !!this.record && !!record && layer.config.tech !== 'diff'
+      && layer.builtGen === record.loadGen
       && layer.builtKey === this._configKey(layer);
   }
 
@@ -2040,6 +2187,10 @@ export class CompareView {
     if (!a || !b) {
       return { problem: 'A Difference pane needs two different technique panes, and this '
         + 'layout has fewer. Add panes or change another pane’s technique.' };
+    }
+    if (this._layerRecord(a)?.key !== this._layerRecord(b)?.key || this._otherCell(a) || this._otherCell(b)) {
+      return { problem: 'A Difference measures two renderings of the compared cell, and one of these panes '
+        + 'shows another cell. Point both panes’ first layers at the compared cell.' };
     }
     return { a, b };
   }
@@ -3547,8 +3698,12 @@ export class CompareView {
     const key = this._annotationsToken(record, copy);
     let promise = this._annotations.get(key);
     if (!promise) {
-      // Another load of the cell, or another cell: what was fetched for it is not asked for again.
-      for (const old of this._annotations.keys()) if (!this._sameLoad(old, record)) this._annotations.delete(old);
+      // Another load of the cell, or a cell no layer shows: what was fetched for it is not asked
+      // for again.  A cell another layer shows (2.89.0) keeps what was fetched for it.
+      const shown = this._shownRecords();
+      for (const old of this._annotations.keys()) {
+        if (!shown.some((r) => this._sameLoad(old, r))) this._annotations.delete(old);
+      }
       const asked = { copy: copy ?? undefined };
       // Closed curves are drawn as their traced outlines; [] for a disc-only cell.
       promise = Promise.all([
@@ -3694,7 +3849,8 @@ export class CompareView {
     if (!this._owns(layer)) return;
     const { pane } = layer;
     const key = annotationKey(layer.id);
-    const record = this.record;
+    // Before the first Compare there is no cell yet; a layer on another cell draws that cell's.
+    const record = this.record ? this._layerRecord(layer) : null;
     if (!layer.config.annotations || !record || layer.config.tech === 'diff') {
       if (layer.annotationsDrawn) pane.renderer.removeDiscs(key);
       layer.annotationsDrawn = null;
@@ -3705,7 +3861,7 @@ export class CompareView {
     // turned into a Difference, un-ticked, put on another registration or moved to another cell.
     const registration = this._layerRegistration(layer);
     const wanted = () => this._owns(layer) && layer.config.tech !== 'diff'
-      && layer.config.annotations && this.record === record
+      && layer.config.annotations && this._layerRecord(layer) === record
       && registrationTag(this._layerRegistration(layer)) === registrationTag(registration);
     let annotations;
     let copy = null;
@@ -4179,7 +4335,7 @@ export class CompareView {
     // load (or of another cell) are yesterday's picture as much as the surface would be, and go; the rings
     // of this load are still true, and stay (its annotations box still switches them).
     const { pane } = layer;
-    if (layer.annotationsDrawn !== null && !this._sameLoad(layer.annotationsDrawn, this.record)) {
+    if (layer.annotationsDrawn !== null && !this._sameLoad(layer.annotationsDrawn, this._layerRecord(layer))) {
       pane.renderer.removeDiscs(annotationKey(layer.id));
       layer.annotationsDrawn = null;
       layer.annotationsCopy = null;
@@ -4192,7 +4348,14 @@ export class CompareView {
   /** Build (if the surface is not current) and measure (if error is ticked)
    * one technique layer.  `reason`: 'compare', 'tick' / 'stale-tick' (the
    * error box was ticked), or 'retry'. */
-  _scheduleLayer(layer, record, { reason = 'compare' } = {}) {
+  _scheduleLayer(layer, compared, { reason = 'compare' } = {}) {
+    // A layer that shows another loaded cell builds and measures that cell (2.89.0).
+    const record = this._otherCell(layer) ? this._layerRecord(layer) : compared;
+    if (!record) {
+      this._buildFailed(layer, new Error(`${layer.config.cell} is not loaded in this page any more: load it in the `
+        + '3D render, or point this layer at another cell.'), { what: 'This layer’s cell is not loaded' });
+      return null;
+    }
     const task = this._newTask(layer, 'pane', record);
     task.onlyForMeasure = reason === 'tick' || reason === 'stale-tick';
     return this._enqueue(task, async () => {
@@ -4477,7 +4640,7 @@ export class CompareView {
     const layers = this._allLayers();
     for (const layer of layers) {
       // The raster a curve technique will use on this cell, shown before it is built.
-      if (layer.config.tech !== 'diff') this._seedForCell(layer, record);
+      if (layer.config.tech !== 'diff') this._seedForCell(layer, this._otherCell(layer) ? this._layerRecord(layer) ?? record : record);
       // A different cell or load makes a Difference's map wrong the moment
       // the build starts; it must never keep the OLD cell's map if its own
       // measurement later fails.
@@ -4645,15 +4808,27 @@ export class CompareView {
         if (!layer.diff) return null;
         return { mesh: layer.mesh, diff: layer.diff, diffSources: layer.diffSources, diffCurrent: !this._diffStale(layer) };
       }
-      if (layer.builtGen !== record.loadGen) return null;
+      const own = this._layerRecord(layer);
+      if (!own || layer.builtGen !== own.loadGen) return null;
       return {
         mesh: layer.mesh, request: layer.builtRequest, registration: layer.builtRegistration,
         copy: layer.builtCopy, summary: layer.builtSummary, missed: layer.missed || '',
         deviation: layer.deviation ?? null,
+        // A layer on another cell (2.89.0): which, and the annotations it was built from.
+        ...(this._otherCell(layer) ? { cell: {
+          key: own.key, source: own.source, id: own.id, mark: annotationsMark(own.summary),
+          copyTag: own.summary?.copy_tag ?? null,
+        } } : {}),
       };
     };
+    // Each volume shown, where it was placed (2.89.0): an opened file puts them back.
+    const placements = {};
+    for (const source of this.shownSources()) {
+      placements[source] = this._placements.get(source) ?? normalizePlacement({});
+    }
     return {
       settings: this.settings(),
+      placements,
       cell: record ? {
         source: record.source, id: record.id, label: record.summary?.label ?? null,
         mark: annotationsMark(record.summary), copyTag: record.summary?.copy_tag ?? null,
@@ -4674,13 +4849,19 @@ export class CompareView {
    * cell's annotations and the copy it is loaded as are the ones they were built from; otherwise
    * they are shown as saved and marked out of date, and Compare builds them again.  A layer on
    * another registration has its copy loaded on the server again first (a restart forgets it);
-   * one that cannot be is left unbuilt.  Answers `{ current, counts, missing }`.
+   * one that cannot be is left unbuilt.  Each volume's placement is put back first (2.89.0).
+   * Answers `{ current, counts, missing, placements }`, `placements` the file's, read and checked
+   * (source → placement), for the page to keep as the person's.
    */
   async openSaved(state, record) {
     if (this.running) this.stopAll();
     this._queued = null;
     this.applySettings(state.settings, { look: true });
-    const result = { current: false, missing: [] };
+    const placements = savedPlacementsOf(state);
+    for (const [source, placement] of Object.entries(placements)) {
+      this.setPlacement(source, isIdentity(placement) ? null : placement);
+    }
+    const result = { current: false, missing: [], placements };
     if (!record || !state.cell) {
       this._refresh();
       this._remember();
@@ -4700,21 +4881,30 @@ export class CompareView {
       for (const [k, layer] of pane.layers.entries()) {
         const b = saved(pane, k);
         if (!b?.mesh || layer.config.tech === 'diff') continue;
+        // A layer on another cell: that cell as loaded now, or the layer is left unbuilt.
+        const own = this._otherCell(layer) ? this._layerRecord(layer) : record;
+        if (!own) {
+          result.missing.push(`${this._where(layer)}: ${layer.config.cell} is not loaded in this page; load it and `
+            + 'press Compare');
+          continue;
+        }
+        const ownCurrent = own === record ? current : (b.cell?.mark === annotationsMark(own.summary)
+          && (b.cell?.copyTag ?? null) === (own.summary?.copy_tag ?? null));
         let copy = b.copy ?? null;
         let summary = b.summary ?? null;
         if (b.registration) {
           try {
-            ({ tag: copy, summary } = await this._copyFor(record, b.registration));
+            ({ tag: copy, summary } = await this._copyFor(own, b.registration));
           } catch (error) {
-            result.missing.push(`${this._where(layer)}: c${record.id} could not be loaded under `
+            result.missing.push(`${this._where(layer)}: c${own.id} could not be loaded under `
               + `${this._regLabel(b.registration)} (${error?.detail || error?.message || error})`);
             continue;
           }
         }
-        this._setMesh(layer, b.mesh, b.request, record, { registration: b.registration, copy, summary });
+        this._setMesh(layer, b.mesh, b.request, own, { registration: b.registration, copy, summary });
         // Built from other annotations or another copy of the cell: shown, and out of date.
-        if (!current) layer.builtGen = -1;
-        else this.meshes.set(meshKey(record, layer.builtOptions, copy), b.mesh);
+        if (!ownCurrent) layer.builtGen = -1;
+        else this.meshes.set(meshKey(own, layer.builtOptions, copy), b.mesh);
         layer.missed = b.missed || '';
         layer.deviation = b.deviation ?? null;
         layer.painted = null;
@@ -4789,7 +4979,9 @@ export class CompareView {
       }
       panes.push({ number, kind: 'layers', layers: pane.layers.length });
       pane.layers.forEach((layer, k) => {
-        const built = !!layer.mesh && !!layer.builtOptions && layer.builtGen === record.loadGen;
+        // A report is the compared cell's: a layer on another cell (2.89.0) is listed, not drawn.
+        const other = this._otherCell(layer);
+        const built = !other && !!layer.mesh && !!layer.builtOptions && layer.builtGen === record.loadGen;
         renderings.push({
           ref: layer.key, pane: number, layer: k + 1, layers: pane.layers.length,
           label: techniqueName(built ? layer.builtOptions : layer.config.options),
@@ -4803,7 +4995,8 @@ export class CompareView {
           registration: built ? copyLabel(layer.builtCopy ?? tab, { hasTransforms }) : '',
           built,
           stale: built && this._meshStale(layer),
-          why: built ? '' : (layer.task ? 'still being built' : 'not built yet: press Compare'),
+          why: built ? '' : other ? 'it shows another cell, and a report is the compared cell’s'
+            : (layer.task ? 'still being built' : 'not built yet: press Compare'),
         });
       });
     }

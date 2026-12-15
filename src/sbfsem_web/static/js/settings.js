@@ -25,6 +25,7 @@ import { MODE_LABELS, correctionSetting } from './regstatus.js';
 import { FIELD_BY_KEY } from './renderoptions.js';
 import { Drawer, makeDrawer } from './drawer.js';
 import { TIERS, TIER_LABELS, sizeText, tierText } from './layout.js';
+import { keptPlacement, normalizePlacement, placementText, samePlacement } from './placement.js';
 
 /**
  * Everything this site keeps in the browser, by what it is for.  `keys` are
@@ -101,6 +102,11 @@ export const STORAGE_GROUPS = [
     id: 'volume-display', label: 'Flip Z per volume',
     help: 'Flip Z as you set it by hand on each volume; a volume you have not set starts from its own default (on for RC2)',
     keys: ['sbfsem:volume-display'],
+  },
+  {
+    id: 'volume-placement', label: 'Volume placements',
+    help: 'Where you placed each volume (moved, turned, scaled) in Display & context → Volumes; a volume you have not placed is drawn where it is placed for everyone, in its own frame unless a Reviewer set one',
+    keys: ['sbfsem:volume-placement'],
   },
   { id: 'connectivity', label: 'Connectivity query', help: 'The last query on the Connectivity tab', keys: ['sbfsem.connectivity.query'] },
   {
@@ -886,6 +892,9 @@ export const VOLUME_COLUMNS = Object.freeze([
   ['Custom XY', 'Whether MATLAB’s Custom transform (stored per-section XY offsets) can be applied'],
   ['Note', 'A note on the volume for everyone who opens it; a Reviewer on the volume in Viking, or a site '
     + 'admin, may write one'],
+  ['Placement', 'Where the volume sits in the world frame volumes share (moved, turned, scaled about an anchor), '
+    + 'for everyone: for display only, never a measurement. Each person may place a volume their own way in '
+    + 'Display & context → Volumes; a Reviewer on it, or a site admin, may make this page’s placement everyone’s'],
 ]);
 
 /**
@@ -898,6 +907,7 @@ export const VOLUME_EDITS = Object.freeze({
     choices: Object.freeze([['neighbor', 'Residual field'], ['off', 'None']]) },
   'Flip Z': { key: 'flip_z', kind: 'bool', label: 'Flip Z' },
   Note: { key: 'note', kind: 'text', label: 'Note' },
+  Placement: { key: 'placement', kind: 'placement', label: 'Placement' },
 });
 
 const EDIT_BY_KEY = Object.fromEntries(Object.values(VOLUME_EDITS).map((e) => [e.key, e]));
@@ -908,6 +918,7 @@ export function settingText(key, value) {
   if (edit?.kind === 'bool' || typeof value === 'boolean') return value ? 'On' : 'Off';
   if (edit?.kind === 'choice') return edit.choices.find(([v]) => v === value)?.[1] ?? String(value);
   if (key === 'note') return value ? `“${value}”` : '(none)';
+  if (key === 'placement') return value ? placementText(normalizePlacement(value)) : 'its own frame';
   return value == null ? '—' : String(value);
 }
 
@@ -1067,6 +1078,11 @@ export function volumeRows(volumes, { facts = {}, ipl = {}, settings = null } = 
         { text: v.has_cones ? 'Yes' : '—' },
         { text: v.has_custom_transform ? 'Yes' : '—' },
         v.note ? { text: v.note, class: 'settings-volume-note', title: v.note } : { text: '—' },
+        v.placement
+          ? { text: placementText(normalizePlacement(v.placement)), class: 'settings-volume-note',
+            title: `Everyone sees ${v.display_name} ${placementText(normalizePlacement(v.placement))}, until they `
+              + 'place it their own way in Display & context → Volumes' }
+          : { text: '—', title: `${v.display_name} is in its own frame for everyone` },
       ],
     };
     // What was changed from the built-in value is marked, and says by whom; a Reviewer's
@@ -1148,7 +1164,7 @@ export class SettingsPanel {
   constructor({
     root, api, assets, beforeReload = () => {}, stopSaving = () => {}, annotations = null, onRatioChange = null,
     onExpertChange = null, onIplMethodChange = null, volumes = () => [], iplThickness = null,
-    onVolumesChange = null, account = null, layout = null, panels = null,
+    onVolumesChange = null, account = null, layout = null, panels = null, placementOf = null,
   }) {
     this.account = account || { user: null };
     this.layout = layout;
@@ -1169,6 +1185,9 @@ export class SettingsPanel {
     // A volume's defaults were changed here: the page asks for /api/volumes again
     // (and shows the new Flip Z where it was not set by hand); `(source, keys)`.
     this.onVolumesChange = onVolumesChange;
+    // `(source) => { placement, from }`: what this page draws a volume with (2.89.0), for
+    // the Placement column's "Use this page's".
+    this.placementOf = placementOf;
     // /api/volumes/settings: what was changed per volume, and what this account may change.
     this.volumeSettings = null;
     this.editingVolumes = false;
@@ -1452,6 +1471,11 @@ export class SettingsPanel {
     ];
   }
 
+  /** This page placed a volume another way: the Placement column's button follows, while it is shown. */
+  placementsChanged() {
+    if (this.editingVolumes && this.volumeBody) this._drawVolumes();
+  }
+
   _toggleVolumeEditing() {
     this.editingVolumes = !this.editingVolumes;
     this._drawVolumes();
@@ -1470,6 +1494,19 @@ export class SettingsPanel {
       control = el('select', { 'data-setting': edit.key, onchange: (e) => send(e.target.value) },
         edit.choices.map(([value, label]) => el('option', { value, text: label })));
       control.value = edit.value;
+    } else if (edit.kind === 'placement') {
+      // Typed in Display & context → Volumes, where it is seen; here it is made everyone's.
+      const mine = this.placementOf?.(row.name)?.placement ?? null;
+      const same = samePlacement(mine, edit.value ? normalizePlacement(edit.value) : null);
+      control = el('span', { class: 'settings-placement' }, [
+        el('span', { text: settingText('placement', edit.value) }),
+        ' ',
+        el('button', { type: 'button', 'data-setting': edit.key, disabled: same || !this.placementOf,
+          text: 'Use this page’s',
+          title: same ? 'This page draws the volume as everyone sees it already'
+            : `Make this page’s placement everyone’s: ${placementText(mine)}`,
+          onclick: () => send(keptPlacement(mine) ?? null) }),
+      ]);
     } else {
       control = el('input', { type: 'text', 'data-setting': edit.key, class: 'settings-volume-note-input',
         maxlength: this.volumeSettings?.note_max || 500, placeholder: 'A note for everyone',

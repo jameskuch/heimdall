@@ -12,6 +12,10 @@ import {
 } from './colormaps.js';
 import { RENDER_FIELDS } from './render-schema.js';
 import { PER_VOLUME_KEYS } from './volumedisplay.js';
+import {
+  applyPlacement, isScaled, nativeLength, normalizePlacement, numberText, placementText, readPlacement, samePlacement,
+  savedPlacements, scaledChipText, translationOnto, withTranslation,
+} from './placement.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -102,9 +106,15 @@ function niceLength(raw) {
  * which is the plane the user is looking at and measuring against.
  */
 export class ScaleBar {
-  constructor(renderer, element) {
+  /**
+   * `scaled()` lists the volumes in view whose placement scales them (2.89.0): `{ name,
+   * placement }` each.  The bar is in the scene's µm; for each of those it says how long it is
+   * in that volume's own µm, along the bar.
+   */
+  constructor(renderer, element, { scaled = () => [] } = {}) {
     this.renderer = renderer;
     this.el = element;
+    this.scaled = scaled;
     this.visible = false;
     this.fixedLength = null;
     this._raf = null;
@@ -137,10 +147,20 @@ export class ScaleBar {
     const pixels = microns / perPixel;
     if (!Number.isFinite(pixels) || pixels <= 0) return;
     this.el.style.width = `${Math.round(pixels)}px`;
-    const label = microns >= 1 ? `${+microns.toFixed(2)} µm` : `${Math.round(microns * 1000)} nm`;
+    const length = (um) => (um >= 1 ? `${+um.toFixed(2)} µm` : `${Math.round(um * 1000)} nm`);
+    let label = length(microns);
+    const scaled = this.scaled?.() || [];
+    if (scaled.length) {
+      // A scaled volume's own µm along the bar: the screen's right in the scene's frame.
+      const right = this.renderer.viewAxes?.()?.right || [1, 0, 0];
+      label += scaled.map((v) => ` · ${v.name} ${length(nativeLength(v.placement, microns, right))}`).join('');
+    }
     if (this.el.dataset.label !== label) {
       this.el.dataset.label = label;
       this.el.textContent = label;
+      this.el.title = scaled.length
+        ? 'The bar in the scene\'s µm, then in the own µm of each volume a placement scales, along the bar'
+        : '';
     }
   }
 }
@@ -207,8 +227,16 @@ export class DisplayPanel {
    * ticked or unticked (the page owns the choice and draws the cells again);
    * `hasBoundary(source)`: whether a volume has IPL boundary markers.
    */
+  /**
+   * `onPlacement(source, placement)` (2.89.0): a volume's placement was set here (typed, Side by
+   * side, Align selected somas, a restore); the page keeps it as this person's for the volume and
+   * draws it everywhere.  Null forgets theirs (the volume's own for everyone again).  Without it
+   * the panel places the volume in its own renderer.  `placementFrom(source)` says whose the
+   * placement drawn is: 'mine', 'volume' or 'identity'.
+   */
   constructor({ renderer, api, state, onChange = () => {}, onStatus = () => {},
-    flatParams = () => ({}), onFlatten = () => {}, hasBoundary = () => true }) {
+    flatParams = () => ({}), onFlatten = () => {}, hasBoundary = () => true,
+    onPlacement = null, placementFrom = () => 'mine' }) {
     this.renderer = renderer;
     this.api = api;
     this.state = state;
@@ -217,7 +245,10 @@ export class DisplayPanel {
     this.flatParams = flatParams;
     this.onFlatten = onFlatten;
     this.hasBoundary = hasBoundary;
-    this.scaleBar = new ScaleBar(renderer, $('scale-bar'));
+    this.onPlacement = onPlacement;
+    this.placementFrom = placementFrom;
+    this._openPlacements = new Set();   // volumes whose Turn, Scale and Anchor rows are open
+    this.scaleBar = new ScaleBar(renderer, $('scale-bar'), { scaled: () => this.scaledInView() });
     this.colorbar = new Colorbar(renderer, $('colorbar'));
     this.contextLoaded = new Map(); // key -> source it was loaded for
     this.contextFlat = new Map();   // key -> the flattening it was loaded with ('' for none)
@@ -357,69 +388,215 @@ export class DisplayPanel {
     }
   }
 
-  // -- volume offsets -----------------------------------------------------
-  // Cells from several volumes share one scene, each in its own frame; these
-  // move whole volumes so they can be compared side by side or overlaid.
+  // -- volume placements --------------------------------------------------
+  // Cells from several volumes share one scene, each in its own frame; a placement
+  // (placement.js: Move, Turn, Scale about an Anchor, 2.89.0; Move alone before)
+  // puts whole volumes side by side, over one another, or turned and scaled to
+  // compare homologous cells across species.  Display only: no mesh is built again
+  // and every measurement stays in the volume's own µm.
 
   _volumeName(source) {
     return this.state.volumes?.find((v) => v.name === source)?.display_name || source;
   }
 
-  /** Volumes with cells in the scene, in load order, then any still shifted. */
+  /** Volumes with cells in the scene, in load order. */
   _sourcesInScene() {
     const sources = [];
     for (const r of this.state.neurons.values()) {
       if (!sources.includes(r.source)) sources.push(r.source);
     }
-    for (const s of this.renderer.volumeOffsets.keys()) {
-      if (!sources.includes(s)) sources.push(s);
-    }
     return sources;
   }
 
-  /** One row of X/Y/Z fields per volume; the group hides with one volume and no shift. */
-  refreshVolumeOffsets() {
+  /** Set one volume's placement, through the page when it keeps them. */
+  _setPlacement(source, placement) {
+    const p = placement === null ? null : normalizePlacement(placement);
+    if (placement !== null && !p) return false;
+    if (this.onPlacement) this.onPlacement(source, p);
+    else this.renderer.setPlacement(source, p);
+    return true;
+  }
+
+  /** The volumes in view whose placement scales them: `{ name, placement }` each. */
+  scaledInView() {
+    return this._sourcesInScene()
+      .map((source) => ({ name: this._volumeName(source), placement: this.renderer.placement(source) }))
+      .filter((v) => isScaled(v.placement));
+  }
+
+  /** The viewport's chip while a volume in view is scaled: "scaled ×(1, 1, 1.4)". */
+  refreshScaledChip() {
+    const chip = $('scaled-chip');
+    if (!chip) return;
+    const entries = this._sourcesInScene()
+      .map((source) => ({ name: this._volumeName(source), placement: this.renderer.placement(source) }));
+    const text = scaledChipText(entries);
+    chip.hidden = !text;
+    if (text && chip.dataset.text !== text) {
+      chip.dataset.text = text;
+      chip.textContent = text;
+    }
+    if (this.scaleBar.visible) this.scaleBar.update();
+  }
+
+  /** What the old name did: the rows of the Volumes group, and the chip. */
+  refreshVolumeOffsets() { this.refreshPlacements(); }
+
+  /**
+   * One block per volume in the scene: its Move boxes, and its Turn, Scale and Anchor
+   * boxes under "Turn and scale" (open by itself where the volume is turned or scaled).
+   * The group hides with one volume in its own frame.
+   */
+  refreshPlacements() {
     const host = $('vol-offsets');
     if (!host) return;
     const sources = this._sourcesInScene();
+    const placed = sources.some((source) => this.renderer.placements.has(source));
     const group = $('vol-group');
-    if (group) group.hidden = sources.length < 2 && !this.renderer.volumeOffsets.size;
-    host.replaceChildren();
-    for (const source of sources) {
-      const row = document.createElement('div');
-      row.className = 'vol-row';
-      const name = document.createElement('span');
-      name.className = 'vol-name';
-      name.textContent = this._volumeName(source);
-      name.title = source;
-      row.append(name);
-      const offset = this.renderer.volumeOffset(source);
-      ['X', 'Y', 'Z'].forEach((axis, i) => {
-        const label = document.createElement('label');
-        label.className = 'field';
-        label.append(document.createTextNode(`${axis} `));
-        const input = document.createElement('input');
-        input.type = 'number';
-        input.step = '1';
-        input.value = String(Math.round(offset[i] * 100) / 100);
-        input.dataset.help = `${axis} shift of everything from ${this._volumeName(source)}, in microns`;
-        input.addEventListener('change', () => {
-          const current = this.renderer.volumeOffset(source);
-          current[i] = Number(input.value) || 0;
-          this.renderer.setVolumeOffset(source, current);
-          this.onChange();
-        });
-        label.append(input);
-        row.append(label);
-      });
-      host.append(row);
-    }
+    if (group) group.hidden = sources.length < 2 && !placed;
+    host.replaceChildren(...sources.map((source) => this._placementBlock(source)));
+    this.refreshScaledChip();
   }
 
-  /** Line the volumes up along X, centered on the first in Y and Z. */
+  _placementBlock(source) {
+    const name = this._volumeName(source);
+    const p = this.renderer.placement(source);
+    const from = this.placementFrom(source);
+    const block = document.createElement('div');
+    block.className = 'vol-block';
+    block.dataset.source = source;
+    const head = document.createElement('div');
+    head.className = 'vol-head';
+    const label = document.createElement('span');
+    label.className = 'vol-name';
+    label.textContent = name;
+    label.title = `${source}: ${placementText(p)}`;
+    const whose = document.createElement('span');
+    whose.className = 'vol-from';
+    whose.textContent = from === 'mine' ? 'yours' : from === 'volume' ? 'everyone’s' : '';
+    whose.dataset.help = from === 'mine'
+      ? `You placed ${name} by hand: this browser keeps your placement for it, in every tab, over the volume’s own.`
+      : from === 'volume'
+        ? `${name}’s own placement, set for everyone from Settings → Volumes by a Reviewer on it or a site admin. Change a box to place it your own way, in this browser.`
+        : '';
+    head.append(label, whose);
+    const turnsOrScales = p.r.some((v) => v !== 0) || isScaled(p) || p.anchor.some((v) => v !== 0);
+    const open = this._openPlacements.has(source) || turnsOrScales;
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'vol-more';
+    more.textContent = open ? 'Fewer' : 'Turn and scale';
+    more.dataset.help = 'Turn and scale this volume about an anchor point, as well as move it: for display, to compare homologous cells (a scale other than 1 is said on the view and its scale bar).';
+    more.addEventListener('click', () => {
+      if (this._openPlacements.has(source) || turnsOrScales) this._openPlacements.delete(source);
+      else this._openPlacements.add(source);
+      if (turnsOrScales && open) {
+        this.onStatus(`${name} is turned or scaled: its Turn and Scale boxes stay open until they are 0 and 1`);
+      }
+      this.refreshPlacements();
+    });
+    head.append(more);
+    if (from === 'mine') {
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'vol-back';
+      back.textContent = '↺';
+      back.dataset.help = `Forget your placement of ${name}: it goes back to the volume’s own (its own frame, unless one was set for everyone).`;
+      back.addEventListener('click', () => {
+        this._setPlacement(source, null);
+        this.refreshPlacements();
+        this.onChange();
+        this.onStatus(`${name} is back to its own placement: ${placementText(this.renderer.placement(source))}`);
+      });
+      head.append(back);
+    }
+    block.append(head);
+    const rows = [['t', 'Move', 'µm', '1', `shift of everything from ${name}, in microns`]];
+    if (open) {
+      rows.push(
+        ['r', 'Turn', '°', '5', `turn of ${name} about its anchor, in degrees: about X, then Y, then Z, the fixed axes`],
+        ['s', 'Scale', '×', '0.1', `scale of ${name} along its own axis, about its anchor: 1 is its own size; a negative one mirrors it`],
+        ['anchor', 'Anchor', 'µm', '1', `of the point ${name} turns and scales about, in its own frame (µm)`],
+      );
+    }
+    for (const [part, title, unit, step, help] of rows) {
+      const row = document.createElement('div');
+      row.className = 'vol-row';
+      row.dataset.part = part;
+      const what = document.createElement('span');
+      what.className = 'vol-part';
+      what.textContent = `${title} ${unit}`;
+      row.append(what);
+      ['X', 'Y', 'Z'].forEach((axis, i) => {
+        const field = document.createElement('label');
+        field.className = 'field';
+        field.append(document.createTextNode(`${axis} `));
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.step = step;
+        input.dataset.part = part;
+        input.dataset.axis = String(i);
+        input.value = numberText(p[part][i]).replace('−', '-');
+        input.dataset.help = `${axis} ${help}`;
+        input.addEventListener('change', () => this._typed(source, part, i, input));
+        field.append(input);
+        row.append(field);
+      });
+      if (part === 'anchor') {
+        const center = document.createElement('button');
+        center.type = 'button';
+        center.textContent = 'Center';
+        center.dataset.help = `Put the anchor at the middle of ${name}’s cells in this view, so a turn or a scale keeps them where they are.`;
+        center.addEventListener('click', () => this._centerAnchor(source));
+        row.append(center);
+      }
+      block.append(row);
+    }
+    return block;
+  }
+
+  /** A typed box: the volume's placement with that one number changed. */
+  _typed(source, part, i, input) {
+    const now = this.renderer.placement(source);
+    const raw = String(input.value).trim();
+    const fallback = part === 's' ? 1 : 0;
+    const value = raw === '' ? fallback : Number(raw);
+    const next = { ...now, [part]: now[part].map((v, j) => (j === i ? value : v)) };
+    const { placement, problems } = readPlacement(next);
+    if (!placement) {
+      this.onStatus(`${this._volumeName(source)} not placed: ${problems.join('; ')}`, 'error');
+      input.value = numberText(now[part][i]).replace('−', '-');
+      return;
+    }
+    if (part === 'anchor') {
+      // A new anchor leaves the volume where it is: the move takes up what it would shift.
+      placement.t = translationOnto(placement, placement.anchor, applyPlacement(now, placement.anchor));
+    }
+    this._setPlacement(source, placement);
+    this.refreshPlacements();
+    this.onChange();
+  }
+
+  /** The anchor at the middle of the volume's cells, the volume left where it is. */
+  _centerAnchor(source) {
+    const box = this.renderer.sourceBounds(source);
+    if (!box) {
+      this.onStatus(`No cell of ${this._volumeName(source)} is drawn to take the middle of`, 'error');
+      return;
+    }
+    const now = this.renderer.placement(source);
+    const anchor = [0, 1, 2].map((i) => Math.round(((box.min[i] + box.max[i]) / 2) * 1000) / 1000);
+    const next = { ...now, anchor };
+    next.t = translationOnto(next, anchor, applyPlacement(now, anchor));
+    this._setPlacement(source, next);
+    this.refreshPlacements();
+    this.onChange();
+  }
+
+  /** Line the volumes up along X, centered on the first in Y and Z (each as turned and scaled). */
   arrangeSideBySide() {
     const boxes = this._sourcesInScene()
-      .map((source) => ({ source, box: this.renderer.sourceBounds(source) }))
+      .map((source) => ({ source, box: this.renderer.placedBounds(source) }))
       .filter((b) => b.box);
     if (boxes.length < 2) {
       this.onStatus('Load cells from two or more volumes first', 'error');
@@ -429,20 +606,20 @@ export class DisplayPanel {
     const gap = Math.max(width * 0.15, 5);
     const center = (box, i) => (box.min[i] + box.max[i]) / 2;
     const [first, ...rest] = boxes;
-    this.renderer.setVolumeOffset(first.source, [0, 0, 0]);
+    this._setPlacement(first.source, withTranslation(this.renderer.placement(first.source), [0, 0, 0]));
     let cursor = first.box.max[0];
     for (const { source, box } of rest) {
       const dx = cursor + gap - box.min[0];
-      this.renderer.setVolumeOffset(source, [
+      this._setPlacement(source, withTranslation(this.renderer.placement(source), [
         dx, center(first.box, 1) - center(box, 1), center(first.box, 2) - center(box, 2),
-      ]);
+      ]));
       cursor = box.max[0] + dx;
     }
-    this.refreshVolumeOffsets();
+    this.refreshPlacements();
     this.renderer.resetView();
     this.onChange();
     this.onStatus(`${boxes.length} volumes side by side along X, ${Math.round(gap)} µm apart; `
-      + `${this._volumeName(first.source)} stays in its own frame`);
+      + `${this._volumeName(first.source)} stays where its turn and scale put it`);
   }
 
   /** Put the soma of each selected cell on the soma of the first selected one. */
@@ -461,25 +638,25 @@ export class DisplayPanel {
     const moved = [];
     for (const [source, r] of bySource) {
       if (source === anchor.source) continue;
-      const soma = r.summary.soma_xyz_um;
-      this.renderer.setVolumeOffset(source, [
-        target[0] - soma[0], target[1] - soma[1], target[2] - soma[2],
-      ]);
+      const p = this.renderer.placement(source);
+      this._setPlacement(source, withTranslation(p, translationOnto(p, r.summary.soma_xyz_um, target)));
       moved.push(`c${r.id} (${this._volumeName(source)})`);
     }
-    this.refreshVolumeOffsets();
+    this.refreshPlacements();
     this.onChange();
     this.onStatus(`Soma of ${moved.join(', ')} moved onto the soma of c${anchor.id} `
       + `(${this._volumeName(anchor.source)})`);
   }
 
+  /** Every volume in the scene back to its own placement (its own frame, unless one is set for everyone). */
   resetVolumeOffsets() {
-    for (const source of [...this.renderer.volumeOffsets.keys()]) {
-      this.renderer.setVolumeOffset(source, [0, 0, 0]);
+    for (const source of this._sourcesInScene()) this._setPlacement(source, null);
+    for (const source of [...this.renderer.placements.keys()]) {
+      if (!this.onPlacement) this.renderer.setPlacement(source, null);
     }
-    this.refreshVolumeOffsets();
+    this.refreshPlacements();
     this.onChange();
-    this.onStatus('Every volume is back in its own frame');
+    this.onStatus('Every volume is back to its own placement');
   }
 
   /** Copy the live camera into the typed fields. */
@@ -718,7 +895,10 @@ export class DisplayPanel {
       },
       clip_box: this.renderer.clipBox,
       hold_limits: this.holdLimits,
-      volume_offsets: this.renderer.volumeOffsetMap(),
+      // Every volume in the scene's placement, its own frame included, so a restore or an
+      // undo puts back exactly these (2.89.0; `volume_offsets` before, the moves alone).
+      volume_placements: Object.fromEntries(this._sourcesInScene()
+        .map((source) => [source, this.renderer.placement(source)])),
       // Flip Z here was set under the per-volume rule (volumedisplay.js), so a
       // restore takes it as it is; a snapshot without this mark is older.
       per_volume: [...PER_VOLUME_KEYS],
@@ -785,16 +965,14 @@ export class DisplayPanel {
       $('lim-hold').checked = this.holdLimits;
     }
     // Before the cells arrive: an object placed later reads its volume's
-    // offset as it is added.  A volume the snapshot does not list is back in
-    // its own frame.
-    if (saved.volume_offsets && typeof saved.volume_offsets === 'object') {
-      for (const source of [...this.renderer.volumeOffsets.keys()]) {
-        if (!(source in saved.volume_offsets)) this.renderer.setVolumeOffset(source, [0, 0, 0]);
+    // placement as it is added.  Each volume the snapshot lists gets its placement
+    // as saved (an older session's volume offsets, as moves); one it does not list
+    // keeps the placement it has.
+    if (saved.volume_placements || saved.volume_offsets) {
+      for (const [source, placement] of Object.entries(savedPlacements(saved))) {
+        if (!samePlacement(this.renderer.placement(source), placement)) this._setPlacement(source, placement);
       }
-      for (const [source, xyz] of Object.entries(saved.volume_offsets)) {
-        if (Array.isArray(xyz) && xyz.length === 3) this.renderer.setVolumeOffset(source, xyz);
-      }
-      this.refreshVolumeOffsets();
+      this.refreshPlacements();
     }
     const ctx = saved.context;
     if (ctx) {

@@ -52,6 +52,7 @@ globalThis.cancelAnimationFrame = () => {};
 
 const C = await import(pathToFileURL(path.join(jsDir, 'colormaps.js')).href);
 const D = await import(pathToFileURL(path.join(jsDir, 'display.js')).href);
+const P = await import(pathToFileURL(path.join(jsDir, 'placement.js')).href);
 
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
@@ -208,7 +209,7 @@ function stubRenderer() {
     },
     container: { clientWidth: 800 },
     clipBox: null,
-    volumeOffsets: new Map(),
+    placements: new Map(),
     moveCamera(x, y, z) { r.camera.position.set(x, y, z); for (const fn of controlsListeners) fn(); },
     setInverted(on) { calls.push(['invert', on]); },
     setFlipZ(on) { calls.push(['flipz', on]); },
@@ -217,11 +218,22 @@ function stubRenderer() {
     setViewpoint() { r.moveCamera(0, 0, 10); },
     setClipBox(box) { r.clipBox = box; calls.push(['clip', box]); },
     sceneBounds() { return { min: [0, 0, 0], max: [10, 20, 30] }; },
-    volumeOffset(source) { return r.volumeOffsets.get(source) || [0, 0, 0]; },
-    setVolumeOffset(source, xyz) {
-      if (xyz.every((v) => v === 0)) r.volumeOffsets.delete(source); else r.volumeOffsets.set(source, xyz);
+    // Placements (2.89.0) as Renderer3D keeps them: the identity is none.
+    placement(source) { return r.placements.get(source) || P.normalizePlacement({}); },
+    setPlacement(source, p) {
+      const placed = p ? P.normalizePlacement(p) : null;
+      if (!placed || P.isIdentity(placed)) r.placements.delete(source); else r.placements.set(source, placed);
+      calls.push(['placement', source, placed ? placed.t : null]);
+      return true;
     },
-    volumeOffsetMap() { return Object.fromEntries(r.volumeOffsets); },
+    setVolumeOffset(source, xyz) { r.setPlacement(source, P.withTranslation(r.placement(source), xyz)); },
+    volumeOffset(source) { return [...r.placement(source).t]; },
+    sourceBounds() { return { min: [0, 0, 0], max: [10, 10, 10] }; },
+    placedBounds() { return { min: [0, 0, 0], max: [10, 10, 10] }; },
+    toWorld(point) { return [...point]; },
+    viewAxes() { return { right: [1, 0, 0], up: [0, 1, 0], out: [0, 0, 1] }; },
+    resetView() {},
+    flipZ: false,
     setContextMesh(key, mesh, opts) { calls.push(['sheet', key, opts.opacity]); },
     setContextStyle(key, style) { calls.push(['sheetStyle', key, style]); },
     removeContextMesh(key) { calls.push(['sheetRemove', key]); },
@@ -322,19 +334,21 @@ test('Flip Z kept per volume: a snapshot says so, and the volume’s setting is 
   assert.equal(changed, 0, 'not set by hand: the app saves it, not the panel');
 });
 
-test('restore: a snapshot with the crop, Hold, volume shifts and sheets off reverts all four', async () => {
-  const { display, renderer } = panel();
+test('restore: a snapshot with the crop, Hold, a volume in its own frame and sheets off reverts all four', async () => {
+  const { display, renderer, state } = panel();
+  state.neurons.set('A/1', { key: 'A/1', source: 'A', id: 1 });
   const clear = display.snapshot();
   assert.equal(clear.clip_box, null);
   assert.equal(clear.hold_limits, false);
-  assert.deepEqual(clear.volume_offsets, {});
+  assert.deepEqual(Object.keys(clear.volume_placements), ['A'], 'every volume with cells in view, its own frame too');
+  assert.ok(P.isIdentity(clear.volume_placements.A));
   assert.equal(clear.context.inl, false);
 
-  // The user then crops, holds, shifts a volume and shows the INL sheet.
+  // The user then crops, holds, places a volume and shows the INL sheet.
   renderer.setClipBox({ min: [1, 1, 1], max: [5, 5, 5] });
   display.holdLimits = true;
   byId('lim-hold').checked = true;
-  renderer.setVolumeOffset('A', [3, 0, 0]);
+  renderer.setPlacement('A', { t: [3, 0, 0], r: [0, 0, 45], s: [1, 1, 2] });
   byId('ctx-inl').checked = true;
   await display._toggleBoundary('INL', byId('ctx-inl'));
   assert.equal(display.contextLoaded.get('boundary:INL'), 'S');
@@ -344,25 +358,35 @@ test('restore: a snapshot with the crop, Hold, volume shifts and sheets off reve
   assert.equal(renderer.clipBox, null, 'the crop is off');
   assert.equal(display.holdLimits, false, 'Hold is off');
   assert.equal(byId('lim-hold').checked, false);
-  assert.equal(renderer.volumeOffsets.size, 0, 'the volume is back in its frame');
+  assert.equal(renderer.placements.size, 0, 'the volume is back in its frame');
   assert.equal(byId('ctx-inl').checked, false);
   assert.deepEqual(renderer.calls.filter((c) => c[0] === 'sheetStyle' && c[1] === 'boundary:INL').at(-1),
     ['sheetStyle', 'boundary:INL', { visible: false }], 'the sheet is hidden');
 });
 
-test('restore: a snapshot with them on applies them, and a volume it does not list is reset', async () => {
+test('restore: a snapshot with them on applies them; a volume it does not list keeps its placement', async () => {
   const { display, renderer } = panel();
-  renderer.setVolumeOffset('stale', [9, 9, 9]);
+  renderer.setPlacement('kept', { t: [9, 9, 9] });
   await display.restore({
     clip_box: { min: [0, 0, 0], max: [2, 2, 2] }, hold_limits: true,
-    volume_offsets: { A: [1, 2, 3] }, context: { inl: true, gcl: false, vessels: false, opacity: 0.3 },
+    volume_placements: { A: { t: [1, 2, 3], r: [0, 90, 0] } },
+    context: { inl: true, gcl: false, vessels: false, opacity: 0.3 },
   });
   assert.deepEqual(renderer.clipBox, { min: [0, 0, 0], max: [2, 2, 2] });
   assert.equal(display.holdLimits, true);
   assert.equal(byId('lim-hold').checked, true);
-  assert.deepEqual([...renderer.volumeOffsets.keys()], ['A']);
+  assert.deepEqual([...renderer.placements.keys()].sort(), ['A', 'kept'],
+    'a placement of this person’s for another volume is not lost to a session that does not show it');
+  assert.deepEqual(renderer.placement('A').r, [0, 90, 0]);
   assert.equal(byId('ctx-inl').checked, true);
   assert.ok(renderer.calls.some((c) => c[0] === 'sheet' && c[1] === 'boundary:INL' && c[2] === 0.3));
+});
+
+test('restore: a session saved before 2.89.0 gives its volume offsets back as moves', async () => {
+  const { display, renderer } = panel();
+  await display.restore({ volume_offsets: { A: [1, 2, 3] } });
+  assert.deepEqual(renderer.placement('A').t, [1, 2, 3]);
+  assert.ok(P.isTranslation(renderer.placement('A')));
 });
 
 test('restore: a field the snapshot does not carry is left alone (a session saved by an older build)', async () => {
@@ -373,8 +397,54 @@ test('restore: a field the snapshot does not carry is left alone (a session save
   await display.restore({ invert: true });
   assert.deepEqual(renderer.clipBox, { min: [1, 1, 1], max: [5, 5, 5] });
   assert.equal(display.holdLimits, true);
-  assert.equal(renderer.volumeOffsets.size, 1);
+  assert.equal(renderer.placements.size, 1);
   assert.equal(byId('opt-invert').checked, true);
+});
+
+test('Volumes: a typed box places the volume through the page, and an anchor leaves it where it is', () => {
+  const { display, renderer, state, statuses } = panel();
+  const placed = [];
+  display.onPlacement = (source, p) => { placed.push([source, p]); renderer.setPlacement(source, p); };
+  state.neurons.set('A/1', { key: 'A/1', source: 'A', id: 1 });
+  state.neurons.set('B/2', { key: 'B/2', source: 'B', id: 2 });
+  display.refreshPlacements();
+  assert.equal(byId('vol-group').hidden, false, 'two volumes: the group shows');
+  const box = (part, axis) => ({ value: '', dataset: { part, axis: String(axis) } });
+  const turn = box('r', 2);
+  turn.value = '90';
+  display._typed('B', 'r', 2, turn);
+  assert.deepEqual(placed.at(-1)[1].r, [0, 0, 90]);
+  // Scale 0 is refused, and the status says why.
+  const bad = box('s', 0);
+  bad.value = '0';
+  display._typed('B', 's', 0, bad);
+  assert.equal(placed.length, 1);
+  assert.equal(bad.value, '1', 'the box shows the scale kept');
+  assert.match(statuses.at(-1)[0], /B not placed: each scale must be between/);
+  // Moving the anchor moves nothing: the move takes up the difference.
+  const before = P.applyPlacement(renderer.placement('B'), [7, 3, 1]);
+  const anchor = box('anchor', 0);
+  anchor.value = '5';
+  display._typed('B', 'anchor', 0, anchor);
+  const after = P.applyPlacement(renderer.placement('B'), [7, 3, 1]);
+  before.forEach((v, i) => assert.ok(Math.abs(v - after[i]) < 1e-9, `${v} vs ${after[i]}`));
+  assert.deepEqual(renderer.placement('B').anchor, [5, 0, 0]);
+});
+
+test('the scaled chip says which volume is scaled, and the scale bar its own µm', () => {
+  const { display, renderer, state } = panel();
+  state.neurons.set('A/1', { key: 'A/1', source: 'A', id: 1 });
+  state.volumes = [{ name: 'A', display_name: 'Rabbit' }];
+  display.refreshScaledChip();
+  assert.equal(byId('scaled-chip').hidden, true);
+  renderer.setPlacement('A', { s: [2, 2, 2] });
+  display.refreshScaledChip();
+  assert.equal(byId('scaled-chip').hidden, false);
+  assert.equal(byId('scaled-chip').textContent, 'scaled ×(2, 2, 2)');
+  display.scaleBar.setLength(10);
+  display.scaleBar.visible = true;
+  display.scaleBar.update();
+  assert.equal(byId('scale-bar').textContent, '10 µm · Rabbit 5 µm');
 });
 
 test('restore: opacity reaches the sheets already loaded', async () => {

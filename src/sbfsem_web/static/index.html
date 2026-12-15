@@ -157,6 +157,9 @@
              would sit behind the tool panels, which are what they annotate. -->
         <div id="viewport">
           <div id="scale-bar" class="scale-bar" hidden></div>
+          <!-- While a volume in view is drawn scaled by its placement (Display & context → Volumes). -->
+          <div id="scaled-chip" class="scaled-chip" hidden
+               data-help="A volume in view is drawn scaled by its placement (Display &amp; context → Volumes): what you see is not its own size. Lengths, areas, volumes, IPL depth and every other measurement stay in each volume's own µm; the scale bar gives the bar's length in each scaled volume's own µm too."></div>
           <!-- While turns pivot about a chosen point (the toolbar's Pivot box, P):
                under the view cube, or in its corner when the cube is hidden (app.css).
                A click turns it off. -->
@@ -454,12 +457,12 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           </div>
 
           <div class="panel-group" id="vol-group" hidden>
-            <h4 data-help="Each cell sits in its own volume's frame, in microns. Shift a volume to put cells from different volumes side by side or on top of one another; picks and Viking coordinates stay in each volume's own frame.">Volume offsets</h4>
+            <h4 data-help="Each cell sits in its own volume's frame, in microns. Place a volume (move it, and turn and scale it about an anchor) to put cells from different volumes side by side or on top of one another, or a scaled one beside its homolog in another species. Your placement of a volume is kept in this browser, in every tab, and in Render compare too; a Reviewer on a volume may set one for everyone from Settings → Volumes. For display only: nothing is built again, and picks, Viking coordinates and every measurement stay in each volume's own frame.">Volumes</h4>
             <div id="vol-offsets"></div>
             <div class="vol-actions">
               <button type="button" id="vol-arrange" data-help="Line the loaded volumes up along X, centered on the first in Y and Z, with a gap between them; the first volume stays put.">Side by side</button>
               <button type="button" id="vol-align" data-help="Move every other volume so the soma of its selected cell lands on the soma of the first selected cell.">Align selected somas</button>
-              <button type="button" id="vol-reset" data-help="Put every volume back in its own frame.">Reset</button>
+              <button type="button" id="vol-reset" data-help="Put every volume in view back to its own placement: its own frame, unless one was set for everyone.">Reset</button>
             </div>
           </div>
 

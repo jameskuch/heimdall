@@ -647,11 +647,22 @@ test('every changeable column is a column, and a note has its own', () => {
   const names = VOLUME_COLUMNS.map(([n]) => n);
   for (const name of Object.keys(VOLUME_EDITS)) assert.ok(names.includes(name), name);
   assert.deepEqual(Object.values(VOLUME_EDITS).map((e) => e.key).sort(),
-    ['default_correction', 'default_registration', 'flip_z', 'note']);
+    ['default_correction', 'default_registration', 'flip_z', 'note', 'placement']);
   const col = names.indexOf('Note');
   const [inf, nasal] = volumeRows([{ ...VOLUMES[0], note: 'Cut 2019' }, VOLUMES[1]]);
   assert.deepEqual(inf.cells[col], { text: 'Cut 2019', class: 'settings-volume-note', title: 'Cut 2019' });
   assert.deepEqual(nasal.cells[col], { text: '—' });
+});
+
+test('the Placement column says where everyone sees a volume, and its change in words', () => {
+  const col = VOLUME_COLUMNS.findIndex(([n]) => n === 'Placement');
+  assert.ok(col >= 0);
+  const placed = { ...VOLUMES[0], placement: { t: [10, 0, 0], r: [0, 0, 30], s: [1, 1, 1.4], anchor: [0, 0, 0] } };
+  const [inf, nasal] = volumeRows([placed, VOLUMES[1]]);
+  assert.equal(inf.cells[col].text, 'moved (10, 0, 0) µm, turned (0, 0, 30)°, scaled ×(1, 1, 1.4)');
+  assert.equal(nasal.cells[col].text, '—');
+  assert.equal(settingText('placement', null), 'its own frame');
+  assert.equal(settingText('placement', { s: [1, 1, -1] }), 'scaled ×(1, 1, −1), mirrored');
 });
 
 test('a changed default is marked with who set it and what is built in', () => {

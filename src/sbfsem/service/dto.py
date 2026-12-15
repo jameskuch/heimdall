@@ -76,6 +76,12 @@ class VolumeInfoDTO(BaseModel):
     #: the values in force, with such changes in them (``GET /volumes/settings``
     #: says which were changed, by whom and when).
     note: str = ""
+    #: Where the volume sits in the world frame volumes share, for everyone
+    #: (2.89.0, :mod:`sbfsem.core.placement`): ``t``, ``r``, ``s``, ``anchor``,
+    #: ``method``, ``note`` and the ``matrix`` they make.  ``None`` is the identity,
+    #: the volume's own frame, which every volume has until a Reviewer on it or a
+    #: site admin sets one.  Display only: no mesh or measurement depends on it.
+    placement: dict[str, Any] | None = None
 
 
 class VolumeFactsDTO(BaseModel):

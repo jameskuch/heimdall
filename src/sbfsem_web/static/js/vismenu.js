@@ -36,7 +36,8 @@ export function saveLook(record, ctx) {
   const list = loadSaved();
   const replacing = list.some((v) => v.name.toLowerCase() === name.trim().toLowerCase());
   if (replacing && !window.confirm(`Replace the saved visualization "${name.trim()}"?`)) return null;
-  const vis = fromCell(record, name.trim());
+  // Where the cell's volume is placed now (2.89.0) goes with it, unless it is in its own frame.
+  const vis = fromCell(record, name.trim(), { placement: ctx.placement?.(record.source) ?? null });
   if (!storeSaved(withSaved(list, vis))) {
     ctx.flare('This browser would not keep it (private window, or storage blocked): use Manage → Save to a file');
     return null;

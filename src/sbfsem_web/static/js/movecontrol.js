@@ -307,7 +307,7 @@ export class MoveController {
     const node = nodes?.find((n) => n.id === t.item.locationId) ?? null;
     const ids = this.members(t);
     const { store, along, over } = stepSet(this.storeOf(t.record), tag, ids, this.axis, sign, this.step * factor, {
-      frame: this.renderer.viewAxes?.(), shift: this._shiftOf(t.record, node),
+      frame: this.renderer.viewAxes?.(t.record.source), shift: this._shiftOf(t.record, node),
     });
     if (!along) {
       this.hooks.flare(this.axis === 'shift'
@@ -649,7 +649,7 @@ export class MoveController {
       + `${extra ? ` (${extra} added by ⌘/Ctrl-click)` : ''} · ⌘/Ctrl-click a ring to add or take one out`;
     if (document.activeElement !== this._stepSelect) this._stepSelect.value = String(this.step);
     this._note.textContent = `${this._axisLabel()}: ${axisNote(this.axis, this.step, {
-      frame: this.renderer.viewAxes?.(), shift: this._shiftOf(record, node),
+      frame: this.renderer.viewAxes?.(record.source), shift: this._shiftOf(record, node),
     })}`;
     const anyPending = [...this.state.neurons.values()].some((r) => this.pendingOf(r).length);
     this._apply.disabled = !anyPending || !!this.applying;
@@ -666,7 +666,8 @@ export class MoveController {
   _drawGizmo() {
     const svg = this._gizmo;
     if (!svg || this.dom?.panel?.hidden) return;
-    const frame = this.renderer.viewAxes?.();
+    // The volume's own axes: a placed volume (2.89.0) may be turned or scaled in the view.
+    const frame = this.renderer.viewAxes?.(this.target?.()?.record?.source ?? null);
     svg.replaceChildren();
     if (!frame) return;
     const add = (name, attrs, text) => {

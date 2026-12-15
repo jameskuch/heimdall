@@ -107,7 +107,7 @@ import { pickShiftText } from './shiftlayer.js';
 import { isOutlineType, normalizeShiftDisplay, stagePositions } from './shifts.js';
 import { MoveController } from './movecontrol.js';
 import { movesBody } from './manualmoves.js';
-import { applied as visualizationLook, normalizeScene } from './visualizations.js';
+import { applied as visualizationLook, lookPlacement, normalizeScene } from './visualizations.js';
 import { dismissApplyAll, visualizationItems, visualizationSelect } from './vismenu.js';
 import { bindHelp, hideHelp, setHelp } from './helphover.js';
 import { ENDED as PIVOT_ENDED, pivotAtPointer } from './pivot.js';
@@ -124,6 +124,10 @@ import {
   cameraUnderFlip, choiceAfterUndo, effectiveDisplay, readChoices, remember, seedFromSession, unsettledKeys,
   writeChoices,
 } from './volumedisplay.js';
+import {
+  effectivePlacement, placementText, readChoices as readPlacementChoices, rememberChoice as rememberPlacement,
+  writeChoices as writePlacementChoices,
+} from './placement.js';
 
 // The render options can sit in a window of their own (renderdock.js), their
 // elements moved there: an id not in the page is looked for in that window.
@@ -836,6 +840,8 @@ async function boot() {
     onPivotOff: () => hideHelp(),
     // One level of options for both render panels.
     level: { get: () => panelLevel, set: (n) => setPanelLevel(n) },
+    // Every loaded cell, any volume: a layer may show another than the compared one (2.89.0).
+    cells: () => [...state.neurons.values()],
   });
   compare.setPaneCount(4);
   keepCompareSettings();
@@ -849,6 +855,9 @@ async function boot() {
       statusEl.textContent = message;
       statusEl.className = `status ${kind || ''}`;
     },
+    // A volume placed by hand (2.89.0): kept as this person's, drawn everywhere.
+    onPlacement: (source, placement) => setPlacementChoice(source, placement),
+    placementFrom: (source) => placementOf(source).from,
   });
   recorder = new ViewRecorder(renderer, onRecorderState);
   viewCube = new ViewCube($('viewport'), renderer, {
@@ -907,7 +916,10 @@ async function boot() {
       state.volumes = await api.volumes();
       refreshVolumeNotes();
       if (source === state.source && keys.includes('flip_z')) applyVolumeDisplay(source, ['flip_z']);
+      if (keys.includes('placement')) applyPlacements();
     },
+    // What this page draws a volume with, for the Volumes card's Placement column.
+    placementOf: (source) => placementOf(source),
     iplThickness: (source, { ask = true } = {}) => (ask || iplThickness.has(source) ? askIplThickness(source) : null),
     // The account the server stamped the page with (no longer shown in a title bar).
     account: { user: stampedUser() },
@@ -938,6 +950,8 @@ async function boot() {
     select.value = state.source;
     // Flatten IPL is off in a volume with no boundary markers, now that the list says which.
     display?.syncFlatten(iplFlat);
+    // Each volume where its placement puts it: this person's, else the volume's own.
+    applyPlacements();
   } catch (error) {
     fail(error);
   }
@@ -5354,6 +5368,8 @@ function visualizationContext() {
     status: (text) => { statusEl.textContent = text; statusEl.className = 'status'; },
     flare: (text) => flareStatus(text),
     hasBoundary: (source) => volumeHasBoundary(source),
+    // Where a volume is placed now, which a saved look keeps (2.89.0).
+    placement: (source) => placementOf(source).placement,
     changed: () => renderNeuronList(),
     fail,
   };
@@ -5389,17 +5405,31 @@ function applyScene(vis) {
   }
 }
 
+/**
+ * A look that places its cell's volume (2.89.0): each of `sources` placed as it says, kept as
+ * this person's.  Words for the status line ('' when the look places nothing).
+ */
+function applyLookPlacement(vis, sources) {
+  const placement = lookPlacement(vis?.placement);
+  if (!placement) return '';
+  const placed = [...new Set(sources)].filter(Boolean);
+  for (const source of placed) setPlacementChoice(source, placement);
+  return placed.length ? `; ${placed.map(volumeAbbrev).join(', ')} ${placed.length > 1 ? 'are' : 'is'} `
+    + `${placementText(placement)}, as the look places it` : '';
+}
+
 /** Give one cell a visualization's look, and draw it so. */
 async function applyVisualization(record, vis) {
   dismissApplyAll();
   const live = setLook(record, vis);
   applyScene(vis);
+  const placed = applyLookPlacement(vis, [live.source]);
   renderNeuronList();
   persist();
   statusEl.textContent = `Drawing c${live.id} as "${vis.name}"…`;
   statusEl.className = 'status';
   await rebuildOne(live);
-  statusEl.textContent = `c${live.id} is drawn as "${vis.name}"${vis.retired ? `: ${vis.retired}` : ''}`;
+  statusEl.textContent = `c${live.id} is drawn as "${vis.name}"${placed}${vis.retired ? `: ${vis.retired}` : ''}`;
 }
 
 /** Give every loaded cell a visualization's look (the right-click menu's follow-up). */
@@ -5407,6 +5437,7 @@ async function applyVisualizationToAll(vis) {
   const records = [...state.neurons.values()];
   for (const record of records) setLook(record, vis);
   applyScene(vis);
+  const placed = applyLookPlacement(vis, records.map((r) => r.source));
   renderNeuronList();
   persist();
   statusEl.textContent = `Drawing ${records.length} cells as "${vis.name}"…`;
@@ -5415,7 +5446,7 @@ async function applyVisualizationToAll(vis) {
     const live = state.neurons.get(record.key);
     if (live) await rebuildOne(live);
   }
-  statusEl.textContent = `${records.length} cells are drawn as "${vis.name}"${vis.retired ? `: ${vis.retired}` : ''}`;
+  statusEl.textContent = `${records.length} cells are drawn as "${vis.name}"${placed}${vis.retired ? `: ${vis.retired}` : ''}`;
 }
 
 /** Copy one cell's display and color settings onto the given cells. */
@@ -9401,6 +9432,12 @@ async function openCompareFile(file) {
     fillCompareCells();
     $('compare-cell').value = key;
   }
+  // The other cells its layers show (2.89.0), each in its own volume, loaded when they are not.
+  const others = otherCellsOf(held).filter((c) => !state.neurons.has(keyOf(c.source, c.id)));
+  if (others.length) {
+    setCompareStatus(`Opening ${file.name}: loading ${others.map((c) => `c${c.id} · ${volumeAbbrev(c.source)}`).join(', ')}…`);
+    await loadCells(others);
+  }
   let result;
   try {
     result = await compare.openSaved(held, record);
@@ -9409,6 +9446,8 @@ async function openCompareFile(file) {
     setCompareStatus(`${file.name} could not be opened: ${error?.message || error}.`, 'error');
     return;
   }
+  // Each volume where the file placed it, kept as this person's from now on.
+  for (const [source, placement] of Object.entries(result.placements ?? {})) setPlacementChoice(source, placement);
   $('compare-panes').value = String(compare.panes.length);
   $('compare-sync').checked = compare.syncEnabled;
   const saved = new Date(doc.saved_at);
@@ -9425,6 +9464,20 @@ async function openCompareFile(file) {
     kind = 'error';
   }
   setCompareStatus(text, kind);
+}
+
+/** The cells a saved Render compare's layers show besides the compared one (2.89.0), each once. */
+function otherCellsOf(held) {
+  const out = [];
+  for (const pane of held.panes ?? []) {
+    for (const layer of pane?.layers ?? []) {
+      const c = layer?.cell;
+      if (c && c.source && Number.isInteger(c.id) && !out.some((o) => o.source === c.source && o.id === c.id)) {
+        out.push({ source: c.source, id: c.id });
+      }
+    }
+  }
+  return out;
 }
 
 function setCompareStatus(message, kind) {
@@ -9452,6 +9505,8 @@ function fillCompareCells() {
   // The compared cell was unloaded or loaded again: what the panes show is
   // of the old one until the next Compare.
   compare?.markStale(select.value);
+  // Each layer's Cell list follows the cells loaded.
+  compare?.cellsChanged?.();
 }
 
 // -- the network tab ---------------------------------------------------------
@@ -10349,6 +10404,55 @@ function applyVolumeDisplay(source, keys = null) {
   const want = effectiveDisplay(state.volumes, readChoices(browserStore('localStorage')), source);
   if (keys) for (const key of Object.keys(want)) if (!keys.includes(key)) delete want[key];
   display.applyPerVolume(want);
+}
+
+// -- placements (2.89.0, placement.js) ------------------------------------------
+// A volume's placement in the world frame: this person's, set by hand in the Volumes
+// group (kept in this browser, every tab), else the volume's own for everyone
+// (/api/volumes), else the identity.  The 3D render, GraphApp and Render compare's
+// panes draw the same one; nothing is built again.
+
+/** What `source` is drawn with: `{ placement, from }` (placement.js effectivePlacement). */
+function placementOf(source) {
+  return effectivePlacement(state.volumes, readPlacementChoices(browserStore('localStorage')), source);
+}
+
+/** Draw `source` where its placement puts it, in the 3D render and Render compare. */
+function drawPlacement(source) {
+  const { placement } = placementOf(source);
+  renderer.setPlacement(source, placement);
+  compare?.setPlacement?.(source, placement);
+}
+
+/** Every volume the page knows (or this browser placed) where its placement puts it. */
+function applyPlacements() {
+  const sources = new Set([
+    ...(state.volumes || []).map((v) => v.name),
+    ...Object.keys(readPlacementChoices(browserStore('localStorage'))),
+    ...renderer.placements.keys(),
+  ]);
+  for (const source of sources) drawPlacement(source);
+  display?.refreshPlacements();
+}
+
+/**
+ * `source` placed by hand (the Volumes group, a restore, an opened Render compare or a
+ * Visualization): kept as this person's for the volume.  Null forgets theirs, and the
+ * volume's own placement is drawn again.
+ */
+function setPlacementChoice(source, placement) {
+  if (!source) return;
+  const store = browserStore('localStorage');
+  const kept = writePlacementChoices(store, rememberPlacement(readPlacementChoices(store), source, placement));
+  if (!kept && placement !== null) {
+    // Private windows and a full quota refuse: drawn for this page anyway.
+    renderer.setPlacement(source, placement);
+    compare?.setPlacement?.(source, placement);
+  } else {
+    drawPlacement(source);
+  }
+  display?.refreshScaledChip();
+  settings?.placementsChanged?.();
 }
 
 /** Flip Z set by hand (or by an undo) on `source`: kept for that volume. */

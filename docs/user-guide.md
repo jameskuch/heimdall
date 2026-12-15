@@ -707,25 +707,69 @@ pane draws none). The marking is not drawn on the flattened IPL. It is off at
 every page load and is not saved with the session; while it is off nothing is
 asked for or drawn. A workspace saved with it on opens with it on (since 2.77.0).
 
-### Volume offsets
+### Placing volumes
 
 Cells from different volumes share one scene, each in its own volume's
 micron frame, so an RC1 cell and an Inferior Monkey cell land wherever their
 coordinates put them, usually overlapping or far apart. With cells from two
-or more volumes loaded, **Volume offsets** appears under Display & context
-with an X, Y and Z shift in microns for every volume. **Side by side** lines
-the volumes up along X, centered on the first in Y and Z, with a gap of 15 %
-of the widest volume (at least 5 µm); the first volume stays put. **Align
-selected somas** moves every other volume so the soma of its selected cell
-sits on the soma of the first selected cell, for overlaying cells of one
-type from different retinas. **Reset** puts every volume back in its own
-frame.
+or more volumes loaded (or one volume placed), **Volumes** appears under
+Display & context with a block for every volume in view (since 2.89.0; it
+held a move only, as **Volume offsets**, before):
 
-Offsets move whole volumes, boundary sheets and vessels included, and never
-the data: the pick readout, the Location ID, the Viking coordinates and every
-export stay in each volume's own frame, and a jump to an annotation or a
-Viking location lands on the shifted cell. Offsets are part of the session
-and of a saved workspace.
+- **Move** X, Y, Z in µm shifts the whole volume.
+- **Turn and scale** opens three more rows. **Turn** X, Y, Z in degrees
+  turns the volume about X, then Y, then Z, the fixed axes. **Scale** X, Y,
+  Z stretches it along its own axes (1 is its own size; a negative scale
+  mirrors that axis). **Anchor** is the point, in the volume's own µm, that
+  both turn and scale about; **Center** puts it at the middle of the
+  volume's cells in view, so a turn or a scale keeps them where they are,
+  and changing the anchor never moves the volume.
+
+A point `x` of the volume is drawn at `R · (S · (x − anchor)) + anchor + move`,
+`S` the scale and `R` the turn. A value out of range (a move or anchor past
+±1,000,000 µm, a turn past ±360°, a scale under 0.001 or over 1,000 in size)
+is refused: the status line says why and the box goes back.
+
+Any scale other than 1 is said on the view: a chip in its lower left reads
+**scaled ×(1, 1, 1.4)** (for each scaled volume by name when they differ),
+and the scale bar adds each scaled volume's own µm for its length
+("10 µm · RC1 7.1 µm"). A mirrored volume is lit and faces the camera as
+Flip Z draws one: a scale of −1 along Z draws what Flip Z draws.
+
+**Side by side** lines the volumes up along X as they are turned and scaled,
+centered on the first in Y and Z, with a gap of 15 % of the widest volume (at
+least 5 µm); the first volume stays put. **Align selected somas** moves every
+other volume so the soma of its selected cell sits on the soma of the first
+selected cell, for overlaying cells of one type from different retinas.
+**Reset** forgets your placements, so every volume in view goes back to its
+own placement; ↺ beside a volume's name forgets yours for that one.
+
+Placements are for display only, and move whole volumes, boundary sheets and
+vessels included, never the data. Nothing is built again for one: a cell's
+surface is the same surface, drawn somewhere else. The pick readout, the
+Location ID, the Viking coordinates, every measurement, statistic and export
+stay in each volume's own frame, and a jump to an annotation or a Viking
+location lands on the placed cell. The Z range, the slice and the manual
+moves' axes follow the volume as it is turned.
+
+Where a placement comes from, first to last:
+
+1. **Yours**: a volume you placed by hand is kept in this browser, in every
+   tab, keyed by volume (Settings → Saved in this browser lists it as
+   *Volume placements*). Its block says *yours*.
+2. **Everyone's**: a Reviewer on the volume in Viking, or a site admin, may
+   make the placement this page draws everyone's, from Settings → Volumes
+   (Change defaults, the Placement column's *Use this page's*). Its block says
+   *everyone's*.
+3. Otherwise the volume is in its own frame.
+
+A session and a saved workspace keep the placement of every volume in view;
+restoring one puts those back as yours and leaves other volumes as they
+were (a session saved before 2.89.0 restores its offsets as moves). Render
+compare draws each volume where the 3D render does, and its saved files
+(Save…) keep the placements, which Open… puts back. A visualization saved
+while its cell's volume is placed keeps the placement too; applying it places
+the volume of each cell it is applied to, and the status line says so.
 
 ### Recording a video
 
@@ -2469,7 +2513,7 @@ has a **Shift µm** column: each marker's true shift, with X and Y in its hover.
 **↗** beside each row's Viking numbers shows that annotation in Viking (as the
 right-click menu's Open in Viking does; Windows only).
 
-The layer follows the cell's visibility, volume offset and Z range, Flip Z and
+The layer follows the cell's visibility, volume placement and Z range, Flip Z and
 the orthographic camera. It is never picked, and adds nothing to the scene's
 bounds. The settings are saved with the cell, travel with **Apply this cell to**
 the others, and are undoable. The data are what the viewer already holds: the
@@ -2797,7 +2841,7 @@ the label, unticking Pivot, **Reset view**, a jump to an annotation (a table row
 Location ID, a Viking location; the jump puts its point in the middle, where turns
 are about it anyway) and **Flatten IPL**; and by itself when the point leaves the
 picture, when you zoom out to more than 4× the scale you set it at, or when its cell
-is hidden. The status line says which. **Flip Z** and a volume offset carry it with
+is hidden. The status line says which. **Flip Z** and a volume placement carry it with
 its cell. It belongs to the page: it is not saved with the session or a workspace,
 and a reload starts without it. Render compare's panes have it too, one for every pane
 with Sync cameras (see *The pivot point* under [Render compare](#render-compare)).
@@ -3481,6 +3525,22 @@ against each other where they overlap. Up to four per pane.
   layer's own copy of the cell, so two layers on two registrations draw each
   theirs; hiding the layer (its dot) hides them, and a Difference has none. Black
   lines show on a surface, not on the dark background around it.
+- **Another cell, from any volume** (since 2.89.0): the editor's **Cell** list names
+  the compared cell and every other cell the page has loaded, with its volume. A
+  layer pointed at another cell builds and draws that cell, with its own
+  annotations, where its volume's placement puts it (Display & context →
+  Volumes, [Placing volumes](#placing-volumes)): an RC1 cell in one pane and an
+  Inferior Monkey cell in the next, or both in one pane, each volume moved, turned
+  and scaled as the 3D render draws it. Two volumes' cells usually sit hundreds of
+  µm apart, and with **Sync cameras** on every pane shares one view: place them
+  near each other first (**Side by side** or **Align selected somas**), or untick
+  Sync cameras to frame each pane on its own cell. Choosing another cell takes off what the
+  layer drew, and Compare builds the new one; a cell unloaded since says so on the
+  layer. A Difference measures two renderings of the compared cell only, and says
+  so when a pane it would measure shows another cell; the report (Report…) lists
+  such a layer and draws only the compared cell's. Save… keeps which cell each
+  layer shows and every volume's placement, and Open… loads the other cells first
+  and puts the placements back.
 - **The editor** (a popover under the chip; Esc or a click away closes it, and a click
   in its color picker is not a click away; on a short window the bottom row's editors
   and menus open above their header, or are cut short and scroll) has

@@ -91,7 +91,14 @@ export function keptLayer(config) {
     b: config.b,
     scale: config.scale ?? null,
     registration: normalizeRegistration(config.registration),
+    // Another loaded cell the layer shows (2.89.0), by its key; null: the compared cell.
+    cell: cellKey(config.cell),
   };
+}
+
+/** A layer's cell as kept: a cell's key (`source/id`), or null for the compared cell. */
+export function cellKey(value) {
+  return typeof value === 'string' && value && value.length <= 200 ? value : null;
 }
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -136,6 +143,7 @@ export function restoredLayer(raw, slot = 0) {
     b: index(raw.b, MAX_PANES) ?? 1,
     scale: positive(raw.scale),
     registration: diff ? null : normalizeRegistration(raw.registration),
+    cell: diff ? null : cellKey(raw.cell),
   };
 }
 

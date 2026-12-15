@@ -34,6 +34,11 @@ import {
   fatRange, fatSegments, headSize, ringWidth, arrowReach, shaftRange, shaftSegments,
 } from './fatlines.js';
 import { rimSegments } from './errorlook.js';
+import {
+  composeParts, determinant as placementDeterminant, isIdentity as isIdentityPlacement,
+  isTranslation as isTranslationPlacement, linearInverse, normalizePlacement, placementMatrix, withTranslation,
+  IDENTITY as IDENTITY_PLACEMENT,
+} from './placement.js';
 
 const UP = new THREE.Vector3(0, 0, 1);
 
@@ -436,7 +441,12 @@ export class Renderer3D {
     this.look = 'render';
     this.graphSettings = null;
     this._nudges = new Map();  // marker slot -> [dx, dy, dz] um: a move not yet applied, drawn ahead
-    this.volumeOffsets = new Map(); // source -> THREE.Vector3, microns
+    // source -> its placement in the world frame (setPlacement, placement.js): the numbers,
+    // the 4 x 4 matrix and its inverse.  None is the identity.
+    this.placements = new Map();
+    // A key's volume where the key does not start with it (Render compare's L1, A1, ...):
+    // `(key) => source | null | undefined`, undefined to read it from the key.
+    this.sourceOfKey = null;
     this.zHide = new Map();    // key -> { min, max }: the Z range shown, volume microns
     // key -> { lo, hi, outside, above, below }: One slice at a time's fade (setSliceFade)
     this.sliceFade = new Map();
@@ -2061,10 +2071,10 @@ export class Renderer3D {
 
   /** A highlight at its cell's place, plus its slot's nudge. */
   _placeHighlight(object) {
-    this._place(object, this._sourceOf(object.userData.key));
-    // The move is the slot's own annotation's, not the rest of its z-slice's.
+    // The move is the slot's own annotation's, not the rest of its z-slice's; it is in the
+    // volume's frame, so a turned or scaled volume turns and scales it with it.
     const nudge = object.userData.extra ? null : this._nudges.get(object.userData.slot);
-    if (nudge) object.position.add(new THREE.Vector3(nudge[0], nudge[1], nudge[2]));
+    this._place(object, this._sourceOf(object.userData.key), nudge || null);
   }
 
   /**
@@ -2073,12 +2083,18 @@ export class Renderer3D {
    * X, Y and Z see them (Flip Z taken back).  What a manual move along Xp, Yp or Zp
    * follows.
    */
-  viewAxes() {
+  viewAxes(source = null) {
     this.camera.updateMatrixWorld(true);
     const e = this.camera.matrixWorld.elements;
+    const placed = source ? this.placements.get(source) : null;
+    const inv = placed && !placed.translation ? linearInverse(placed.placement) : null;
     const axis = (c) => {
       const v = new THREE.Vector3(e[c * 4], e[c * 4 + 1], e[c * 4 + 2]).normalize();
-      return [v.x, v.y, this.flipZ ? -v.z : v.z];
+      const w = [v.x, v.y, this.flipZ ? -v.z : v.z];
+      if (!inv) return w;
+      // A turned or scaled volume: the screen's axis in that volume's own frame.
+      const d = new THREE.Vector3(...[0, 1, 2].map((i) => inv[i][0] * w[0] + inv[i][1] * w[1] + inv[i][2] * w[2]));
+      return d.normalize().toArray();
     };
     return { right: axis(0), up: axis(1), out: axis(2) };
   }
@@ -2509,41 +2525,64 @@ export class Renderer3D {
     }
   }
 
-  // -- volume offsets -------------------------------------------------------
+  // -- volume placements -----------------------------------------------------
   // Every object is built in its own volume's micron frame. A per-volume
-  // translation lets cells from several volumes share the scene side by side
-  // or on top of one another (asked for 2026-09-17). Objects carry their
-  // volume in `userData.source`; picks and fly-to targets are converted, so
-  // what the readout shows and what Viking is told stay in each volume's own
-  // frame (ground rule 11: an ID, and a coordinate, travels with its volume).
-  // World = S · (local + offset), S the Flip Z mirror; both directions honor
-  // it, which also puts a flipped scene's pick readout right.
+  // placement (placement.js: translation, rotation and scale about an anchor,
+  // 2.89.0; a translation alone, "volume offsets", since 2026-09-17) lets cells
+  // from several volumes share the scene side by side or on top of one another.
+  // Objects carry their volume in `userData.source`; picks and fly-to targets are
+  // converted, so what the readout shows and what Viking is told stay in each
+  // volume's own frame (ground rule 11: an ID, and a coordinate, travels with its
+  // volume).  World = F · P · local, F the Flip Z mirror and P the placement; both
+  // directions honor it, which also puts a flipped scene's pick readout right.  A
+  // placement that mirrors (det < 0, alone or with Flip Z) needs nothing more:
+  // three.js draws a mesh whose world matrix mirrors with its faces' winding
+  // turned, so its normals and the side drawn follow.
 
-  /** The volume a scene key belongs to (`source/id`), or null. */
+  /** The volume a scene key belongs to (`source/id`, or what `sourceOfKey` says), or null. */
   _sourceOf(key) {
     if (!key) return null;
+    const own = this.sourceOfKey?.(key);
+    if (own !== undefined) return own || null;
     const text = String(key);
     const cut = text.indexOf('/');
     return cut > 0 ? text.slice(0, cut) : null;
   }
 
-  _place(object, source) {
+  /**
+   * Put an object where its volume's placement draws it.  `extra` is a further move in the
+   * volume's frame (a manual move drawn ahead of its Apply).  No placement is the identity,
+   * exactly as before placements: position, rotation and scale left at their defaults.
+   */
+  _place(object, source, extra = null) {
     object.userData.source = source || null;
-    const offset = source ? this.volumeOffsets.get(source) : null;
-    if (offset) object.position.copy(offset); else object.position.set(0, 0, 0);
+    const placed = source ? this.placements.get(source) : null;
+    if (!placed) {
+      object.position.set(0, 0, 0);
+      object.quaternion.identity();
+      object.scale.set(1, 1, 1);
+      if (extra) object.position.set(extra[0], extra[1], extra[2]);
+      return;
+    }
+    if (placed.translation && !extra) {
+      object.position.copy(placed.offset);
+      object.quaternion.identity();
+      object.scale.set(1, 1, 1);
+      return;
+    }
+    const parts = composeParts(placed.placement, extra);
+    object.position.fromArray(parts.position);
+    object.quaternion.copy(placed.quaternion);
+    object.scale.fromArray(parts.scale);
   }
 
-  /** Shift every object of one volume by `xyz` microns; zeros or null clear it. */
-  setVolumeOffset(source, xyz) {
-    const v = new THREE.Vector3();
-    if (Array.isArray(xyz)) v.set(Number(xyz[0]) || 0, Number(xyz[1]) || 0, Number(xyz[2]) || 0);
-    if (v.lengthSq() === 0) this.volumeOffsets.delete(source);
-    else this.volumeOffsets.set(source, v);
+  /** Every object of one volume, put where its placement draws it. */
+  _replace(source) {
     const maps = this._cellLayers();
     if (this.context) maps.push(this.context);
     for (const map of maps) {
       for (const object of map.values()) {
-        if (object.userData.source === source) object.position.copy(v);
+        if (object.userData.source === source) this._place(object, source);
       }
     }
     for (const object of this.highlightGroup.children) {
@@ -2552,26 +2591,84 @@ export class Renderer3D {
     // The Z-range and slice planes are in world space and move with the volume.
     for (const key of this._clippedKeys()) this._applyZHide(key);
     this._recomputeBounds();
+    if (this._pivot?.source === source) this._placePivotMark();
   }
 
-  /** One volume's shift as [x, y, z] microns (zeros when none). */
+  /**
+   * Place every object of one volume (placement.js's `{ t, r, s, anchor }`, any part left
+   * out the identity's); the identity or null puts it back in its own frame.  False for a
+   * placement that cannot be used.
+   */
+  setPlacement(source, placement) {
+    if (!source) return false;
+    const p = placement === null || placement === undefined ? null : normalizePlacement(placement);
+    if (placement && !p) return false;
+    if (!p || isIdentityPlacement(p)) {
+      if (!this.placements.has(source)) return true;
+      this.placements.delete(source);
+    } else {
+      const m = placementMatrix(p);
+      const matrix = new THREE.Matrix4().set(...m[0], ...m[1], ...m[2], ...m[3]);
+      const r = composeParts(p).rotation;
+      const quaternion = new THREE.Quaternion().setFromRotationMatrix(
+        new THREE.Matrix4().set(...r[0], 0, ...r[1], 0, ...r[2], 0, 0, 0, 0, 1));
+      this.placements.set(source, {
+        placement: p, matrix, inverse: matrix.clone().invert(), quaternion,
+        translation: isTranslationPlacement(p), offset: new THREE.Vector3(...p.t),
+        mirrors: placementDeterminant(p) < 0,
+      });
+    }
+    this._replace(source);
+    return true;
+  }
+
+  /** One volume's placement (`{ t, r, s, anchor, method, note }`; the identity when none). */
+  placement(source) {
+    const placed = this.placements.get(source);
+    return placed ? placed.placement : { ...IDENTITY_PLACEMENT, t: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1], anchor: [0, 0, 0] };
+  }
+
+  /** Every placement other than the identity, `{ source: placement }`. */
+  placementMap() {
+    const out = {};
+    for (const [source, placed] of this.placements) out[source] = placed.placement;
+    return out;
+  }
+
+  /** The volumes placed other than in their own frame (what the old `volumeOffsets` map listed). */
+  get volumeOffsets() { return this.placements; }
+
+  /** Move every object of one volume by `xyz` microns, its turn and scale kept; zeros or null clear the move. */
+  setVolumeOffset(source, xyz) {
+    const t = Array.isArray(xyz) ? [0, 1, 2].map((i) => Number(xyz[i]) || 0) : [0, 0, 0];
+    this.setPlacement(source, withTranslation(this.placement(source), t));
+  }
+
+  /** One volume's move as [x, y, z] microns (zeros when none). */
   volumeOffset(source) {
-    const v = this.volumeOffsets.get(source);
-    return v ? v.toArray() : [0, 0, 0];
+    return [...this.placement(source).t];
   }
 
-  /** Every non-zero shift, {source: [x, y, z]} -- what the session stores. */
+  /** Every non-zero move, {source: [x, y, z]} (what a session saved before 2.89.0). */
   volumeOffsetMap() {
     const out = {};
-    for (const [source, v] of this.volumeOffsets) out[source] = v.toArray();
+    for (const [source, placed] of this.placements) {
+      if (placed.placement.t.some((v) => v !== 0)) out[source] = [...placed.placement.t];
+    }
     return out;
   }
 
   /** A point in `source`'s frame -> where it is drawn (array of 3). */
   toWorld(point, source) {
     const p = Array.isArray(point) ? [point[0], point[1], point[2]] : [point.x, point.y, point.z];
-    const off = this.volumeOffset(source);
-    const out = [p[0] + off[0], p[1] + off[1], p[2] + off[2]];
+    const placed = source ? this.placements.get(source) : null;
+    let out;
+    if (!placed || placed.translation) {
+      const off = placed ? placed.placement.t : [0, 0, 0];
+      out = [p[0] + off[0], p[1] + off[1], p[2] + off[2]];
+    } else {
+      out = new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(placed.matrix).toArray();
+    }
     if (this.flipZ) out[2] = -out[2];
     return out;
   }
@@ -2580,14 +2677,50 @@ export class Renderer3D {
   toVolume(point, source) {
     const p = Array.isArray(point) ? [point[0], point[1], point[2]] : [point.x, point.y, point.z];
     if (this.flipZ) p[2] = -p[2];
-    const off = this.volumeOffset(source);
-    return [p[0] - off[0], p[1] - off[1], p[2] - off[2]];
+    const placed = source ? this.placements.get(source) : null;
+    if (!placed || placed.translation) {
+      const off = placed ? placed.placement.t : [0, 0, 0];
+      return [p[0] - off[0], p[1] - off[1], p[2] - off[2]];
+    }
+    return new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(placed.inverse).toArray();
+  }
+
+  /**
+   * A plane in `source`'s own frame (`normal`, `constant`, as THREE.Plane) as the world plane
+   * the GPU clips by: the placement, then Flip Z.  Under a translation alone (or none) it is
+   * made the way it always was, number for number.
+   */
+  _volumePlane(source, normal, constant) {
+    const placed = source ? this.placements.get(source) : null;
+    const f = this.flipZ ? -1 : 1;
+    if (!placed || placed.translation) {
+      const t = placed ? placed.placement.t : [0, 0, 0];
+      const shifted = constant - (normal[0] * t[0] + normal[1] * t[1] + normal[2] * t[2]);
+      return new THREE.Plane(new THREE.Vector3(normal[0], normal[1], f * normal[2]), shifted);
+    }
+    const plane = new THREE.Plane(new THREE.Vector3(...normal), constant).applyMatrix4(placed.matrix);
+    if (this.flipZ) plane.applyMatrix4(new THREE.Matrix4().makeScale(1, 1, -1));
+    return plane;
   }
 
   _pickInVolume() {
     if (!this.pickedPoint) return null;
     const [x, y, z] = this.toVolume(this.pickedPoint, this._sourceOf(this.pickedKey));
     return new THREE.Vector3(x, y, z);
+  }
+
+  /**
+   * Extent of one volume's cells as its placement draws them but for its move (`t` left
+   * out), before Flip Z, or null: where Side by side lines volumes up from.
+   */
+  placedBounds(source) {
+    const box = this.sourceBounds(source);
+    if (!box) return null;
+    const p = { ...this.placement(source), t: [0, 0, 0] };
+    const m = placementMatrix(p);
+    const matrix = new THREE.Matrix4().set(...m[0], ...m[1], ...m[2], ...m[3]);
+    const placed = new THREE.Box3(new THREE.Vector3(...box.min), new THREE.Vector3(...box.max)).applyMatrix4(matrix);
+    return { min: placed.min.toArray(), max: placed.max.toArray() };
   }
 
   /** Extent of one volume's cells in that volume's own frame, or null. */
@@ -3482,14 +3615,13 @@ export class Renderer3D {
     const range = this.zHide.get(key);
     if (!range) return null;
     const source = this._sourceOf(key);
-    const shift = (source && this.volumeOffsets.get(source)?.z) || 0;
-    const f = this.flipZ ? -1 : 1;  // world z = f * (z + shift)
+    // In the volume's frame, then placed and mirrored (_volumePlane).
     const planes = [];
     if (range.max !== null) {
-      planes.push(new THREE.Plane(new THREE.Vector3(0, 0, -f), range.max + Z_HIDE_SLACK_UM + shift));
+      planes.push(this._volumePlane(source, [0, 0, -1], range.max + Z_HIDE_SLACK_UM));
     }
     if (range.min !== null) {
-      planes.push(new THREE.Plane(new THREE.Vector3(0, 0, f), -(range.min - Z_HIDE_SLACK_UM + shift)));
+      planes.push(this._volumePlane(source, [0, 0, 1], -(range.min - Z_HIDE_SLACK_UM)));
     }
     return planes;
   }
@@ -3556,10 +3688,8 @@ export class Renderer3D {
     const fade = this.sliceFade.get(key);
     if (!fade) return null;
     const source = this._sourceOf(key);
-    const shift = (source && this.volumeOffsets.get(source)?.z) || 0;
-    const f = this.flipZ ? -1 : 1;
-    const atLeast = (z) => new THREE.Plane(new THREE.Vector3(0, 0, f), -(z + shift));
-    const atMost = (z) => new THREE.Plane(new THREE.Vector3(0, 0, -f), z + shift);
+    const atLeast = (z) => this._volumePlane(source, [0, 0, 1], -z);
+    const atMost = (z) => this._volumePlane(source, [0, 0, -1], z);
     const [higher, lower] = this.flipZ ? [fade.below, fade.above] : [fade.above, fade.below];
     return {
       outside: fade.outside,
@@ -4966,10 +5096,9 @@ export class Renderer3D {
       object.userData.paths = paths;
       object.userData.umpp = umpp;
     }
-    this._place(object, source);
     // A manual move not yet applied draws the chosen ring where it is going.
     const nudge = extra ? null : this._nudges.get(slot);
-    if (nudge) object.position.add(new THREE.Vector3(nudge[0], nudge[1], nudge[2]));
+    this._place(object, source, nudge || null);
     object.visible = !this._hiddenCells.has(item.key);
     this.highlightGroup.add(object);
     if (object.userData.clipped) this._applyZHide(item.key);

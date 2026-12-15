@@ -13,9 +13,12 @@
 // that cell), its registration and its manual moves (where its annotations are,
 // not how they are drawn).  A look may also set the view it is meant to be seen
 // in (`scene`, Display's Light background and 2D boxes): Golgi's light flatmount.
-// That is the whole page's, not the cell's, so a look is matched without it.
+// That is the whole page's, not the cell's, so a look is matched without it.  A look
+// may also place its cell's volume (`placement`, 2.89.0: moved, turned and scaled into
+// the world frame, placement.js); that is the volume's, so it too is left out of
+// matching, and saving a cell keeps it only when the cell's volume is placed.
 //
-//   { id, name, by, note, render: {...}, display: {...}, opacity, scene?: {...} }
+//   { id, name, by, note, render: {...}, display: {...}, opacity, scene?: {...}, placement?: {...} }
 //
 // Applied, `render` is completed from the render defaults and `display` from the
 // display defaults: a visualization sets the whole look, so what it leaves out is
@@ -23,6 +26,7 @@
 
 import { DEFAULT_DISPLAY, normalizeDisplay } from './state.js';
 import { effectiveSignature, normalizeRender, retiredNote } from './renderoptions.js';
+import { keptPlacement, readPlacement } from './placement.js';
 
 /** Where this browser keeps the visualizations a person saved. */
 export const STORE_KEY = 'sbfsem.visualizations.v1';
@@ -214,6 +218,7 @@ export function normalizeVisualization(raw, { id = null } = {}) {
   const render = raw.render && typeof raw.render === 'object' && !Array.isArray(raw.render) ? raw.render : {};
   const display = raw.display && typeof raw.display === 'object' && !Array.isArray(raw.display) ? raw.display : {};
   const scene = normalizeScene(raw.scene);
+  const placement = lookPlacement(raw.placement);
   // A look saved with a technique the app no longer offers (2.57.0): what applying it says.
   const retired = retiredNote(render);
   return {
@@ -225,8 +230,19 @@ export function normalizeVisualization(raw, { id = null } = {}) {
     display: lookDisplay(display),
     opacity: clamp01(raw.opacity, 0.92),
     ...(scene ? { scene } : {}),
+    ...(placement ? { placement } : {}),
     ...(retired ? { retired } : {}),
   };
+}
+
+/**
+ * Where a look places its cell's volume (2.89.0): the placement read and checked, as the server
+ * keeps one (placement.js `keptPlacement`), or null for none, the identity, or one that does not read.
+ */
+export function lookPlacement(raw) {
+  if (raw === null || raw === undefined) return null;
+  const { placement, problems } = readPlacement(raw);
+  return placement && !problems.length ? keptPlacement(placement) : null;
 }
 
 /** A look's view settings: the SCENE_KEYS it sets, each true or false, or null when it sets none. */
@@ -243,10 +259,13 @@ export function slug(name) {
     .slice(0, 60) || 'visualization';
 }
 
-/** The look of a cell as a visualization named `name` (what Save keeps). */
-export function fromCell(record, name, { by = '', note = '' } = {}) {
+/**
+ * The look of a cell as a visualization named `name` (what Save keeps); `placement`, where the
+ * cell's volume is placed now, is kept with it unless it is the identity.
+ */
+export function fromCell(record, name, { by = '', note = '', placement = null } = {}) {
   return normalizeVisualization({
-    name, by, note, render: record.render, display: record.display, opacity: record.opacity,
+    name, by, note, render: record.render, display: record.display, opacity: record.opacity, placement,
   });
 }
 
@@ -354,6 +373,7 @@ export function toFile(list, now = new Date()) {
       display: diff(clean.display, lookDisplay(DEFAULT_DISPLAY)),
       opacity: clean.opacity,
       ...(clean.scene ? { scene: clean.scene } : {}),
+      ...(clean.placement ? { placement: clean.placement } : {}),
     };
   });
   return `${JSON.stringify({

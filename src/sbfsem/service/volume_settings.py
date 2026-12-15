@@ -18,9 +18,12 @@ Settings tab's Volumes card (James Kuchenbecker, #ai-requests 1793414193.734589,
 
 Only defaults may be changed (the user's decision, 2026-12-08): Flip Z, the
 section correction and the live registration a load gets when it names none,
-and a note.  None of them changes the geometry built from a given setting (the
+a note, and (2.89.0) the volume's placement in the world frame where volumes
+meet (:mod:`sbfsem.core.placement`: translation, rotation and scale, identity by
+default).  None of them changes the geometry built from a given setting (the
 correction and the registration a cell was loaded with are in its copy tag and
-the mesh key already), so no ``GEOMETRY_VERSION`` bump is needed.  A change
+the mesh key already; a placement is drawn, never built), so no
+``GEOMETRY_VERSION`` bump is needed.  A change
 reaches the web app and the API's defaults; the library's volume table and its
 MATLAB-faithful defaults are not touched (CLAUDE.md ground rule 1).
 """
@@ -39,6 +42,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from sbfsem.core.placement import PlacementError, clean_placement
 
 try:  # POSIX; a Windows checkout runs one process and needs no file lock.
     import fcntl
@@ -79,7 +84,9 @@ class VolumeParameter:
     label: str
     #: ``text``, ``integer``, ``boolean``, ``choice``, ``scale`` (three numbers,
     #: nm/pixel X, nm/pixel Y, nm/section Z), ``sections`` (a list of section
-    #: numbers), ``timestamp`` (UTC) or ``number``.
+    #: numbers), ``timestamp`` (UTC), ``number`` or ``placement`` (an object: ``t``,
+    #: ``r``, ``s`` and ``anchor``, three numbers each, ``method``, ``note`` and the
+    #: ``matrix`` they make; null for the identity).
     type: str
     meaning: str
     #: Where its value comes from: ``volume table`` (built into this server),
@@ -199,6 +206,15 @@ PARAMETERS: tuple[VolumeParameter, ...] = (
     VolumeParameter("note", "Note", "text",
                     f"A note on the volume for everyone who opens it, up to {NOTE_MAX} characters",
                     "server", "editable", api=_VOLUMES),
+    VolumeParameter("placement", "Placement", "placement",
+                    "Where the volume sits in the world frame volumes share, for display only: "
+                    "x_world = R · (S · (x − anchor)) + anchor + t, with x in the volume's own frame "
+                    "(µm), S = diag(s) (1, 1, 1 unless set; a negative value mirrors), R the turns r "
+                    "about x, then y, then z in degrees (fixed axes), and t in µm; matrix is the 4 × 4 "
+                    "they make, row-major for column vectors. Null is the identity. It never changes a "
+                    "mesh or a measurement, which stay in the volume's own µm; a person may also place "
+                    "a volume for themselves, in their browser", "server", "editable", unit="µm, °",
+                    api=_VOLUMES),
     VolumeParameter("invert", "Light background", "boolean",
                     "The Display panel's Light background; each browser keeps its own today",
                     "browser", "candidate"),
@@ -261,6 +277,11 @@ def clean_value(key: str, value: Any, *, has_transforms: bool = True) -> Any:
                 "This volume's section transforms are not read here, so its cells are always at "
                 "their stored positions: there is no live registration to switch")
         return value
+    if key == "placement":
+        try:
+            return clean_placement(value)
+        except PlacementError as exc:
+            raise VolumeSettingsError(f"placement: {exc}") from exc
     if key == "default_correction":
         if value not in CORRECTION_CHOICES:
             raise VolumeSettingsError(

@@ -197,6 +197,8 @@ export class Renderer3D {
     this.surfaces = new Map(); this.wires = new Map(); this.points = new Map();
     // The colors a surface and its points were last given, and the options of the rings.
     this.colors = new Map(); this.pointColors = new Map(); this.discOpts = new Map();
+    // Where each volume is placed (2.89.0), as Render compare tells it.
+    this.placed = new Map();
     // The controls tell the view about a camera change, whoever made it (a drag, or a framing); a pane
     // framed while it was out of sight (paused here, a container with no size there) has not been framed
     // against a real size, and frames itself the first time it has one (updateSize).
@@ -331,6 +333,10 @@ export class Renderer3D {
     for (const fn of this.changeHandlers) fn();
   }
   dispose() { this.disposed = true; }
+  setPlacement(source, placement) {
+    this.calls.push(['setPlacement', source, placement]);
+    if (placement) this.placed.set(source, placement); else this.placed.delete(source);
+  }
 }`;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sbfsem-compare-test-'));
 for (const name of ['compare.js', 'comparelayers.js', 'api.js', 'jobcard.js', 'loadprogress.js', 'state.js',
@@ -339,7 +345,7 @@ for (const name of ['compare.js', 'comparelayers.js', 'api.js', 'jobcard.js', 'l
   'renderconflicts.js', 'renderfallback.js', 'conflictpanel.js', 'viewcube.js', 'settings.js', 'damaged.js',
   'drawer.js', 'layout.js',
   'registrations.js', 'pivot.js', 'renderpanel.js', 'errorpaint.js', 'errorlook.js', 'comparesettings.js',
-  'comparefile.js']) {
+  'comparefile.js', 'placement.js']) {
   let text = fs.readFileSync(path.join(jsDir, name), 'utf8');
   text = text.replace("'./render3d.js'", "'./render3d_stub.js'");
   fs.writeFileSync(path.join(tmp, name), text);
@@ -5674,6 +5680,134 @@ test('settings: a restored layer with annotations ticked draws them at the first
   await fresh.build(record);
   await until(() => calls(fresh.panes[0].renderer, 'setDiscs').length === 1, 'the rings');
   assert.equal(calls(fresh.panes[0].renderer, 'setDiscs')[0][2], `A${L(fresh, 0).id}`);
+});
+
+// -- placements and layers on other cells (2.89.0) ---------------------------------
+const rc1 = { key: 'r:5', id: 5, source: 'RC1', loadGen: 1, summary: { data_stamp: '2026-12-01T00:00:00', n_nodes: 50 } };
+const moved = { t: [100, 0, 0], r: [0, 0, 90], s: [1, 1, 1], anchor: [0, 0, 0], method: 'typed', note: '' };
+
+test('placement: a volume placed reaches every pane, a pane added later, and none once let go', async () => {
+  resetServer();
+  const { view } = makeView(2);
+  view.setPlacement('RC1', moved);
+  assert.deepEqual(view.panes.map((p) => p.renderer.placed.get('RC1')), [moved, moved]);
+  view.setPaneCount(3);
+  assert.deepEqual(view.panes[2].renderer.placed.get('RC1'), moved, 'a new pane draws it placed too');
+  view.setPlacement('RC1', null);
+  assert.ok(view.panes.every((p) => !p.renderer.placed.has('RC1')));
+});
+
+test('other cell: a layer shows another loaded cell of another volume, built as that cell and drawn as that volume', async () => {
+  resetServer();
+  setLoaded('r:5', 1);
+  const cells = [record, rc1];
+  const { view, statuses } = makeView(2, { cells: () => cells, cell: () => record });
+  try {
+    const layer = view.panes[1].layers[0];
+    assert.deepEqual(view.panes[1].cellSelect.children.map((o) => o.value), ['', 'r:5']);
+    view.setLayerCell(layer, 'r:5');
+    assert.equal(layer.config.cell, 'r:5');
+    assert.match(statuses.at(-1)[0], /c5 · RC1\. Press Compare/);
+    await view.build(record);
+    await idle(view);
+    const asked = meshJobs().map(([, p]) => p);
+    assert.ok(asked.includes('/api/neurons/RC1/5/mesh-job'), asked.join(' '));
+    assert.ok(asked.includes('/api/neurons/NeitzInferiorMonkey/1/mesh-job'), asked.join(' '));
+    assert.deepEqual(view.panes.map((p) => p.layers[0].state), ['ready', 'ready']);
+    assert.equal(layer.builtGen, rc1.loadGen);
+    // Each key in a pane belongs to the volume of the cell it draws.
+    const r = view.panes[1].renderer;
+    assert.equal(r.sourceOfKey(layer.key), 'RC1');
+    assert.equal(r.sourceOfKey(`A${layer.id}`), 'RC1');
+    assert.equal(view.panes[0].renderer.sourceOfKey(view.panes[0].layers[0].key), 'NeitzInferiorMonkey');
+    assert.equal(r.sourceOfKey('cmp-shift'), 'NeitzInferiorMonkey', 'the pane\'s overlays are the compared cell\'s');
+    assert.equal(r.sourceOfKey('somewhere'), undefined);
+    assert.deepEqual(view.shownSources(), ['NeitzInferiorMonkey', 'RC1']);
+    // A report is the compared cell's: the other cell's rendering is listed, not drawn.
+    view.reportCamera = () => null;   // the stub renderer has no camera to read
+    const report = view.reportSources().renderings.find((x) => x.ref === layer.key);
+    assert.equal(report.built, false);
+    assert.match(report.why, /another cell/);
+    // Back to the compared cell: what was drawn is taken off, and Compare builds it again.
+    view.setLayerCell(layer, null);
+    assert.equal(layer.config.cell, null);
+    assert.equal(layer.mesh, null);
+    assert.ok(!r.meshes.has(layer.key));
+    // Unloaded since: the layer says so rather than build another cell.
+    view.setLayerCell(layer, 'r:5');
+    unload('r:5');
+    cells.pop();
+    await view.build(record);
+    await idle(view);
+    assert.equal(layer.state, 'error-build');
+    assert.match(banner(view.panes[1]).textContent, /r:5 is not loaded in this page/);
+  } finally {
+    unload('r:5');
+  }
+});
+
+test('other cell: a Difference measures the compared cell only, and is never pointed at another', async () => {
+  resetServer();
+  setLoaded('r:5', 1);
+  const { view } = makeView(4, { cells: () => [record, rc1] });
+  try {
+    const diff = view.panes[3].layers[0];
+    assert.equal(diff.config.tech, 'diff');
+    view.setLayerCell(diff, 'r:5');
+    assert.equal(diff.config.cell ?? null, null, 'a Difference shows no other cell');
+    view.setLayerCell(view.panes[0].layers[0], 'r:5');
+    assert.match(view._diffSources(diff).problem, /shows another cell/);
+    await view.build(record);
+    await idle(view);
+    assert.equal(posts('mesh-diff-job').length, 0, 'no Difference across two cells');
+  } finally {
+    unload('r:5');
+  }
+});
+
+test('Save and Open (2.89.0): each volume\'s placement and a layer on another cell come back', async () => {
+  resetServer();
+  setLoaded('r:5', 1);
+  const cells = [record, rc1];
+  const { view } = makeView(2, { cells: () => cells });
+  try {
+    view.setPlacement('RC1', moved);
+    view.setLayerCell(view.panes[1].layers[0], 'r:5');
+    await view.build(record);
+    await idle(view);
+    const held = await savedAndRead(view);
+    assert.deepEqual(Object.keys(held.placements).sort(), ['NeitzInferiorMonkey', 'RC1']);
+    assert.deepEqual(held.placements.RC1.t, [100, 0, 0]);
+    assert.deepEqual(held.placements.RC1.r, [0, 0, 90]);
+    assert.deepEqual([held.placements.NeitzInferiorMonkey.t, held.placements.NeitzInferiorMonkey.s],
+      [[0, 0, 0], [1, 1, 1]], 'the compared cell\'s volume, in its own frame');
+    const kept = held.panes[1].layers[0].cell;
+    assert.deepEqual([kept.key, kept.source, kept.id], ['r:5', 'RC1', 5]);
+    assert.equal(held.panes[0].layers[0].cell, undefined, 'the compared cell\'s layer names no other');
+    // Another page with both cells loaded: everything as it was, nothing built.
+    const { view: other } = makeView(2, { cells: () => cells });
+    const before = server.log.length;
+    const result = await other.openSaved(held, record);
+    assert.equal(result.current, true);
+    assert.deepEqual(result.missing, []);
+    assert.deepEqual(result.placements.RC1.t, [100, 0, 0]);
+    assert.ok(!server.log.slice(before).some(([, p]) => /job/.test(p)), 'nothing built or measured');
+    assert.equal(other.panes[1].layers[0].config.cell, 'r:5');
+    assert.deepEqual(other.panes.map((p) => p.layers[0].state), ['ready', 'ready']);
+    assert.deepEqual(other.panes[1].renderer.placed.get('RC1').t, [100, 0, 0]);
+    assert.ok(!other.panes[0].renderer.placed.has('NeitzInferiorMonkey'), 'the identity is no placement');
+    // A page without c5: that layer is left unbuilt, and said so.
+    const { view: third } = makeView(2, { cells: () => [record] });
+    const missed = await third.openSaved(held, record);
+    assert.equal(missed.missing.length, 1);
+    assert.match(missed.missing[0], /r:5 is not loaded in this page/);
+    assert.equal(third.panes[1].layers[0].mesh, null);
+    // A placement the file holds that does not read is left out.
+    const bad = await makeView(1).view.openSaved({ ...held, placements: { RC1: { t: [1, 2] }, X: 'no' } }, record);
+    assert.deepEqual(Object.keys(bad.placements), []);
+  } finally {
+    unload('r:5');
+  }
 });
 
 // -- run -------------------------------------------------------------------

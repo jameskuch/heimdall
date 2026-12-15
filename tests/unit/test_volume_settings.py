@@ -29,7 +29,8 @@ from sbfsem_web.app import create_app
 from sbfsem_web.auth import UserStore
 from sbfsem_web.viking import VIKING_COOKIE
 
-BUILTIN = {"flip_z": False, "default_correction": "neighbor", "default_registration": True, "note": ""}
+BUILTIN = {"flip_z": False, "default_correction": "neighbor", "default_registration": True, "note": "",
+           "placement": None}
 
 
 # --- the store ---------------------------------------------------------------
@@ -105,11 +106,36 @@ def test_history_is_newest_first_limited_and_only_for_the_volumes_asked(tmp_path
     assert [e["new"] for e in store.history(volumes={"RC1"})] == ["n3", "n1"]
 
 
+def test_a_placement_is_kept_whole_with_its_matrix_and_the_identity_is_no_change(tmp_path):
+    store = VolumeSettingsStore(tmp_path)
+    placed = {"t": [120, 0, 0], "r": [0, 0, 90], "s": [1, 1, 1.4], "anchor": [50, 60, 7],
+              "note": "IPL ratio 1.4"}
+    [entry] = store.change("NeitzInferiorMonkey", {"placement": placed}, builtin=BUILTIN, user="a",
+                           viking_name="NeitzInferiorMonkey")
+    kept = store.effective("NeitzInferiorMonkey", BUILTIN)["placement"]
+    assert kept["t"] == [120.0, 0.0, 0.0] and kept["s"] == [1.0, 1.0, 1.4] and kept["method"] == "typed"
+    assert len(kept["matrix"]) == 4 and kept["matrix"][3] == [0.0, 0.0, 0.0, 1.0]
+    assert entry["old"] is None and entry["new"] == kept and entry["builtin"] is None
+    # Another process reads the same numbers, bit for bit.
+    again = VolumeSettingsStore(tmp_path).effective("NeitzInferiorMonkey", BUILTIN)["placement"]
+    assert again == kept
+    # The same placement again is no change; the identity puts the built-in back.
+    assert store.change("NeitzInferiorMonkey", {"placement": placed}, builtin=BUILTIN, user="a") == []
+    [back] = store.change("NeitzInferiorMonkey", {"placement": {"t": [0, 0, 0]}}, builtin=BUILTIN, user="b")
+    assert back["old"] == kept and back["new"] is None
+    assert store.overrides() == {}
+    # A placement that cannot be used keeps nothing, and says why.
+    with pytest.raises(VolumeSettingsError, match="placement: each scale"):
+        store.change("RC1", {"placement": {"s": [0, 1, 1]}}, builtin=BUILTIN, user="a")
+    with pytest.raises(VolumeSettingsError, match="placement: .*three numbers"):
+        clean_value("placement", {"t": [1, 2]})
+
+
 # --- the parameter list --------------------------------------------------------
 
 
 def test_the_parameter_list_names_every_editable_key_and_each_status():
-    assert set(EDITABLE) == {"flip_z", "default_correction", "default_registration", "note"}
+    assert set(EDITABLE) == {"flip_z", "default_correction", "default_registration", "note", "placement"}
     assert {p.status for p in PARAMETERS} == {"editable", "read-only", "candidate"}
     keys = [p.key for p in PARAMETERS]
     assert len(keys) == len(set(keys))
@@ -141,7 +167,8 @@ def test_the_service_s_defaults_follow_the_changes_and_the_library_s_do_not(tmp_
     svc = SbfsemService(offline=True, section_corrections="neighbor", live_registration=True,
                         volume_settings=store)
     assert svc.builtin_volume_settings("RC2") == {"flip_z": True, "default_correction": "neighbor",
-                                                  "default_registration": True, "note": ""}
+                                                  "default_registration": True, "note": "",
+                                                  "placement": None}
     store.change("RC2", {"flip_z": False, "default_correction": "off", "note": "hi"},
                  builtin=svc.builtin_volume_settings("RC2"), user="a")
     store.change("RPC1", {"default_registration": False},
@@ -265,6 +292,27 @@ def test_a_reviewer_changes_the_volume_they_review_and_no_other(viking):
     # The history shows only volumes this account may open.
     history = viking.get("/api/volumes/settings").json()["history"]
     assert [(e["volume"], e["key"]) for e in history] == [("RC1", "flip_z")]
+
+
+def test_a_reviewer_places_a_volume_for_everyone_and_the_list_serves_it(viking):
+    rc1 = next(v for v in viking.get("/api/volumes").json() if v["name"] == "RC1")
+    assert rc1["placement"] is None
+    placed = {"t": [-300, 25, 0], "r": [0, 0, 30], "s": [1, 1, -1], "anchor": [0, 0, 0]}
+    answer = viking.put("/api/volumes/RC1/settings", json={"changes": {"placement": placed}})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["values"]["placement"]["s"] == [1.0, 1.0, -1.0]
+    rc1 = next(v for v in viking.get("/api/volumes").json() if v["name"] == "RC1")
+    assert rc1["placement"]["t"] == [-300.0, 25.0, 0.0] and len(rc1["placement"]["matrix"]) == 4
+    assert viking.get("/api/volumes/RC1").json()["placement"] == rc1["placement"]
+    # Annotate on RC2 is not enough to place it.
+    assert viking.put("/api/volumes/RC2/settings",
+                      json={"changes": {"placement": placed}}).status_code == 403
+    bad = viking.put("/api/volumes/RC1/settings", json={"changes": {"placement": {"r": [999, 0, 0]}}})
+    assert bad.status_code == 400 and "placement" in bad.json()["detail"]
+    cleared = viking.put("/api/volumes/RC1/settings", json={"changes": {"placement": None}})
+    assert cleared.status_code == 200 and cleared.json()["values"]["placement"] is None
+    history = viking.get("/api/volumes/settings").json()["history"]
+    assert [(e["key"], e["new"] is None) for e in history] == [("placement", True), ("placement", False)]
 
 
 def test_a_change_must_be_json_and_name_what_it_changes(viking):

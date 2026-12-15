@@ -44,6 +44,12 @@ is checked here, on synthetic meshes, so it needs no cell:
   a click names the surface; with Through the surface on, drawn over it and a click
   names the skeleton, as lines and as tubes (front faces only), kept through an
   opacity change; off again, hidden again and tubes two-sided.
+* ``placement`` -- a volume's placement (2.89.0): the identity draws the same pixels and
+  leaves every matrix alone; a move alone is the old volume offset; a scale of −1 along Z
+  draws what Flip Z draws, and with Flip Z the unplaced pixels (a mirror lit and wound
+  right); under a turn and a scale about an anchor the drawn vertices sit where
+  ``toWorld`` says, ``toVolume`` takes them back, the Z range keeps the vertices whose own
+  Z is in it and Side by side's bounds leave the move out.
 * ``undo`` -- needs ``--cell ID``: undo and redo put back a cell's Z range, a
   crop, Hold and a context sheet, and the gradient editor's preview never lands
   in the saved view.
@@ -672,6 +678,125 @@ def planes(c: Chrome, r: Report):
         r.check(f'{kind}: the checks looked at vertices', sum(seen for _n, _b, seen in data['steps']) > 1000, data['steps'][:4])
 
 
+# -- placement ----------------------------------------------------------------------
+
+def placement(c: Chrome, r: Report):
+    r.start('placement')
+    out = js(c, r"""(() => {
+      const W = 400; const H = 300; const res = {};
+      const grab = (x) => {
+        x._syncPlanes(); x.webgl.render(x.scene, x.camera);
+        const gl = x.webgl.getContext();
+        const px = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
+        gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return px;
+      };
+      const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) {
+        if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n += 1; } return n; };
+      const lit = (px) => { let n = 0; for (let i = 0; i < px.length; i += 4) {
+        if (Math.abs(px[i] - px[0]) + Math.abs(px[i + 1] - px[1]) + Math.abs(px[i + 2] - px[2]) > 60) n += 1; } return n; };
+      // A fixed camera off the axes, so a mirror or a turn would show.
+      const look = (x) => {
+        const t = x.controls.target; t.set(20, 20, 0); x.camera.up.set(0, 0, 1);
+        x.camera.position.set(80, -60, 70); x.camera.lookAt(t); x.controls.update();
+      };
+      const make = () => {
+        const x = window.__make(W, H); x.setPaused(true); x.setAxesVisible(false);
+        x.setMesh('V/1', window.__sheet(60), { color: '#ffd400', opacity: 1 });
+        x.resetView(); look(x); return x;
+      };
+      const IDENT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+      const x = make();
+      const plain = grab(x);
+      // 1. The identity, with an anchor and a note: nothing moves, not a bit.
+      const okIdentity = x.setPlacement('V', { t: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1], anchor: [7, 7, 7], note: 'here' });
+      const obj = x.meshes.get('V/1'); obj.updateMatrix();
+      res.identity = { ok: okIdentity, placed: x.placements.size, differ: differ(plain, grab(x)),
+        matrix: Array.from(obj.matrix.elements).every((v, i) => v === IDENT[i]), lit: lit(plain) };
+      // 2. A move alone: the old volume offset, to the bit.
+      x.setPlacement('V', { t: [10, -4, 2] });
+      res.move = { position: obj.position.toArray(), quaternion: obj.quaternion.toArray(), scale: obj.scale.toArray(),
+        world: x.toWorld([1, 2, 3], 'V'), back: x.toVolume(x.toWorld([1, 2, 3], 'V'), 'V') };
+      x.setPlacement('V', null);
+      // 3. A mirror: s = (1, 1, -1) draws what Flip Z draws, and with Flip Z the plain pixels.
+      x.setFlipZ(true); look(x); const flipped = grab(x);
+      x.setFlipZ(false); x.setPlacement('V', { s: [1, 1, -1] }); look(x); const mirrored = grab(x);
+      x.setFlipZ(true); look(x); const both = grab(x);
+      x.setFlipZ(false); x.setPlacement('V', null); look(x);
+      res.mirror = { flipVsMirror: differ(flipped, mirrored), bothVsPlain: differ(both, plain),
+        mirroredLit: lit(mirrored), flippedDiffers: differ(flipped, plain) };
+      // 4. A turn and a scale about an anchor, with and without Flip Z.
+      const P = { t: [5, -3, 2], r: [30, -20, 75], s: [1.5, 0.8, -1.2], anchor: [10, 10, 0] };
+      res.turn = [];
+      for (const flip of [false, true]) {
+        x.setFlipZ(flip); x.setPlacement('V', P);
+        const part = x._meshPart('V/1', 'surface'); part.updateMatrixWorld(true);
+        const pos = part.geometry.attributes.position;
+        let where = 0; let back = 0; let n = 0;
+        const v = part.position.clone();
+        for (let i = 0; i < pos.count; i += 37) {
+          const own = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+          v.set(...own).applyMatrix4(part.matrixWorld);
+          const said = x.toWorld(own, 'V');
+          where = Math.max(where, Math.hypot(v.x - said[0], v.y - said[1], v.z - said[2]));
+          const again = x.toVolume(said, 'V');
+          back = Math.max(back, Math.hypot(again[0] - own[0], again[1] - own[1], again[2] - own[2]));
+          n += 1;
+        }
+        // The Z range: kept are the vertices whose own Z is within it (and its slack).
+        x.setZHide('V/1', { min: -1, max: 1.5 });
+        const planes = x._zPlanes('V/1');
+        let wrong = 0; let kept = 0; let checked = 0;
+        for (let i = 0; i < pos.count; i += 11) {
+          const z = pos.getZ(i);
+          const near = Math.min(Math.abs(z - (-1)), Math.abs(z - 1.5));
+          if (near < 0.2) continue;   // the slack's own band
+          v.set(pos.getX(i), pos.getY(i), z).applyMatrix4(part.matrixWorld);
+          const inside = planes.every((pl) => pl.distanceToPoint(v) >= 0);
+          if (inside !== (z > -1 && z < 1.5)) wrong += 1;
+          if (inside) kept += 1;
+          checked += 1;
+        }
+        x.setZHide('V/1', {});
+        res.turn.push({ flip, where, back, n, wrong, kept, checked, mirrors: x.placements.get('V').mirrors });
+      }
+      x.setFlipZ(false);
+      // 5. Side by side lines volumes up from their bounds as placed, the move left out.
+      x.setPlacement('V', { t: [100, 0, 0], r: [0, 0, 90] });
+      res.bounds = x.placedBounds('V');
+      x.setPlacement('V', null);
+      res.after = { differ: differ(plain, grab(x)), placed: x.placements.size };
+      x.dispose(); x.__div.remove();
+      return res;
+    })()""")
+    ident = out['identity']
+    r.check('the identity is accepted and kept as no placement', ident['ok'] and ident['placed'] == 0, ident)
+    r.check('the identity draws the same pixels and leaves the object\'s matrix the identity',
+            ident['differ'] == 0 and ident['matrix'] and ident['lit'] > 1000, ident)
+    move = out['move']
+    r.check('a move alone sets the position only, as the old volume offset did',
+            move['position'] == [10, -4, 2] and move['quaternion'] == [0, 0, 0, 1] and move['scale'] == [1, 1, 1], move)
+    r.check('a move alone: toWorld adds it and toVolume takes it back exactly',
+            move['world'] == [11, -2, 5] and move['back'] == [1, 2, 3], move)
+    mirror = out['mirror']
+    r.check('Flip Z changes the picture (the camera is off the axes)', mirror['flippedDiffers'] > 500, mirror)
+    r.check('a scale of −1 along Z draws what Flip Z draws, lit and wound the same', mirror['flipVsMirror'] == 0
+            and mirror['mirroredLit'] > 1000, mirror)
+    r.check('a scale of −1 along Z with Flip Z draws the unplaced pixels', mirror['bothVsPlain'] == 0, mirror)
+    for turn in out['turn']:
+        flip = 'with Flip Z' if turn['flip'] else 'without Flip Z'
+        r.check(f'turned and scaled about an anchor, {flip}: each drawn vertex is where toWorld says',
+                turn['n'] > 50 and turn['where'] < 1e-4, turn)
+        r.check(f'turned and scaled, {flip}: toVolume takes every point back', turn['back'] < 1e-6, turn)
+        r.check(f'turned and scaled, {flip}: the Z range keeps the vertices whose own Z is in it',
+                turn['checked'] > 100 and turn['wrong'] == 0 and 0 < turn['kept'] < turn['checked'], turn)
+        r.check(f'a negative scale is known to mirror, {flip}', turn['mirrors'] is True, turn)
+    b = out['bounds']
+    r.check('Side by side\'s bounds are the turned extent, the move left out',
+            all(abs(u - v) < 1e-6 for u, v in zip(b['min'][:2] + b['max'][:2], [-40, 0, 0, 40], strict=True)), b)
+    r.check('let go again, the pixels are the plain ones', out['after'] == {'differ': 0, 'placed': 0}, out['after'])
+
+
 # One annotation drawn alone in a fresh renderer, in orthographic view, looked at from
 # `elev` degrees above its section plane (0 is edge-on, along -Y; 90 is along -Z), with
 # `umpp` microns a CSS pixel.  The ring's radius and the outline's size follow the zoom,
@@ -1048,11 +1173,11 @@ def main() -> int:
     parser.add_argument('--url', default='http://127.0.0.1:8765', help='the dev server')
     parser.add_argument('--chrome', help='Chrome for Testing, if not in Playwright\'s cache')
     parser.add_argument('--cell', type=int, help='load this cell for the undo checks')
-    parser.add_argument('--only', help='comma list of: lifecycle, layers, planes, glow, edgeon, skeleton, undo')
+    parser.add_argument('--only', help='comma list of: lifecycle, layers, planes, glow, edgeon, skeleton, placement, undo')
     parser.add_argument('--cycles', type=int, default=20, help='Render compare pane rebuilds')
     parser.add_argument('-v', '--verbose', action='store_true')
     args = parser.parse_args()
-    wanted = set((args.only or 'lifecycle,layers,planes,glow,edgeon,skeleton,undo').split(','))
+    wanted = set((args.only or 'lifecycle,layers,planes,glow,edgeon,skeleton,placement,undo').split(','))
     report = Report(args.verbose)
     chrome = find_chrome(args.chrome)
     page = open_page(chrome, args.url)
@@ -1081,6 +1206,8 @@ def main() -> int:
             run('edgeon', edgeon)
         if 'skeleton' in wanted:
             run('skeleton', skeleton)
+        if 'placement' in wanted:
+            run('placement', placement)
         if 'lifecycle' in wanted:
             run('lifecycle', lifecycle, args.cycles)
         if 'undo' in wanted:

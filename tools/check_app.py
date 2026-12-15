@@ -210,6 +210,13 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
   915 to 935, the hole by links only, with a ring for each annotation and link counted, in its section plane; the
   Registration section says so in a line; Render compare's panes draw the same rings (not the Difference pane);
   unticked, every ring and the line go; after a reload it is off again, before and after Restore, and asks nothing.
+* ``placement`` -- a volume's placement (2.89.0), on c943 of --source and c410 of --other-source: Display &
+  context lists a block per volume; a typed Move moves only that volume's objects (the same surface, nothing built)
+  and is kept in the browser as the person's; Turn and scale turns and scales it, the chip says "scaled ×(…)" and
+  the scale bar names its native µm; a scale of 0 is refused and the box put back; each drawn vertex is where
+  ``toWorld`` says.  Render compare, two panes: the compared cell in one, the other volume's cell in the other, each
+  built and drawn where its volume's placement puts it, and a placement typed in Display reaches the panes.  A
+  reload keeps the placement; Reset puts every volume back in its own frame.  ``--shots DIR`` writes the two panes.
 """
 
 # ruff: noqa: UP031
@@ -4810,6 +4817,146 @@ def damaged(c: Chrome, r: Report, ctx):
             after)
 
 
+# -- placement (2.89.0) ---------------------------------------------------------------------------
+
+def _place_box(c: Chrome, source: str, part: str, axis: int, value) -> None:
+    """Type `value` into one of a volume's placement boxes in Display & context, as a person would."""
+    selector = f'#vol-offsets .vol-block[data-source="{source}"] input[data-part="{part}"][data-axis="{axis}"]'
+    js(c, """(() => { const b = document.querySelector(%s); if (!b) throw new Error('no box ' + %s);
+        b.value = %s; b.dispatchEvent(new Event('change', { bubbles: true })); })()"""
+       % (json.dumps(selector), json.dumps(selector), json.dumps(str(value))))
+    c.settle(1)
+
+
+# The most a drawn vertex of `key` sits from where `renderer.toWorld` puts it, over every 13th vertex.
+DRAWN_WHERE_SAID = """((renderer, key, source) => {
+  const part = renderer._meshPart(key, 'surface'); if (!part) return null;
+  part.updateMatrixWorld(true);
+  const pos = part.geometry.attributes.position; const v = part.position.clone(); let worst = 0; let n = 0;
+  for (let i = 0; i < pos.count; i += 13) {
+    const own = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+    v.set(...own).applyMatrix4(part.matrixWorld); const said = renderer.toWorld(own, source);
+    worst = Math.max(worst, Math.hypot(v.x - said[0], v.y - said[1], v.z - said[2])); n += 1;
+  }
+  return { worst, n };
+})"""
+
+
+def placement(c: Chrome, r: Report, ctx):
+    r.start('placement: a volume moved, turned and scaled for display, kept, and in Render compare')
+    boot(c, ctx.url)
+    first = load(c, ctx.cell)
+    other = load(c, ctx.other, ctx.other_source)
+    src = ctx.other_source
+    js(c, "document.getElementById('toggle-display').click()")
+    c.settle(2)
+    blocks = js(c, "[...document.querySelectorAll('#vol-offsets .vol-block')].map((b) => b.dataset.source)")
+    r.check('Display & context lists a block for each volume in view', sorted(blocks) == sorted([ctx.source, src]), blocks)
+    js(c, 'void (window.__drawn = [window.sbfsem.renderer.meshes.get(%s), window.sbfsem.renderer.meshes.get(%s)])'
+       % (json.dumps(first), json.dumps(other)))
+
+    # -- a move, kept as the person's ----------------------------------------------------------------
+    _place_box(c, src, 't', 0, 50)
+    moved = js(c, """(() => { const r = window.sbfsem.renderer;
+        return { p: r.placement(%s), at: r.meshes.get(%s).position.toArray(), still: r.meshes.get(%s).position.toArray(),
+          same: r.meshes.get(%s) === window.__drawn[0] && r.meshes.get(%s) === window.__drawn[1],
+          kept: JSON.parse(localStorage.getItem('sbfsem:volume-placement') || '{}'),
+          whose: document.querySelector('#vol-offsets .vol-block[data-source=%s] .vol-from').textContent }; })()"""
+                 % (json.dumps(src), json.dumps(other), json.dumps(first), json.dumps(first), json.dumps(other),
+                    json.dumps(src)))
+    r.check('a typed Move X of 50 µm places the volume there', moved['p']['t'] == [50, 0, 0], moved['p'])
+    r.check('only that volume\'s cell moves', moved['at'] == [50, 0, 0] and moved['still'] == [0, 0, 0], moved)
+    r.check('the same surfaces are drawn: nothing was built again', moved['same'], moved)
+    r.check('the browser keeps it as this person\'s, and the block says "yours"',
+            (moved['kept'].get('placements', moved['kept']).get(src) or {}).get('t') == [50, 0, 0]
+            and moved['whose'] == 'yours', moved)
+
+    # -- a turn and a scale ------------------------------------------------------------------------------
+    js(c, "document.querySelector('#vol-offsets .vol-block[data-source=%s] .vol-more').click()" % json.dumps(src))
+    c.settle(1)
+    _place_box(c, src, 'r', 2, 30)
+    _place_box(c, src, 's', 2, 1.4)
+    js(c, """(() => { const b = document.getElementById('opt-scalebar'); b.checked = true;
+        b.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+    c.settle(1)
+    turned = js(c, """(() => { const r = window.sbfsem.renderer; const chip = document.getElementById('scaled-chip');
+        return { p: r.placement(%s), chip: chip.hidden ? null : chip.textContent,
+          bar: document.getElementById('scale-bar').textContent, where: %s(r, %s, %s) }; })()"""
+                  % (json.dumps(src), DRAWN_WHERE_SAID, json.dumps(other), json.dumps(src)))
+    r.check('Turn Z 30° and Scale Z 1.4 are kept with the move',
+            turned['p']['r'] == [0, 0, 30] and turned['p']['s'] == [1, 1, 1.4] and turned['p']['t'] == [50, 0, 0], turned['p'])
+    r.check('the view says the scale on a chip', bool(turned['chip']) and '×(1, 1, 1.4)' in turned['chip'], turned['chip'])
+    r.check('the scale bar names a volume\'s own µm', ' · RC1 ' in turned['bar'] and turned['bar'].count('µm') == 2,
+            turned['bar'] or '(no label)')
+    r.check('each drawn vertex of the placed cell is where toWorld says',
+            turned['where'] and turned['where']['n'] > 20 and turned['where']['worst'] < 1e-3, turned['where'])
+    _place_box(c, src, 's', 0, 0)
+    refused = js(c, """(() => ({ s: window.sbfsem.renderer.placement(%s).s,
+        box: document.querySelector('#vol-offsets .vol-block[data-source=%s] input[data-part="s"][data-axis="0"]').value,
+        status: document.getElementById('status').textContent }))()""" % (json.dumps(src), json.dumps(src)))
+    r.check('a scale of 0 is refused, the box put back and the status line says why',
+            refused['s'] == [1, 1, 1.4] and refused['box'] == '1' and 'not placed' in refused['status'], refused)
+
+    # -- Render compare: a cell of each volume, each where its volume's placement puts it ---------------------
+    _compare_tab(c, 2)
+    js(c, """(() => { const s = document.getElementById('compare-cell'); s.value = %s;
+        s.dispatchEvent(new Event('change', { bubbles: true })); })()""" % json.dumps(first))
+    js(c, f"""(() => {{ const v = {COMPARE}; const p = v.panes[1]; v._fillEditor(p, {{ keepOpen: true }});
+        p.cellSelect.value = {json.dumps(other)}; p.cellSelect.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()""")
+    js(c, f'{COMPARE}._closePop()')
+    _click_js(c, "document.getElementById('compare-build')")
+    c.wait_for(f'{COMPARE}.running', 20)
+    built = c.wait_for(f'!{COMPARE}.running', 600)
+    c.settle(2)
+    panes = js(c, f"""(() => {{ const v = {COMPARE}; const main = window.sbfsem.renderer;
+        return v.panes.map((p) => {{ const l = p.layers[0]; const src = v._layerRecord(l)?.source;
+          return {{ state: l.state, cell: l.config.cell, source: src, placed: p.renderer.placement(src),
+            main: main.placement(src), where: {DRAWN_WHERE_SAID}(p.renderer, l.key, src) }}; }}); }})()""")
+    r.check('Compare built both panes: the compared cell and the other volume\'s cell',
+            built and [p['state'] for p in panes] == ['ready', 'ready']
+            and [p['source'] for p in panes] == [ctx.source, src] and panes[1]['cell'] == other, panes)
+    r.check('each pane draws its volume where the 3D render does',
+            all(p['placed'] == p['main'] for p in panes) and panes[1]['placed']['s'] == [1, 1, 1.4], panes)
+    r.check('in each pane the cell\'s drawn vertices are where its volume\'s placement puts them',
+            all(p['where'] and p['where']['worst'] < 1e-3 for p in panes), [p['where'] for p in panes])
+    _place_box(c, ctx.source, 't', 0, -30)
+    reached = js(c, f"""(() => {{ const p = {COMPARE}.panes[0];
+        return {{ t: p.renderer.placement({json.dumps(ctx.source)}).t, at: p.renderer.meshes.get(p.layers[0].key).position.toArray() }}; }})()""")
+    r.check('a placement typed in Display reaches Render compare\'s panes, nothing built',
+            reached['t'] == [-30, 0, 0] and reached['at'] == [-30, 0, 0] and not js(c, f'{COMPARE}.running'), reached)
+    if ctx.shots:
+        folder = Path(ctx.shots)
+        folder.mkdir(parents=True, exist_ok=True)
+        # Two volumes sit hundreds of µm apart: each pane framed on its own cell (Sync cameras off).
+        js(c, """(() => { const s = document.getElementById('compare-sync'); s.checked = false;
+            s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+        js(c, f'{COMPARE}.panes.forEach((p) => p.renderer.resetView())')
+        c.settle(2)
+        box = js(c, """(() => { const b = document.getElementById('compare-grid').getBoundingClientRect();
+            return { x: b.left, y: b.top, width: b.width, height: b.height, scale: 1 }; })()""")
+        (folder / 'placement-compare.png').write_bytes(c.shot(clip=box))
+
+    # -- kept across a reload; Reset puts every volume back -------------------------------------------------
+    boot(c, ctx.url, keep=True)
+    back = c.wait_for(f'window.sbfsem.renderer.placements.has({json.dumps(src)})', 60)
+    kept = js(c, f'window.sbfsem.renderer.placement({json.dumps(src)})')
+    r.check('after a reload the volume is placed as before', back and kept['t'] == [50, 0, 0]
+            and kept['r'] == [0, 0, 30] and kept['s'] == [1, 1, 1.4], kept)
+    # The saved cells come back with Restore; Reset acts on the volumes in view.
+    c.wait_for("!document.getElementById('restore-banner').hidden", 30)
+    js(c, "document.getElementById('restore-yes').click()")
+    restored = c.wait_for(f'window.sbfsem.renderer.meshes.has({json.dumps(other)})'
+                          f' && window.sbfsem.renderer.meshes.has({json.dumps(first)})', 240)
+    c.settle(2)
+    js(c, "document.getElementById('vol-reset').click()")
+    c.settle(2)
+    reset = js(c, """(() => ({ placed: window.sbfsem.renderer.placements.size,
+        at: window.sbfsem.renderer.meshes.get(%s)?.position.toArray(),
+        chip: document.getElementById('scaled-chip').hidden }))()""" % json.dumps(other))
+    r.check('Reset puts every volume back in its own frame, and the chip goes',
+            restored and reset == {'placed': 0, 'at': [0, 0, 0], 'chip': True}, [restored, reset])
+
+
 def visualizations(c: Chrome, r: Report, ctx):
     """The Visualizations menu (2026-10-19): the open row's Look dropdown, the right-click submenu
     with its "apply to all cells" follow-up, Save, and the manager's file and delete."""
@@ -7185,6 +7332,7 @@ SECTIONS = {
     'accurate': accurate,
     'blur': blur,
     'workspace': workspace,
+    'placement': placement,
 }
 
 
@@ -7205,7 +7353,7 @@ def main() -> int:
                         help='a large traced cell of --big-source, too big for a fine Outline detail')
     parser.add_argument('--big-source', default='RPC1')
     parser.add_argument('--only', help='comma list of: ' + ', '.join(SECTIONS))
-    parser.add_argument('--shots', help='annodepth, sectionstrip, difffaint, errordisplay, rendererror, legendstages and comparesave: write their pictures (and comparesave its file) into this folder')
+    parser.add_argument('--shots', help='annodepth, sectionstrip, difffaint, errordisplay, rendererror, legendstages, placement and comparesave: write their pictures (and comparesave its file) into this folder')
     parser.add_argument('--launch-real-viking', action='store_true',
                         help="viking: hand the launch tab's viking:// and viking-test:// links to the operating "
                              "system, which starts Viking and Viking Test where they are installed (on a Mac with "

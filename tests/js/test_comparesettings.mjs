@@ -60,8 +60,12 @@ test('a layer keeps what was set, nothing it built, and comes back the same', ()
     mesh: { n_faces: 3 },
   };
   const out = cs.keptLayer(config);
-  assert.deepEqual(Object.keys(out).sort(), ['a', 'annotations', 'b', 'color', 'error', 'opacity', 'options',
+  assert.deepEqual(Object.keys(out).sort(), ['a', 'annotations', 'b', 'cell', 'color', 'error', 'opacity', 'options',
     'pixelChosen', 'registration', 'scale', 'seededPixel', 'surface', 'tech', 'visible', 'wire']);
+  assert.equal(out.cell, null, 'the compared cell');
+  assert.equal(cs.restoredLayer({ ...out, cell: 'NeitzInferiorMonkey/1178' }).cell, 'NeitzInferiorMonkey/1178',
+    'a layer on another loaded cell (2.89.0) keeps which');
+  assert.equal(cs.restoredLayer({ ...out, cell: 42 }).cell, null);
   assert.notEqual(out.options, config.options, 'a copy of the options');
   const back = cs.restoredLayer(JSON.parse(JSON.stringify(out)), 1);
   for (const key of ['color', 'opacity', 'visible', 'surface', 'wire', 'error', 'annotations', 'pixelChosen']) {

@@ -227,6 +227,28 @@ test('a scene travels in a file, and is not part of telling which look a cell sh
   assert.equal(V.lookSignature(V.applied(cellOnly, record)), V.lookSignature(look));
 });
 
+test('a look\'s placement (2.89.0): kept when the volume is placed, read and checked, travels in a file and the store, and is not part of matching', () => {
+  const placed = { t: [10, 0, 0], r: [0, 0, 30], s: [1, 1, 1.4], anchor: [5, 5, 0], method: 'typed', note: '' };
+  assert.ok(!('placement' in V.fromCell(cell(), 'Mine')), 'no placement given: none kept');
+  const own = { t: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1], anchor: [9, 9, 9] };
+  assert.ok(!('placement' in V.fromCell(cell(), 'Mine', { placement: own })), 'its own frame is none');
+  const mine = V.fromCell(cell(), 'Mine', { placement: placed });
+  assert.deepEqual(mine.placement, placed);
+  assert.deepEqual(V.fromFile(V.toFile([mine])).items[0].placement, placed, 'through a file');
+  const store = new Store();
+  assert.ok(V.storeSaved([mine], store));
+  assert.deepEqual(V.loadSaved(store)[0].placement, placed, 'through the browser');
+  assert.equal(V.lookPlacement({ t: [1, 2] }), null, 'one that does not read is none');
+  assert.equal(V.lookPlacement({ ...placed, s: [0, 1, 1] }), null, 'nor one scaled to nothing');
+  assert.equal(V.lookPlacement(null), null);
+  assert.ok(!('placement' in V.normalizeVisualization({ name: 'Odd', placement: 'far' })));
+  // Applying sets the cell; the app places the volume.  Matching is about the cell.
+  const record = cell();
+  const look = V.applied(mine, record);
+  assert.ok(!('placement' in look));
+  assert.equal(V.lookSignature(look), V.lookSignature(V.applied(V.fromCell(cell(), 'Mine'), record)));
+});
+
 test('every material a built-in look names is a built-in finish (materials.js)', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(path.join(jsDir, 'materials.js'), 'utf8');
