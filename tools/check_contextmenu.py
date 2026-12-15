@@ -1079,6 +1079,22 @@ TABLE = """(() => { const t = document.getElementById('marker-table'); if (!t ||
     return rows.map((tr) => ({ slot: tr.dataset.slot, color: tr.style.getPropertyValue('--mk').trim(),
       cells: [...tr.children].map((td) => td.textContent.trim()) })); })()"""
 
+KEYS = """(() => { const t = document.getElementById('marker-table');
+    const dots = [...t.querySelectorAll('.mk-fold-dot.mk-keys')];
+    return { open: t.classList.contains('open'),
+      row: [...t.querySelectorAll('tr.mk-row.mk-keys')].map((e) => e.dataset.slot),
+      fold: dots.map((e) => e.dataset.slot),
+      seen: dots.map((e) => { const b = e.getBoundingClientRect(); const s = getComputedStyle(e);
+        return b.width > 0 && b.height > 0 && s.borderTopWidth !== '0px' && s.borderTopColor === s.color; }) }; })()"""
+
+
+def tap(c: Chrome, x: float, y: float) -> None:
+    """One left click, not the first of a triple: it chooses a yellow, red or blue ring."""
+    c.move(x, y)
+    c.send('Input.dispatchMouseEvent', type='mousePressed', x=x, y=y, button='left', buttons=1, clickCount=1)
+    c.send('Input.dispatchMouseEvent', type='mouseReleased', x=x, y=y, button='left', buttons=0, clickCount=1)
+    c.settle(3)
+
 
 def markers(c: Chrome, r: Report, ctx):
     r.start('markers: red above the yellow one, blue below, a row each')
@@ -1143,6 +1159,23 @@ def markers(c: Chrome, r: Report, ctx):
             f"Location ID {plan['down']} " in js(c, "document.getElementById('pick-location').textContent"),
             js(c, "document.getElementById('pick-location').textContent"))
 
+    # Which marker the arrows move next (2.87.0): its dot is outlined in its row, and on the
+    # table's folded line (2.93.0), which is all there is of the table at Compact (2.90.0).
+    keys = js(c, KEYS)
+    r.check('the dot of the marker the arrows move next (the blue one, chosen last) is outlined, '
+            'in its row and on the folded line', keys['row'] == ['below'] and keys['fold'] == ['below'], keys)
+    was_open = keys['open']
+    if was_open:
+        js(c, "document.querySelector('#marker-table .mk-fold').click(); true")
+        c.settle(2)
+    tap(c, *rim['y'])
+    folded = js(c, KEYS)
+    r.check('folded, the line shows it: a click on the yellow ring outlines the yellow dot alone, where it is seen',
+            not folded['open'] and folded['fold'] == ['primary'] and folded['seen'] == [True], folded)
+    if was_open:
+        js(c, "document.querySelector('#marker-table .mk-fold').click(); true")
+        c.settle(2)
+
     # A click on the red row's Location ID copies it, with the volume named.
     js(c, """document.querySelector('#marker-table tr[data-slot="above"] .mk-copy').click()""")
     status = js(c, "document.querySelector('.status').textContent")
@@ -1157,6 +1190,7 @@ def markers(c: Chrome, r: Report, ctx):
             after is not None and after > before
             and js(c, "window.sbfsem.renderer.highlightGroup.children.some((o) => o.userData.slot === 'below' && o.userData.settle)"),
             (before, after))
+    r.check('and its dot is outlined again: the arrows move it next', js(c, KEYS)['fold'] == ['below'], js(c, KEYS))
     # The arrow keys move the marker moved last (the blue one), down again.
     js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
     c.key('ArrowDown')

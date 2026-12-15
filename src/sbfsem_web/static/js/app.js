@@ -6955,15 +6955,16 @@ function arrowSlot() {
 }
 
 /**
- * Show what ↑/↓ act on next (2.87.0): its row of the marker table is outlined, and with
+ * Show what ↑/↓ act on next (2.87.0): its row of the marker table is outlined, and its dot
+ * on the table's folded line (2.93.0: the table starts folded at Compact), and with
  * `say` the status line says it, as after a click on a chosen ring.  Which one the arrows
  * moved was seen only by pressing one: a click meant for the yellow that named a ring
  * beside it left the red marker in charge, and ↓ walked it back onto the yellow.
  */
 function showArrowTarget({ say = false } = {}) {
   const slot = arrowSlot();
-  for (const tr of document.querySelectorAll('#marker-table tr.mk-row')) {
-    tr.classList.toggle('mk-keys', tr.dataset.slot === slot);
+  for (const mark of document.querySelectorAll('#marker-table tr.mk-row, #marker-table .mk-fold-dot')) {
+    mark.classList.toggle('mk-keys', mark.dataset.slot === slot);
   }
   if (!say || !slot) return;
   const item = renderer.slotItem(slot);
@@ -7090,7 +7091,7 @@ function markerFoldLine(host, slots) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'mk-fold';
-    button.title = 'Fold or open the marker table';
+    button.title = 'Fold or open the marker table. The outlined dot is the marker ↑ and ↓ move next.';
     markerFold = new Fold(host, { name: 'marker-table', button, open: 'regular spacious' });
   }
   const button = markerFold.button;
@@ -7101,6 +7102,7 @@ function markerFoldLine(host, slots) {
   const dots = slots.map((slot) => {
     const dot = document.createElement('span');
     dot.className = 'mk-fold-dot';
+    dot.dataset.slot = slot;   // outlined when ↑/↓ act on it (`showArrowTarget`)
     dot.style.setProperty('--mk', renderer.markerColor(slot));
     dot.textContent = '●';
     return dot;

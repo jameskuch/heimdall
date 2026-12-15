@@ -49,7 +49,7 @@ left it:
 
 - the **controls hint** over the 3D view, to its **?**;
 - the **marker table** under the pick readout, to *Markers* with a dot of each marker's
-  color (folded at Compact only);
+  color, the one the arrows move next outlined (folded at Compact only);
 - **GraphApp options**, to what is on (*Rings · marker medium*);
 - Render compare's **Position shift** row, to the pair it draws;
 - the Network's **Link types** legend, to how many types are drawn and left out;
@@ -3088,7 +3088,7 @@ Flip Z on or off swaps the two colors, because it swaps the two sides).
   triple click on a ring above does). A click on a red or blue ring makes that one
   the marker the arrows move. The status line says which one that is, and in the
   marker table its dot is outlined (on the yellow row: the arrows start a marker
-  from it).
+  from it), in its row and, with the table folded to *Markers*, on that line (2.93.0).
 - **A click on a yellow, red or blue ring is that ring** (2.87.0): anywhere on its
   drawn tube, or within 2 px of it, the nearest of the three, the yellow when two
   are as near. This counts for a click, a triple click and the readout, with the

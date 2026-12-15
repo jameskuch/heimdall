@@ -3159,7 +3159,9 @@ body.rp-window.rp-waiting .render-panel { opacity: 0.5; pointer-events: none; tr
 }
 .mk-fold .caret { color: var(--muted); transition: transform 0.12s; }
 .marker-table.open .mk-fold .caret { transform: rotate(90deg); }
-.mk-fold .mk-fold-dot { color: var(--mk); }
+.mk-fold .mk-fold-dot { color: var(--mk); padding: 0 2px; border: 1px solid transparent; border-radius: 9px; }
+/* The marker ↑ and ↓ act on next (2.93.0): outlined on the folded line as in the table's rows. */
+.mk-fold .mk-fold-dot.mk-keys { border-color: var(--mk); }
 .marker-table:not(.open) > :not(.mk-fold) { display: none; }
 
 /* -- Analyses: Input composition, Reciprocal synapses, Network of the loaded cells -- */
