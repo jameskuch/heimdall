@@ -198,6 +198,20 @@ test('the link-type color table has one hex color per type and a fallback', () =
   assert.equal(N.edgeColor('NoSuchType'), '#7f8c99');
 });
 
+test('the folded query reads as one line, with its volume first (ground rule 11)', () => {
+  assert.equal(C.querySummary({
+    volume: 'Inferior Monkey', direction: 'downstream', hops: 2,
+    anchors: '3 loaded cells: c1178, c8232, c4555', status: '321 paths · 3 × 162',
+  }), 'Inferior Monkey · Downstream · 2 hops · 3 loaded cells: c1178, c8232, c4555 · 321 paths · 3 × 162');
+});
+
+test('the folded query says one hop, shorter paths, upstream, and leaves out what is empty', () => {
+  assert.equal(C.querySummary({ direction: 'upstream', hops: 1 }), 'Upstream · 1 hop');
+  assert.equal(C.querySummary({ volume: 'RC1', direction: 'downstream', hops: 1, shorter: true, status: '' }),
+    'RC1 · Downstream · 1 or fewer hops');
+  assert.equal(C.querySummary({ direction: 'downstream', hops: 3, shorter: true }), 'Downstream · 3 or fewer hops');
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

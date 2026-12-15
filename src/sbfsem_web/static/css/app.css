@@ -285,8 +285,20 @@ fieldset.groupbox legend {
 .icon-btn:hover { color: var(--danger); }
 
 .content { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-/* Wraps to a second row on a narrow window rather than running off the edge. */
-.tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 10px 0; background: var(--panel); border-bottom: 1px solid var(--line); }
+/* One row at any width (2.85.0, tabstrip.js): the tabs that do not fit fold into the »
+   menu at its end.  It used to wrap, and below about 1,250 px with the cell list open
+   Settings took a second row on its own (76 px instead of 40). */
+.tabs {
+  display: flex; flex-wrap: nowrap; gap: 2px; padding: 6px 10px 0; overflow: hidden;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.tabs > * { flex: none; }
+.tabs .tab-folded { display: none; }
+.tab-more {
+  border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0;
+  padding: 6px 10px; background: none; color: var(--muted);
+}
+.tab-more:hover, .tab-more[aria-expanded="true"] { color: var(--ink); border-color: var(--line); }
 /* Every tab, the two of the "3D render | GraphApp" pair too, reads the same way: the
    accent outline under the pointer, the one shown filled with a clear outline, and
    the accent ring only for the keyboard (a clicked tab lets the focus go, app.js). */
@@ -523,15 +535,50 @@ kbd {
 }
 .muted { color: var(--muted); font-size: 12px; }
 
-.chart-wrap { flex: 1; min-height: 0; padding: 12px; overflow: auto; }
-#strata-chart svg { width: 100%; height: auto; max-height: 100%; }
-.stats-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-  gap: 8px; padding: 10px 12px; background: var(--panel); border-top: 1px solid var(--line);
+/* The Stratification chart takes at least half the tab (2.85.0) and is drawn at the
+   size of its box (app.js), so it is wholly in view at any size.  Before, a card per
+   statistic per cell under it took the room first: at 1190 x 620 the chart had 0 px. */
+.chart-wrap { flex: 1 1 0; min-height: max(160px, 50%); padding: 8px 12px 4px; overflow: hidden; }
+#strata-chart { width: 100%; height: 100%; }
+#strata-chart svg { display: block; width: 100%; height: 100%; }
+.strata-panels {
+  flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column;
+  background: var(--panel); border-top: 1px solid var(--line);
 }
-.stat { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 9px; }
-.stat dt { font-size: 11px; color: var(--muted); }
-.stat dd { margin: 2px 0 0; font-family: var(--mono); font-size: 14px; }
+.strata-panels > .drawer + .drawer { border-top: 1px solid var(--line); }
+.strata-table { width: auto; margin-left: 18px; }
+.strata-table th, .strata-table td { padding: 3px 12px; }
+.strata-table th:first-child, .strata-table td:first-child { text-align: left; }
+.strata-table th { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-weight: 600; color: var(--muted); }
+.strata-table .swatch {
+  display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px;
+}
+
+/* -- A panel that folds to its header (drawer.js) --------------------------------
+   The header is one button as wide as the panel: the caret, the title, and while
+   folded a line that says what is inside.  The body scrolls inside whatever room
+   the panel gets; the header always stays. */
+.drawer { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 29px; }
+.drawer-bar { display: flex; align-items: center; gap: 8px; flex: none; padding-right: 10px; }
+.drawer-head {
+  flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px;
+  border: none; border-radius: 0; background: none; color: var(--ink);
+  padding: 5px 12px; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer;
+}
+.drawer-head:hover { background: var(--hover); }
+.drawer-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.drawer-head .caret { display: inline-block; flex: none; color: var(--muted); transition: transform 0.12s; }
+.drawer.open > .drawer-bar .caret { transform: rotate(90deg); }
+.drawer-title { flex: none; }
+.drawer-summary {
+  min-width: 0; font-weight: 400; font-family: var(--mono);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.drawer.open > .drawer-bar .drawer-summary { display: none; }
+.drawer-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.drawer-info { flex: none; font-size: 12px; color: var(--muted); cursor: help; }
+.drawer-info:hover, .drawer-info:focus-visible { color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .drawer-head .caret { transition: none; } }
 
 .table-scroll { flex: 1; overflow: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 12px; font-family: var(--mono); }
@@ -587,7 +634,7 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .settings-check input { margin: 0; padding: 0; flex: none; }
 /* Under the Stratification chart: how its depths were measured, and each volume's IPL thickness. */
-.strata-method { white-space: pre-line; font-size: 12px; margin: 6px 12px 10px; }
+.strata-method { white-space: pre-line; font-size: 12px; margin: 0 12px 8px 30px; }
 /* A label and its dropdown, side by side (how IPL depth is measured). */
 .settings-field {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 12px; font-size: 13px;
@@ -868,19 +915,19 @@ body.fullscreen .topbar { display: none; }
    pushed right; on a narrow screen it wraps under the tabs instead of
    covering them. */
 body.fullscreen .tabs .status {
-  margin-left: auto; align-self: center; padding: 0 4px 6px; flex: 1 1 16ch;
+  margin-left: auto; align-self: center; padding: 0 4px 6px; flex: 1 1 0; min-width: 0;
 }
 /* One column: with the list and its handle out of the flow, the content is
    the first grid item, and a `0 0 1fr` template would put it in the 0 track. */
 body.fullscreen:not(.fs-sidebar) .layout { grid-template-columns: 1fr; }
 body.fullscreen:not(.fs-sidebar) .sidebar,
 body.fullscreen:not(.fs-sidebar) .sidebar-resizer { display: none; }
-#fs-cells { display: none; position: fixed; top: 6px; left: 8px; z-index: 7; font-size: 12px; padding: 4px 9px; }
+/* ≡ Cells is the first item of the tab row (2.85.0).  Fixed over the page's corner
+   until then, it covered the Volume label once the list was shown, and the row kept
+   88 px of padding to clear it even then. */
+#fs-cells { display: none; font-size: 12px; padding: 4px 9px; align-self: center; margin: 0 6px 6px 0; }
 body.fullscreen #fs-cells { display: inline-flex; align-items: center; gap: 4px; }
 body.fullscreen #fs-cells[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); }
-body.fullscreen .tabs { padding-left: 88px; }
-/* The banners above the tabs clear it too (the redeploy and restore ones). */
-body.fullscreen .update-banner { padding-left: 100px; }
 
 /* The sidebar is a fixed 300px track, so below about 420px the grid overflows
    and the whole page renders as a squeezed column with a horizontal scrollbar.
@@ -2317,8 +2364,10 @@ table.report th[aria-sort="descending"]::after { content: " ▼"; color: var(--a
 .report-details .report-scroll { max-height: 40vh; margin-top: 6px; }
 
 /* -- Connectivity tab (Graffinity) ------------------------------------------ */
+/* The query is a panel that folds to one line once it has run (2.85.0, drawer.js). */
+.cx-query-drawer { flex: none; background: var(--panel); border-bottom: 1px solid var(--line); }
 .cx-query {
-  flex: none; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line);
+  flex: none; padding: 2px 12px 8px;
   display: flex; flex-direction: column; gap: 6px;
 }
 .cx-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }

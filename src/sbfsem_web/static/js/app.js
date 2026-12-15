@@ -73,7 +73,7 @@ import { bindGradientsPanel } from './gradientpanel.js';
 import { setGradientLibrary, colormapSample, colormapNames } from './colormaps.js';
 import { ViewRecorder, supportedFormats } from './video.js';
 import { NetworkView, SYNAPSE_COLORS } from './network.js';
-import { ConnectivityView } from './connectivity.js';
+import { ConnectivityView, querySummary } from './connectivity.js';
 import {
   SettingsPanel, pageAssets, savedRatio, expertRender, STALE_RELOAD_KEY, fromBrowserCache, staleStart,
   iplMethod, IPL_METHOD_CHOICES,
@@ -90,6 +90,8 @@ import {
 } from './graphapp.js';
 import * as session from './session.js';
 import { browserShortcut, toggleFullscreen, watchFullscreen } from './fullscreen.js';
+import { Drawer } from './drawer.js';
+import { TabStrip } from './tabstrip.js';
 import { installColorPicker } from './colorpicker.js';
 import { installSelectPicker } from './selectpicker.js';
 import { buildSkeletonCheck, skeletonCheckSummary, forgetSkeletonCheck } from './skeletoncheck.js';
@@ -240,6 +242,7 @@ let moves;        // manual moves of annotations (movecontrol.js)
 let network;
 let connectivity;
 let settings;     // the Settings tab's debug tools (settings.js)
+let tabStrip = null;   // the tab row on one line, the rest in its » menu (tabstrip.js)
 let compare;
 let display;
 let viewCube;   // the view cube in the viewport's corner (viewcube.js)
@@ -848,6 +851,7 @@ async function boot() {
     defaultSource: () => selectedRecord()?.source || state.source,
     volumeName,
   });
+  bindConnectivityQueryPanel();
   settings = new SettingsPanel({
     root: $('settings-panel'),
     api,
@@ -1745,6 +1749,7 @@ function bindEvents() {
 
   window.addEventListener('beforeunload', () => session.saveNow(state, renderer, uiFlags()));
 
+  tabStrip = new TabStrip(document.querySelector('.tabs'));
   for (const tab of document.querySelectorAll('.tab')) {
     tab.addEventListener('click', async (event) => {
       // A tab clicked with the pointer does not keep the focus: the browser drew its own
@@ -1766,6 +1771,7 @@ function bindEvents() {
   $('net-labels').addEventListener('change', drawNetwork);
 
   $('strata-refresh').addEventListener('click', () => drawStratification());
+  bindStrataPanels();
   bindStrataExports();
   $('table-neuron').addEventListener('change', drawTable);
   $('table-cellonly').addEventListener('change', drawTable);
@@ -5602,6 +5608,7 @@ function initSidebarResizer() {
 
 const FS_SIDEBAR_KEY = 'sbfsem:fullscreen-sidebar';
 let fullscreenNoticeShown = false;
+let fullscreenNotice = '';   // the line said on entering full screen, taken back on leaving it
 
 function initFullscreen() {
   const button = $('fullscreen-btn');
@@ -5642,7 +5649,14 @@ function initFullscreen() {
     }
     if (on && !fullscreenNoticeShown) {
       fullscreenNoticeShown = true;
-      statusEl.textContent = `Full screen — ≡ Cells shows the cell list; f or ${browserShortcut()} leaves`;
+      fullscreenNotice = `Full screen — ≡ Cells shows the cell list; f or ${browserShortcut()} leaves`;
+      statusEl.textContent = fullscreenNotice;
+      statusEl.className = 'status';
+    }
+    // Left on the status line after full screen ended, it told a person in a window how
+    // to leave full screen (the user's screenshot of 2026-12-15).
+    if (!on && fullscreenNotice && statusEl.textContent === fullscreenNotice) {
+      statusEl.textContent = 'ready';
       statusEl.className = 'status';
     }
   });
@@ -8729,6 +8743,7 @@ function markTabs() {
     tab.classList.toggle('active', active);
     tab.setAttribute('aria-selected', String(active));
   }
+  tabStrip?.fit();
 }
 
 /** The menu GraphApp's right click opens: isolate, Viking, deselect -- no more. */
@@ -9405,7 +9420,7 @@ async function drawStratification({ cell = null } = {}) {
   // Drawn again when this tab is next shown, rather than left looking complete.
   if (failed) strataFor = null;
   strataDrawn = { series, records: stats.map((s) => s.record), opts };
-  stratificationChart($('strata-chart'), series, { tickPct: strataTickPct() });
+  drawStrataChart({ force: true });
   renderStrataStats(stats);
   showStrataMethod(records, opts.ipl_method, run);
 }
@@ -9425,6 +9440,7 @@ async function showStrataMethod(records, method, run) {
   const sources = [...new Set(records.map((r) => r.source))].filter((src) => volumeHasBoundary(src));
   for (const source of sources) askIplThickness(source).catch(() => {});
   note.textContent = lines[0];
+  strataPanels?.method.summary(lines[0]);
   for (const source of sources) {
     let t;
     try { t = await askIplThickness(source); } catch { continue; }
@@ -9517,7 +9533,7 @@ function bindStrataExports() {
   ticks.addEventListener('change', () => {
     ticks.value = String(strataTickPct());
     storeValue(STRATA_TICKS_KEY, ticks.value);
-    if (strataDrawn) stratificationChart($('strata-chart'), strataDrawn.series, { tickPct: strataTickPct() });
+    drawStrataChart({ force: true });
   });
   $('strata-xlsx').addEventListener('click', () => exportStrata('xlsx'));
 
@@ -9569,11 +9585,22 @@ function fmtCount(value) {
   return Number.isFinite(value) ? Math.round(value).toLocaleString('en-US') : fmt(value);
 }
 
+/**
+ * The statistics under the chart: a row per cell (2.85.0).  They were a card per
+ * statistic per cell, 7 for each cell, which took up to 542 px and left the chart
+ * none (1190 x 620, the user's screenshot of 2026-12-15).
+ */
 function renderStrataStats(entries) {
-  const grid = $('strata-stats');
-  grid.replaceChildren();
-  for (const { record, result } of entries) {
-    for (const [label, value, format] of [
+  $('strata-stats-rows').replaceChildren(...entries.map(({ record, result }) => {
+    const row = document.createElement('tr');
+    const name = document.createElement('td');
+    const swatch = document.createElement('span');
+    swatch.className = 'swatch';
+    swatch.style.background = record.color;
+    name.append(swatch, cellLabel(record));
+    name.title = `${volumeLongName(record.source)} c${record.id}`;
+    row.append(name);
+    for (const [key, value, format] of [
       ['n', result.stats.n, fmtCount],
       ['median', result.stats.median, fmt],
       ['mean', result.stats.mean, fmt],
@@ -9582,16 +9609,88 @@ function renderStrataStats(entries) {
       ['outliers', result.n_omitted_outlier, fmtCount],
       ['outside surfaces', result.n_omitted_nan, fmtCount],
     ]) {
-      const dl = document.createElement('dl');
-      dl.className = 'stat';
-      const name = document.createElement('dt');
-      name.textContent = `${cellLabel(record)} ${label}`;
-      const number = document.createElement('dd');
-      number.textContent = format(value);
-      dl.append(name, number);
-      grid.append(dl);
+      const cell = document.createElement('td');
+      cell.dataset.stat = key;
+      cell.textContent = format(value);
+      row.append(cell);
     }
+    return row;
+  }));
+  strataPanels?.stats.summary(strataStatsSummary(entries));
+}
+
+/** The statistics in a line, for their folded panel: each cell's median, or their range. */
+function strataStatsSummary(entries) {
+  if (!entries.length) return 'none yet: Compute charts the cells shown';
+  if (entries.length <= 3) {
+    return entries.map(({ record, result }) => `${cellLabel(record)} median ${fmt(result.stats.median)}`)
+      .join(' · ');
   }
+  const medians = entries.map(({ result }) => result.stats.median).filter(Number.isFinite);
+  return medians.length
+    ? `${entries.length} cells · medians ${fmt(Math.min(...medians))} to ${fmt(Math.max(...medians))}`
+    : `${entries.length} cells`;
+}
+
+/** The Stratification tab's folding panels (drawer.js): the statistics and the method note. */
+let strataPanels = null;
+let strataChartSize = '';   // "width x height" the chart was last drawn at
+
+function bindStrataPanels() {
+  const panel = (name) => new Drawer(document.querySelector(`[data-drawer="${name}"]`));
+  strataPanels = { stats: panel('strata-stats'), method: panel('strata-method') };
+  strataPanels.stats.summary(strataStatsSummary([]));
+  // The chart follows its box: the window, the cell list's width, a panel opened or folded.
+  let queued = false;
+  new ResizeObserver(() => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; drawStrataChart(); });
+  }).observe(document.querySelector('#view-strata .chart-wrap'));
+}
+
+/**
+ * The chart at the size of its box, from the last answer (2.85.0).  It kept a
+ * 720 : 340 shape at the full width before: taller than the room on a wide window,
+ * so it scrolled even at 2560 x 1300.  Nothing while the tab is hidden (no box);
+ * the observer draws it when the tab is shown.  `force`: draw even at the same size
+ * (new data, new ticks).
+ */
+function drawStrataChart({ force = false } = {}) {
+  if (!strataDrawn) return;
+  const box = $('strata-chart');
+  const width = Math.floor(box.clientWidth);
+  const height = Math.floor(box.clientHeight);
+  if (width < 80 || height < 60) return;
+  const size = `${width}x${height}`;
+  if (!force && size === strataChartSize) return;
+  strataChartSize = size;
+  stratificationChart(box, strataDrawn.series, { tickPct: strataTickPct(), width, height });
+}
+
+/**
+ * The Connectivity query as a panel that folds to one line (2.85.0, drawer.js): the
+ * volume, the direction, the path length, the anchors and the last answer.  It folds
+ * once a query has answered, giving its two or three rows to the matrix.
+ */
+function bindConnectivityQueryPanel() {
+  const drawer = new Drawer(document.querySelector('[data-drawer="cx-query"]'));
+  const chosen = (id) => $(id).selectedOptions[0]?.textContent.trim() ?? '';
+  const update = () => drawer.summary(querySummary({
+    volume: chosen('cx-source'),
+    direction: $('cx-direction').value,
+    hops: Number($('cx-hops').value),
+    shorter: $('cx-shorter').checked,
+    anchors: $('cx-anchor-note').textContent.trim() || chosen('cx-anchor-mode'),
+    status: $('cx-status').textContent.trim(),
+  }));
+  $('cx-form').addEventListener('change', update);
+  const watch = new MutationObserver(update);
+  for (const id of ['cx-status', 'cx-anchor-note', 'cx-source']) {
+    watch.observe($(id), { childList: true, characterData: true, subtree: true });
+  }
+  connectivity.onRan = () => drawer.set(false);
+  update();
 }
 
 /**

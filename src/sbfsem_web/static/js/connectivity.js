@@ -164,6 +164,16 @@ export function matrixCsv(grid) {
   return lines.join('\n') + '\n';
 }
 
+/**
+ * The query in one line, for its folded panel (2.85.0): the volume (an ID means nothing
+ * without it), the direction, the path length, the anchors and the last answer.
+ */
+export function querySummary({ volume = '', direction, hops, shorter = false, anchors = '', status = '' }) {
+  const length = `${hops}${shorter ? ' or fewer' : ''} hop${hops === 1 && !shorter ? '' : 's'}`;
+  return [volume, direction === 'upstream' ? 'Upstream' : 'Downstream', length, anchors, status]
+    .filter(Boolean).join(' · ');
+}
+
 export class ConnectivityView {
   /**
    * @param {object} deps
@@ -176,6 +186,7 @@ export class ConnectivityView {
    */
   constructor({ api, records, pick, fail, defaultSource, volumeName }) {
     Object.assign(this, { api, records, pick, fail, defaultSource, volumeName });
+    this.onRan = null;   // after a query has answered (app.js folds the query panel)
     this.$ = (id) => document.getElementById(id);
     this.result = null;
     this.expanded = { rows: new Set(), cols: new Set(), nodes: new Set() };
@@ -424,6 +435,8 @@ export class ConnectivityView {
     try {
       const result = await this.api.connectivity(body);
       this.setResult(result);
+      // The query panel folds to its line, giving its rows to the matrix (app.js).
+      this.onRan?.(result);
     } catch (error) {
       status.textContent = error?.detail || error?.message || String(error);
       status.className = 'muted error';

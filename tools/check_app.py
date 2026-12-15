@@ -27,6 +27,9 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
 * ``analysis`` -- right-click Analysis > Connectivity acts on the cell clicked.
 * ``strata`` -- right-click Analysis > Stratification does too (a cell loaded after the
   chart, a hidden cell), and the tiles print counts as whole numbers.
+* ``layout`` -- the tab row on one line with the rest in its » menu, the Stratification chart whole and in
+  view at six window sizes in both themes, its statistics folded to a line of medians (kept), the
+  Connectivity query folded to its line after Run, and ≡ Cells clear of the Volume label in full screen.
 * ``strataexport`` -- the Stratification chart's gridlines every 20 % by default, every 10 % once typed
   (redrawn without asking the server, kept across a reload), and its PDF (the dialog's page estimates
   and choices) and Excel files.
@@ -731,16 +734,16 @@ def analysis(c: Chrome, r: Report, ctx):
 
 
 def strata(c: Chrome, r: Report, ctx):
-    r.start('strata: the Stratification tab and its tiles')
+    r.start('strata: the Stratification tab and its statistics')
     boot(c, ctx.url)
     js(c, '__hold()')
     home = load(c, ctx.cell, mesh=False)
     js(c, "document.querySelector('.tab[data-view=\"strata\"]').click()")
-    c.wait_for("document.querySelectorAll('#strata-stats dd').length > 0", 60)
-    tiles = js(c, """[...document.querySelectorAll('#strata-stats dl')].map((d) =>
-        [d.querySelector('dt').textContent, d.querySelector('dd').textContent])""")
-    counts = [t for t in tiles if t[0].split(' ', 1)[1] in ('n', 'outliers', 'outside surfaces')]
-    r.check('the tab drew a tile each for n, outliers and outside surfaces', len(counts) == 3, tiles)
+    c.wait_for("document.querySelectorAll('#strata-stats-rows td').length > 0", 60)
+    cells = js(c, """[...document.querySelectorAll('#strata-stats-rows td[data-stat]')].map((d) =>
+        [d.dataset.stat, d.textContent])""")
+    counts = [t for t in cells if t[0] in ('n', 'outliers', 'outside surfaces')]
+    r.check('the table has a column each for n, outliers and outside surfaces', len(counts) == 3, cells)
     whole = all(v.replace(',', '').isdigit() for _, v in counts)
     r.check('and they are whole numbers', whole, counts)
     del home
@@ -772,6 +775,126 @@ def strata(c: Chrome, r: Report, ctx):
     js(c, '__release()')
 
 
+# -- layout ------------------------------------------------------------------------------------
+
+LAYOUT = """(() => {
+  const box = (el) => { if (!el || !el.getClientRects().length) return null;
+    const b = el.getBoundingClientRect();
+    return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, width: b.width, height: b.height }; };
+  const svg = document.querySelector('#strata-chart svg');
+  return {
+    tabs: box(document.querySelector('.tabs')),
+    tabTops: [...document.querySelectorAll('.tabs .tab, .tabs .tab-more')].filter((t) => t.getClientRects().length)
+      .map((t) => Math.round(t.getBoundingClientRect().top)),
+    folded: [...document.querySelectorAll('.tabs .tab-folded')].map((t) => t.dataset.view),
+    more: !document.querySelector('.tab-more').hidden,
+    page: document.documentElement.scrollHeight - innerHeight,
+    chart: box(svg), chartBox: box(document.getElementById('strata-chart')),
+    fsCells: box(document.getElementById('fs-cells')), volume: box(document.querySelector('.volume-panel')),
+  };
+})()"""
+
+
+def layout(c: Chrome, r: Report, ctx):
+    r.start('layout: the tab row on one line, the Stratification chart in view, the folding panels (2.85.0)')
+    boot(c, ctx.url)
+    js(c, '__hold()')
+    load(c, ctx.cell, mesh=False)
+    load(c, ctx.second, mesh=False)
+    js(c, "document.querySelector('.tab[data-view=\"strata\"]').click()")
+    c.wait_for("document.querySelectorAll('#strata-stats-rows tr').length === 2", 90)
+    c.settle(3)
+    # 2.84.1 at 1190 x 620 (the user's VM, 2026-12-15): the tab row on two lines (76 px), the chart given
+    # 0 px under seven statistic cards per cell, and the page itself scrolling.
+    for scheme in ('dark', 'light'):
+        for width, height in ((1024, 560), (1190, 620), (1280, 560), (1536, 730), (1920, 960), (2560, 1300)):
+            c.emulate('mac', width, height, scheme=scheme)
+            c.settle(4)
+            m = js(c, LAYOUT)
+            # The pair 3D render | GraphApp sits 3 px lower in its frame; a second row would be 30 px down.
+            one_row = max(m['tabTops']) - min(m['tabTops']) < 12 and m['tabs']['height'] <= 44
+            chart = m['chart']
+            in_view = (chart is not None and chart['height'] >= 120 and m['chartBox'] is not None
+                       and chart['bottom'] <= m['chartBox']['bottom'] + 0.5 and chart['right'] <= width + 0.5)
+            r.check(f'{width} x {height}, {scheme}: the tabs on one row, the chart whole and in view, no page scroll',
+                    one_row and in_view and m['page'] <= 0 and 'strata' not in m['folded'],
+                    {k: m[k] for k in ('tabs', 'tabTops', 'folded', 'page', 'chart', 'chartBox')})
+    c.emulate('mac', 1190, 620, scheme='dark')
+    c.settle(4)
+    m = js(c, LAYOUT)
+    r.check('at 1190 px the row folds Settings into the » menu, and only that',
+            m['more'] and m['folded'] == ['settings'], m['folded'])
+    js(c, "document.querySelector('.tab-more').click()")
+    c.settle(2)
+    items = js(c, "[...document.querySelectorAll('.tab-menu button')].map((b) => b.textContent.trim())")
+    r.check('the » menu lists the folded tab', items == ['Settings'], items)
+    js(c, "document.querySelector('.tab-menu button').click()")
+    c.settle(3)
+    m = js(c, LAYOUT)
+    shown = js(c, "document.querySelector('.tab.active').dataset.view")
+    r.check('choosing it shows Settings, in the row, and folds Analyses instead',
+            shown == 'settings' and m['folded'] == ['stats'] and max(m['tabTops']) - min(m['tabTops']) < 12,
+            {'shown': shown, 'folded': m['folded']})
+
+    # The statistics fold to a line of medians, and stay folded across a reload; the chart takes the room.
+    js(c, "document.querySelector('.tab[data-view=\"strata\"]').click()")
+    c.settle(4)
+    before = js(c, LAYOUT)['chart']['height']
+    js(c, "document.querySelector('[data-drawer=\"strata-stats\"] .drawer-head').click()")
+    c.settle(4)
+    summary = js(c, "document.querySelector('[data-drawer=\"strata-stats\"] .drawer-summary').textContent")
+    after = js(c, LAYOUT)['chart']['height']
+    r.check('folding the statistics gives the chart their room, and the line names each cell\'s median',
+            after > before + 40 and summary.count('median') == 2 and f'c{ctx.cell}' in summary,
+            {'before': before, 'after': after, 'summary': summary})
+    r.check('the fold is kept', js(c, "localStorage.getItem('sbfsem:drawer:strata-stats')") == '0')
+    js(c, "document.querySelector('[data-drawer=\"strata-stats\"] .drawer-head').click()")
+
+    # The Connectivity query folds to its line once a query has answered.
+    js(c, "document.querySelector('.tab[data-view=\"connectivity\"]').click()")
+    c.settle(2)
+    js(c, """(() => { const s = document.getElementById('cx-source'); s.value = %s;
+        s.dispatchEvent(new Event('change', { bubbles: true })); })()""" % json.dumps(ctx.source))
+    opened = js(c, "document.querySelector('[data-drawer=\"cx-query\"]').classList.contains('open')")
+    js(c, "document.getElementById('cx-run').click()")
+    folded = c.wait_for("!document.querySelector('[data-drawer=\"cx-query\"]').classList.contains('open')", 90)
+    line = js(c, "document.getElementById('cx-summary').textContent")
+    r.check('the query starts open and folds after Run, its line naming the volume and the answer',
+            opened and folded and line.startswith(js(c, "document.getElementById('cx-source').selectedOptions[0].textContent.trim()"))
+            and 'path' in line, line)
+    js(c, "document.querySelector('[data-drawer=\"cx-query\"] .drawer-head').click()")
+    c.settle(1)
+    r.check('a click on its line opens it again',
+            js(c, "document.querySelector('[data-drawer=\"cx-query\"]').classList.contains('open')") is True)
+
+    # Full screen: ≡ Cells sits in the tab row (it covered the Volume label, fixed over the page), and the
+    # notice it gives is taken back when full screen ends.
+    js(c, "document.querySelector('.tab[data-view=\"render\"]').click()")
+    c.settle(2)
+    # The page takes a window as large as its screen for full screen (fullscreen.js); a resize tells it.
+    c.emulate('mac', 1180, 600, scheme='dark')
+    c.settle(2)
+    c.send('Emulation.setDeviceMetricsOverride', width=1190, height=620, deviceScaleFactor=1, mobile=False,
+           screenWidth=1190, screenHeight=620)
+    entered = c.wait_for("document.body.classList.contains('fullscreen')", 10)
+    r.check('a window as large as its screen is full screen', entered)
+    if entered:
+        js(c, "document.getElementById('fs-cells').click()")
+        c.settle(3)
+        m = js(c, LAYOUT)
+        r.check('in full screen, ≡ Cells does not cover the cell list\'s Volume label, and the tabs keep one row',
+                m['fsCells'] is not None and m['volume'] is not None and m['fsCells']['left'] >= m['volume']['right']
+                and max(m['tabTops']) - min(m['tabTops']) < 12, {'fsCells': m['fsCells'], 'volume': m['volume'], 'tabs': m['tabTops']})
+        notice = js(c, "document.getElementById('status').textContent")
+        c.emulate('mac', 1180, 600, scheme='dark')
+        c.wait_for("!document.body.classList.contains('fullscreen')", 10)
+        c.settle(2)
+        status = js(c, "document.getElementById('status').textContent")
+        r.check('leaving full screen takes its notice back', notice.startswith('Full screen')
+                and not status.startswith('Full screen'), {'in': notice, 'after': status})
+    js(c, '__release()')
+
+
 # -- strataexport ------------------------------------------------------------------------------
 
 def strataexport(c: Chrome, r: Report, ctx):
@@ -783,7 +906,7 @@ def strataexport(c: Chrome, r: Report, ctx):
     js(c, '__hold()')
     load(c, ctx.second, mesh=False)
     js(c, "document.querySelector('.tab[data-view=\"strata\"]').click()")
-    c.wait_for("document.querySelectorAll('#strata-stats dd').length > 0", 60)
+    c.wait_for("document.querySelectorAll('#strata-stats-rows td').length > 0", 60)
     shown = js(c, labels)
     r.check('the gridlines run INL, 20, 40, 60, 80, GCL by default',
             shown[:6] == ['INL', '20', '40', '60', '80', 'GCL'], shown)
@@ -6804,7 +6927,8 @@ def blur(c: Chrome, r: Report, ctx):
 
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
-    'picker': picker, 'save': save, 'analysis': analysis, 'strata': strata, 'strataexport': strataexport, 'twod': twod, 'sheets': sheets, 'volume': volume,
+    'picker': picker, 'save': save, 'analysis': analysis, 'strata': strata, 'strataexport': strataexport,
+    'layout': layout, 'twod': twod, 'sheets': sheets, 'volume': volume,
     'hold': hold,
     'graphapp': graphapp,
     'blind': blind,

@@ -48,10 +48,6 @@
     </script>
   </div>
 </header>
-<!-- Full screen only: the cell list folds away, and this brings it back. -->
-<button id="fs-cells" type="button" aria-pressed="false"
-        title="Show or hide the cell list while in full screen">&#9776; Cells</button>
-
 <main class="layout">
   <aside class="sidebar" aria-label="Neurons">
     <!-- The volume, loading and the cell list scroll together. -->
@@ -149,6 +145,11 @@
 
   <section class="content">
     <nav class="tabs" role="tablist">
+      <!-- Full screen only: the cell list folds away, and this brings it back.  The first
+           item of the row (2.85.0): fixed over the page's corner, it covered the Volume
+           label once the list was shown. -->
+      <button id="fs-cells" type="button" aria-pressed="false"
+              title="Show or hide the cell list while in full screen">&#9776; Cells</button>
       <!-- One view in two looks (graphapp.js): the 3D render, and the same cells, camera and
            zoom as MATLAB's GraphApp drew a neuron.  Two tabs drawn as one. -->
       <span class="tab-pair">
@@ -676,6 +677,17 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
       <!-- Graffinity's connectivity matrix and intermediate node table
            (Kerzner et al., EuroVis 2017), over Viking's synapse links. -->
       <div class="view" id="view-connectivity">
+        <!-- The query folds to one line once it has run (2.85.0), giving its rows to the
+             matrix; a click on that line opens it again.  Not kept: it opens for a new visit. -->
+        <section class="drawer cx-query-drawer" data-drawer="cx-query" data-open="true" data-keep="false">
+          <div class="drawer-bar">
+            <button class="drawer-head" type="button" aria-expanded="true" aria-controls="cx-query-body"><span
+                    class="caret" aria-hidden="true">&#9656;</span><span class="drawer-title">Query</span><span
+                    id="cx-summary" class="drawer-summary muted"></span></button>
+            <span class="drawer-info" tabindex="0" role="note" aria-label="About this tab"
+                  data-help="Connectivity matrix and intermediate node table after Kerzner, Lex, Sigulinsky, Urness, Jones, Marc and Meyer, Graffinity: Visualizing Connectivity in Large Graphs (EuroVis 2017). Patterns are whole-string regular expressions; synapse types use this tool's names (ConvPre, RibbonPre, GapJunction…). Hover a cell to see its paths in the other view; click to list them.">&#9432; About</span>
+          </div>
+          <div class="drawer-body" id="cx-query-body">
         <form class="cx-query" id="cx-form">
           <div class="cx-row">
             <label class="field">Volume <select id="cx-source"></select></label>
@@ -713,6 +725,8 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             <span id="cx-status" class="muted"></span>
           </div>
         </form>
+          </div>
+        </section>
         <div class="cx-body">
           <section class="cx-pane cx-matrix-pane">
             <div class="cx-pane-head">
@@ -763,13 +777,51 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           </div>
           <div class="cx-scroll" id="cx-paths"></div>
         </section>
-        <div class="viewport-tools">
-          <span class="muted">Connectivity matrix and intermediate node table after Kerzner, Lex, Sigulinsky, Urness, Jones, Marc and Meyer, <em>Graffinity: Visualizing Connectivity in Large Graphs</em> (EuroVis 2017). Patterns are whole-string regular expressions; synapse types use this tool's names (ConvPre, RibbonPre, GapJunction…). Hover a cell to see its paths in the other view; click to list them.</span>
-        </div>
       </div>
 
       <div class="view" id="view-strata">
+        <!-- The chart is drawn at the size of its box and redrawn when that changes
+             (2.85.0): it kept a 720 : 340 shape at the full width, taller than the room
+             on a wide window, and the statistics' cards under it took the rest. -->
         <div class="chart-wrap"><div id="strata-chart"></div></div>
+        <!-- The panels under the chart fold to their header (drawer.js).  They get what
+             the chart leaves, at most half the tab, and scroll inside it. -->
+        <div class="strata-panels">
+          <section class="drawer" data-drawer="strata-stats" data-open="true">
+            <div class="drawer-bar">
+              <button class="drawer-head" type="button" aria-expanded="true" aria-controls="strata-stats-body"><span
+                      class="caret" aria-hidden="true">&#9656;</span><span class="drawer-title">Statistics</span><span
+                      class="drawer-summary muted"></span></button>
+            </div>
+            <div class="drawer-body" id="strata-stats-body">
+              <table id="strata-stats" class="strata-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Cell</th>
+                    <th scope="col" title="Annotations counted">n</th>
+                    <th scope="col" title="Median IPL depth: 0 is the INL border, 1 the GCL border">median</th>
+                    <th scope="col">mean</th>
+                    <th scope="col" title="Standard error of the mean">SEM</th>
+                    <th scope="col" title="The center of the fullest bin">mode</th>
+                    <th scope="col" title="Annotations left out as outliers (Omit outliers)">outliers</th>
+                    <th scope="col" title="Annotations not between the fitted IPL boundary surfaces, left out">outside surfaces</th>
+                  </tr>
+                </thead>
+                <tbody id="strata-stats-rows"></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="drawer" data-drawer="strata-method" data-open="false">
+            <div class="drawer-bar">
+              <button class="drawer-head" type="button" aria-expanded="false" aria-controls="strata-method-body"><span
+                      class="caret" aria-hidden="true">&#9656;</span><span class="drawer-title">How depth is measured</span><span
+                      id="strata-method-summary" class="drawer-summary muted"></span></button>
+            </div>
+            <div class="drawer-body" id="strata-method-body">
+              <p id="strata-method" class="muted strata-method"></p>
+            </div>
+          </section>
+        </div>
         <div class="viewport-tools">
           <label class="field">Bins <input id="strata-bins" type="number" min="4" max="100" value="20"></label>
           <label class="check"><input type="checkbox" id="strata-soma" checked> Include soma</label>
@@ -779,8 +831,6 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <button id="strata-pdf" type="button" title="The chart as a vector PDF, with its data on the pages after it if you like">PDF…</button>
           <button id="strata-xlsx" type="button" title="The chart's data as an Excel workbook: a Summary sheet with a column per cell, and a sheet per cell with every annotation's depth">Data .xlsx</button>
         </div>
-        <div id="strata-stats" class="stats-grid"></div>
-        <p id="strata-method" class="muted strata-method"></p>
       </div>
 
       <div class="view" id="view-table">

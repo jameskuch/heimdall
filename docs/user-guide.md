@@ -2758,16 +2758,19 @@ with Sync cameras (see *The pivot point* under [Render compare](#render-compare)
 ### Full screen
 
 **Full screen**, at the right end of the render toolbar (or `f` with the render focused), fills
-the screen through the browser's Fullscreen API. The browser's own full
+the screen through the browser's Fullscreen API (the other tabs' full screen is the
+browser's own, below). The browser's own full
 screen does the same: **F11** in Chrome, Edge and Firefox on Windows and
 Linux; on macOS **⌃⌘F** in Chrome, Edge and Safari and **⌘⇧F** (or ⌃⌘F) in
 Firefox; recent macOS also has the globe/fn key with F. The page notices
 either way (the `display-mode: fullscreen` media query in Chromium and
 Firefox, or a viewport the size of the screen) and reclaims the space: the
-title bar goes, the status line floats over the right end of the tab strip,
-and the cell list folds away so the render has the whole width. **≡ Cells**
-at the top left brings the list back, and that choice is remembered for the
-next full screen. Leave with `f`, the Full screen button, Esc (Fullscreen
+title bar goes, the status line floats over the right end of the tab row,
+and the cell list folds away so the render has the whole width. **≡ Cells**,
+the tab row's first button, brings the list back (since 2.85.0 it sits in the
+row, beside the list, rather than over its Volume label), and that choice is
+remembered for the next full screen. The line the page shows on entering full
+screen is taken back when it ends. Leave with `f`, the Full screen button, Esc (Fullscreen
 API only) or the browser's shortcut. Safari with *Always Show Toolbar in Full
 Screen* on keeps its toolbar, which the page cannot see past; the button
 and `f` work there regardless.
@@ -4175,7 +4178,12 @@ Kerzner et al., *Graffinity: Visualizing Connectivity in Large Graphs*
 (EuroVis 2017), which the Marc lab used on RC1, over the synapse links in
 Viking — for any volume this tool can open, fetched as the query needs them.
 
-**The query.** Pick a volume and a **direction**. *Downstream* is
+**The query** sits in a panel at the top that folds to one line once a query has
+answered (since 2.85.0): the volume, the direction, the path length, the anchors
+and the answer, so the matrix and the paths get its rows. A click on the line
+opens it again. **ⓘ About** at its right end cites the paper.
+
+Pick a volume and a **direction**. *Downstream* is
 Graffinity's search: the loaded cells are the starts and paths follow synapses
 out of them. *Upstream* anchors the loaded cells as the *ends* and walks
 synapses backward — the query a ganglion cell needs, since every one of its
@@ -4256,6 +4264,15 @@ IPL depth histograms for every visible neuron, overlaid. 0 is the INL/IPL border
 and 1 the IPL/GCL border; the shaded margins beyond them hold annotations outside
 the IPL.
 
+The chart takes the tab's room and redraws at the size of its box (since 2.85.0;
+it kept a 720 : 340 shape before, so a short window showed none of it). Under it,
+**Statistics** is a table with a row per cell: n, median, mean, SEM, mode, outliers
+and annotations outside the surfaces. **How depth is measured** holds the note on
+the method and each volume's IPL thickness. Each folds to its header with a click,
+the statistics to a line of each cell's median (or their range, past three cells),
+and the browser remembers which are folded: the statistics start open and the
+method note folded.
+
 **How depth is measured** (since 2.31.0). Each annotation's depth is measured
 along the layers' normals: from the nearest point of the fitted INL surface and
 of the fitted GCL surface, so a depth is a distance from the INL and the IPL's
@@ -4267,8 +4284,8 @@ tilted IPL reads 1/cos(tilt) too thick along Z (on the five volumes with markers
 the IPL moves by about 1 % or less for 95 % of points, and a cell's median by
 0.2 % or less on the cells measured. *IPL depth measured* in Settings switches
 back to the column, for comparing with a figure made before; the line under the
-chart, the PDF and the workbook say which made their numbers. Under the
-statistics, the tab gives each shown volume's IPL thickness along the normals
+chart, the PDF and the workbook say which made their numbers. **How depth is
+measured**, under the statistics, gives each shown volume's IPL thickness along the normals
 (the median, the range of 90 % of it and where it is thinnest) and how much
 thicker it reads along Z (`GET /api/volumes/{source}/ipl-thickness` has the
 whole map). An annotation whose nearest point on a layer lies past the edge of
@@ -4278,7 +4295,7 @@ surfaces.
 **Omit outliers** drops annotations more than 20% of IPL thickness outside the
 layer. Turn it off to see where a neuron actually sits — a cell whose entire
 profile is off-scale is usually outside the region where the boundary markers
-were traced, not mis-analyzed. The stat tiles report how many annotations were
+were traced, not mis-analyzed. The statistics report how many annotations were
 dropped as outliers and how many fell outside the fitted surfaces entirely (whole
 numbers, not measurements). The tab draws when you open it if the cells shown, or
 their data, are not the ones it was last drawn for, so right-clicking a cell and
@@ -4716,7 +4733,10 @@ The API is `GET /api/neurons/{source}/{id}/synapse-distances` and
 ## Settings: debug tools
 
 The last tab, set apart at the far end of the tab row, holds tools for when something
-looks wrong rather than for the work itself.
+looks wrong rather than for the work itself. When the window is too narrow for every tab (since 2.85.0),
+the row stays one line and the tabs that do not fit go into a **»** menu at its end:
+Settings first, then the work tabs from the last one back. The tab being shown, and
+the pair 3D render | GraphApp, are never in it.
 
 - **This page** says whether the page you have is the build the server serves. When it
   is not ("This page was loaded as 2.7.1-…, and the server now serves 2.7.2-…"), reload;

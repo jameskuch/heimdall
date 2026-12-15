@@ -54,14 +54,17 @@ export const STORAGE_GROUPS = [
   },
   {
     id: 'layout', label: 'Layout',
-    help: "The cell panel's width, the full-screen sidebar, and the render options' level, whether "
-      + 'they are open or in a window, and where that window was',
+    help: "The cell panel's width, the full-screen sidebar, the render options' level, whether "
+      + 'they are open or in a window, and where that window was, and which panels are folded '
+      + '(Stratification’s statistics and method note)',
     // render-dock-height: the docked options' height, 2.56.0 to 2.60.0, cleared with the rest.
     // render-window-alive: when the options' window last said it holds them;
     // render-window-here (this tab's session): the options are in this tab's window (2.69.0).
     keys: ['sbfsem:sidebar-width', 'sbfsem:fullscreen-sidebar', 'sbfsem:render-panel',
       'sbfsem:render-window', 'sbfsem:render-window-alive', 'sbfsem:render-window-here',
       'sbfsem:render-dock-height', 'sbfsem:render-level'],
+    // drawer.js (2.85.0): each folding panel's open or folded, `sbfsem:drawer:<name>`.
+    prefixes: ['sbfsem:drawer:'],
   },
   { id: 'swatches', label: 'Saved colors', help: "The color picker's saved swatches", keys: ['sbfsem:swatches'] },
   {
