@@ -104,7 +104,7 @@ import { LoadProgress, stageText } from './loadprogress.js';
 import { ShiftController, onlyShiftKeys } from './shiftcontrol.js';
 import { buildShiftPanel, shiftSummary } from './shiftpanel.js';
 import { pickShiftText } from './shiftlayer.js';
-import { normalizeShiftDisplay, stagePositions } from './shifts.js';
+import { isOutlineType, normalizeShiftDisplay, stagePositions } from './shifts.js';
 import { MoveController } from './movecontrol.js';
 import { movesBody } from './manualmoves.js';
 import { applied as visualizationLook, normalizeScene } from './visualizations.js';
@@ -6648,7 +6648,8 @@ function slotOfItem(item) {
 }
 
 /** Put a chosen candidate where it goes: the selection, or a marker. */
-function choose(candidate) {
+function choose(chosen) {
+  const candidate = withOutline(chosen);
   const choice = markerChoice(candidate);
   if (!choice) { renderer.select(candidate); return; }
   const first = renderer.selection;
@@ -6696,7 +6697,7 @@ function onSelectRequest({ candidates: under, clientX, clientY, look = 'render' 
     renderer.clearSelection();
     statusEl.textContent = under.length && !unflat.length
       ? 'No annotation can be chosen on the flattened IPL: its Z is depth, not a section (Display → Flatten IPL)'
-      : 'Nothing selectable there (the surface never is)';
+      : 'Nothing selectable there';
     statusEl.className = 'status';
     return;
   }
@@ -6730,6 +6731,7 @@ function onSelectRequest({ candidates: under, clientX, clientY, look = 'render' 
 function onSelectionChange(selection) {
   renderMarkerTable();
   focusShifts();
+  outlineLater('primary');
   if (!selection) {
     activeMarker = null;
     statusEl.textContent = 'Selection cleared';
@@ -6769,15 +6771,20 @@ function activeSlotNow({ arrows = false } = {}) {
 function pickedRing({ key, locationId }) {
   if (locationId == null) return;
   const hit = (item) => item?.kind === 'annotation' && item.key === key && item.locationId === locationId;
-  if (hit(renderer.selection)) { yellowActive(); return; }
+  const took = (slot) => {
+    if (slot === 'primary') yellowActive();
+    else activeMarker = renderer.markers[slot];
+    showArrowTarget({ say: true });
+  };
+  if (hit(renderer.selection)) { took('primary'); return; }
   for (const slot of ['above', 'below']) {
-    if (hit(renderer.markers[slot])) { activeMarker = renderer.markers[slot]; return; }
+    if (hit(renderer.markers[slot])) { took(slot); return; }
   }
   // Another ring of a z-slice: its slot's (2026-10-20).
   const ring = { kind: 'annotation', key, locationId };
-  if (inSlice(renderer.slices.primary, ring)) { yellowActive(); return; }
+  if (inSlice(renderer.slices.primary, ring)) { took('primary'); return; }
   for (const slot of ['above', 'below']) {
-    if (inSlice(renderer.slices[slot], ring)) { activeMarker = renderer.markers[slot]; return; }
+    if (inSlice(renderer.slices[slot], ring)) { took(slot); return; }
   }
 }
 
@@ -6787,12 +6794,45 @@ function yellowActive() {
   if (first?.kind !== 'annotation') return;
   activeMarker = first;
   shifts?.follow(first);
+  showArrowTarget();
+}
+
+/** The slot ↑/↓ act on next: a marker's, or 'primary' when they start one from the yellow; null with none. */
+function arrowSlot() {
+  if (renderer?.selection?.kind !== 'annotation') return null;
+  return activeSlotNow({ arrows: true }) || 'primary';
+}
+
+/**
+ * Show what ↑/↓ act on next (2.87.0): its row of the marker table is outlined, and with
+ * `say` the status line says it, as after a click on a chosen ring.  Which one the arrows
+ * moved was seen only by pressing one: a click meant for the yellow that named a ring
+ * beside it left the red marker in charge, and ↓ walked it back onto the yellow.
+ */
+function showArrowTarget({ say = false } = {}) {
+  const slot = arrowSlot();
+  for (const tr of document.querySelectorAll('#marker-table tr.mk-row')) {
+    tr.classList.toggle('mk-keys', tr.dataset.slot === slot);
+  }
+  if (!say || !slot) return;
+  const item = renderer.slotItem(slot);
+  if (slot === 'primary') {
+    statusEl.textContent = `Yellow annotation ${item.locationId}: ↑ starts a red marker above it, `
+      + '↓ a blue one below (in place of one there)';
+  } else {
+    const other = slot === 'above' ? 'below' : 'above';
+    statusEl.textContent = `${slot === 'above' ? 'Red' : 'Blue'} marker ${item.locationId}: ↑/↓ step it`
+      + (renderer.markers[other] ? '' : ` · click the yellow ring, then ${other === 'below' ? '↓' : '↑'}, `
+        + `for a ${SLOT_NAMES[other]} one`);
+  }
+  statusEl.className = 'status';
 }
 
 /** The renderer added, moved or removed a marker (or Flip Z swapped the two). */
-function onMarkerChange() {
+function onMarkerChange(slot) {
   renderMarkerTable();
   focusShifts();
+  if (slot === 'above' || slot === 'below') outlineLater(slot);
 }
 
 /**
@@ -6826,6 +6866,7 @@ function focusShifts() {
 function markerMoved(slot) {
   const item = slot ? renderer.slotItem(slot) : null;
   if (item) activeMarker = item;
+  showArrowTarget();
   shifts?.follow(item || renderer.selection);
   const named = item || renderer.selection;
   if (named?.locationId) showAnnotationReadout(named).catch(fail);
@@ -6835,8 +6876,10 @@ function markerMoved(slot) {
 const MARKER_COLUMNS = [
   ['', 'The marker: yellow is the selected annotation, the reference; red is one above it, blue one '
     + 'below it (the top of the upright view: higher sections unless Flip Z is on). Click the dot to draw '
-    + 'it again as when it was chosen; ▲ and ▼ step it to the next annotation up or down along the cell\'s '
-    + 'links, as ↑ and ↓ do (Shift with them moves the yellow one).'],
+    + 'it again as when it was chosen and to have ↑ and ↓ act on it; ▲ and ▼ step it to the next annotation '
+    + 'up or down along the cell\'s links, as ↑ and ↓ do (Shift with them moves the yellow one). The outlined '
+    + 'dot is the one ↑ and ↓ act on next: on the yellow row they start a marker from it, red with ↑ and blue '
+    + 'with ↓. A click on a yellow, red or blue ring in the render chooses it the same way.'],
   ['Cell', 'The cell the annotation belongs to.'],
   ['Location ID', 'Viking\'s ID of the annotation, in this volume (an ID means nothing in another). '
     + 'Click: copy it, for Viking → Annotation → Goto Location ID.'],
@@ -7038,6 +7081,7 @@ async function renderMarkerTable() {
   table.append(thead, body);
   host.replaceChildren(table);
   host.hidden = false;
+  showArrowTarget();
 }
 
 /** Put a marker's Location ID or Viking place on the clipboard, and say so with its volume. */
@@ -7138,11 +7182,51 @@ async function adjacencyFor(record) {
 
 /** An annotation node as a selection candidate, the shape `candidatesAt` gives. */
 function annotationCandidate(record, node) {
-  return {
+  return withOutline({
     kind: 'annotation', key: record.key, px: 0, depth: 0, through: true,
     locationId: node.id, section: node.z_section, zUm: node.xyz_um[2], point: [...node.xyz_um],
     radiusUm: node.radius_um,
-  };
+  });
+}
+
+/** The rows of /outlines that are the traced outline of annotation `locationId`, from `outlines`. */
+function outlineRows(outlines, locationId) {
+  return (outlines || []).filter((o) => o.location_id === locationId);
+}
+
+/** Whether the annotation `item` is a traced outline (a closed curve), as far as the page knows. */
+function tracedItem(item) {
+  const node = nodesCache.get(item?.key)?.find((n) => n.id === item.locationId);
+  return !!node && isOutlineType(node.type_code);
+}
+
+/**
+ * An annotation candidate with its traced outline (`outlines`, the /outlines rows), when it is
+ * a closed curve and the page has its cell's outlines: so a chosen one is drawn as its outline
+ * on a cell whose annotations are hidden, not as a circle at its stored radius (2.87.0).
+ */
+function withOutline(c) {
+  if (c?.kind !== 'annotation' || c.outlines || !tracedItem(c)) return c;
+  const rows = outlineRows(outlinesCache.get(c.key), c.locationId);
+  return rows.length ? { ...c, outlines: rows } : c;
+}
+
+/**
+ * A chosen traced outline whose cell's outlines the page did not have yet: ask for them, then
+ * draw the chosen one again as its outline, if it is still the one in `slot`.
+ */
+function outlineLater(slot) {
+  const item = renderer.slotItem(slot);
+  if (item?.kind !== 'annotation' || item.outlines || !tracedItem(item) || outlinesCache.has(item.key)) return;
+  const record = state.neurons.get(item.key);
+  if (!record) return;
+  outlinesFor(record).then((outlines) => {
+    if (renderer.slotItem(slot) !== item) return;
+    const rows = outlineRows(outlines, item.locationId);
+    if (!rows.length) return;
+    item.outlines = rows;
+    renderer.redrawSlot(slot);
+  }).catch(() => {});
 }
 
 let stepping = null;

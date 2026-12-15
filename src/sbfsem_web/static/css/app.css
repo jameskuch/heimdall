@@ -399,7 +399,9 @@ fieldset.groupbox legend {
 .mk-table button:disabled { opacity: 0.3; cursor: default; }
 .mk-table .mk-copy { cursor: copy; }
 .mk-table .mk-copy.copied { color: var(--accent); }
-.mk-table .mk-dot { font-size: 14px; padding: 0 2px; }
+.mk-table .mk-dot { font-size: 14px; padding: 0 2px; border: 1px solid transparent; border-radius: 9px; }
+/* The row ↑ and ↓ act on next (2.87.0): its dot outlined in its own color. */
+.mk-table .mk-row.mk-keys .mk-dot { border-color: var(--mk); }
 .mk-table .mk-step { font-size: 10px; padding: 0 2px; }
 .mk-table .mk-close { color: rgba(207, 214, 222, 0.55); font-weight: 400; }
 .mk-table .mk-close:hover { color: #fff; }

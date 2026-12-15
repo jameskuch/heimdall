@@ -140,11 +140,12 @@ test('a file to share: only what differs from the defaults, read back the same; 
   const text = V.toFile(list, new Date('2026-10-19T12:00:00Z'));
   const doc = JSON.parse(text);
   assert.equal(doc.kind, V.FILE_KIND);
-  assert.equal(doc.version, 1);
+  assert.equal(doc.version, 2);
   assert.equal(doc.saved_at, '2026-10-19T12:00:00.000Z');
   assert.deepEqual(doc.visualizations[0].display, {
     showSurface: false, showSkeleton: true, showDiscs: true, discColor: '#edec4f', discOpacity: 1,
-  }, 'only the keys that differ (stroke 0.1, Through and width 0 are the defaults)');
+    discStroke: 0.1, discThrough: true,
+  }, 'only the keys that differ (width 0 is the default; stroke 0.1 and Through were until version 2)');
   assert.deepEqual(doc.visualizations[1].render, {});
   const { items, skipped } = V.fromFile(text);
   assert.equal(skipped, 0);
@@ -165,6 +166,29 @@ test('a file to share: only what differs from the defaults, read back the same; 
   // A render knob out of range in a file is clamped, never sent to the server as it is.
   const wild = V.fromFile(JSON.stringify({ name: 'Wild', render: { voxel2_faces: -5 } })).items[0];
   assert.ok(wild.render.voxel2_faces >= 0);
+});
+
+test('a file of version 1 keeps its annotations: 0.1 um and through the surface, the defaults it was written against', () => {
+  const v1 = JSON.stringify({
+    kind: V.FILE_KIND, version: 1, visualizations: [
+      { name: 'Rings', display: { showDiscs: true, discColor: '#edec4f' } },
+      { name: 'Own', display: { showDiscs: true, discStroke: 0.3, discThrough: false } },
+    ],
+  });
+  const [rings, own] = V.fromFile(v1).items;
+  assert.equal(rings.display.discStroke, 0.1);
+  assert.equal(rings.display.discThrough, true);
+  assert.equal(own.display.discStroke, 0.3, 'what the file names is kept');
+  assert.equal(own.display.discThrough, false);
+  // A look alone (no version) was written before version 2 too.
+  const alone = V.fromFile(JSON.stringify({ name: 'One', display: { showDiscs: true } })).items[0];
+  assert.equal(alone.display.discStroke, 0.1);
+  assert.equal(alone.display.discThrough, true);
+  // Version 2 leaves them to today's defaults.
+  const v2 = JSON.stringify({ kind: V.FILE_KIND, version: 2, visualizations: [{ name: 'New', display: { showDiscs: true } }] });
+  const fresh = V.fromFile(v2).items[0];
+  assert.equal(fresh.display.discStroke, DEFAULT_DISPLAY.discStroke);
+  assert.equal(fresh.display.discThrough, false);
 });
 
 test('Golgi: MATLAB\'s golgi.m as a look -- the surface alone, solid and unlit, and the view it is seen in', () => {

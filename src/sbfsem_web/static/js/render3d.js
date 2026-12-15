@@ -12,7 +12,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { DEFAULT_COLORMAP, depthColors, resolveColormap } from './colormaps.js';
 import { highlightLook, pulses, settleProgress } from './highlight.js';
 import { nudgedSkeleton } from './manualmoves.js';
-import { inSlice, sameAnnotation } from './markers.js';
+import {
+  CHOSEN_LEAST_PX, CHOSEN_SLACK_PX, chosenUnder, inSlice, sameAnnotation,
+} from './markers.js';
 import {
   RING_SEGMENTS, discColorBuffer, resolveColors, segmentBuffers,
 } from './layerbuffers.js';
@@ -617,9 +619,11 @@ export class Renderer3D {
     this.webgl.domElement.addEventListener('keydown', (e) => this._key(e), { signal });
 
     // A left TRIPLE click selects what is under the pointer -- an annotation,
-    // a skeleton branch, a wireframe, a synapse type; never the surface.  The
-    // app decides what to do with several candidates (it asks).  In GraphApp a
-    // single click does (`gcX`, `gcY`: where its last click was).
+    // a skeleton branch, a wireframe, a synapse type; on a cell's surface or
+    // wireframe, the annotation the readout names there, drawn or not (2.87.0;
+    // never the surface itself).  The app decides what to do with several
+    // candidates (it asks).  In GraphApp a single click does (`gcX`, `gcY`:
+    // where its last click was).
     let tcX = 0;
     let tcY = 0;
     let gcX = NaN;
@@ -665,7 +669,7 @@ export class Renderer3D {
           && !this.candidatesAt(e.clientX, e.clientY).length) this.clearSelection();
       if (e.detail !== 3) return;
       this.onSelectRequest?.({
-        candidates: this.candidatesAt(e.clientX, e.clientY),
+        candidates: this.candidatesAt(e.clientX, e.clientY, { select: true }),
         clientX: e.clientX,
         clientY: e.clientY,
       });
@@ -3942,6 +3946,9 @@ export class Renderer3D {
   // A left triple click picks the item under the pointer (asked for
   // 2026-09-18).  The surface is never an item: it is what everything else is
   // drawn on, and a click on a cell would otherwise always mean the surface.
+  // A triple click on it means the annotation the readout names there
+  // (`_readoutCandidates`' `select`, 2.87.0), drawn alone when the cell's
+  // annotations are not.
   // Annotations and skeletons are matched in SCREEN space -- within SELECT_PX
   // of the pointer -- because a ray does not meet a one-pixel line or a ring
   // seen edge-on, and those are exactly the views a Z level is chosen in.
@@ -3971,11 +3978,14 @@ export class Renderer3D {
    * the pointer is not offered: rings are drawn through the surfaces, and one behind
    * the cell, its rim a pixel or two nearer the pointer, used to come first, so the
    * menu's Open in Viking went to an annotation the readout did not name (2026-10-30).
+   * A chosen ring the pointer is on (yellow, red or blue) is that annotation alone
+   * (2.87.0).  With `select` (the triple click) a cell's surface or wireframe offers
+   * its named annotation though the cell's annotations are not drawn.
    */
-  candidatesAt(clientX, clientY, { context = false } = {}) {
+  candidatesAt(clientX, clientY, { context = false, select = false } = {}) {
     // The readout's answer first: it aims the ray itself, and draws its one pixel.
     const readout = this.look === 'render' && this.pickCells
-      ? this._readout(clientX, clientY, this.pickCells()) : null;
+      ? this._readout(clientX, clientY, this.pickCells(), { select }) : null;
     const back = this._aim(clientX, clientY);
     this.group.updateMatrixWorld(true);
     const { rect, px, py, project } = this._screenAt(clientX, clientY);
@@ -4138,7 +4148,7 @@ export class Renderer3D {
     }
 
     if (context) this._cellCandidates(out, missed, { px, py, rect, shown });
-    if (readout) this._readoutCandidates(out, readout);
+    if (readout) this._readoutCandidates(out, readout, { context, select });
 
     const slack = (d) => Math.max(0.05, d * 0.002);
     const seen = out.filter((c) => c.named || c.through === true || c.depth <= blockAt + slack(blockAt));
@@ -4281,10 +4291,17 @@ export class Renderer3D {
    * null) with its `depth` along the view, and `surface` the depth along the view of
    * the surface drawn under the pointer, or null where none is.  Depths along the
    * view, from the camera (its plane, orthographic), as `candidatesAt` measures them;
-   * null when the view has no size.  A drawn ring the pointer is plainly on is named
-   * before the surface's annotation (hoverpick.js `ringUnder`).
+   * null when the view has no size.  A chosen ring the pointer is on -- the yellow, red
+   * or blue one, drawn over everything (`_chosenUnder`) -- is named first, with
+   * `found.chosen` its slot; then a drawn ring the pointer is plainly on (hoverpick.js
+   * `ringUnder`); then the surface's annotation.
+   *
+   * `select` (a triple click, 2.87.0): a cell whose annotations are not drawn and whose
+   * surface is drawn see-through or as a wireframe alone is read as a surface too, where
+   * the ray meets it (a ray cast once, not the GPU pass every frame of the pointer takes):
+   * the click is on the cell, and means the annotation nearest that point of it.
    */
-  _readout(clientX, clientY, cells) {
+  _readout(clientX, clientY, cells, { select = false } = {}) {
     const h = this.container.clientHeight;
     if (!h || !this.container.clientWidth) return null;
     const back = this._aim(clientX, clientY);
@@ -4301,6 +4318,7 @@ export class Renderer3D {
     const tip = origin.clone().add(direction).toArray();
     const drawn = [];
     const solids = new Map();
+    let meshT = null;     // `select`: where the ray meets the nearest see-through surface or wireframe
     for (const c of cells) {
       if (!c.nodes?.length || !this._cellDrawn(c.key)) continue;
       const source = this._sourceOf(c.key);
@@ -4308,21 +4326,91 @@ export class Renderer3D {
       const d = this.toVolume(tip, source);
       const solid = this.look === 'render' ? this._opaqueSurface(c.key) : null;
       if (solid) solids.set(c.key, solid);
-      drawn.push({ ...c, source, solid: !!solid, origin: o, dir: [d[0] - o[0], d[1] - o[1], d[2] - o[2]] });
+      const t = !solid && select && this.look === 'render' ? this._seeThroughHit(c.key) : null;
+      if (t !== null) meshT = meshT === null ? t : Math.min(meshT, t);
+      drawn.push({
+        ...c, source, solid: !!solid || t !== null, origin: o, dir: [d[0] - o[0], d[1] - o[1], d[2] - o[2]],
+      });
     }
     const surface = solids.size ? this._surfaceDepth(clientX, clientY, [...solids.values()]) : null;
-    const found = nearestOnRay(drawn, { look: this.look, perspective, scale, near: cam.near, surface },
+    // The see-through surface reads only the annotation nearest it: it hides no ring (`deep` below).
+    const onto = surface === null ? meshT : meshT === null ? surface : Math.min(surface, meshT);
+    const found = nearestOnRay(drawn, { look: this.look, perspective, scale, near: cam.near, surface: onto },
       (c, node) => this._shown(c.key, this.toWorld(node.xyz_um, c.source)));
     // A distance along the ray from its start -> a depth along the view.
     const cos = direction.dot(cam.getWorldDirection(new THREE.Vector3()));
     const along = (t) => (t - back) * cos;
     const deep = surface === null ? null : along(surface);
+    const chosen = this.look === 'render' ? this._chosenUnder(clientX, clientY) : null;
+    if (chosen) {
+      const { item } = chosen;
+      const cell = drawn.find((c) => c.key === item.key) || { key: item.key };
+      const node = cell.nodes?.find((n) => n.id === item.locationId) || {
+        id: item.locationId, z_section: item.section, xyz_um: [...item.point], radius_um: item.radiusUm,
+      };
+      return { found: { cell, node, hit: true, px: 0, depth: chosen.depth, chosen: chosen.slot }, surface: deep };
+    }
     const ring = this.look === 'render' && this.discs.size
       ? ringUnder(this._ringCandidates([...this.discs], this._screenAt(clientX, clientY)), deep) : null;
     const cell = ring && drawn.find((c) => c.key === ring.key);
     const node = cell?.nodes.find((n) => n.id === ring.locationId);
     if (node) return { found: { cell, node, hit: true, px: 0, depth: ring.depth }, surface: deep };
     return { found: found && { ...found, depth: along(found.depth) }, surface: deep };
+  }
+
+  /**
+   * How far along the pointer's ray (`_aim` first) the cell `key`'s surface is met, microns,
+   * when it is drawn see-through or as a wireframe alone and its annotations are not drawn;
+   * else null.  A triple click's (`_readout`'s `select`).
+   */
+  _seeThroughHit(key) {
+    const solid = this._meshPart(key, 'surface');
+    const wire = this._meshPart(key, 'wireframe');
+    if (!solid || !(solid.visible || wire?.visible)) return null;
+    for (const node of [this.meshes.get(key), solid.parent]) if (node && !shown(node)) return null;
+    const discs = this.discs.get(key);
+    if (discs && shown(discs)) return null;
+    // Mesh.raycast does not look at `visible`: a hidden surface answers for its wireframe.
+    const hit = this.raycaster.intersectObject(solid, false).find((h) => this._shown(key, h.point));
+    return hit ? hit.distance : null;
+  }
+
+  /**
+   * The chosen ring the pointer is on (markers.js `chosenUnder`): `{ slot, item, px, depth }`
+   * for the yellow, red or blue annotation whose drawn tube passes within its reach of the
+   * pointer, or null.  The tube is what is seen there, over every ring and surface, so it
+   * is what a click there means.  Its own annotation only, not the rest of a z-slice.
+   */
+  _chosenUnder(clientX, clientY) {
+    const entries = [];
+    let screen = null;
+    for (const object of this.highlightGroup.children) {
+      const { item, slot, extra, paths, corePx } = object.userData;
+      if (extra || !paths?.length || item?.kind !== 'annotation' || !SLOTS.includes(slot)) continue;
+      if (!object.visible || !this._shown(item.key, this.toWorld(item.point, this._sourceOf(item.key)))) continue;
+      if (!screen) {
+        this.group.updateMatrixWorld(true);
+        screen = this._screenAt(clientX, clientY);
+      }
+      const { px, py, project } = screen;
+      const world = new THREE.Vector3();
+      let best = null;
+      for (const { points, closed } of paths) {
+        const at = points.map((p) => project(world.copy(p).applyMatrix4(object.matrixWorld)));
+        const n = closed ? at.length : at.length - 1;
+        for (let i = 0; i < n; i += 1) {
+          const a = at[i];
+          const b = at[(i + 1) % at.length];
+          if (!a || !b) continue;
+          const { d, t } = segmentDistance(px, py, a, b);
+          if (!best || d < best.px) best = { px: d, depth: a[2] + (b[2] - a[2]) * t };
+        }
+      }
+      if (!best) continue;
+      const reach = Math.max(CHOSEN_LEAST_PX, (corePx || 0) + CHOSEN_SLACK_PX);
+      entries.push({ slot, item, reach, ...best });
+    }
+    return chosenUnder(entries);
   }
 
   /**
@@ -4333,8 +4421,19 @@ export class Renderer3D {
    * near the pointer, or added though its rim is far from the pointer, as a soma's
    * is from the middle of it -- or else, for the right-click menu's Copy and Open in
    * Viking, carried by its cell's surface as `annotation`, which selects nothing.
+   *
+   * A chosen ring the pointer is on (`found.chosen`: the yellow, red or blue tube, drawn
+   * over everything whether the cell's annotations are or not) is that annotation, and
+   * the rings beside it go: a click on the yellow one is the yellow one, not the ring a
+   * section off under its tube (2.87.0).  A click's own candidates are then that
+   * annotation alone.  The right-click menu keeps everything else under the pointer,
+   * the chosen ring first: its other annotation rows are how a marker is set from it.
+   *
+   * `select` (a triple click, 2.87.0): the annotation the surface or wireframe names is
+   * offered though its cell's annotations are not drawn, and the wireframe it is named
+   * from is not: the click on the cell means its annotation, which is then drawn alone.
    */
-  _readoutCandidates(out, { found, surface }) {
+  _readoutCandidates(out, { found, surface }, { context = false, select = false } = {}) {
     const hit = found?.hit && found.node?.id != null ? found : null;
     const key = hit?.cell.key;
     const id = hit?.node.id;
@@ -4346,23 +4445,36 @@ export class Renderer3D {
       }
     }
     if (!hit) return;
+    if (hit.chosen && !context) {
+      for (let i = out.length - 1; i >= 0; i -= 1) if (!same(out[i])) out.splice(i, 1);
+    }
     const held = out.find(same);
     if (held) {
       held.named = true;
       held.px = 0;
+      if (hit.chosen) held.chosen = hit.chosen;
       return;
     }
     const { node } = hit;
     const named = {
       kind: 'annotation', key, px: 0, depth: hit.depth, locationId: id,
-      section: node.z_section, zUm: node.xyz_um[2], point: [...node.xyz_um],
+      section: node.z_section, zUm: node.xyz_um[2], point: [...node.xyz_um], radiusUm: node.radius_um,
     };
+    if (hit.chosen) {
+      out.push({ ...named, through: true, named: true, chosen: hit.chosen });
+      return;
+    }
     const discs = this.discs.get(key);
     const drawn = discs && shown(discs)
       && ((discs.userData.rings || []).some((n) => n.id === id)
         || (discs.userData.bands || []).some((b) => b.id === id));
     if (drawn) {
       out.push({ ...named, through: discs.material.depthTest === false, named: true });
+      return;
+    }
+    if (select) {
+      for (let i = out.length - 1; i >= 0; i -= 1) if (out[i].kind === 'wireframe') out.splice(i, 1);
+      out.push({ ...named, through: true, named: true });
       return;
     }
     const cell = out.find((c) => c.kind === 'surface' && c.key === key);
@@ -4711,6 +4823,12 @@ export class Renderer3D {
     return slot === 'primary' ? this.selection : (this.markers[slot] ?? null);
   }
 
+  /** Draw a slot's own ring again, settled: after its item learned its traced outline. */
+  redrawSlot(slot) {
+    const item = this.slotItem(slot);
+    if (item) this._drawHighlight(item, slot);
+  }
+
   /** Draw a chosen ring again as when it was chosen: full strength, then settling. */
   pulse(slot) {
     const item = this.slotItem(slot);
@@ -4844,6 +4962,8 @@ export class Renderer3D {
       }
       object.userData.tint = tint;
       object.userData.corePx = core / umpp;
+      // What a click on the tube is measured against (`_chosenUnder`).
+      object.userData.paths = paths;
       object.userData.umpp = umpp;
     }
     this._place(object, source);
@@ -4897,6 +5017,13 @@ export class Renderer3D {
       points: b.pts.map((q) => new THREE.Vector3(q[0], q[1], b.z)), closed: true,
     }));
     if (bands.length) return bands;
+    // A traced outline on a cell whose annotations are not drawn: its outline and cut-outs,
+    // as the app hands them over with the candidate (`outlines`, /outlines' rows).
+    const traced = (item.outlines || []).flatMap((o) => [o.outline_um, ...(o.cutouts_um || [])]
+      .map((pts) => closedPolygon(pts))
+      .filter((poly) => poly.length >= 3)
+      .map((poly) => ({ points: poly.map((q) => new THREE.Vector3(q[0], q[1], o.z_um)), closed: true })));
+    if (traced.length) return traced;
     // An annotation of a z-slice on a cell whose rings are not drawn: a circle at its own radius.
     const r = item.radiusUm;
     return Array.isArray(item.point) && Number.isFinite(r) && r > 0 ? circle(item.point, r) : [];

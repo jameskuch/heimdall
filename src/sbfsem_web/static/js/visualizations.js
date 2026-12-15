@@ -28,7 +28,16 @@ import { effectiveSignature, normalizeRender, retiredNote } from './renderoption
 export const STORE_KEY = 'sbfsem.visualizations.v1';
 /** What an exported file says it is. */
 export const FILE_KIND = 'sbfsem-visualizations';
-export const FILE_VERSION = 1;
+export const FILE_VERSION = 2;
+/**
+ * The display defaults a file of an older version was written against, where they differ
+ * from today's: a file holds only what differs from the defaults of its day, so a look
+ * saved with version 1's annotations (0.1 um, drawn through the surface) names neither.
+ * Version 2 (2.87.0): annotations 0.02 um and not through the surface.
+ */
+const OLDER_DISPLAY_DEFAULTS = Object.freeze({
+  1: Object.freeze({ discStroke: 0.1, discThrough: true }),
+});
 /** The display keys that are the cell's own, never a look's. */
 export const CELL_ONLY_DISPLAY = Object.freeze(['zMin', 'zMax']);
 /** The page's view settings a look may set too, as a saved session names Display's boxes. */
@@ -373,16 +382,22 @@ export function fromFile(text) {
     throw new Error('not a visualization file: it is not JSON');
   }
   let raw;
+  // A list or one look alone carries no version: it was written before version 2.
+  let version = 1;
   if (Array.isArray(doc)) raw = doc;
   else if (doc && doc.kind === FILE_KIND) {
     if (doc.version > FILE_VERSION) throw new Error(`a newer kind of visualization file (version ${doc.version}): update the page`);
     raw = Array.isArray(doc.visualizations) ? doc.visualizations : [];
+    version = Number.isInteger(doc.version) ? doc.version : 1;
   } else if (doc && typeof doc === 'object' && doc.name && (doc.render || doc.display)) raw = [doc];
   else throw new Error('not a visualization file: it names no visualization');
+  const older = OLDER_DISPLAY_DEFAULTS[version] || null;
   const items = [];
   let skipped = 0;
   for (const item of raw) {
-    const vis = normalizeVisualization(item);
+    const display = item && typeof item.display === 'object' && !Array.isArray(item.display) ? item.display : null;
+    const vis = normalizeVisualization(older && item && typeof item === 'object'
+      ? { ...item, display: { ...older, ...(display || {}) } } : item);
     if (vis) items.push(vis); else skipped += 1;
   }
   if (!items.length) throw new Error('the file holds no visualization this page can read');

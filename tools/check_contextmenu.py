@@ -206,6 +206,14 @@ def set_show(c: Chrome, label: str, on: bool, seconds: float = 1.0) -> bool:
     return done == 'ok'
 
 
+def show_rings(c: Chrome, seconds: float = 3.0) -> None:
+    """Show the cell's annotations drawn through the surface, as these checks were written for:
+    Through the surface starts off since 2.87.0, and an opaque surface then hides the rings it
+    encloses (a soma's stack, a ring behind the cell), which is what several checks click."""
+    set_show(c, 'Show annotations', True, seconds)
+    set_show(c, 'Through the surface', True, 1)
+
+
 def open_panel(c: Chrome) -> None:
     """Expand the first cell's panel and open all its sections."""
     js(c, """(() => { if (!document.querySelector('.neuron-item.expanded'))
@@ -403,7 +411,7 @@ def ortho(c: Chrome, r: Report, ctx):
             all(cell_of(t) == cell for t in got), sorted(set(map(str, got))))
     # The triple click's chooser starts from the same ray: it still answers here.
     open_panel(c)
-    set_show(c, 'Show annotations', True, 3)
+    show_rings(c)
     rim = js(c, """(() => { const r = window.sbfsem.renderer; const V = r.bounds.min.constructor;
         const rect = r.webgl.domElement.getBoundingClientRect(); r.camera.updateMatrixWorld(); r.group.updateMatrixWorld(true);
         const d = r.discs.values().next().value; const big = d.userData.rings.reduce((a, n) => (!a || n.radius_um > a.radius_um ? n : a), null);
@@ -551,7 +559,7 @@ def candidates(c: Chrome, r: Report, ctx):
     r.check('the readout and the right-click menu name the same annotation (12 points)', not disagree, disagree[:3])
 
     # Rings on, seen down Z: the soma's rim has a stack of them under one pixel.
-    set_show(c, 'Show annotations', True, 3)
+    show_rings(c)
     set_show(c, 'Show skeleton', True, 2)
     js(c, "window.sbfsem.renderer.setViewpoint('xy1'); true")
     c.settle(4)
@@ -1077,7 +1085,7 @@ def markers(c: Chrome, r: Report, ctx):
     boot(c, ctx.url)
     load(c, ctx.cell)
     open_panel(c)
-    set_show(c, 'Show annotations', True, 3)
+    show_rings(c)
     c.wait_for('window.sbfsem.renderer.discs.size > 0', 60)
     # A process of the cell: a ring with rings on sections above and below it, near it in XY,
     # seen from the side so each is a separate line.
@@ -1226,7 +1234,7 @@ def zslice(c: Chrome, r: Report, ctx):
     boot(c, ctx.url)
     key = load(c, ctx.cell)
     open_panel(c)
-    set_show(c, 'Show annotations', True, 3)
+    show_rings(c)
     c.wait_for('window.sbfsem.renderer.discs.size > 0', 60)
     # The cell's sections and the annotations on each, as the app reads them; the one chosen is a ring.
     plan = js(c, """(async () => { const d = window.sbfsem.renderer.discs.get(%s);
@@ -1326,7 +1334,7 @@ def zslice(c: Chrome, r: Report, ctx):
 
     # Every loaded cell: a second cell of the volume, on the sections it shares with the first.
     second = load(c, ctx.second)
-    set_show(c, 'Show annotations', True, 3)
+    show_rings(c)
     shared = js(c, """(async () => {
         const get = (k) => fetch('/api/neurons/' + k + '/nodes?cell_only=true').then((x) => x.json());
         const [a, b] = await Promise.all([get(%s), get(%s)]);
@@ -1385,7 +1393,7 @@ def markerthird(c: Chrome, r: Report, ctx):
     boot(c, ctx.url)
     load(c, ctx.cell)
     open_panel(c)
-    set_show(c, 'Show annotations', True, 3)
+    show_rings(c)
     c.wait_for('window.sbfsem.renderer.discs.size > 0', 60)
     plan = js(c, """(() => { const d = window.sbfsem.renderer.discs.values().next().value;
         const rings = d.userData.rings.filter((n) => n.radius_um > 0.15 && n.radius_um < 1.5);

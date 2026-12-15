@@ -56,10 +56,13 @@ export const DEFAULT_DISPLAY = Object.freeze({
   showDiscs: false,
   discColor: null,
   discOpacity: 0.85,
-  // Drawn over the surface: an opaque soma otherwise hides its own rings.
-  discThrough: true,
-  // Ring stroke width in microns.
-  discStroke: 0.1,
+  // Drawn over the surface, whatever is in front of it.  Off since 2.87.0 (on before:
+  // an opaque soma hides its own rings): annotations turned on for a cell show as
+  // little as they can, the rings that poke out of the surface, thin and one pixel
+  // tall (asked for 2026-12-15).  A chosen one is drawn over everything either way.
+  discThrough: false,
+  // Ring stroke width in microns: the Stroke slider's least since 2.87.0 (0.1 before).
+  discStroke: 0.02,
   // Ring depth along Z in microns.  Never less than one pixel on the screen, so
   // edge-on an annotation stays a hairline at any zoom: zero is that pixel alone
   // (since 2026-10-27; before, zero was the flat ribbon, which vanishes edge-on,

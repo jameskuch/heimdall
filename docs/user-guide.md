@@ -2204,8 +2204,8 @@ click anywhere on the row except the visibility checkbox or the ✕:
 | Opacity | Always available, including under depth shading — a depth-shaded cell still needs to be seen through |
 | Show surface | The filled surface. On by default |
 | Show wireframe | The triangle edges. Off by default |
-| Show annotations | The raw Viking annotations, each in its section plane: a disc as a ring at exactly its radius, a traced outline (a closed curve or a polygon) as its outline. Color, opacity and stroke width below it. **Depth**, in nanometers, gives each one a height along Z. It is the total height, centered on the section plane (70 nm is 35 nm above and 35 nm below); type any whole number up to 500. Whatever it is, an annotation is never less than one pixel tall on the screen, so seen edge-on (XZ, YZ), exactly where Z levels are read, each one stays a hairline at any zoom: 0 (the default, and the **one pixel** button) is that pixel alone, kept a pixel as you zoom, and face-on it draws exactly what the flat ribbon does. Since 2.40.0: before, 0 was the flat ribbon, and a workspace, session or look saved with 0 now gets the pixel. **flat** is the ribbon with no thickness, which vanishes edge-on; **one section** sets it to the volume's section thickness (70 nm on the rabbit volumes), so annotations on consecutive sections just touch and a missing section shows as a gap; anything between shows each section as a separate band. Any Depth costs what the default does: it is drawn on the ribbon's own triangles, its two edges moved apart along Z as you look, so a one-section or a typed Depth draws exactly as many triangles as one pixel (since 2.41.0; before, a Depth built a solid band of four times the triangles: on RPC1 c2628, 25.4 M against 6.4 M a frame, 18.9 ms against 2.7 face-on). Seen from any side it covers what such a band would: edge-on a section's full height, ring ends included, and at a slant the top and the near side together, as one slanted strip. Below opacity 1 an annotation now shows at the opacity set, as the one-pixel default always did, where a band's overlapping top and bottom made it look nearly opaque. Orthographic plus XZ1 is the clean way to read a stack of sections. Off by default |
-| Through the surface | Draw the rings over the surface whatever is in front of them (on by default). Off, a ring is hidden wherever the surface encloses it, and since each ring sits on the annotated rim, which the smoothed surface encloses by a few tens of nanometers, and a soma's top and bottom rings lie under its caps, an opaque soma then shows almost none of its annotations. Lower the surface opacity instead if you want depth to sort them |
+| Show annotations | The raw Viking annotations, each in its section plane: a disc as a ring at exactly its radius, a traced outline (a closed curve or a polygon) as its outline. Color, opacity and stroke width below it. A newly loaded cell turns them on as thin as they go: a 0.02 µm stroke, the slider's least, and one pixel tall (2.87.0; the stroke was 0.1 µm). A cell restored from a saved session, a workspace or a look keeps the settings it was saved with, and a cell loaded while another cell's panel is open starts from that cell's. **Depth**, in nanometers, gives each one a height along Z. It is the total height, centered on the section plane (70 nm is 35 nm above and 35 nm below); type any whole number up to 500. Whatever it is, an annotation is never less than one pixel tall on the screen, so seen edge-on (XZ, YZ), exactly where Z levels are read, each one stays a hairline at any zoom: 0 (the default, and the **one pixel** button) is that pixel alone, kept a pixel as you zoom, and face-on it draws exactly what the flat ribbon does. Since 2.40.0: before, 0 was the flat ribbon, and a workspace, session or look saved with 0 now gets the pixel. **flat** is the ribbon with no thickness, which vanishes edge-on; **one section** sets it to the volume's section thickness (70 nm on the rabbit volumes), so annotations on consecutive sections just touch and a missing section shows as a gap; anything between shows each section as a separate band. Any Depth costs what the default does: it is drawn on the ribbon's own triangles, its two edges moved apart along Z as you look, so a one-section or a typed Depth draws exactly as many triangles as one pixel (since 2.41.0; before, a Depth built a solid band of four times the triangles: on RPC1 c2628, 25.4 M against 6.4 M a frame, 18.9 ms against 2.7 face-on). Seen from any side it covers what such a band would: edge-on a section's full height, ring ends included, and at a slant the top and the near side together, as one slanted strip. Below opacity 1 an annotation now shows at the opacity set, as the one-pixel default always did, where a band's overlapping top and bottom made it look nearly opaque. Orthographic plus XZ1 is the clean way to read a stack of sections. Off by default |
+| Through the surface | Draw the rings over the surface whatever is in front of them (off by default since 2.87.0; on before). Off, a ring is hidden wherever the surface encloses it, and since each ring sits on the annotated rim, which the smoothed surface encloses by a few tens of nanometers, and a soma's top and bottom rings lie under its caps, an opaque soma then shows almost none of its annotations: turn it on to see them all, or lower the surface opacity to let depth sort them. A selected annotation and its red and blue markers are drawn over everything either way |
 | Show annotation wireframe | A wireframe made from the annotations alone, with no surface: every disc and traced outline as a ring in its section plane, lines along the linked annotations, and short ties where a branch leaves another annotation. Each ring is averaged with its neighbors along Z over a window whose width is **Averaging** times the ring's own radius r (0.50 by default), so a 9 µm soma ring is fitted over about 4.5 µm of Z while a 0.2 µm dendrite ring is fitted over 0.1 µm, a section or two; 0 draws the annotations exactly as traced. Rings never leave their section planes, and the first and last ring of each chain (a soma's top and bottom, a dendrite's tip) stay as annotated. **Fit**: *Quadratic* (the default) keeps a soma's dome and a taper and removes only faster wobble; *Mean* flattens anything curved in the window. **Size tolerance** keeps rings of different size from mixing; **Break at** is the radius ratio at which a link becomes a tie instead of a chain step (2.5 by default, so a soma never averages in the dendrite that leaves it). **Lines along** (12) and **Ring spacing** (0.5 µm; 0 draws every annotation) only change what is drawn. Color, opacity and Through the surface as for the annotations. Off by default |
 | Show skeleton | The traced centerline, with its own color, width and opacity. Off by default |
 | Through the surface (skeleton) | Draw the skeleton over the surface whatever is in front of it, so it shows inside an opaque cell and a click there selects it (2.58.0). Off by default: the surface hides the parts of the skeleton it covers, as before. Tubes drawn through show their near side only |
@@ -2921,16 +2921,22 @@ loading it from there selects the annotation too. Viking's *Show in SBFSEM-tools
 selected.
 
 **Selecting an item: left triple click.** Triple-click an annotation ring or
-outline, a skeleton, a wireframe or a synapse marker and it lights up — yellow
+outline, a skeleton or a synapse marker and it lights up — yellow
 with a glow (cyan on a yellow cell) — and the status line names it, with its
 volume. It is drawn at full strength as you choose it (a tube inside a glow three
 times as wide) and settles within about a second and a half to a calmer one: the
 tube four fifths as thick, the glow two thirds as wide and as bright. A ring that
 is only redrawn (you zoomed) or previewed from a menu row is drawn settled, and
 so is every ring when your system asks for reduced motion. Anything within six pixels of the pointer counts, so a one-pixel
-skeleton line or a ring seen edge-on is easy to hit. The surface is never
-selected: it is what everything else is drawn on. When more than one item is
-under the pointer — an annotation, the skeleton and the wireframe, or a stack of
+skeleton line or a ring seen edge-on is easy to hit. The surface itself is never
+selected: it is what everything else is drawn on. **A triple click on a cell's
+surface or wireframe selects the annotation the readout names there** (the one
+nearest that point of the surface), whether or not the cell's annotations are
+shown (2.87.0): only the ones you choose are drawn, yellow first, then red or
+blue (below), and *Show annotations* stays as it was. A traced outline is drawn
+as its outline. Before 2.87.0 such a click selected nothing with the annotations
+hidden, and on a wireframe it selected the whole wireframe. When more than one item is
+under the pointer — an annotation and the skeleton, or a stack of
 rings seen down Z — a small menu lists them, nearest first; each row lights its
 item up as the mouse passes over it, and a click selects it. Items behind an
 opaque surface are left out, except annotations and a skeleton drawn *Through the surface*.
@@ -2982,7 +2988,22 @@ Flip Z on or off swaps the two colors, because it swaps the two sides).
   marker from the yellow again: `↓` adds the blue one while the red stays where you
   left it, and `↑` the red one beside it (in place of a red already there, as a
   triple click on a ring above does). A click on a red or blue ring makes that one
-  the marker the arrows move. The walk follows
+  the marker the arrows move. The status line says which one that is, and in the
+  marker table its dot is outlined (on the yellow row: the arrows start a marker
+  from it).
+- **A click on a yellow, red or blue ring is that ring** (2.87.0): anywhere on its
+  drawn tube, or within 2 px of it, the nearest of the three, the yellow when two
+  are as near. This counts for a click, a triple click and the readout, with the
+  annotations shown or not; the right-click menu lists it first and keeps the rows
+  under it, where another annotation sets a marker. Before, a click was measured
+  against the plain rings under the tube, and at a whole cell's zoom, where the
+  rings of neighboring sections lie 1 to 5 px apart, a click on the yellow named a
+  ring a section or two off most of the time (7 to 21 of 240 points on the yellow's
+  rim named the yellow, Inferior Monkey c943, a red marker a section above; 226 to
+  240 of 240 now). The arrows then still moved the red marker, and `↓` walked it
+  back onto the yellow, where it went, instead of adding the blue one. To choose a
+  ring right beside a chosen one, step to it with the arrows, right-click there or
+  zoom in. The walk follows
   the process: links are walked breadth first, never back past the section it
   started from, so a stretch that runs level before it climbs is followed; at a
   branch the nearest section wins, then the nearest in XY. Where nothing is linked

@@ -270,6 +270,18 @@ test('whether a candidate is one of a z-slice: one cell and one Location ID', ()
   assert.ok(!M.inSlice(null, { key: 'V/1', locationId: 5 }));
 });
 
+test('a click on a chosen ring is that ring: the nearest within its reach, the yellow when as near', () => {
+  const e = (slot, px, reach = 4) => ({ slot, px, reach });
+  assert.equal(M.chosenUnder([]), null);
+  assert.equal(M.chosenUnder([e('primary', 4.5), e('above', 9)]), null, 'beyond every reach: none');
+  assert.equal(M.chosenUnder([e('primary', 3), e('above', 1)]).slot, 'above', 'the nearer one');
+  assert.equal(M.chosenUnder([e('above', 1.2), e('primary', 1.5)]).slot, 'primary', 'as near: the yellow');
+  assert.equal(M.chosenUnder([e('primary', 1.5), e('below', 1.2)]).slot, 'primary', 'in either order');
+  assert.equal(M.chosenUnder([e('primary', 6, 8), e('above', 2, 1)]).slot, 'primary', 'each by its own reach');
+  assert.equal(M.chosenUnder([e('primary', NaN), null, e('below', 2)]).slot, 'below', 'no distance: skipped');
+  assert.ok(M.CHOSEN_LEAST_PX >= 3 && M.CHOSEN_SLACK_PX >= 1);
+});
+
 test('a marker z-slice steps a section at a time and goes when it reaches the yellow', () => {
   const sections = [96, 98, 100, 103, 107];
   const at = { primary: 100, above: 103, below: null };

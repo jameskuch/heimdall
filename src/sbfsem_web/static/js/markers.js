@@ -57,6 +57,37 @@ export function dotChoices(candidates, tiePx = DOT_TIE_PX) {
   return dots.filter((c) => c.px <= nearest + tiePx);
 }
 
+/**
+ * How far past a chosen ring's drawn tube, in screen pixels, a click still lands on it
+ * (`chosenUnder`), and the least reach whatever the tube: the glow around it.
+ */
+export const CHOSEN_SLACK_PX = 2;
+export const CHOSEN_LEAST_PX = 3;
+
+/**
+ * Which of the chosen rings -- the yellow, the red, the blue, each drawn as a tube over
+ * everything -- a click at the pointer is on (2.87.0): `entries` are `{ slot, px, reach }`,
+ * `px` the pointer's distance from that ring's drawn path on the screen and `reach` how far
+ * from it the ring is drawn (its tube's radius in pixels plus CHOSEN_SLACK_PX, at least
+ * CHOSEN_LEAST_PX).  The nearest one within its reach, the yellow when two are as near
+ * (within `tiePx`); null when the pointer is on none.
+ *
+ * Measured on Inferior Monkey c943 (2026-12-15) before this rule: with a red marker a
+ * section above the yellow, a click within 2 px of the yellow ring's rim named the yellow
+ * at 7 to 21 of 240 points at a whole cell's zoom, and a ring a section or two off at the
+ * rest -- the rings of neighboring sections lie 1 to 5 px apart there, under the yellow
+ * one's tube.  The arrows then kept moving the red marker, and ↓ walked it back onto the
+ * yellow, where it went, instead of adding the blue one.
+ */
+export function chosenUnder(entries, tiePx = 0.5) {
+  let best = null;
+  for (const e of entries || []) {
+    if (!e || !Number.isFinite(e.px) || !(e.px <= e.reach)) continue;
+    if (!best || e.px < best.px - tiePx || (Math.abs(e.px - best.px) <= tiePx && e.slot === 'primary')) best = e;
+  }
+  return best;
+}
+
 /** The three slots, in the order the readout lists them: top to bottom, as drawn. */
 export const SLOTS = Object.freeze(['above', 'primary', 'below']);
 /** What each slot is called in words. */
