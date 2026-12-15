@@ -152,7 +152,9 @@ def test_every_volume_info_field_and_facts_field_the_card_shows_is_in_the_list()
     from sbfsem.service.dto import VolumeFactsDTO, VolumeInfoDTO
 
     keys = {p.key for p in PARAMETERS}
-    shown = set(VolumeInfoDTO.model_fields) - {"is_odata", "display_defaults", "organization_from"} | {"flip_z"}
+    # ``may_place`` is the caller's right on the volume, not one of its parameters.
+    shown = (set(VolumeInfoDTO.model_fields)
+             - {"is_odata", "display_defaults", "organization_from", "may_place"} | {"flip_z"})
     assert shown <= keys, shown - keys
     facts = set(VolumeFactsDTO.model_fields) - {"name", "damaged_listed", "damaged_note",
                                                 "volume_name", "stos_group", "built_utc"}
@@ -313,6 +315,27 @@ def test_a_reviewer_places_a_volume_for_everyone_and_the_list_serves_it(viking):
     assert cleared.status_code == 200 and cleared.json()["values"]["placement"] is None
     history = viking.get("/api/volumes/settings").json()["history"]
     assert [(e["key"], e["new"] is None) for e in history] == [("placement", True), ("placement", False)]
+
+
+def test_placing_a_volume_is_for_its_reviewers_in_viking(viking):
+    # 2.92.0: the list says which volumes the caller may place, by the right that changes
+    # their settings: Review on RC1 is enough, Read and Annotate on RC2 are not.
+    listed = {v["name"]: v["may_place"] for v in viking.get("/api/volumes").json()}
+    assert listed["RC1"] is True and listed["RC2"] is False
+    assert viking.get("/api/volumes/RC1").json()["may_place"] is True
+    assert viking.get("/api/volumes/RC2").json()["may_place"] is False
+
+
+def test_placing_a_volume_is_for_the_site_s_admins(built_in, monkeypatch):
+    # A built-in account places nothing until the server names it an admin.
+    assert not any(v["may_place"] for v in built_in.get("/api/volumes").json())
+    monkeypatch.setenv(admin.ADMIN_ENV, "alice")
+    assert all(v["may_place"] for v in built_in.get("/api/volumes").json())
+
+
+def test_with_no_sign_in_everyone_may_place_volumes(open_client):
+    # A local checkout with no sign-in configured.
+    assert all(v["may_place"] for v in open_client.get("/api/volumes").json())
 
 
 def test_a_change_must_be_json_and_name_what_it_changes(viking):

@@ -128,8 +128,8 @@ import {
   writeChoices,
 } from './volumedisplay.js';
 import {
-  effectivePlacement, placementText, readChoices as readPlacementChoices, rememberChoice as rememberPlacement,
-  writeChoices as writePlacementChoices,
+  PLACE_RIGHT_TEXT, effectivePlacement, mayPlace, placementText, readChoices as readPlacementChoices,
+  rememberChoice as rememberPlacement, samePlacement, writeChoices as writePlacementChoices,
 } from './placement.js';
 
 // The render options can sit in a window of their own (renderdock.js), their
@@ -861,6 +861,8 @@ async function boot() {
     // A volume placed by hand (2.89.0): kept as this person's, drawn everywhere.
     onPlacement: (source, placement) => setPlacementChoice(source, placement),
     placementFrom: (source) => placementOf(source).from,
+    // Only a Reviewer on the volume in Viking or a site admin places it (2.92.0).
+    mayPlace: (source) => mayPlaceVolume(source),
   });
   recorder = new ViewRecorder(renderer, onRecorderState);
   viewCube = new ViewCube($('viewport'), renderer, {
@@ -5375,8 +5377,9 @@ function visualizationContext() {
     status: (text) => { statusEl.textContent = text; statusEl.className = 'status'; },
     flare: (text) => flareStatus(text),
     hasBoundary: (source) => volumeHasBoundary(source),
-    // Where a volume is placed now, which a saved look keeps (2.89.0).
-    placement: (source) => placementOf(source).placement,
+    // Where a volume is placed now, which a saved look keeps (2.89.0), where this person
+    // may place it (2.92.0).
+    placement: (source) => (mayPlaceVolume(source) ? placementOf(source).placement : null),
     changed: () => renderNeuronList(),
     fail,
   };
@@ -5419,10 +5422,15 @@ function applyScene(vis) {
 function applyLookPlacement(vis, sources) {
   const placement = lookPlacement(vis?.placement);
   if (!placement) return '';
-  const placed = [...new Set(sources)].filter(Boolean);
-  for (const source of placed) setPlacementChoice(source, placement);
-  return placed.length ? `; ${placed.map(volumeAbbrev).join(', ')} ${placed.length > 1 ? 'are' : 'is'} `
-    + `${placementText(placement)}, as the look places it` : '';
+  const named = [...new Set(sources)].filter(Boolean);
+  const placed = named.filter((source) => setPlacementChoice(source, placement));
+  // A volume this person may not place stays where it is; said only where that is not the look's.
+  const left = named.filter((source) => !placed.includes(source)
+    && !samePlacement(placementOf(source).placement, placement));
+  return (placed.length ? `; ${placed.map(volumeAbbrev).join(', ')} ${placed.length > 1 ? 'are' : 'is'} `
+    + `${placementText(placement)}, as the look places it` : '')
+    + (left.length ? `; the look’s placement of ${left.map(volumeAbbrev).join(', ')} is left out: `
+      + `${PLACE_RIGHT_TEXT.charAt(0).toLowerCase()}${PLACE_RIGHT_TEXT.slice(1)}` : '');
 }
 
 /** Give one cell a visualization's look, and draw it so. */
@@ -9566,8 +9574,16 @@ async function openCompareFile(file) {
     setCompareStatus(`${file.name} could not be opened: ${error?.message || error}.`, 'error');
     return;
   }
-  // Each volume where the file placed it, kept as this person's from now on.
-  for (const [source, placement] of Object.entries(result.placements ?? {})) setPlacementChoice(source, placement);
+  // Each volume where the file placed it, kept as this person's from now on, where they may
+  // place it (2.92.0).
+  // One they may not place goes back, in the panes too, to where this person sees it; said
+  // only where that is not the file's.
+  const unplaced = [];
+  for (const [source, placement] of Object.entries(result.placements ?? {})) {
+    if (setPlacementChoice(source, placement)) continue;
+    drawPlacement(source);
+    if (!samePlacement(placementOf(source).placement, placement)) unplaced.push(volumeAbbrev(source));
+  }
   $('compare-panes').value = String(compare.panes.length);
   $('compare-sync').checked = compare.syncEnabled;
   const saved = new Date(doc.saved_at);
@@ -9582,6 +9598,10 @@ async function openCompareFile(file) {
   if (result.missing.length) {
     text += ` Not put back: ${result.missing.join('; ')}.`;
     kind = 'error';
+  }
+  if (unplaced.length) {
+    text += ` Its placement of ${unplaced.join(', ')} is left out: ${PLACE_RIGHT_TEXT.charAt(0).toLowerCase()}`
+      + `${PLACE_RIGHT_TEXT.slice(1)}.`;
   }
   setCompareStatus(text, kind);
 }
@@ -10566,6 +10586,14 @@ function applyVolumeDisplay(source, keys = null) {
 // (/api/volumes), else the identity.  The 3D render, GraphApp and Render compare's
 // panes draw the same one; nothing is built again.
 
+/**
+ * Whether this person may place `source` (2.92.0): `/api/volumes` says so per volume, by
+ * the right that changes its settings (Review on it in Viking, or a site admin).
+ */
+function mayPlaceVolume(source) {
+  return mayPlace(state.volumes, source);
+}
+
 /** What `source` is drawn with: `{ placement, from }` (placement.js effectivePlacement). */
 function placementOf(source) {
   return effectivePlacement(state.volumes, readPlacementChoices(browserStore('localStorage')), source);
@@ -10592,10 +10620,12 @@ function applyPlacements() {
 /**
  * `source` placed by hand (the Volumes group, a restore, an opened Render compare or a
  * Visualization): kept as this person's for the volume.  Null forgets theirs, and the
- * volume's own placement is drawn again.
+ * volume's own placement is drawn again.  False, and nothing kept, for a volume this person
+ * may not place (2.92.0); forgetting is always allowed.
  */
 function setPlacementChoice(source, placement) {
-  if (!source) return;
+  if (!source) return false;
+  if (placement !== null && !mayPlaceVolume(source)) return false;
   const store = browserStore('localStorage');
   const kept = writePlacementChoices(store, rememberPlacement(readPlacementChoices(store), source, placement));
   if (!kept && placement !== null) {
@@ -10607,6 +10637,7 @@ function setPlacementChoice(source, placement) {
   }
   display?.refreshScaledChip();
   settings?.placementsChanged?.();
+  return true;
 }
 
 /** Flip Z set by hand (or by an undo) on `source`: kept for that volume. */

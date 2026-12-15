@@ -216,7 +216,8 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
   the scale bar names its native µm; a scale of 0 is refused and the box put back; each drawn vertex is where
   ``toWorld`` says.  Render compare, two panes: the compared cell in one, the other volume's cell in the other, each
   built and drawn where its volume's placement puts it, and a placement typed in Display reaches the panes.  A
-  reload keeps the placement; Reset puts every volume back in its own frame.  ``--shots DIR`` writes the two panes.
+  reload keeps the placement; Reset puts every volume back in its own frame.  A volume the page may not place
+  (2.92.0, ``may_place`` false) is a line with no boxes.  ``--shots DIR`` writes the two panes.
 """
 
 # ruff: noqa: UP031
@@ -5074,6 +5075,27 @@ def placement(c: Chrome, r: Report, ctx):
         chip: document.getElementById('scaled-chip').hidden }))()""" % json.dumps(other))
     r.check('Reset puts every volume back in its own frame, and the chip goes',
             restored and reset == {'placed': 0, 'at': [0, 0, 0], 'chip': True}, [restored, reset])
+
+    # -- who may place (2.92.0): a Reviewer on the volume in Viking or a site admin ---------------------------
+    rights = js(c, 'window.sbfsem.state.volumes.map((v) => [v.name, v.may_place])')
+    r.check('with no sign-in configured the list lets this page place every volume',
+            bool(rights) and all(may is True for _, may in rights), rights)
+    js(c, """void (window.sbfsem.state.volumes.find((v) => v.name === %s).may_place = false)""" % json.dumps(src))
+    _place_box(c, ctx.source, 't', 1, 12)
+    fixed = js(c, """(() => { const b = document.querySelector('#vol-offsets .vol-block[data-source=%s]');
+        const r = window.sbfsem.renderer;
+        return { cls: b?.className, boxes: b ? b.querySelectorAll('input').length : null,
+          arrange: document.getElementById('vol-arrange').hidden, align: document.getElementById('vol-align').hidden,
+          note: document.getElementById('vol-right').hidden ? null : document.getElementById('vol-right').textContent,
+          mine: r.placement(%s).t, other: r.placement(%s).t }; })()"""
+                % (json.dumps(src), json.dumps(ctx.source), json.dumps(src)))
+    r.check('a volume this person may not place is a line with no boxes; Side by side and Align go, and a note says why',
+            fixed['cls'] == 'vol-block vol-fixed' and fixed['boxes'] == 0 and fixed['arrange'] and fixed['align']
+            and 'Reviewers in Viking' in (fixed['note'] or '') and fixed['mine'] == [0, 12, 0]
+            and fixed['other'] == [0, 0, 0], fixed)
+    js(c, """void (window.sbfsem.state.volumes.find((v) => v.name === %s).may_place = true)""" % json.dumps(src))
+    js(c, "document.getElementById('vol-reset').click()")
+    c.settle(1)
 
 
 def visualizations(c: Chrome, r: Report, ctx):

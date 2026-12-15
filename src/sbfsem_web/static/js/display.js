@@ -13,8 +13,8 @@ import {
 import { RENDER_FIELDS } from './render-schema.js';
 import { PER_VOLUME_KEYS } from './volumedisplay.js';
 import {
-  applyPlacement, isScaled, nativeLength, normalizePlacement, numberText, placementText, readPlacement, samePlacement,
-  savedPlacements, scaledChipText, translationOnto, withTranslation,
+  PLACE_RIGHT_TEXT, applyPlacement, isScaled, nativeLength, normalizePlacement, numberText, placementText,
+  readPlacement, samePlacement, savedPlacements, scaledChipText, translationOnto, withTranslation,
 } from './placement.js';
 
 const $ = (id) => document.getElementById(id);
@@ -232,11 +232,13 @@ export class DisplayPanel {
    * side, Align selected somas, a restore); the page keeps it as this person's for the volume and
    * draws it everywhere.  Null forgets theirs (the volume's own for everyone again).  Without it
    * the panel places the volume in its own renderer.  `placementFrom(source)` says whose the
-   * placement drawn is: 'mine', 'volume' or 'identity'.
+   * placement drawn is: 'mine', 'volume' or 'identity'.  `mayPlace(source)` (2.92.0): whether
+   * this person may place the volume (Review on it in Viking, or a site admin); one they may
+   * not is listed where its own placement puts it, with no boxes.
    */
   constructor({ renderer, api, state, onChange = () => {}, onStatus = () => {},
     flatParams = () => ({}), onFlatten = () => {}, hasBoundary = () => true,
-    onPlacement = null, placementFrom = () => 'mine' }) {
+    onPlacement = null, placementFrom = () => 'mine', mayPlace = () => true }) {
     this.renderer = renderer;
     this.api = api;
     this.state = state;
@@ -247,6 +249,7 @@ export class DisplayPanel {
     this.hasBoundary = hasBoundary;
     this.onPlacement = onPlacement;
     this.placementFrom = placementFrom;
+    this.mayPlace = mayPlace;
     this._openPlacements = new Set();   // volumes whose Turn, Scale and Anchor rows are open
     this.scaleBar = new ScaleBar(renderer, $('scale-bar'), { scaled: () => this.scaledInView() });
     this.colorbar = new Colorbar(renderer, $('colorbar'));
@@ -408,10 +411,14 @@ export class DisplayPanel {
     return sources;
   }
 
-  /** Set one volume's placement, through the page when it keeps them. */
+  /**
+   * Set one volume's placement, through the page when it keeps them.  False where it was not:
+   * a placement that does not read, or a volume this person may not place (forgetting theirs
+   * is always allowed).
+   */
   _setPlacement(source, placement) {
     const p = placement === null ? null : normalizePlacement(placement);
-    if (placement !== null && !p) return false;
+    if (placement !== null && (!p || !this.mayPlace(source))) return false;
     if (this.onPlacement) this.onPlacement(source, p);
     else this.renderer.setPlacement(source, p);
     return true;
@@ -445,17 +452,59 @@ export class DisplayPanel {
   /**
    * One block per volume in the scene: its Move boxes, and its Turn, Scale and Anchor
    * boxes under "Turn and scale" (open by itself where the volume is turned or scaled).
-   * The group hides with one volume in its own frame.
+   * A volume this person may not place (2.92.0) is a line saying where it is drawn, with
+   * no boxes; Side by side and Align selected somas need every volume in view placeable.
+   * The group hides with one volume in its own frame, and when nothing in view is placed
+   * and nothing may be.
    */
   refreshPlacements() {
     const host = $('vol-offsets');
     if (!host) return;
     const sources = this._sourcesInScene();
     const placed = sources.some((source) => this.renderer.placements.has(source));
+    const mine = sources.filter((source) => this.mayPlace(source));
     const group = $('vol-group');
-    if (group) group.hidden = sources.length < 2 && !placed;
-    host.replaceChildren(...sources.map((source) => this._placementBlock(source)));
+    if (group) group.hidden = (sources.length < 2 && !placed) || (!mine.length && !placed);
+    host.replaceChildren(...sources.map((source) => (this.mayPlace(source)
+      ? this._placementBlock(source) : this._fixedLine(source))));
+    const all = sources.length > 0 && mine.length === sources.length;
+    for (const id of ['vol-arrange', 'vol-align']) {
+      const button = $(id);
+      if (button) button.hidden = !all;
+    }
+    const reset = $('vol-reset');
+    if (reset) reset.hidden = !mine.length;
+    const note = $('vol-right');
+    if (note) {
+      note.hidden = all;
+      note.textContent = all ? '' : `${PLACE_RIGHT_TEXT}: ${mine.length ? 'the others are' : 'each is'} `
+        + 'drawn where its own placement puts it.';
+    }
     this.refreshScaledChip();
+  }
+
+  /** A volume this person may not place: its name, and where its own placement draws it. */
+  _fixedLine(source) {
+    const name = this._volumeName(source);
+    const p = this.renderer.placement(source);
+    const from = this.placementFrom(source);
+    const block = document.createElement('div');
+    block.className = 'vol-block vol-fixed';
+    block.dataset.source = source;
+    const head = document.createElement('div');
+    head.className = 'vol-head';
+    const label = document.createElement('span');
+    label.className = 'vol-name';
+    label.textContent = name;
+    const where = document.createElement('span');
+    where.className = 'vol-from';
+    where.textContent = from === 'volume' ? `everyone’s: ${placementText(p)}` : 'its own frame';
+    block.dataset.help = `${name} is drawn ${from === 'volume'
+      ? `where its placement for everyone puts it (${placementText(p)}), set from Settings → Volumes`
+      : 'in its own frame'}. ${PLACE_RIGHT_TEXT}.`;
+    head.append(label, where);
+    block.append(head);
+    return block;
   }
 
   _placementBlock(source) {
@@ -595,6 +644,7 @@ export class DisplayPanel {
 
   /** Line the volumes up along X, centered on the first in Y and Z (each as turned and scaled). */
   arrangeSideBySide() {
+    if (!this._mayPlaceAll(this._sourcesInScene())) return;
     const boxes = this._sourcesInScene()
       .map((source) => ({ source, box: this.renderer.placedBounds(source) }))
       .filter((b) => b.box);
@@ -633,6 +683,7 @@ export class DisplayPanel {
       this.onStatus('Select one cell in each of two or more volumes first', 'error');
       return;
     }
+    if (!this._mayPlaceAll([...bySource.keys()].filter((source) => source !== anchor.source))) return;
     const target = this.renderer.toWorld(anchor.summary.soma_xyz_um, anchor.source);
     if (this.renderer.flipZ) target[2] = -target[2];  // back to the unmirrored frame
     const moved = [];
@@ -646,6 +697,15 @@ export class DisplayPanel {
     this.onChange();
     this.onStatus(`Soma of ${moved.join(', ')} moved onto the soma of c${anchor.id} `
       + `(${this._volumeName(anchor.source)})`);
+  }
+
+  /** Whether this person may place each of `sources`; the status line says which they may not. */
+  _mayPlaceAll(sources) {
+    const refused = sources.filter((source) => !this.mayPlace(source));
+    if (!refused.length) return true;
+    this.onStatus(`${refused.map((source) => this._volumeName(source)).join(', ')} not placed: `
+      + `${PLACE_RIGHT_TEXT}`, 'error');
+    return false;
   }
 
   /** Every volume in the scene back to its own placement (its own frame, unless one is set for everyone). */

@@ -422,9 +422,18 @@ def list_volumes(request: Request):
     volumes = [v for v in _with_organizations(request, service(request).list_volumes())
                if readable_external(request, v.name) is not False]
     session = getattr(request.state, "viking_session", None)
-    if session is None or not request.app.state.viking.config.gate_volumes:
-        return volumes
-    return [v for v in volumes if v.kind != "viking" or session.may_read(v.name)]
+    if session is not None and request.app.state.viking.config.gate_volumes:
+        volumes = [v for v in volumes if v.kind != "viking" or session.may_read(v.name)]
+    return [_with_right(request, v) for v in volumes]
+
+
+def _with_right(request: Request, volume: VolumeInfoDTO) -> VolumeInfoDTO:
+    """``volume`` with ``may_place`` this caller's (2.92.0): placing a volume, for their own
+    view or for everyone, is for those who may change its settings
+    (:func:`.volume_settings.edit_right`: ``Review`` on it in Viking, or a site admin)."""
+    from .volume_settings import edit_right  # that module imports this one
+
+    return volume.model_copy(update={"may_place": edit_right(request, volume.name) is not None})
 
 
 def _with_organizations(request: Request, volumes: list[VolumeInfoDTO]) -> list[VolumeInfoDTO]:
@@ -473,7 +482,8 @@ def viking_session(request: Request):
 
 @router.get("/volumes/{source}", response_model=VolumeInfoDTO)
 def volume_info(request: Request, source: str):
-    return _with_organizations(request, [service(request).volume_info(_source(source))])[0]
+    return _with_right(request, _with_organizations(
+        request, [service(request).volume_info(_source(source))])[0])
 
 
 @router.get("/volumes/{source}/facts", response_model=VolumeFactsDTO)

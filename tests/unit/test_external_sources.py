@@ -230,6 +230,9 @@ def test_a_reader_sees_the_volume_loads_a_cell_and_gets_its_surface(signed_in, m
     assert volume["kind"] == "webknossos" and volume["surface"] == "source"
     assert volume["is_odata"] is False and volume["default_correction"] == "off"
     assert TOKEN not in json.dumps(volume)
+    # Its own frame, like every volume's until one is set (2.92.0: the key is there too).
+    assert volume["placement"] is None
+    assert client.app.state.service.builtin_volume_settings("WkRetina")["placement"] is None
 
     detail = client.post("/api/neurons", json={"id": 81, "source": "WkRetina"})
     assert detail.status_code == 200, detail.text

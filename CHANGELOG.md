@@ -58,6 +58,25 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.92.0 — 2026-12-15
+
+### Placing a volume is for its Reviewers in Viking and the site's admins
+
+- **Only a Reviewer (or an Admin) on a volume in Viking, or a site admin (`SBFSEM_ADMIN_USERS`, `jkuchen` on production), may place it now**, for their own view as well as for everyone. That is the right that already changed a volume's defaults from Settings → Volumes (`edit_right`). The user asked for this on 2026-12-15. Until now anyone could move a volume for their own view: since 2.89.0 with Move, Turn and Scale, and before that with Volume offsets. `/api/volumes` and `/api/volumes/{source}` say per volume whether the caller may place it (`may_place`), and the page follows it (`placement.js` `mayPlace`):
+  - Display & context → Volumes shows a volume the person may not place as one line with no boxes, saying where it is drawn. A note under the blocks says why.
+  - *Side by side* and *Align selected somas* show only when every volume in view may be placed. The group is not shown when none may be placed and none is placed.
+  - A person's own placement in the browser is drawn only on a volume they may place; elsewhere they see the volume's placement for everyone, or its own frame.
+  - A session restore, a visualization and a Render compare file (Open…) place only the volumes the person may place. The others stay where that person sees them, in the panes too, and the status line names those where that differs from the file's.
+  - A visualization saved by someone who may not place the volume keeps no placement.
+  - It is a display matter, so the gate is the page's. The server never receives a person's own placement, and it already refused a change for everyone without the right.
+- **A webKnossos volume's built-in settings carry `placement: None` too**, as every Viking volume's do, so every volume's settings have the same keys. Nothing changes in what is drawn: it was read as missing, which is its own frame.
+- Tests:
+  - `test_volume_settings.py`: 3 new tests. Review on RC1 may place it and Read and Annotate on RC2 may not; a built-in account may not until it is named an admin; with no sign-in, everyone may.
+  - `test_external_sources.py`: webKnossos's `placement`.
+  - `test_placement.mjs`: 1 new test, `mayPlace` and a person's placement left out without the right.
+  - `test_display.mjs`: 1 new test, the line with no boxes, the buttons, the note, and nothing placing a refused volume.
+  - `check_app.py --only placement`: 2 more checks. The local server lets this page place every volume; a volume marked not placeable becomes a line with no boxes, and Side by side and Align go.
+
 ## 2.91.0 — 2026-12-15
 
 ### Input composition, IPL depth on every synapse, reciprocal synapses and the network in numbers

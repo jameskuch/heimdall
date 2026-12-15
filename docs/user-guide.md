@@ -792,6 +792,18 @@ Where a placement comes from, first to last:
    *everyone's*.
 3. Otherwise the volume is in its own frame.
 
+**Who may place a volume** (since 2.92.0): a Reviewer (or an Admin) on it in
+Viking, and the site's admins, the people who may change its defaults from
+Settings → Volumes. For anyone else the volume's block is a single line,
+with no boxes, saying where it is drawn (its placement for everyone, or its
+own frame), and a note under the blocks says why; **Side by side** and
+**Align selected somas** show only when you may place every volume in view,
+and the Volumes group is not shown at all when you may place none and none
+is placed. A session, a visualization or a Render compare file that places a
+volume you may not place leaves it where it is, and the status line says so
+where that differs. A placement you set before you had the right, or that you
+set on another account in the same browser, is kept but not drawn.
+
 A session and a saved workspace keep the placement of every volume in view;
 restoring one puts those back as yours and leaves other volumes as they
 were (a session saved before 2.89.0 restores its offsets as moves). Render

@@ -1400,7 +1400,7 @@ class SbfsemService:
         if isinstance(volume, ExternalVolume):
             # Nothing of Viking's applies: its cells are where the source has them.
             return {"flip_z": volume.flip_z, "default_correction": "off",
-                    "default_registration": False, "note": ""}
+                    "default_registration": False, "note": "", "placement": None}
         return {
             "flip_z": volume.flip_z,
             "default_correction": self.lab_corrections.get(volume.lab or "", self.correction_mode),

@@ -431,6 +431,52 @@ test('Volumes: a typed box places the volume through the page, and an anchor lea
   assert.deepEqual(renderer.placement('B').anchor, [5, 0, 0]);
 });
 
+test('Volumes: a volume this person may not place has no boxes, and nothing places it (2.92.0)', () => {
+  const { display, renderer, state, statuses } = panel();
+  const placed = [];
+  display.onPlacement = (source, p) => { placed.push([source, p]); renderer.setPlacement(source, p); };
+  display.mayPlace = (source) => source === 'A';
+  display.placementFrom = (source) => (source === 'B' ? 'volume' : 'mine');
+  state.volumes = [{ name: 'A', display_name: 'Rabbit' }, { name: 'B', display_name: 'Monkey' }];
+  state.neurons.set('A/1', { key: 'A/1', source: 'A', id: 1, summary: { soma_xyz_um: [0, 0, 0] } });
+  state.neurons.set('B/2', { key: 'B/2', source: 'B', id: 2, summary: { soma_xyz_um: [5, 5, 5] } });
+  state.selection = new Set(['A/1', 'B/2']);
+  renderer.setPlacement('B', { t: [40, 0, 0] });
+  display.refreshPlacements();
+  assert.equal(byId('vol-group').hidden, false);
+  const [a, b] = byId('vol-offsets').children;
+  assert.equal(a.className, 'vol-block', 'A: the blocks with boxes');
+  assert.ok(a.children.some((c) => c.className === 'vol-row'));
+  assert.equal(b.className, 'vol-block vol-fixed', 'B: a line, no boxes');
+  assert.ok(!b.children.some((c) => c.className === 'vol-row'));
+  assert.match(b.children[0].children[1].textContent, /^everyone’s: move/);
+  assert.match(b.dataset.help, /Placing a volume is for its Reviewers in Viking and the site’s admins/);
+  // Side by side and Align need every volume in view; Reset stays for A; the note says why.
+  assert.equal(byId('vol-arrange').hidden, true);
+  assert.equal(byId('vol-align').hidden, true);
+  assert.equal(byId('vol-reset').hidden, false);
+  assert.equal(byId('vol-right').hidden, false);
+  assert.match(byId('vol-right').textContent, /the others are drawn where its own placement puts it/);
+  // Nothing places B: not a box, not a restore, not the buttons.
+  assert.equal(display._setPlacement('B', { t: [1, 2, 3] }), false);
+  display.arrangeSideBySide();
+  display.alignSelectedSomas();
+  assert.deepEqual(placed, []);
+  assert.match(statuses.at(-1)[0], /^Monkey not placed: Placing a volume is for its Reviewers/);
+  assert.deepEqual(renderer.placement('B').t, [40, 0, 0]);
+  // Forgetting is allowed; A is placed as before.
+  assert.equal(display._setPlacement('B', null), true);
+  assert.equal(display._setPlacement('A', { t: [1, 0, 0] }), true);
+  // Neither placeable and nothing placed: the group is not shown at all.
+  display.mayPlace = () => false;
+  renderer.setPlacement('A', null);
+  renderer.setPlacement('B', null);
+  display.refreshPlacements();
+  assert.equal(byId('vol-group').hidden, true);
+  assert.equal(byId('vol-reset').hidden, true);
+  assert.match(byId('vol-right').textContent, /each is drawn where its own placement puts it/);
+});
+
 test('the scaled chip says which volume is scaled, and the scale bar its own µm', () => {
   const { display, renderer, state } = panel();
   state.neurons.set('A/1', { key: 'A/1', source: 'A', id: 1 });

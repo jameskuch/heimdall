@@ -18,7 +18,9 @@
 // Where a placement comes from, for a volume shown on this page: what this person set by hand
 // on it (kept in this browser, every tab), else the volume's own for everyone (`/api/volumes`
 // `placement`, set from Settings → Volumes by a Reviewer on it or a site admin), else the
-// identity.
+// identity.  A person's own placement counts only on a volume they may place (2.92.0,
+// `/api/volumes` `may_place`: Review on it in Viking, or a site admin), the right that sets
+// its placement for everyone; anyone else sees each volume where its own placement puts it.
 //
 // Pure: storage is passed in, so node can test it.
 
@@ -317,11 +319,24 @@ export function volumePlacement(volumes, source) {
 }
 
 /**
+ * Whether this person may place `source` (2.92.0): `/api/volumes` says so per volume
+ * (`may_place`, Review on it in Viking or a site admin).  A volume the list does not name,
+ * or names without it, may not be placed.
+ */
+export function mayPlace(volumes, source) {
+  return (volumes || []).find((v) => v.name === source)?.may_place === true;
+}
+
+/** The words the page gives where a volume may not be placed. */
+export const PLACE_RIGHT_TEXT = 'Placing a volume is for its Reviewers in Viking and the site’s admins';
+
+/**
  * What `source` is drawn with: `{ placement, from }`, `from` 'mine' (set by hand in this
- * browser), 'volume' (the volume's own for everyone) or 'identity'.
+ * browser), 'volume' (the volume's own for everyone) or 'identity'.  This person's own
+ * counts only where they may place the volume (`mayPlace`).
  */
 export function effectivePlacement(volumes, choices, source) {
-  const mine = cleanChoices(choices)[source];
+  const mine = mayPlace(volumes, source) ? cleanChoices(choices)[source] : null;
   if (mine) return { placement: mine, from: 'mine' };
   const own = volumePlacement(volumes, source);
   if (own) return { placement: own, from: 'volume' };

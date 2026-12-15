@@ -123,9 +123,29 @@ test('the scaled chip and the scale bar name each volume\'s native µm', () => {
   assert.equal(P.nativeLength(P.IDENTITY, 10, [1, 0, 0]), 10);
 });
 
+test('a person\'s own placement counts only on a volume they may place (2.92.0)', () => {
+  const own = { t: [100, 0, 0], s: [1, 1, 1], r: [0, 0, 0], anchor: [0, 0, 0], matrix: [] };
+  const volumes = [{ name: 'RC1', may_place: false, placement: own },
+    { name: 'RC2', may_place: false, placement: null }, { name: 'i', placement: null }];
+  const mine = P.rememberChoice(P.rememberChoice({}, 'RC1', { t: [5, 0, 0] }), 'RC2', { s: [1, 1, 2] });
+  assert.equal(P.mayPlace(volumes, 'RC1'), false);
+  // Without it, the volume's own placement for everyone, else its own frame.
+  assert.equal(P.effectivePlacement(volumes, mine, 'RC1').from, 'volume');
+  assert.deepEqual(P.effectivePlacement(volumes, mine, 'RC1').placement.t, [100, 0, 0]);
+  assert.equal(P.effectivePlacement(volumes, mine, 'RC2').from, 'identity');
+  // A volume listed without the field, or not listed, may not be placed either.
+  assert.equal(P.mayPlace(volumes, 'i'), false);
+  assert.equal(P.mayPlace(volumes, 'nowhere'), false);
+  assert.equal(P.mayPlace(null, 'RC1'), false);
+  // With it, the person's own again.
+  const granted = volumes.map((v) => ({ ...v, may_place: true }));
+  assert.equal(P.effectivePlacement(granted, mine, 'RC1').from, 'mine');
+  assert.deepEqual(P.effectivePlacement(granted, mine, 'RC2').placement.s, [1, 1, 2]);
+});
+
 test('mine over the volume\'s own over the identity, kept in this browser', () => {
-  const volumes = [{ name: 'RC1', placement: { t: [100, 0, 0], s: [1, 1, 1], r: [0, 0, 0], anchor: [0, 0, 0], matrix: [] } },
-    { name: 'RC2', placement: null }];
+  const volumes = [{ name: 'RC1', may_place: true, placement: { t: [100, 0, 0], s: [1, 1, 1], r: [0, 0, 0], anchor: [0, 0, 0], matrix: [] } },
+    { name: 'RC2', may_place: true, placement: null }];
   assert.equal(P.effectivePlacement(volumes, {}, 'RC1').from, 'volume');
   assert.deepEqual(P.effectivePlacement(volumes, {}, 'RC1').placement.t, [100, 0, 0]);
   assert.equal(P.effectivePlacement(volumes, {}, 'RC2').from, 'identity');
