@@ -81,6 +81,8 @@ import {
 } from './settings.js';
 import { fillLinkedNeuronsCard, sortableHead, sortRows } from './linkedneurons.js';
 import { fillSynapseDistanceCard } from './synapsedistance.js';
+import { fillCompositionCard } from './composition.js';
+import { fillNetworkNumbersCard, fillReciprocalCard } from './connections.js';
 import {
   cellsToLoad, csvFilename, labelOptions, matchesCsv, nextSort, sortMatches, typeText, withLabel,
 } from './searchtable.js';
@@ -10207,7 +10209,7 @@ async function renderAnalyses() {
   links.classList.add('wide');
   container.append(links);
   await fillLinkedNeuronsCard(links, record, {
-    api, pick: pickStructure, volumeName,
+    api, pick: pickStructure, volumeName, iplMethod: currentIplMethod(),
     vikingOf: ([x, y, z]) => vikingFromUm({ x, y, z }, pickScale(record)),
     // ↻ Viking is the row's Update first: the synapses as Viking has them now.
     updateCell: async () => {
@@ -10224,13 +10226,42 @@ async function renderAnalyses() {
   distances.classList.add('wide');
   container.append(distances);
   await fillSynapseDistanceCard(distances, record, {
-    api, volumeName,
+    api, volumeName, iplMethod: currentIplMethod,
     // The annotation chosen in the 3D view (the red marker), if it is on this cell.
     chosenLocation: () => {
       const chosen = renderer.selection;
       return chosen?.kind === 'annotation' && chosen.key === record.key ? chosen.locationId : null;
     },
   });
+  if (superseded()) return;
+
+  // What the cell's inputs and outputs connect to, in counts and shares, by
+  // partner class, label, cell, type or IPL stratum (2.91.0, the literature
+  // review's most reported number), with every loaded cell side by side.
+  const loadedCells = () => [...state.neurons.values()]
+    .map((r) => ({ source: r.source, id: r.id, label: r.label || '' }));
+  const composition = card(`Input composition — c${record.id} (${volumeName(record.source)})`,
+    { name: 'an-composition', open: 'spacious' });
+  composition.classList.add('wide');
+  container.append(composition);
+  await fillCompositionCard(composition, record, {
+    api, volumeName, pick: pickStructure, loadedCells, iplMethod: currentIplMethod,
+  });
+  if (superseded()) return;
+
+  // The library's reciprocal synapses (MATLAB's ReciprocalSynapses) and the
+  // Network tab's network in numbers, with MATLAB's Pajek file (2.91.0).
+  const reciprocal = card(`Reciprocal synapses — c${record.id} (${volumeName(record.source)})`,
+    { name: 'an-reciprocal', open: 'spacious' });
+  reciprocal.classList.add('wide');
+  container.append(reciprocal);
+  await fillReciprocalCard(reciprocal, record, { api, volumeName, pick: pickStructure });
+  if (superseded()) return;
+  const network = card(`Network of the loaded cells — ${volumeName(record.source)}`,
+    { name: 'an-network', open: 'spacious' });
+  network.classList.add('wide');
+  container.append(network);
+  await fillNetworkNumbersCard(network, record, { api, volumeName, loadedCells, pick: pickStructure });
 }
 
 // -- morphometrics ---------------------------------------------------------

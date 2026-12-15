@@ -43,6 +43,8 @@ from sbfsem.service.dto import (
     AnnotationWireDTO,
     AnnotatorsDTO,
     ClosedCurveDTO,
+    CompositionCompareDTO,
+    CompositionDTO,
     ConnectivityDTO,
     CorrectionLogDTO,
     CorrectionPullsDTO,
@@ -59,9 +61,11 @@ from sbfsem.service.dto import (
     MeshDTO,
     MorphometricsDTO,
     NetworkDTO,
+    NetworkNumbersDTO,
     NeuronDetailDTO,
     NeuronSummaryDTO,
     NodeDTO,
+    ReciprocalDTO,
     RegistrationQualityDTO,
     ResolvedSpecDTO,
     SearchResultDTO,
@@ -2164,6 +2168,7 @@ class SynapseDistanceBody(BaseModel):
     colors: dict[str, str] = Field(default_factory=dict)
     #: The synapses in no named group as a last group, ``(in no group)``.
     show_ungrouped: bool = False
+    ipl_method: str = Field("column", pattern="^(column|normal)$")
 
     def checked(self) -> tuple[list[tuple[str, list[int]]], dict[str, str]]:
         """The groups as (name, IDs) and the colors, or a 400 saying what is wrong."""
@@ -2230,6 +2235,7 @@ def synapse_distances(
     downstream_only: bool = True,
     min_branch_um: float = Query(5.0, ge=0.0, le=1000.0),
     figures: bool = True,
+    ipl_method: str = Query("column", pattern="^(column|normal)$"),
 ):
     """How far each synapse is from the soma, the first branch point or a Location ID.
 
@@ -2242,7 +2248,7 @@ def synapse_distances(
     return _distance_report(request, source, neuron_id, reference=reference, at=at,
                             placement=placement, metric=metric, group_by=group_by,
                             downstream_only=downstream_only, min_branch_um=min_branch_um,
-                            figures=figures)
+                            figures=figures, ipl_method=ipl_method)
 
 
 @router.post("/neurons/{source}/{neuron_id}/synapse-distances", response_model=SynapseDistancesDTO)
@@ -2256,7 +2262,7 @@ def synapse_distances_named(request: Request, source: str, neuron_id: int,
                             placement=body.placement, metric=body.metric, group_by=body.group_by,
                             downstream_only=body.downstream_only, min_branch_um=body.min_branch_um,
                             figures=body.figures, groups=groups, colors=colors,
-                            show_ungrouped=body.show_ungrouped)
+                            show_ungrouped=body.show_ungrouped, ipl_method=body.ipl_method)
 
 
 @router.get("/neurons/{source}/{neuron_id}/synapse-distances.{fmt}")
@@ -2269,11 +2275,13 @@ def synapse_distances_file(
     at: str | None = Query(None, pattern=r"^(soma|first_branch|\d{1,12})$"),
     downstream_only: bool = True,
     min_branch_um: float = Query(5.0, ge=0.0, le=1000.0),
+    ipl_method: str = Query("column", pattern="^(column|normal)$"),
 ):
     """The table (``csv``, ``xlsx``) or a figure (``box.png|pdf|svg``, ``topdown.png|pdf|svg``)."""
     return _distance_file(request, source, neuron_id, fmt, reference=reference, at=at,
                           placement=placement, metric=metric, group_by=group_by,
-                          downstream_only=downstream_only, min_branch_um=min_branch_um)
+                          downstream_only=downstream_only, min_branch_um=min_branch_um,
+                          ipl_method=ipl_method)
 
 
 @router.post("/neurons/{source}/{neuron_id}/synapse-distances.{fmt}")
@@ -2284,33 +2292,39 @@ def synapse_distances_named_file(request: Request, source: str, neuron_id: int, 
     return _distance_file(request, source, neuron_id, fmt, reference=body.reference, at=body.at,
                           placement=body.placement, metric=body.metric, group_by=body.group_by,
                           downstream_only=body.downstream_only, min_branch_um=body.min_branch_um,
-                          groups=groups, colors=colors, show_ungrouped=body.show_ungrouped)
+                          groups=groups, colors=colors, show_ungrouped=body.show_ungrouped,
+                          ipl_method=body.ipl_method)
 
 
 # -- linked neurons --------------------------------------------------------
 @router.get("/neurons/{source}/{neuron_id}/linked-neurons", response_model=LinkedNeuronsDTO)
 def linked_neurons(request: Request, source: str, neuron_id: int,
                    order: str = Query("neuron", pattern="^(neuron|type)$"),
-                   refresh: bool = False):
+                   refresh: bool = False,
+                   ipl_method: str = Query("column", pattern="^(column|normal)$")):
     """The ``getAllLinkedNeurons`` table: every synapse and its partner.
 
     ``order=neuron`` is the MATLAB function's own ordering (by partner);
     ``order=type`` is the lab's ``getAllLinkedNeurons_sorted`` ordering (by
     synapse type, label, partner, synapse).  ``refresh`` re-asks Viking.
+    Each row's IPL depth is measured by ``ipl_method`` (``column``, MATLAB's,
+    or ``normal``), blank in a volume without boundary markers.
     """
     svc = service(request)
     src = _source(source)
     _neuron_or_404(svc, neuron_id, src)
     try:
-        return svc.linked_neurons_report(neuron_id, src, order=order, refresh=refresh)
+        return svc.linked_neurons_report(neuron_id, src, order=order, refresh=refresh,
+                                         ipl_method=ipl_method)
     except ODataError as exc:
         raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
 
 
 @router.get("/neurons/{source}/{neuron_id}/linked-neurons.{fmt}")
 def linked_neurons_file(request: Request, source: str, neuron_id: int, fmt: str,
-                        order: str = Query("neuron", pattern="^(neuron|type)$")):
-    """The same table as a download: ``csv`` or ``xlsx``."""
+                        order: str = Query("neuron", pattern="^(neuron|type)$"),
+                        ipl_method: str = Query("column", pattern="^(column|normal)$")):
+    """The same table as a download: ``csv`` or ``xlsx``, with ``IPLDepth_pct`` last."""
     from sbfsem.network.links import links_to_csv, links_to_xlsx
 
     svc = service(request)
@@ -2319,7 +2333,7 @@ def linked_neurons_file(request: Request, source: str, neuron_id: int, fmt: str,
     if fmt not in ("csv", "xlsx"):
         raise HTTPException(status_code=400, detail="format must be csv or xlsx")
     try:
-        table = svc.linked_neurons_table(neuron_id, src, order=order)
+        table = svc.linked_neurons_table(neuron_id, src, order=order, ipl_method=ipl_method)
     except ODataError as exc:
         raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
     # The volume travels with the ID (ground rule 11): c74420 is a different
@@ -2335,6 +2349,191 @@ def linked_neurons_file(request: Request, source: str, neuron_id: int, fmt: str,
         content=body, media_type=media,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# -- input and output composition --------------------------------------------
+_COMPOSITION_FILES = {
+    "csv": "text/csv; charset=utf-8",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "bar.png": "image/png", "bar.pdf": "application/pdf", "bar.svg": "image/svg+xml",
+    "pie.png": "image/png", "pie.pdf": "application/pdf", "pie.svg": "image/svg+xml",
+}
+_COMPOSITION_GROUPS = "^(class|label|partner|type|group|stratum)$"
+_IPL_METHODS = "^(column|normal)$"
+#: A label map: at most this many labels, each label and class at most this long.
+_MAX_LABELS, _MAX_LABEL_CHARS, _MAX_CLASS_CHARS = 2_000, 200, 80
+_MAX_COMPARED = 50
+
+
+def _checked_label_map(label_map: dict[str, str]) -> dict[str, str]:
+    if len(label_map) > _MAX_LABELS:
+        raise HTTPException(status_code=400, detail=f"label_map: at most {_MAX_LABELS:,} labels")
+    long = [k for k, v in label_map.items()
+            if len(k) > _MAX_LABEL_CHARS or len(str(v)) > _MAX_CLASS_CHARS]
+    if long:
+        raise HTTPException(status_code=400, detail=f"label_map: a label is at most {_MAX_LABEL_CHARS} "
+                            f"characters and a class {_MAX_CLASS_CHARS}: {long[0][:60]!r}")
+    return dict(label_map)
+
+
+def _checked_colors(colors: dict[str, str]) -> dict[str, str]:
+    if len(colors) > _MAX_COLORS:
+        raise HTTPException(status_code=400, detail=f"colors: at most {_MAX_COLORS:,}")
+    bad = [f"{k}: {v}" for k, v in colors.items() if len(k) > 200 or not _HEX_COLOR.match(str(v))]
+    if bad:
+        raise HTTPException(status_code=400, detail="colors must be #rgb or #rrggbb: " + "; ".join(bad[:5]))
+    return dict(colors)
+
+
+class CompositionBody(BaseModel):
+    """The GET route's parameters, plus a person's label map, groups and colors."""
+
+    group_by: str = Field("class", pattern=_COMPOSITION_GROUPS)
+    ipl_method: str = Field("column", pattern=_IPL_METHODS)
+    #: Partner label -> class (``"S-ON": "BC"``), matched without regard to case or spacing.
+    label_map: dict[str, str] = Field(default_factory=dict)
+    groups: list[SynapseDistanceGroupBody] = Field(default_factory=list, max_length=_MAX_GROUPS)
+    colors: dict[str, str] = Field(default_factory=dict)
+    #: For a figure: the side drawn and the share.
+    side: str = Field("input", pattern="^(input|output|other)$")
+    share: str = Field("Share_pct", pattern="^(Share_pct|ShareOfIdentified_pct)$")
+
+    def checked(self) -> dict:
+        if sum(len(g.ids) for g in self.groups) > _MAX_GROUP_IDS:
+            raise HTTPException(status_code=400, detail=f"groups: at most {_MAX_GROUP_IDS:,} IDs in all")
+        if any(i <= 0 for g in self.groups for i in g.ids):
+            raise HTTPException(status_code=400, detail="groups: IDs are positive Structure IDs")
+        return {
+            "group_by": self.group_by, "ipl_method": self.ipl_method,
+            "label_map": _checked_label_map(self.label_map),
+            "groups": [(g.name, list(g.ids)) for g in self.groups] if self.group_by == "group" else None,
+            "colors": _checked_colors(self.colors),
+        }
+
+
+def _composition_call(request: Request, source: str, neuron_id: int, call):
+    svc = service(request)
+    src = _source(source)
+    _neuron_or_404(svc, neuron_id, src)
+    try:
+        return call(svc, src)
+    except ODataError as exc:
+        raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _composition_download(request: Request, source: str, neuron_id: int, fmt: str, *, side: str,
+                          share: str, **options) -> Response:
+    media = _COMPOSITION_FILES.get(fmt)
+    if media is None:
+        raise HTTPException(status_code=400, detail=f"format must be one of {sorted(_COMPOSITION_FILES)}")
+    body = _composition_call(request, source, neuron_id, lambda svc, src: svc.composition_file(
+        neuron_id, src, fmt, side=side, share=share, **options))
+    src = _source(source)
+    # The volume travels with the ID (ground rule 11).
+    kind, _, ext = fmt.rpartition(".")
+    stem = "composition" if not kind else f"{side}-composition-{kind}"
+    return Response(content=body, media_type=media, headers={
+        "Content-Disposition": f'attachment; filename="c{neuron_id}-{src}-{stem}.{ext or fmt}"'})
+
+
+@router.get("/neurons/{source}/{neuron_id}/composition", response_model=CompositionDTO)
+def composition(request: Request, source: str, neuron_id: int,
+                group_by: str = Query("class", pattern=_COMPOSITION_GROUPS),
+                ipl_method: str = Query("column", pattern=_IPL_METHODS)):
+    """What the cell's inputs, outputs and other contacts connect to, by
+    partner class (``group_by=class``), label, partner, synapse type or IPL
+    stratum: counts, the share of all and of the identified, per synapse type.
+    The links and labels are Viking's now.  A label map, a person's groups and
+    colors go in the POST form of this route."""
+    return _composition_call(request, source, neuron_id, lambda svc, src: svc.composition_report(
+        neuron_id, src, group_by=group_by, ipl_method=ipl_method))
+
+
+@router.post("/neurons/{source}/{neuron_id}/composition", response_model=CompositionDTO)
+def composition_named(request: Request, source: str, neuron_id: int, body: CompositionBody):
+    """The GET route's answer, with a label map (partner label -> class), a
+    person's groups (``group_by=group``) and colors."""
+    options = body.checked()
+    return _composition_call(request, source, neuron_id, lambda svc, src: svc.composition_report(
+        neuron_id, src, **options))
+
+
+@router.get("/neurons/{source}/{neuron_id}/composition.{fmt}")
+def composition_file(request: Request, source: str, neuron_id: int, fmt: str,
+                     group_by: str = Query("class", pattern=_COMPOSITION_GROUPS),
+                     ipl_method: str = Query("column", pattern=_IPL_METHODS),
+                     side: str = Query("input", pattern="^(input|output|other)$"),
+                     share: str = Query("Share_pct", pattern="^(Share_pct|ShareOfIdentified_pct)$")):
+    """The tables (``csv``: every side; ``xlsx``: a sheet per side, by type, every
+    contact, the definitions) or one side's figure (``bar.png|pdf|svg``,
+    ``pie.png|pdf|svg``)."""
+    return _composition_download(request, source, neuron_id, fmt, side=side, share=share,
+                                 group_by=group_by, ipl_method=ipl_method)
+
+
+@router.post("/neurons/{source}/{neuron_id}/composition.{fmt}")
+def composition_named_file(request: Request, source: str, neuron_id: int, fmt: str,
+                           body: CompositionBody):
+    """The GET file route's answer, with a label map, groups and colors."""
+    return _composition_download(request, source, neuron_id, fmt, side=body.side, share=body.share,
+                                 **body.checked())
+
+
+class CompositionCellBody(BaseModel):
+    source: str = Field(min_length=1, max_length=120)
+    id: int = Field(gt=0)
+    #: The copy of the cell the page holds (its ``copy_tag``), as ``?copy=`` names
+    #: it for one cell: the IPL depths are where that copy draws the synapses.
+    copy_tag: str | None = Field(None, max_length=120, validation_alias="copy")
+
+
+class CompositionCompareBody(BaseModel):
+    """Loaded cells to compare, one side, one grouping, the share."""
+
+    cells: list[CompositionCellBody] = Field(min_length=1, max_length=_MAX_COMPARED)
+    side: str = Field("input", pattern="^(input|output|other)$")
+    group_by: str = Field("class", pattern="^(class|label|type|stratum)$")
+    ipl_method: str = Field("column", pattern=_IPL_METHODS)
+    share: str = Field("ShareOfIdentified_pct", pattern="^(Share_pct|ShareOfIdentified_pct)$")
+    #: Volume -> label map: a label means something only in its own volume.
+    label_maps: dict[str, dict[str, str]] = Field(default_factory=dict)
+    colors: dict[str, str] = Field(default_factory=dict)
+
+    def options(self) -> dict:
+        return {"side": self.side, "group_by": self.group_by, "ipl_method": self.ipl_method,
+                "share": self.share, "colors": _checked_colors(self.colors),
+                "label_maps": {k: _checked_label_map(v) for k, v in self.label_maps.items()}}
+
+    def cell_list(self, request: Request) -> list[tuple[str, int, str | None]]:
+        """The cells, each volume checked first: a body naming one the account may
+        not open reads nothing (as the Stratification export)."""
+        cells = [(_source(c.source), int(c.id), c.copy_tag) for c in self.cells]
+        for src in dict.fromkeys(src for src, _id, _copy in cells):
+            _require_volume(request, src)
+        return cells
+
+
+@router.post("/composition/cells", response_model=CompositionCompareDTO)
+def composition_cells(request: Request, body: CompositionCompareBody):
+    """Several loaded cells' compositions side by side: each cell's share per
+    group, the mean, SD and median over the cells, and the pooled share.  A
+    cell not loaded, or that Viking could not answer for, is listed with why."""
+    return service(request).composition_compare_report(body.cell_list(request), **body.options())
+
+
+@router.post("/composition/cells.{fmt}")
+def composition_cells_file(request: Request, fmt: str, body: CompositionCompareBody):
+    """The comparison as ``csv`` or ``xlsx``."""
+    if fmt not in ("csv", "xlsx"):
+        raise HTTPException(status_code=400, detail="format must be csv or xlsx")
+    try:
+        content = service(request).composition_compare_file(body.cell_list(request), fmt, **body.options())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(content=content, media_type=_COMPOSITION_FILES[fmt], headers={
+        "Content-Disposition": f'attachment; filename="composition-{body.side}-{len(body.cells)}-cells.{fmt}"'})
 
 
 # -- connectivity (Graffinity) --------------------------------------------
@@ -2405,6 +2604,72 @@ def network(request: Request, source: str, ids: str = Query(...)):
         _neuron_or_404(svc, neuron_id, src)
     try:
         return svc.network(neuron_ids, src)
+    except ODataError as exc:
+        raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
+
+
+def _network_ids(svc, src: str, ids: str) -> list[int]:
+    try:
+        neuron_ids = [int(v) for v in ids.split(",") if v.strip()]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="ids must be comma-separated integers") from exc
+    if not neuron_ids or len(neuron_ids) > 500:
+        raise HTTPException(status_code=422, detail="ids: one to 500 loaded cells")
+    for neuron_id in neuron_ids:
+        _neuron_or_404(svc, neuron_id, src)
+    return neuron_ids
+
+
+_NETWORK_FILES = {"degrees.csv": "text/csv; charset=utf-8", "adjacency.csv": "text/csv; charset=utf-8",
+                  "edges.csv": "text/csv; charset=utf-8", "net": "text/plain; charset=utf-8"}
+
+
+@router.get("/network/numbers", response_model=NetworkNumbersDTO)
+def network_numbers(request: Request, source: str, ids: str = Query(...)):
+    """The network of the loaded cells ``ids`` and their partners in numbers: its
+    size, components and density, and each cell's in and out degree (partner
+    cells) and weight (synapses).  A partner not loaded counts only its synapses
+    with the loaded cells."""
+    svc = service(request)
+    src = _source(source)
+    neuron_ids = _network_ids(svc, src, ids)
+    try:
+        return svc.network_numbers(neuron_ids, src)
+    except ODataError as exc:
+        raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
+
+
+@router.get("/network.{fmt}")
+def network_file(request: Request, fmt: str, source: str, ids: str = Query(...)):
+    """The same network as ``degrees.csv``, ``adjacency.csv`` (synapses from the
+    row's cell to the column's), ``edges.csv`` or ``net`` (Pajek, MATLAB's ``pajekNET``)."""
+    media = _NETWORK_FILES.get(fmt)
+    if media is None:
+        raise HTTPException(status_code=400, detail=f"format must be one of {sorted(_NETWORK_FILES)}")
+    svc = service(request)
+    src = _source(source)
+    neuron_ids = _network_ids(svc, src, ids)
+    try:
+        body = svc.network_file(neuron_ids, src, fmt)
+    except ODataError as exc:
+        raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
+    name = f"{src}-network-{len(neuron_ids)}-cells-{fmt.replace('.csv', '')}.{fmt.rpartition('.')[2]}"
+    return Response(content=body, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/neurons/{source}/{neuron_id}/reciprocal-synapses", response_model=ReciprocalDTO)
+def reciprocal_synapses(request: Request, source: str, neuron_id: int,
+                        search_radius_um: float = Query(0.5, gt=0.0, le=10.0)):
+    """The cell's outputs onto a partner with an input from that partner within
+    ``search_radius_um`` (0.5 µm after Tsukamoto & Omi 2016; MATLAB's
+    ``ReciprocalSynapses``), and the partners it both gives synapses to and
+    takes them from.  The links are Viking's now."""
+    svc = service(request)
+    src = _source(source)
+    _neuron_or_404(svc, neuron_id, src)
+    try:
+        return svc.reciprocal_report(neuron_id, src, search_radius_um=search_radius_um)
     except ODataError as exc:
         raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
 

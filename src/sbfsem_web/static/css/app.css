@@ -3161,3 +3161,15 @@ body.rp-window.rp-waiting .render-panel { opacity: 0.5; pointer-events: none; tr
 .marker-table.open .mk-fold .caret { transform: rotate(90deg); }
 .mk-fold .mk-fold-dot { color: var(--mk); }
 .marker-table:not(.open) > :not(.mk-fold) { display: none; }
+
+/* -- Analyses: Input composition, Reciprocal synapses, Network of the loaded cells -- */
+.composition-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 600px), 1fr)); gap: 12px; }
+.composition-sides h4 { margin: 6px 0 2px; }
+.composition-bar {
+  display: flex; height: 14px; border-radius: 3px; overflow: hidden; margin: 4px 0 6px;
+  background: color-mix(in srgb, var(--muted) 18%, transparent);
+}
+.composition-bar > div { min-width: 1px; }
+table.metrics th.text, table.metrics td.text { text-align: left; }
+table.metrics td.text.muted { color: var(--muted); }
+table.metrics tr.loaded td:first-child { font-weight: 600; }

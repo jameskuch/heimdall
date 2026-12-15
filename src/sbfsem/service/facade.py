@@ -40,6 +40,7 @@ import pandas as pd
 from pydantic import BaseModel, TypeAdapter
 
 from .. import progress
+from ..analysis import composition as composition_analysis
 from ..analysis import dendrite as dendrite_analysis
 from ..analysis import synapse as synapse_analysis
 from ..analysis import synapse_distance as distance_analysis
@@ -125,6 +126,8 @@ from ..io.odata import ODataClient, ODataError, odata_utc
 from ..io.registration import RegistrationError, RegistrationProvider
 from ..network.graph import cytoscape_elements, degree_table, network_from_links
 from ..network.links import all_linked_neurons, count_linked_neurons, link_report
+from ..network.metrics import adjacency_matrix
+from ..network.metrics import summary as network_summary
 from ..network.paths import (
     LinkGraph,
     PathQuery,
@@ -143,6 +146,13 @@ from .dto import (
     AreaStatsDTO,
     BinStatsDTO,
     ClosedCurveDTO,
+    CompositionCellDTO,
+    CompositionCompareDTO,
+    CompositionCompareRowDTO,
+    CompositionDTO,
+    CompositionGroupDTO,
+    CompositionLabelDTO,
+    CompositionSideDTO,
     ConnectivityDTO,
     ConnectivityEdgeDTO,
     ConnectivityMatrixDTO,
@@ -184,12 +194,15 @@ from .dto import (
     MeshDTO,
     MorphometricsDTO,
     NetworkDTO,
+    NetworkNumbersDTO,
     NeuronDetailDTO,
     NeuronSummaryDTO,
     NodeDTO,
     NodeTableDTO,
     NodeTableRowDTO,
     OutlineRuleDTO,
+    ReciprocalDTO,
+    ReciprocalPairDTO,
     RegistrationQualityDTO,
     ResolvedSpecDTO,
     SearchResultDTO,
@@ -397,6 +410,21 @@ class _Key:
 #: parameter; ``None`` means the copy loaded most recently.
 _REQUEST_COPY: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "sbfsem_request_copy", default=None)
+
+
+#: How an IPL depth was measured, in a line for a file's About sheet.
+_IPL_METHOD_WORDS = {
+    "column": "Along Z between the INL and GCL surfaces above and below (MATLAB's)",
+    "normal": "Along the layers' normals",
+}
+
+
+def _has_boundary(source) -> bool:
+    """Whether a volume has IPL boundary markers (so its synapses have a depth)."""
+    try:
+        return bool(Volumes.from_str(source).has_boundary)
+    except (ValueError, KeyError):
+        return False
 
 
 def _shown_reference(refs, at) -> int:
@@ -5088,13 +5116,18 @@ class SbfsemService:
         return neuron.links
 
     def linked_neurons_table(self, neuron_id: int, source, *, order: str = "neuron",
-                             refresh: bool = False) -> pd.DataFrame:
-        """The ``getAllLinkedNeurons`` table with synapse positions, ordered."""
+                             refresh: bool = False, ipl_method: str = "column") -> pd.DataFrame:
+        """The ``getAllLinkedNeurons`` table with synapse positions, ordered, and
+        each synapse's IPL depth in percent (``IPLDepth_pct``, measured by
+        ``ipl_method``) appended: blank in a volume without boundary markers."""
         neuron = self.neuron(neuron_id, source)
-        return link_report(neuron, self.links(neuron_id, source, refresh=refresh), order)
+        table = link_report(neuron, self.links(neuron_id, source, refresh=refresh), order)
+        table = self._ipl_depth_of(table, neuron.source, ipl_method)[0]
+        table["IPLDepth_pct"] = table["IPLDepth_pct"].round(2)
+        return table
 
     def linked_neurons_report(self, neuron_id: int, source, *, order: str = "neuron",
-                              refresh: bool = False) -> LinkedNeuronsDTO:
+                              refresh: bool = False, ipl_method: str = "column") -> LinkedNeuronsDTO:
         """Andrea's report: every synapse, its partner and label, with counts.
 
         The links and labels are Viking's now (:meth:`links`); the synapses are
@@ -5105,7 +5138,8 @@ class SbfsemService:
         neuron = self.neuron(neuron_id, source)
         asked_at = datetime.now(UTC)
         links = self.links(neuron_id, source, refresh=refresh)
-        table = link_report(neuron, links, order)
+        table, has_depth = self._ipl_depth_of(link_report(neuron, links, order), neuron.source,
+                                              ipl_method)
         old = [a.stored_at for a in links.attrs.get("old_answers", ())]
         answered_from = (datetime.fromtimestamp(min(t for t in old if t is not None), UTC)
                          if any(t is not None for t in old) else (asked_at if old else None))
@@ -5137,6 +5171,7 @@ class SbfsemService:
                 suggested_tag=str(row.SuggestedTag or ""),
                 location_id=None if pd.isna(row.LocationID) else int(row.LocationID),
                 synapse_shift_um=shift,
+                ipl_depth_pct=None if pd.isna(row.IPLDepth_pct) else float(row.IPLDepth_pct),
             ))
         counts = count_linked_neurons(table)
         partners = [
@@ -5151,18 +5186,257 @@ class SbfsemService:
             n_synapses=len(rows), n_linked=len(linked), n_unlinked=len(rows) - len(linked),
             n_partners=len({r.neuron_id for r in linked}),
             asked_at=asked_at, answered_from=answered_from, freshness=freshness,
+            has_depth=has_depth, ipl_method=ipl_method,
         )
+
+    # -- input and output composition ---------------------------------------
+    def _ipl_depth_of(self, table: pd.DataFrame, source, ipl_method: str) -> tuple[pd.DataFrame, bool]:
+        """The link table with each synapse's IPL depth (``IPLDepth_pct``), and
+        whether the volume could give one (it has IPL boundary markers)."""
+        if not _has_boundary(source):
+            out = table.copy()
+            out["IPLDepth_pct"] = np.nan
+            return out, False
+        return composition_analysis.add_ipl_depth(table, self.boundaries(source), ipl_method), True
+
+    def composition_tables(self, neuron_id: int, source, *, group_by: str = "class",
+                           label_map=None, groups=None, ipl_method: str = "column",
+                           ) -> tuple[dict[str, pd.DataFrame], dict[str, pd.DataFrame], pd.DataFrame, bool]:
+        """Each side's contacts and composition, the link table they came from
+        (with depths) and whether the volume gives depths.  The links and labels
+        are Viking's now (:meth:`links`)."""
+        if group_by not in composition_analysis.GROUPINGS:
+            raise ValueError(f"group_by must be one of {sorted(composition_analysis.GROUPINGS)}")
+        neuron = self.neuron(neuron_id, source)
+        links = self.links(neuron_id, source)
+        table, has_depth = self._ipl_depth_of(link_report(neuron, links), neuron.source, ipl_method)
+        table.attrs = dict(links.attrs)
+        if group_by == "stratum" and not has_depth:
+            raise ValueError(f"{neuron.source} has no IPL boundary markers, so no synapse has a stratum")
+        mapping = composition_analysis.normalize_label_map(label_map)
+        named = groups if group_by == "group" else None
+        frames = {side: composition_analysis.contacts(
+            table, side=side, label_map=mapping, groups=named, volume=neuron.source,
+            cell_id=int(neuron.id)) for side in composition_analysis.SIDES}
+        comps = {side: composition_analysis.composition(frame, group_by=group_by, keep_empty_groups=True)
+                 for side, frame in frames.items()}
+        return frames, comps, table, has_depth
+
+    def composition_report(self, neuron_id: int, source, *, group_by: str = "class",
+                           label_map=None, groups=None, ipl_method: str = "column",
+                           colors: dict[str, str] | None = None) -> CompositionDTO:
+        """What the cell's inputs, outputs and other contacts connect to, by
+        ``group_by`` (:mod:`sbfsem.analysis.composition`), for the Analyses tab:
+        counts and shares per group, each group's count per synapse type, and
+        every partner label seen with the class it is counted under."""
+        neuron = self.neuron(neuron_id, source)
+        asked_at = datetime.now(UTC)
+        frames, comps, table, has_depth = self.composition_tables(
+            neuron_id, source, group_by=group_by, label_map=label_map, groups=groups,
+            ipl_method=ipl_method)
+        mapping = composition_analysis.normalize_label_map(label_map)
+        old = [a.stored_at for a in table.attrs.get("old_answers", ())]
+        answered_from = (datetime.fromtimestamp(min(t for t in old if t is not None), UTC)
+                         if any(t is not None for t in old) else (asked_at if old else None))
+
+        def num(value) -> float | None:
+            return None if value is None or pd.isna(value) else float(value)
+
+        sides = []
+        for side, comp in comps.items():
+            by_type = composition_analysis.composition_by_type(frames[side], group_by=group_by)
+            per_group: dict[str, dict[str, int]] = {}
+            for r in by_type.itertuples(index=False):
+                per_group.setdefault(str(r.Group), {})[str(r.SynapseType)] = int(r.Count)
+            palette = composition_analysis.composition_colors(comp, colors=colors, group_by=group_by)
+            a = comp.attrs
+            sides.append(CompositionSideDTO(
+                side=side, unit=a["unit"], n_contacts=a["n_contacts"], n_synapses=a["n_synapses"],
+                n_linked=a["n_linked"], n_unlinked=a["n_unlinked"], n_partners=a["n_partners"],
+                n_identified=a["n_identified"], n_total=a["n_total"],
+                groups=[CompositionGroupDTO(
+                    group=str(g.Group), identified=bool(g.Identified), contacts=int(g.Contacts),
+                    synapses=int(g.Synapses), partners=int(g.Partners), share_pct=num(g.Share_pct),
+                    share_of_identified_pct=num(g.ShareOfIdentified_pct),
+                    partner_id=None if pd.isna(g.PartnerID) else int(g.PartnerID),
+                    partner_label=str(g.PartnerLabel or ""), color=palette.get(str(g.Group), ""),
+                    by_type=per_group.get(str(g.Group), {}),
+                ) for g in comp.itertuples(index=False)],
+            ))
+        # Every partner label seen, for the label map: what its words say and what is counted.
+        everything = pd.concat([f for f in frames.values() if len(f)], ignore_index=True) \
+            if any(len(f) for f in frames.values()) else None
+        labels: list[CompositionLabelDTO] = []
+        if everything is not None:
+            linked = everything.dropna(subset=["PartnerID"])
+            linked = linked[linked["PartnerLabel"].astype(str).str.strip() != ""]
+            for label, rows in linked.groupby("PartnerLabel", sort=False):
+                key = composition_analysis._label_key(label)
+                labels.append(CompositionLabelDTO(
+                    label=str(label), from_words=distance_analysis.partner_class(str(label)),
+                    mapped=mapping.get(key) if key in mapping else None,
+                    counted=composition_analysis.classify_partner(label, mapping),
+                    contacts=int(len(rows)), partners=int(rows["PartnerID"].nunique())))
+            labels.sort(key=lambda x: (-x.contacts, x.label.casefold()))
+        not_found: list[int] = []
+        if group_by == "group" and groups:
+            synapse_ids = {int(v) for v in table["SynapseID"]} if len(table) else set()
+            partner_ids = {int(v) for v in table["NeuronID"].dropna()} if len(table) else set()
+            for ids in distance_analysis.normalize_groups(groups).values():
+                not_found.extend(i for i in ids if i not in synapse_ids and i not in partner_ids
+                                 and i not in not_found)
+        return CompositionDTO(
+            neuron_id=int(neuron.id), source=neuron.source, label=str(neuron.label or ""),
+            group_by=group_by, ipl_method=ipl_method, has_depth=has_depth, sides=sides,
+            labels=labels, ids_not_found=not_found, asked_at=asked_at, answered_from=answered_from,
+            labels_missing=bool(table.attrs.get("labels_missing")),
+        )
+
+    def composition_file(self, neuron_id: int, source, fmt: str, *, side: str = "input",
+                         group_by: str = "class", label_map=None, groups=None,
+                         ipl_method: str = "column", colors: dict[str, str] | None = None,
+                         share: str = "Share_pct") -> bytes:
+        """The compositions as ``csv`` (every side, a ``Side`` column first) or
+        ``xlsx`` (a sheet per side, by type, every contact, the label map and
+        the definitions), or one side's figure: ``bar.png``/``.svg``/``.pdf``,
+        ``pie.png``/..."""
+        neuron = self.neuron(neuron_id, source)
+        frames, comps, _table, _has = self.composition_tables(
+            neuron_id, source, group_by=group_by, label_map=label_map, groups=groups,
+            ipl_method=ipl_method)
+        if fmt == "csv":
+            stacked = pd.concat([comp.assign(Side=side_name) for side_name, comp in comps.items()],
+                                ignore_index=True)
+            stacked = stacked[["Side", *composition_analysis.COMPOSITION_COLUMNS]]
+            return composition_analysis.composition_to_csv(stacked).encode("utf-8")
+        if fmt == "xlsx":
+            names = {"input": "Inputs", "output": "Outputs", "other": "Other contacts"}
+            by_type = pd.concat([
+                composition_analysis.composition_by_type(frames[k], group_by=group_by).assign(Side=k)
+                for k in comps], ignore_index=True)
+            contacts_table = pd.concat(list(frames.values()), ignore_index=True)
+            about = {
+                "Volume": neuron.source, "Cell": f"c{neuron.id}", "Label": str(neuron.label or ""),
+                "Grouping": composition_analysis.GROUPINGS[group_by],
+                "IPL depth": _IPL_METHOD_WORDS.get(ipl_method, ipl_method),
+                "Asked of Viking at": datetime.now(UTC).isoformat(timespec="seconds"),
+            }
+            return composition_analysis.composition_to_xlsx(
+                {names[k]: comp for k, comp in comps.items()}, contacts_table=contacts_table,
+                about=about, by_type=by_type,
+                label_map=composition_analysis.normalize_label_map(label_map))
+        kind, _, ext = fmt.partition(".")
+        if kind not in ("bar", "pie") or ext not in ("png", "svg", "pdf"):
+            raise ValueError("format must be csv, xlsx, or bar or pie as .png, .svg or .pdf")
+        if side not in comps:
+            raise ValueError(f"side must be one of {sorted(comps)}")
+        words = {"input": "inputs", "output": "outputs", "other": "other contacts"}[side]
+        title = f"{neuron.source} c{neuron.id}{' ' + str(neuron.label) if neuron.label else ''}: {words}"
+        fig = composition_analysis.composition_plot(comps[side], kind=kind, title=title,
+                                                    colors=colors, share=share)
+        return composition_analysis.figure_bytes(fig, ext, dpi=200)
+
+    def composition_compare(self, cells, *, side: str = "input", group_by: str = "class",
+                            label_maps: dict[str, dict[str, str]] | None = None,
+                            ipl_method: str = "column", share: str = "ShareOfIdentified_pct",
+                            colors: dict[str, str] | None = None,
+                            ) -> tuple[pd.DataFrame, list[CompositionCellDTO]]:
+        """Several loaded cells' compositions side by side
+        (:func:`~sbfsem.analysis.composition.compare_cells`), and each cell's
+        totals, or why it is left out (not loaded, Viking not answering).
+
+        Each of ``cells`` is ``(source, id)`` or ``(source, id, copy)``: the copy
+        of the cell to answer from (:func:`requested_copy`), as the page holds it."""
+        if group_by not in ("class", "label", "type", "stratum"):
+            raise ValueError("cells are compared by class, label, type or stratum")
+        if side not in composition_analysis.SIDES:
+            raise ValueError(f"side must be one of {sorted(composition_analysis.SIDES)}")
+        tables: dict[str, pd.DataFrame] = {}
+        info: list[CompositionCellDTO] = []
+        for source, neuron_id, *rest in cells:
+            copy = rest[0] if rest else None
+            try:
+                with requested_copy(copy) if copy else contextlib.nullcontext():
+                    neuron = self.neuron(int(neuron_id), source)
+                    _frames, comps, _table, _has = self.composition_tables(
+                        int(neuron_id), source, group_by=group_by,
+                        label_map=(label_maps or {}).get(str(source)) or (label_maps or {}).get(neuron.source),
+                        ipl_method=ipl_method)
+            except (NeuronNotLoadedError, ODataError, ValueError) as exc:
+                # A KeyError's str() is its repr: say the message itself.
+                why = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
+                info.append(CompositionCellDTO(source=str(source), neuron_id=int(neuron_id), error=why))
+                continue
+            comp = comps[side]
+            tables[f"{neuron.source} c{neuron.id}"] = comp
+            info.append(CompositionCellDTO(
+                source=neuron.source, neuron_id=int(neuron.id), label=str(neuron.label or ""),
+                n_total=int(comp.attrs["n_total"]), n_identified=int(comp.attrs["n_identified"])))
+        if not tables:
+            return pd.DataFrame(columns=["Group", "Identified"]), info
+        table = composition_analysis.compare_cells(tables, share=share)
+        table.attrs["colors"] = composition_analysis.composition_colors(table, colors=colors,
+                                                                       group_by=group_by)
+        return table, info
+
+    def composition_compare_report(self, cells, **options) -> CompositionCompareDTO:
+        """:meth:`composition_compare` for the page."""
+        table, info = self.composition_compare(cells, **options)
+        names = [c for c in table.columns if c not in (
+            "Group", "Identified", "Cells", "Mean_pct", "SD_pct", "Median_pct", "Pooled_pct")]
+
+        def num(value) -> float | None:
+            return None if value is None or pd.isna(value) else float(value)
+
+        colors = table.attrs.get("colors", {})
+        share = options.get("share", "ShareOfIdentified_pct")
+        return CompositionCompareDTO(
+            side=options.get("side", "input"), group_by=options.get("group_by", "class"),
+            unit=str(table.attrs.get("unit") or ""),
+            share="share_pct" if share == "Share_pct" else "share_of_identified_pct",
+            cells=info,
+            rows=[CompositionCompareRowDTO(
+                group=str(r["Group"]), identified=bool(r["Identified"]),
+                values=[num(r[n]) for n in names], cells=int(r["Cells"]),
+                mean_pct=num(r["Mean_pct"]), sd_pct=num(r["SD_pct"]),
+                median_pct=num(r["Median_pct"]), pooled_pct=num(r["Pooled_pct"]),
+                color=colors.get(str(r["Group"]), ""),
+            ) for _, r in table.iterrows()],
+        )
+
+    def composition_compare_file(self, cells, fmt: str, **options) -> bytes:
+        """:meth:`composition_compare` as ``csv`` or ``xlsx``."""
+        table, info = self.composition_compare(cells, **options)
+        if fmt == "csv":
+            return composition_analysis.composition_to_csv(table).encode("utf-8")
+        if fmt != "xlsx":
+            raise ValueError("format must be csv or xlsx")
+        cells_sheet = pd.DataFrame([{
+            "Volume": c.source, "CellID": c.neuron_id, "Label": c.label, "Total": c.n_total,
+            "Identified": c.n_identified, "LeftOutBecause": c.error} for c in info])
+        about = {
+            "Side": composition_analysis.SIDES[options.get("side", "input")],
+            "Grouping": composition_analysis.GROUPINGS[options.get("group_by", "class")],
+            "Share": options.get("share", "ShareOfIdentified_pct"),
+            "Mean_pct, SD_pct, Median_pct": "Over the cells, each cell's share once (SD with n - 1).",
+            "Pooled_pct": "The group's count over every cell's together, as a paper pooling "
+                          "synapses across cells reports it.",
+        }
+        return composition_analysis.composition_to_xlsx(
+            {"Cells compared": table, "Cells": cells_sheet}, about=about)
 
     # -- synapse distances -------------------------------------------------
     def synapse_distance_table(
         self, neuron_id: int, source, *, references=("soma",), placement: str = "annotation",
-        min_branch_um: float = 5.0,
+        min_branch_um: float = 5.0, ipl_method: str = "column",
     ) -> tuple[pd.DataFrame, list[str]]:
         """Every synapse's distance from each reference, with its partners as
         Viking has them now (:meth:`links`), and the warnings: a first branch
         point asked for on a cell whose arbor never branches is left out and
         said so, rather than failing the rest.  A Location ID that is not one
-        of the cell's annotations is a ``ValueError``."""
+        of the cell's annotations is a ``ValueError``.  Each row's IPL depth
+        (``IPLDepth_pct``, by ``ipl_method``) is appended: blank in a volume
+        without boundary markers."""
         neuron = self.neuron(neuron_id, source)
         wanted = [str(r).strip() for r in references if str(r).strip()]
         warnings: list[str] = []
@@ -5176,7 +5450,10 @@ class SbfsemService:
         links = self.links(neuron_id, source)
         table = distance_analysis.synapse_distances(
             neuron, links, references=wanted, placement=placement, min_branch_um=min_branch_um)
-        table.attrs["links"] = links.attrs
+        attrs = dict(table.attrs)
+        table = self._ipl_depth_of(table, neuron.source, ipl_method)[0]
+        table["IPLDepth_pct"] = table["IPLDepth_pct"].round(2)
+        table.attrs = {**attrs, "links": links.attrs}
         return table, warnings
 
     @staticmethod
@@ -5193,6 +5470,7 @@ class SbfsemService:
         metric: str = "path", group_by: str = "type", at: int | str | None = None,
         downstream_only: bool = True, min_branch_um: float = 5.0, figures: bool = True,
         groups=None, colors: dict[str, str] | None = None, show_ungrouped: bool = False,
+        ipl_method: str = "column",
     ) -> SynapseDistancesDTO:
         """The distances, one reference's groups and, with ``figures``, its box
         plot and the top-down view as PNG (base64), for the Analyses tab.
@@ -5211,7 +5489,7 @@ class SbfsemService:
         asked_at = datetime.now(UTC)
         table, warnings = self.synapse_distance_table(
             neuron_id, source, references=references, placement=placement,
-            min_branch_um=min_branch_um)
+            min_branch_um=min_branch_um, ipl_method=ipl_method)
         table, named = self._distance_groups(table, group_by, groups)
         refs = table.attrs["references"]
         shown = _shown_reference(refs, at)
@@ -5255,6 +5533,7 @@ class SbfsemService:
             skeleton_location_id=int(r.SkeletonLocationID), offset_um=float(r.OffsetFromSkeleton_um),
             section=int(r.Section), xyz_um=[float(r.SynapseX_um), float(r.SynapseY_um),
                                             float(r.SynapseZ_um)],
+            ipl_depth_pct=num(getattr(r, "IPLDepth_pct", None)),
         ) for r in table.itertuples(index=False)]
         first = table[table["ReferenceLocationID"] == shown] if not table.empty else table
         synapses = first.drop_duplicates("SynapseID") if not first.empty else first
@@ -5292,6 +5571,7 @@ class SbfsemService:
         placement: str = "annotation", metric: str = "path", group_by: str = "type",
         at: int | str | None = None, downstream_only: bool = True, min_branch_um: float = 5.0,
         groups=None, colors: dict[str, str] | None = None, show_ungrouped: bool = False,
+        ipl_method: str = "column",
     ) -> bytes:
         """The table (``csv``, ``xlsx``: every reference, every measure) or a
         figure (``box.png``/``.pdf``/``.svg``, ``topdown.png``/...) as bytes,
@@ -5299,7 +5579,7 @@ class SbfsemService:
         neuron = self.neuron(neuron_id, source)
         table, warnings = self.synapse_distance_table(
             neuron_id, source, references=references, placement=placement,
-            min_branch_um=min_branch_um)
+            min_branch_um=min_branch_um, ipl_method=ipl_method)
         table, named = self._distance_groups(table, group_by, groups)
         shown = _shown_reference(table.attrs["references"], at)
         if fmt == "csv":
@@ -5325,6 +5605,7 @@ class SbfsemService:
                              f"{distance_analysis.GROUPINGS[group_by]}"
                              + ("; synapses past each point only" if downstream_only else ""),
                 "Placement": placement, **({"Warnings": " ".join(warnings)} if warnings else {}),
+                "IPL depth": _IPL_METHOD_WORDS.get(ipl_method, ipl_method),
             }
             check = (distance_analysis.group_check(table, reference=shown,
                                                    downstream_only=downstream_only)
@@ -5491,6 +5772,65 @@ class SbfsemService:
 
     def network(self, neuron_ids, source) -> NetworkDTO:
         """Connectivity among the given neurons and their partners."""
+        net, labels = self._network(neuron_ids, source)
+        return NetworkDTO(
+            elements=cytoscape_elements(net, labels=labels,
+                                        loaded=[int(i) for i in neuron_ids]),
+            degrees=degree_table(net).to_dict(orient="records"),
+            n_nodes=net.graph.number_of_nodes(),
+            n_edges=net.graph.number_of_edges(),
+        )
+
+    def network_degrees(self, neuron_ids, source) -> tuple[pd.DataFrame, dict, dict[int, str]]:
+        """The loaded cells' network as numbers: each cell's degrees (with its
+        label and whether it is loaded: a cell not loaded counts only its
+        synapses with the loaded ones), the summary, and the labels."""
+        net, labels = self._network(neuron_ids, source)
+        loaded = {int(i) for i in neuron_ids}
+        table = degree_table(net)
+        if table.empty:
+            table = pd.DataFrame(columns=["NeuronID", "InDegree", "OutDegree", "InWeight",
+                                          "OutWeight", "Degree"])
+        table.insert(1, "Label", [labels.get(int(i), "") for i in table["NeuronID"]])
+        table.insert(2, "Loaded", [int(i) in loaded for i in table["NeuronID"]])
+        return table, network_summary(net.graph), labels
+
+    def network_numbers(self, neuron_ids, source) -> NetworkNumbersDTO:
+        table, summary, _labels = self.network_degrees(neuron_ids, source)
+        return NetworkNumbersDTO(
+            source=str(source),
+            loaded=[int(i) for i in neuron_ids], summary=summary,
+            degrees=[{k: (v.item() if hasattr(v, "item") else v) for k, v in row.items()}
+                     for row in table.to_dict(orient="records")])
+
+    def network_file(self, neuron_ids, source, fmt: str) -> bytes:
+        """The loaded cells' network as ``degrees.csv``, ``adjacency.csv`` (synapses
+        from the row's cell to the column's), ``edges.csv`` or ``net`` (Pajek)."""
+        from ..export.pajek import edge_table, pajek_text
+
+        net, labels = self._network(neuron_ids, source)
+        if fmt == "degrees.csv":
+            table, _summary, _labels = self.network_degrees(neuron_ids, source)
+            return table.to_csv(index=False, lineterminator="\n").encode("utf-8")
+        if fmt == "adjacency.csv":
+            matrix, nodes = adjacency_matrix(net.graph, weighted=True)
+            names = [f"c{n}" for n in nodes]
+            frame = pd.DataFrame(matrix.astype(int), index=names, columns=names)
+            frame.insert(0, "Label", [labels.get(int(n), "") for n in nodes])
+            return frame.to_csv(index_label="From \\ To", lineterminator="\n").encode("utf-8")
+        if fmt == "edges.csv":
+            table = edge_table(net)
+            table.insert(1, "SourceLabel", [labels.get(int(i), "") for i in table["SourceID"]])
+            table.insert(3, "TargetLabel", [labels.get(int(i), "") for i in table["TargetID"]])
+            return table.to_csv(index=False, lineterminator="\n").encode("utf-8")
+        if fmt == "net":
+            # Each vertex keeps its ID beside its label: labels repeat across cells.
+            named = {int(n): f"c{int(n)} {labels.get(int(n), '')}".strip() for n in net.neuron_ids}
+            return pajek_text(net, labels=named).encode("utf-8")
+        raise ValueError("format must be degrees.csv, adjacency.csv, edges.csv or net")
+
+    def _network(self, neuron_ids, source):
+        """The network among ``neuron_ids`` and their partners, and every cell's label."""
         rows = []
         labels: dict[int, str] = {}
         for neuron_id in neuron_ids:
@@ -5520,13 +5860,45 @@ class SbfsemService:
                                  "SynapseType": row.SynapseType})
         table = pd.DataFrame(rows, columns=["SourceID", "TargetID", "SynapseID",
                                             "PartnerSynapseID", "SynapseType"])
-        net = network_from_links(table)
-        return NetworkDTO(
-            elements=cytoscape_elements(net, labels=labels,
-                                        loaded=[int(i) for i in neuron_ids]),
-            degrees=degree_table(net).to_dict(orient="records"),
-            n_nodes=net.graph.number_of_nodes(),
-            n_edges=net.graph.number_of_edges(),
+        return network_from_links(table), labels
+
+    # -- reciprocal synapses -------------------------------------------------
+    def reciprocal_report(self, neuron_id: int, source, *,
+                          search_radius_um: float = 0.5) -> ReciprocalDTO:
+        """The cell's outputs onto a partner with an input from that partner
+        within ``search_radius_um`` (:func:`~sbfsem.analysis.synapse.reciprocal_synapses`;
+        0.5 µm after Tsukamoto & Omi 2016), and the partners it both gives
+        synapses to and takes them from at any distance.  The links are Viking's now."""
+        neuron = self.neuron(neuron_id, source)
+        asked_at = datetime.now(UTC)
+        links = self.links(neuron_id, source)
+        linked = links.dropna(subset=["NeuronID"]) if links is not None and len(links) else pd.DataFrame(
+            columns=["NeuronID", "SynapseID", "SynapseType", "NeuronLabel"])
+        pairs = synapse_analysis.reciprocal_synapses(neuron, linked, search_radius=search_radius_um)
+        sides = linked["SynapseType"].map(composition_analysis.side_of) if len(linked) else pd.Series(dtype=str)
+        gives = {int(v) for v in linked.loc[sides == "output", "NeuronID"]} if len(linked) else set()
+        takes = {int(v) for v in linked.loc[sides == "input", "NeuronID"]} if len(linked) else set()
+        labels = {int(r.NeuronID): str(r.NeuronLabel or "") for r in linked.itertuples(index=False)}
+        types = {int(r.SynapseID): str(r.SynapseType) for r in linked.itertuples(index=False)}
+        located = link_report(neuron, linked) if len(linked) else None
+        location = ({int(r.SynapseID): (None if pd.isna(r.LocationID) else int(r.LocationID))
+                     for r in located.itertuples(index=False)} if located is not None else {})
+        old = [a.stored_at for a in links.attrs.get("old_answers", ())] if links is not None else []
+        answered_from = (datetime.fromtimestamp(min(t for t in old if t is not None), UTC)
+                         if any(t is not None for t in old) else (asked_at if old else None))
+        return ReciprocalDTO(
+            neuron_id=int(neuron.id), source=neuron.source, search_radius_um=float(search_radius_um),
+            pairs=[ReciprocalPairDTO(
+                partner_id=int(r.NeuronID), partner_label=labels.get(int(r.NeuronID), ""),
+                output_synapse_id=int(r.PreID), output_type=types.get(int(r.PreID), ""),
+                input_synapse_id=int(r.PostID), input_type=types.get(int(r.PostID), ""),
+                distance_um=round(float(r.Distance), 4),
+                output_location_id=location.get(int(r.PreID)),
+                input_location_id=location.get(int(r.PostID)),
+            ) for r in pairs.itertuples(index=False)],
+            partners_both_ways=sorted(gives & takes),
+            n_reciprocal_partners=int(pairs["NeuronID"].nunique()) if len(pairs) else 0,
+            asked_at=asked_at, answered_from=answered_from,
         )
 
     # -- search ------------------------------------------------------------

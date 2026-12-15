@@ -1364,4 +1364,8 @@ _COLUMN_HELP = [
                               "that place."),
     ("LocationID", "The synapse annotation measured: one per synapse structure, on the section "
                    "nearest the structure's median."),
+    ("IPLDepth_pct", "The synapse annotation's depth in the IPL, 0 % at the INL border and 100 % at "
+                     "the GCL's, by the method under About's IPL depth; blank where the volume has no "
+                     "IPL boundary markers or the synapse lies outside the fitted surfaces (the web "
+                     "app's tables add it)."),
 ]

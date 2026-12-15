@@ -4556,8 +4556,9 @@ dendrite. Press `m` to reset the view afterwards.
 ## Analyses
 
 Per-neuron summary, morphometrics, a dendrite-diameter profile (mean diameter in
-µm, each bar at its distance from the soma, binned 5 µm wide), export links, the linked-neurons report and, with more
-than one cell loaded, a table of every loaded cell for comparison across
+µm, each bar at its distance from the soma, binned 5 µm wide), export links, the linked-neurons report,
+synapse distances, the input composition, reciprocal synapses, the network of the loaded cells
+in numbers and, with more than one cell loaded, a table of every loaded cell for comparison across
 volumes. The pane scrolls when the cards run past the bottom.
 
 The summary card lists the cell's synapse structures by type. The type is
@@ -4627,6 +4628,12 @@ the cell again from Viking, as the row's ↻ does, then shows the table.
 **Synapses per partner** below collapses the table to one
 row per partner and type. A partner ID is a button that puts it, with its
 volume, in the Structure ID box.
+
+**IPL depth (%)** (2.91.0) is each synapse's depth in the inner plexiform
+layer: 0 % at the INL, 100 % at the GCL, below 0 or above 100 outside it. It
+is measured as Settings → **IPL depth measured** says (along Z, or along the
+layers' normals), and is blank in a volume with no IPL boundary markers. The
+downloads carry it as `IPLDepth_pct`; so do the Synapse distance card's.
 
 **Tagged?** says whether Viking's tags say what a postsynapse is: *Y*, *N*,
 or *inferred*; it is blank (—) for every type whose Viking type alone decides
@@ -4882,6 +4889,102 @@ any warnings (no first branch point found, for one).
 
 The API is `GET /api/neurons/{source}/{id}/synapse-distances` and
 `.../synapse-distances.{csv,xlsx,box.png,…}` ([api.md](api.md)).
+
+### Input composition
+
+What the cell's synapses connect to, as counts and shares: the number most
+connectomics papers report for a cell ("74 % of its input is from bipolar
+cells"). Added in 2.91.0. The card shows **Inputs** (the cell is postsynaptic:
+every …Post type), **Outputs** (…Pre types) and **Other contacts** (gap
+junctions, touches, desmosomes), each with a line of totals, a bar and a table.
+
+**Group by**:
+
+- **Partner class** (the default) is GC, AC, BC, HC or PR, read from the
+  partner's Viking label, or the class your label map gives the label.
+- **Partner label** is the label as it is.
+- **Partner cell** is each partner cell on its own, as MATLAB's
+  `plotLinkedNeurons` counted them. A partner ID is a button that puts it, with
+  its volume, in the Structure ID box.
+- **Synapse type** is the Viking type.
+- **IPL stratum** is S1 to S5 (20 % of the IPL each, from the INL) at each
+  synapse's depth, measured as Settings says. It needs the volume's IPL
+  boundary markers.
+- **My groups** are the groups pasted into the Synapse distance card for this
+  cell. A synapse ID puts that synapse in a group, a partner cell ID every
+  synapse with that cell. Groups may overlap.
+
+What is counted depends on the grouping. Under the partner groupings a synapse
+counts once per partner it is linked to (a *contact*), so a ribbon dyad onto
+two cells counts twice. Under type and stratum each synapse counts once.
+
+Each group has two shares:
+
+- **% of all** is of everything on the side, the unknown groups included:
+  `(unclassified)`, `(no label)`, `(not linked)`, `(outside the IPL)`,
+  `(no depth)` and `(in no group)`, all in gray.
+- **% of identified** leaves the unknown groups out, as most papers report it.
+
+**Bars show the share** picks which of the two the bars draw. **By type**
+counts each group's synapses per Viking type. The colors are kept in this
+browser per volume, shared with the Synapse distance card.
+
+**Partner labels and their classes** lists every partner label with what its
+words say and what it is counted as. Type a class in **Your class** to say what
+a label means: "S-ON" is a BC, say. Leave the box empty to go back to the
+words, or type `-` for "this label names no class". The map is kept in this
+browser for every cell of the volume, and labels match without regard to case
+or spacing. **Copy map** puts it on the clipboard as a label, a tab and a
+class per line. **Paste map…** adds lines in that form (or `label: class`) to
+the map. **Forget map** clears it.
+
+**Compare the loaded cells** (with more than one loaded) puts each cell's
+shares side by side, with mean ± SD (n − 1), median and pooled (every cell's
+count together). It compares by partner class, label, type or stratum (My
+groups and Partner cell compare by partner class), each volume's cells under
+its own label map. It also downloads as .csv and .xlsx.
+
+The downloads are **Table .csv**, **Table .xlsx** and each side's **bar** and
+**pie** figures as .png and .svg. The .xlsx holds a sheet per side, the
+counts by type, every synapse and partner with its class, depth and stratum,
+your label map, and an About sheet defining every column.
+
+From Python:
+
+```python
+from sbfsem.analysis import composition as comp
+
+links = svc.links(19698, "i")
+inputs = comp.contacts(links, "input", label_map={"S-ON": "BC"})
+comp.composition(inputs, group_by="class")       # Group, Contacts, Share_pct, ShareOfIdentified_pct, ...
+comp.synapses_per_partner(links)                 # MATLAB's plotLinkedNeurons
+```
+
+### Reciprocal synapses
+
+The cell's outputs onto a partner that has an input back onto the cell close
+by (2.91.0), MATLAB's `ReciprocalSynapses`. **Within** is how near the input
+must be to the output, in µm: the least distance between the two synapses'
+annotations, 0.5 µm by default after Tsukamoto & Omi (2016). The line above the
+table also counts the partners the cell both gives synapses to and takes them
+from at any distance. **Pairs .csv** saves the table with each synapse's
+Location ID.
+
+### Network of the loaded cells
+
+The network the Network tab draws for the loaded cells of the selected cell's
+volume, in numbers (2.91.0). It gives the cells, the directed connections
+between them, the pieces, the density and the mean degree. For each cell it
+lists **In** and **Out** (partner cells that synapse onto it and that it
+synapses onto) and the synapses each way. A partner that is not loaded counts
+only its synapses with the loaded cells. The loaded cells come first, in bold.
+
+The downloads are:
+
+- **Degrees .csv**: every cell's degrees.
+- **Adjacency .csv**: synapses from the row's cell to the column's.
+- **Edges .csv**: one row per connected pair, with the synapses' types.
+- **Pajek .net**: the file MATLAB's `pajekNET` wrote.
 
 ## Settings
 

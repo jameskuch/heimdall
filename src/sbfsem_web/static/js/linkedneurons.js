@@ -13,6 +13,7 @@ const COLUMNS = [
   { key: 'x', label: 'X (µm)', numeric: true },
   { key: 'y', label: 'Y (µm)', numeric: true },
   { key: 'z', label: 'Z (µm)', numeric: true },
+  { key: 'ipl_depth_pct', label: 'IPL depth (%)', numeric: true },
 ];
 
 const PARTNER_COLUMNS = [
@@ -146,6 +147,7 @@ export function staleWhat(freshness) {
  */
 export async function fillLinkedNeuronsCard(card, record, {
   api, pick, volumeName, vikingOf = null, order = 'neuron', refresh = false, updateCell = null,
+  iplMethod = 'column',
 }) {
   const heading = card.firstElementChild;
   card.replaceChildren(heading);
@@ -153,7 +155,7 @@ export async function fillLinkedNeuronsCard(card, record, {
   card.append(note);
   let report;
   try {
-    report = await api.linkedNeurons(record.source, record.id, { order, refresh });
+    report = await api.linkedNeurons(record.source, record.id, { order, refresh, ipl_method: iplMethod });
   } catch (error) {
     note.textContent = error?.detail || error?.message || String(error);
     note.classList.add('error');
@@ -161,7 +163,8 @@ export async function fillLinkedNeuronsCard(card, record, {
   }
   note.remove();
   const again = (options) => fillLinkedNeuronsCard(card, record, {
-    api, pick, volumeName, vikingOf, updateCell, order: options.order ?? report.order, refresh: !!options.refresh,
+    api, pick, volumeName, vikingOf, updateCell, iplMethod, order: options.order ?? report.order,
+    refresh: !!options.refresh,
   });
 
   // Viking could not be asked: the links and labels are the last answer it gave.
@@ -256,7 +259,7 @@ export async function fillLinkedNeuronsCard(card, record, {
     // Updating redraws the Analyses tab when the cell changed; this card is then gone.
     if (!card.isConnected) return;
     fillLinkedNeuronsCard(card, current, {
-      api, pick, volumeName, vikingOf, updateCell, order: orderSelect.value, refresh: true,
+      api, pick, volumeName, vikingOf, updateCell, iplMethod, order: orderSelect.value, refresh: true,
     });
   });
   tools.append(refreshBtn);
@@ -264,7 +267,7 @@ export async function fillLinkedNeuronsCard(card, record, {
   const downloads = el('span', 'actions');
   for (const fmt of ['csv', 'xlsx']) {
     const link = el('a', 'muted', `.${fmt}`);
-    link.href = api.linkedNeuronsUrl(record.source, record.id, fmt, { order: report.order });
+    link.href = api.linkedNeuronsUrl(record.source, record.id, fmt, { order: report.order, ipl_method: iplMethod });
     link.download = `c${record.id}-${record.source}-linked-neurons.${fmt}`;
     link.title = `Download the table as .${fmt} (${volumeName(record.source)} c${record.id})`;
     downloads.append(link);
@@ -340,7 +343,8 @@ export async function fillLinkedNeuronsCard(card, record, {
         tagged,
         el('td', '', String(r.synapse_id)),
         el('td', 'text', r.direction),
-        el('td', '', fmt(r.x)), el('td', '', fmt(r.y)), el('td', '', fmt(r.z)));
+        el('td', '', fmt(r.x)), el('td', '', fmt(r.y)), el('td', '', fmt(r.z)),
+        el('td', '', r.ipl_depth_pct == null ? '' : r.ipl_depth_pct.toFixed(1)));
       tbody.append(tr);
     }
     count.textContent = needle ? `${shown.length} of ${rows.length} rows` : `${rows.length} rows`;

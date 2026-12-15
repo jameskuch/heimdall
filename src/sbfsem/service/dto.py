@@ -1435,6 +1435,9 @@ class LinkRowDTO(BaseModel):
     #: draws it now (and what Goto Location takes); its stored position also
     #: takes back the move of the current section transforms.
     synapse_shift_um: list[float] | None = None
+    #: The synapse's IPL depth, 0 at the INL border and 100 at the GCL's (None:
+    #: the volume has no boundary markers, or it lies outside the fitted surfaces).
+    ipl_depth_pct: float | None = None
 
 
 class LinkPartnerDTO(BaseModel):
@@ -1467,6 +1470,10 @@ class LinkedNeuronsDTO(BaseModel):
     #: changed the cell (its synapses included) since, asked with the report.
     #: ``None`` when Viking could not be asked.
     freshness: FreshnessDTO | None = None
+    #: Whether the volume has IPL boundary markers (so the rows have a depth),
+    #: and how the depth was measured.
+    has_depth: bool = False
+    ipl_method: str = "column"
 
 
 # -- synapse distances ------------------------------------------------------
@@ -1539,6 +1546,8 @@ class SynapseDistanceRowDTO(BaseModel):
     offset_um: float
     section: int
     xyz_um: list[float]
+    #: IPL depth, 0 at the INL border and 100 at the GCL's; None without boundary markers.
+    ipl_depth_pct: float | None = None
 
 
 class SynapseDistancesDTO(BaseModel):
@@ -1581,6 +1590,158 @@ class SynapseDistancesDTO(BaseModel):
     #: Set when Viking could not answer and the links or labels are an older answer.
     answered_from: datetime | None = None
     labels_missing: bool = False
+
+
+# -- input and output composition ----------------------------------------------
+class CompositionGroupDTO(BaseModel):
+    """One group of a side's contacts: its counts, its shares, its color."""
+
+    group: str
+    #: False for the groups with no class, label, link, group or depth.
+    identified: bool
+    #: Synapse and partner pairs, and the distinct synapses and partner cells, in the group.
+    contacts: int
+    synapses: int
+    partners: int
+    #: Of every contact (or synapse) on the side, and of those whose group is known.
+    share_pct: float | None = None
+    share_of_identified_pct: float | None = None
+    #: Grouped by partner cell: the partner.
+    partner_id: int | None = None
+    partner_label: str = ""
+    color: str = ""
+    #: The group's count, in the side's unit, per synapse type.
+    by_type: dict[str, int] = Field(default_factory=dict)
+
+
+class CompositionSideDTO(BaseModel):
+    """What one side of the cell's synapses (input, output, other) connects to."""
+
+    side: str
+    #: ``contact`` (a synapse once per partner) or ``synapse``: what the shares are of.
+    unit: str
+    n_contacts: int
+    n_synapses: int
+    n_linked: int
+    n_unlinked: int
+    n_partners: int
+    #: In the unit: those in a known group, and all.
+    n_identified: int
+    n_total: int
+    groups: list[CompositionGroupDTO]
+
+
+class CompositionLabelDTO(BaseModel):
+    """A partner label seen on the cell, and the class it is counted under."""
+
+    label: str
+    #: GC, AC, BC, HC or PR as the label's words read, or "" when they name none or several.
+    from_words: str = ""
+    #: The class the label map gives it; None when the map does not name it.
+    mapped: str | None = None
+    #: The class counted: the map's, else the words'.
+    counted: str
+    contacts: int
+    partners: int
+
+
+class CompositionDTO(BaseModel):
+    """A cell's synapses by what they connect to, inputs and outputs apart."""
+
+    neuron_id: int
+    source: str
+    label: str = ""
+    group_by: str
+    ipl_method: str
+    #: Whether the volume has IPL boundary markers (so a depth and a stratum).
+    has_depth: bool
+    sides: list[CompositionSideDTO]
+    labels: list[CompositionLabelDTO] = Field(default_factory=list)
+    #: IDs in a named group that are neither a synapse of the cell nor a partner.
+    ids_not_found: list[int] = Field(default_factory=list)
+    asked_at: datetime | None = None
+    #: Set when Viking could not answer and the links or labels are an older answer.
+    answered_from: datetime | None = None
+    labels_missing: bool = False
+
+
+class CompositionCellDTO(BaseModel):
+    """One cell of a comparison, and why it is missing when it is."""
+
+    source: str
+    neuron_id: int
+    label: str = ""
+    n_total: int = 0
+    n_identified: int = 0
+    error: str = ""
+
+
+class CompositionCompareRowDTO(BaseModel):
+    group: str
+    identified: bool
+    #: Each cell's share, in the cells' order; None where it has none to give.
+    values: list[float | None]
+    #: How many cells have the group; the mean, SD and median over the cells; pooled.
+    cells: int
+    mean_pct: float | None = None
+    sd_pct: float | None = None
+    median_pct: float | None = None
+    pooled_pct: float | None = None
+    color: str = ""
+
+
+class CompositionCompareDTO(BaseModel):
+    """Several cells' compositions side by side, the cell the unit."""
+
+    side: str
+    group_by: str
+    unit: str = ""
+    #: ``share_pct`` or ``share_of_identified_pct``.
+    share: str
+    cells: list[CompositionCellDTO]
+    rows: list[CompositionCompareRowDTO]
+
+
+
+class ReciprocalPairDTO(BaseModel):
+    """An output synapse of the cell and an input from the same partner, close together."""
+
+    partner_id: int
+    partner_label: str = ""
+    output_synapse_id: int
+    output_type: str
+    input_synapse_id: int
+    input_type: str
+    #: The least distance between the two synapses' annotations, µm.
+    distance_um: float
+    output_location_id: int | None = None
+    input_location_id: int | None = None
+
+
+class ReciprocalDTO(BaseModel):
+    """Reciprocal synapses: the cell's outputs onto a partner with an input from it nearby."""
+
+    neuron_id: int
+    source: str
+    search_radius_um: float
+    pairs: list[ReciprocalPairDTO]
+    #: Partners the cell both gives synapses to and takes them from, at any distance.
+    partners_both_ways: list[int] = Field(default_factory=list)
+    #: Partners with at least one pair within the radius.
+    n_reciprocal_partners: int = 0
+    asked_at: datetime | None = None
+    answered_from: datetime | None = None
+
+
+class NetworkNumbersDTO(BaseModel):
+    """The loaded cells' network in numbers: its summary and each cell's degrees."""
+
+    source: str
+    loaded: list[int]
+    summary: dict[str, float | int]
+    #: Per cell: ``NeuronID``, ``Label``, ``Loaded``, in and out degree (partner cells)
+    #: and weight (synapses), ``Degree``.
+    degrees: list[dict]
 
 
 # -- connectivity (Graffinity) ----------------------------------------------

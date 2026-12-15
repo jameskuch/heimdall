@@ -17,7 +17,7 @@ from sbfsem.export.mesh_formats import (
     write_ply,
     write_stl,
 )
-from sbfsem.export.pajek import write_edge_csv, write_link_list, write_pajek
+from sbfsem.export.pajek import edge_table, pajek_text, write_edge_csv, write_link_list, write_pajek
 from sbfsem.export.swc import SWC_TYPES, swc_table, write_swc
 from sbfsem.geometry.primitives import cuboid
 from sbfsem.network.graph import network_from_links
@@ -220,6 +220,15 @@ def test_pajek_and_link_lists(tmp_path):
     assert write_link_list(links, tmp_path / "links.txt").stat().st_size > 0
     csv = write_edge_csv(network, tmp_path / "edges.csv").read_text()
     assert "SourceID,TargetID,Weight,Types" in csv
+
+    # The same as text and as a table, for the web app's downloads; a label's
+    # double quote would end Pajek's quoted name, so it becomes a single one.
+    assert pajek_text(network) == text
+    labeled = pajek_text(network, labels={1: 'ON "fast" BC'})
+    assert "\"ON 'fast' BC\"" in labeled and labeled.count('"') == 2 * 3
+    table = edge_table(network)
+    assert list(table.columns) == ["SourceID", "TargetID", "Weight", "Types"]
+    assert table.set_index(["SourceID", "TargetID"])["Weight"].to_dict() == {(1, 2): 2, (2, 3): 1}
 
 
 def test_image_exports(tmp_path):

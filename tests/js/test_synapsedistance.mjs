@@ -196,9 +196,11 @@ test('the body: typed settings, the groups only when grouping by them, the color
     reference: 'soma,first_branch', placement: 'segment', metric: 'path_smoothed', group_by: 'group',
     at: 'first_branch', downstream_only: true, min_branch_um: 5, figures: true,
     groups: [{ name: 'SAC', ids: [1, 2] }], colors: { SAC: '#ff0000' }, show_ungrouped: true,
+    ipl_method: 'column',
   });
-  const byType = distanceBody({ ...settings, groupBy: 'type' }, { at: '899128', groups, figures: false });
-  assert.deepEqual([byType.groups, byType.at, byType.figures], [[], '899128', false]);
+  const byType = distanceBody({ ...settings, groupBy: 'type' },
+    { at: '899128', groups, figures: false, iplMethod: 'normal' });
+  assert.deepEqual([byType.groups, byType.at, byType.figures, byType.ipl_method], [[], '899128', false, 'normal']);
 });
 
 test('what the groups matched, in words', () => {

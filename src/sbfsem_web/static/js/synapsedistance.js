@@ -262,7 +262,7 @@ export function storeColors(storage, source, changes) {
  * The POST body of every request the card makes: the query's settings, typed,
  * the pasted groups when grouping by them, and the volume's chosen colors.
  */
-export function distanceBody(settings, { at, groups = [], colors = {}, figures = true } = {}) {
+export function distanceBody(settings, { at, groups = [], colors = {}, figures = true, iplMethod = 'column' } = {}) {
   const query = distanceQuery(settings, at);
   return {
     reference: query.reference,
@@ -276,6 +276,7 @@ export function distanceBody(settings, { at, groups = [], colors = {}, figures =
     groups: settings.groupBy === 'group' ? groups.map(({ name, ids }) => ({ name, ids })) : [],
     colors,
     show_ungrouped: Boolean(settings.showUngrouped),
+    ipl_method: iplMethod,
   };
 }
 
@@ -374,13 +375,13 @@ function browserStorage() {
  * view on this cell, or null.
  */
 export async function fillSynapseDistanceCard(card, record, {
-  api, volumeName, chosenLocation = null, storage = browserStorage(),
+  api, volumeName, chosenLocation = null, storage = browserStorage(), iplMethod = () => 'column',
 }) {
   const heading = card.firstElementChild;
   card.replaceChildren(heading);
   const settings = settingsFor(record.key);
   const volume = volumeName(record.source);
-  const again = () => fillSynapseDistanceCard(card, record, { api, volumeName, chosenLocation, storage });
+  const again = () => fillSynapseDistanceCard(card, record, { api, volumeName, chosenLocation, storage, iplMethod });
 
   // -- the controls ---------------------------------------------------------
   const tools = el('div', 'card-tools');
@@ -538,7 +539,9 @@ export async function fillSynapseDistanceCard(card, record, {
 
   // -- the answer -----------------------------------------------------------
   const colors = loadColors(storage, record.source);
-  const body = (at, figures = true) => distanceBody(settings, { at, groups: parsed.groups, colors, figures });
+  const body = (at, figures = true) => distanceBody(settings, {
+    at, groups: parsed.groups, colors, figures, iplMethod: iplMethod(),
+  });
   const note = el('p', 'muted', 'Measuring, and asking Viking for every partner and label…');
   card.append(note);
   let report;

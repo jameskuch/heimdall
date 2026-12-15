@@ -116,6 +116,11 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:synapse-groups', 'sbfsem:synapse-colors'],
   },
   {
+    id: 'partner-classes', label: 'Partner classes (label map)',
+    help: 'The class you gave each partner label in the Input composition card (per volume), and the card\'s choices',
+    keys: ['sbfsem:partner-classes', 'sbfsem:composition'],
+  },
+  {
     id: 'compare-settings', label: 'Render compare settings',
     help: 'Render compare as each person who signed in here last set it up: the panes, every layer and its options, and the toggles',
     keys: ['sbfsem:compare-settings'],

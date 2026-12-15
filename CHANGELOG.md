@@ -58,6 +58,47 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.91.0 — 2026-12-15
+
+### Input composition, IPL depth on every synapse, reciprocal synapses and the network in numbers
+
+The first release of the plan from the literature review of 2026-12-15
+(`docs/context/analysis-gaps-plan-2026-12-15.md`, items A1, A5 and A9). These are
+the numbers connectomics papers report for nearly every cell, and two analyses
+the library had and the page did not.
+
+- **Input composition**, a new card on the Analyses tab: what the cell's inputs, outputs and other contacts connect to, in counts and shares. It groups by partner class (GC, AC, BC, HC or PR read from the label), partner label, partner cell (MATLAB's `plotLinkedNeurons`), synapse type, IPL stratum (S1 to S5) or the groups pasted into the Synapse distance card.
+  - Each group has its share of all and its share of the identified, with a stacked bar and the counts by synapse type.
+  - A synapse counts once per partner under the partner groupings (a ribbon dyad onto two cells is two contacts) and once under type and stratum. The unknown groups are named and drawn in gray: `(unclassified)`, `(no label)`, `(not linked)`, `(outside the IPL)`, `(no depth)` and `(in no group)`.
+- **A label map says what a label means**, kept in this browser per volume (`sbfsem:partner-classes`; Settings → Saved in this browser lists it). Type a class beside any label, or paste a map from a spreadsheet; it wins over what the label's words say.
+- **Compare the loaded cells** puts each cell's shares side by side, with mean ± SD, median and pooled, each volume under its own label map and each cell from the copy this tab holds. It downloads as .csv and .xlsx.
+- **The card's downloads:**
+  - the table as .csv;
+  - .xlsx, with a sheet per side, the counts by type, every synapse and partner with its class, depth and stratum, the label map and an About sheet;
+  - each side's bar and pie as .png or .svg (and .pdf from the API).
+- **IPL depth on every synapse.** The Linked neurons table has an **IPL depth (%)** column, and its files and the Synapse distance files an `IPLDepth_pct` column. It is measured as Settings → IPL depth measured says, and is blank in a volume without IPL boundary markers.
+- **Reciprocal synapses**, a new card (MATLAB's `ReciprocalSynapses`): the cell's outputs onto a partner with an input from that partner within a radius, 0.5 µm by default after Tsukamoto & Omi (2016). It also counts the partners it both gives synapses to and takes them from, and saves the pairs as .csv with their Location IDs.
+- **Network of the loaded cells**, a new card: the Network tab's network in numbers. It gives the cells, the directed connections, the pieces, the density and each cell's in and out degree and synapses. The downloads are degrees, adjacency and edges as .csv, and the Pajek `.net` MATLAB's `pajekNET` wrote.
+- **API:**
+  - `GET`/`POST /api/neurons/{source}/{id}/composition` and `.../composition.{csv,xlsx,bar.png,…}`;
+  - `POST /api/composition/cells` and `.../cells.{csv,xlsx}`;
+  - `GET .../reciprocal-synapses?search_radius_um=`;
+  - `GET /api/network/numbers` and `GET /api/network.{degrees.csv,adjacency.csv,edges.csv,net}`;
+  - `ipl_method` on the linked-neurons and synapse-distances routes ([docs/api.md](docs/api.md)).
+- **Library:**
+  - `sbfsem.analysis.composition`: `contacts`, `composition`, `composition_by_type`, `compare_cells`, `add_ipl_depth`, `stratum_of`, `classify_partner`, `synapses_per_partner`, the plots and the files;
+  - `sbfsem.export.pajek`: `pajek_text` and `edge_table`.
+
+  The library's own defaults are unchanged.
+- **Tests:**
+  - `test_composition.py` (21: sides, classes and the map, strata, contacts and dyads, both shares, the units, overlapping groups, depth, the comparison, `synapses_per_partner` against MATLAB's counts, colors, figures and files);
+  - `test_web.py` (5 new: composition, its downloads, the comparison with copies, reciprocal synapses, the network numbers and files; the linked-neurons tests check the depth);
+  - `test_export.py` (`pajek_text`, `edge_table`);
+  - `tests/js/test_composition.mjs` (10: the label map's store and paste, the bodies, the bars, the words, the comparison's rows, the reciprocal CSV, the network's rows).
+- Checked by hand on the live Inferior Monkey volume:
+  - c19698, an ON midget RGC: 64 of its 87 inputs are from bipolar cells, 74 % of all and 83 % of the identified, in S4 and S5.
+  - c6219, an A5 AC: 7 reciprocal pairs within 0.5 µm, ConvPre onto ON midget bipolar ribbons 0.24 to 0.45 µm from a RibbonPost back.
+
 ## 2.90.0 — 2026-12-15
 
 ### Toolbars on one row, more panels that fold, and the cell list's ◀ and ▶

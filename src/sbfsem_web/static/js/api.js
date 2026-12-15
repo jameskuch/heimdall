@@ -68,6 +68,14 @@ function withCopy(path) {
   return `${path}${path.includes('?') ? '&' : '?'}copy=${encodeURIComponent(copy)}`;
 }
 
+/** A body listing cells (`{ cells: [{ source, id }] }`), each cell given the copy this tab holds. */
+function withCopies(body) {
+  return {
+    ...body,
+    cells: body.cells.map((c) => ({ ...c, copy: copies.get(cellKey(c.source, c.id)) || undefined })),
+  };
+}
+
 /** `?copy=TAG` for a call that names its copy itself (a layer on another copy than the tab's), else nothing. */
 function copyQuery(copy) {
   return copy ? `?copy=${encodeURIComponent(copy)}` : '';
@@ -1119,6 +1127,28 @@ export const api = {
   /** The table (csv, xlsx) or a figure (box.png, topdown.svg, ...), saved as a download. */
   synapseDistancesFile: (source, id, fmt, body, filename) =>
     postDownload(`/api/neurons/${source}/${id}/synapse-distances.${fmt}`, body, filename),
+  /**
+   * What the cell's inputs, outputs and other contacts connect to, by POST: the body
+   * carries the label map, the grouping and the colors (composition.js `compositionBody`).
+   */
+  composition: (source, id, body) =>
+    postJSON(`/api/neurons/${source}/${id}/composition`, body, `composition of c${id}…`),
+  /** The tables (csv, xlsx) or a side's figure (bar.png, pie.svg, ...), saved as a download. */
+  compositionFile: (source, id, fmt, body, filename) =>
+    postDownload(`/api/neurons/${source}/${id}/composition.${fmt}`, body, filename),
+  /** Several loaded cells' compositions side by side, each cell sent with the copy this tab holds. */
+  compositionCells: (body) => postJSON('/api/composition/cells', withCopies(body), 'comparing cells…'),
+  compositionCellsFile: (fmt, body, filename) =>
+    postDownload(`/api/composition/cells.${fmt}`, withCopies(body), filename),
+  /** The cell's outputs onto a partner with an input from it nearby. */
+  reciprocal: (source, id, radiusUm) =>
+    getJSON(`/api/neurons/${source}/${id}/reciprocal-synapses${q({ search_radius_um: radiusUm })}`,
+      `reciprocal synapses of c${id}…`),
+  /** The loaded cells' network in numbers, and as files (degrees.csv, adjacency.csv, edges.csv, net). */
+  networkNumbers: (source, ids) =>
+    getJSON(`/api/network/numbers${q({ source, ids: ids.join(',') })}`, 'network numbers…'),
+  networkFile: (source, ids, fmt, filename) =>
+    downloadFile(`/api/network.${fmt}${q({ source, ids: ids.join(',') })}`, filename),
   /** A Graffinity path query: the paths plus both overviews of them. */
   connectivity: (body) =>
     request('/api/connectivity/query', {

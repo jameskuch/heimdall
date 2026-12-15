@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import time
 
@@ -1460,8 +1461,14 @@ def test_linked_neurons_report(client, faked_viking):
     row = body["rows"][0]
     assert set(row) == {"neuron_id", "synapse_id", "synapse_type", "neuron_label",
                         "direction", "synapse_xyz_um", "tags", "tag_status",
-                        "suggested_tag", "location_id", "synapse_shift_um"}
+                        "suggested_tag", "location_id", "synapse_shift_um", "ipl_depth_pct"}
     assert row["synapse_shift_um"] is None  # no section correction on this cell
+    # Inferior has IPL boundary markers: each synapse has a depth, by the method asked.
+    assert body["has_depth"] is True and body["ipl_method"] == "column"
+    assert all(r["ipl_depth_pct"] is None or isinstance(r["ipl_depth_pct"], float) for r in body["rows"])
+    normal = client.get("/api/neurons/i/943/linked-neurons?ipl_method=normal").json()
+    assert normal["ipl_method"] == "normal"
+    assert client.get("/api/neurons/i/943/linked-neurons?ipl_method=sideways").status_code == 422
     assert body["partners"][0]["count"] >= 1
     # When Viking was asked (every request), that it answered, and that whether
     # the cell changed since its load could not be told here.
@@ -1482,12 +1489,126 @@ def test_linked_neurons_downloads(client, faked_viking):
     # The volume travels with the ID in the filename (ground rule 11).
     assert 'filename="c943-NeitzInferiorMonkey-linked-neurons.csv"' in csv.headers["content-disposition"]
     assert csv.text.splitlines()[0].startswith("NeuronID,SynapseID,SynapseType,NeuronLabel,")
+    # The MATLAB columns keep their places; the depth comes last.
+    assert csv.text.splitlines()[0].endswith(",LocationID,IPLDepth_pct")
 
     xlsx = client.get("/api/neurons/i/943/linked-neurons.xlsx?order=type")
     assert xlsx.status_code == 200
     assert xlsx.headers["content-type"].startswith("application/vnd.openxmlformats")
     assert xlsx.content[:2] == b"PK"
     assert client.get("/api/neurons/i/943/linked-neurons.txt").status_code == 400
+
+
+def test_composition_endpoint(client, faked_viking):
+    """What c943's synapses connect to, by partner class, inputs and outputs apart."""
+    base = "/api/neurons/i/943/composition"
+    body = client.get(base).json()
+    assert body["neuron_id"] == 943 and body["source"] == "NeitzInferiorMonkey"
+    assert body["group_by"] == "class" and body["has_depth"] is True
+    sides = {s["side"]: s for s in body["sides"]}
+    assert set(sides) == {"input", "output", "other"}
+    for side in sides.values():
+        assert side["n_contacts"] == sum(g["contacts"] for g in side["groups"])
+        known = [g for g in side["groups"] if g["identified"]]
+        assert side["n_identified"] == sum(g["contacts"] for g in known)
+        if known:
+            assert abs(sum(g["share_of_identified_pct"] for g in known) - 100.0) < 1e-6
+        for g in side["groups"]:
+            assert g["color"].startswith("#") and sum(g["by_type"].values()) == g["contacts"]
+    # The fake's labels: "AC" reads as AC, "ON parasol" as GC (parasol is a ganglion cell word).
+    assert {x["label"]: x["counted"] for x in body["labels"]} == {"AC": "AC", "ON parasol": "GC"}
+    # A label map names a class for a label, whatever its case and spacing.
+    mapped = client.post(base, json={"label_map": {"on  PARASOL": "ON parasol GC"}}).json()
+    seen = {g["group"] for s in mapped["sides"] for g in s["groups"]}
+    assert "ON parasol GC" in seen and "GC" not in seen
+    assert next(x for x in mapped["labels"] if x["label"] == "ON parasol")["mapped"] == "ON parasol GC"
+    # A class named like the unknown groups is refused.
+    assert client.post(base, json={"label_map": {"AC": "(not linked)"}}).status_code == 400
+    # By partner, a group per cell with its ID; by stratum, the unit is the synapse.
+    partners = client.get(base + "?group_by=partner").json()
+    assert all(g["partner_id"] for s in partners["sides"] for g in s["groups"] if g["identified"])
+    strata = client.get(base + "?group_by=stratum").json()
+    assert all(s["unit"] == "synapse" for s in strata["sides"])
+    # A person's groups by partner ID; an ID that is neither a synapse nor a partner is listed.
+    grouped = client.post(base, json={"group_by": "group",
+                                      "groups": [{"name": "the AC", "ids": [777]},
+                                                 {"name": "nobody", "ids": [123456]}]}).json()
+    assert grouped["ids_not_found"] == [123456]
+    assert client.get(base + "?group_by=shape").status_code == 422
+    assert client.get("/api/neurons/i/99999999/composition").status_code == 404
+
+
+def test_composition_downloads(client, faked_viking):
+    base = "/api/neurons/i/943/composition"
+    csv = client.get(base + ".csv")
+    assert csv.status_code == 200 and csv.headers["content-type"].startswith("text/csv")
+    assert 'filename="c943-NeitzInferiorMonkey-composition.csv"' in csv.headers["content-disposition"]
+    assert csv.text.splitlines()[0] == ("Side,Group,Identified,Contacts,Synapses,Partners,Share_pct,"
+                                        "ShareOfIdentified_pct,PartnerID,PartnerLabel")
+    xlsx = client.post(base + ".xlsx", json={"label_map": {"AC": "amacrine"}})
+    assert xlsx.status_code == 200 and xlsx.content[:2] == b"PK"
+    import openpyxl
+    book = openpyxl.load_workbook(io.BytesIO(xlsx.content))
+    assert {"Inputs", "Outputs", "Other contacts", "Contacts", "Label map", "About"} <= set(book.sheetnames)
+    bar = client.get(base + ".bar.png?side=other")
+    assert bar.status_code == 200 and bar.content[:4] == b"\x89PNG"
+    assert "c943-NeitzInferiorMonkey-other-composition-bar.png" in bar.headers["content-disposition"]
+    assert client.get(base + ".pie.svg").headers["content-type"].startswith("image/svg")
+    assert client.get(base + ".txt").status_code == 400
+
+
+def test_composition_of_several_cells(client, faked_viking):
+    body = client.post("/api/composition/cells", json={
+        "cells": [{"source": "i", "id": 943}, {"source": "i", "id": 99999999}], "side": "other"}).json()
+    assert [c["neuron_id"] for c in body["cells"]] == [943, 99999999]
+    assert body["cells"][0]["error"] == "" and "not loaded" in body["cells"][1]["error"]
+    assert body["share"] == "share_of_identified_pct" and body["unit"] == "contact"
+    for row in body["rows"]:
+        assert len(row["values"]) == 1
+        if row["identified"]:
+            assert row["pooled_pct"] == pytest.approx(row["values"][0])
+    # Each cell is answered from the copy the page names, as ?copy= does for one cell.
+    tag = client.get("/api/neurons/i/943").json()["summary"]["copy_tag"]
+    held = client.post("/api/composition/cells", json={"cells": [{"source": "i", "id": 943, "copy": tag}]})
+    assert held.status_code == 200 and held.json()["cells"][0]["error"] == ""
+    csv = client.post("/api/composition/cells.csv", json={"cells": [{"source": "i", "id": 943}]})
+    assert csv.status_code == 200 and csv.text.startswith("Group,Identified,NeitzInferiorMonkey c943,")
+    assert client.post("/api/composition/cells", json={"cells": []}).status_code == 422
+    assert client.post("/api/composition/cells", json={
+        "cells": [{"source": "i", "id": 943}], "group_by": "group"}).status_code == 422
+
+
+def test_reciprocal_synapses_endpoint(client, faked_viking):
+    body = client.get("/api/neurons/i/943/reciprocal-synapses").json()
+    assert body["neuron_id"] == 943 and body["source"] == "NeitzInferiorMonkey"
+    assert body["search_radius_um"] == 0.5
+    assert body["n_reciprocal_partners"] == len({p["partner_id"] for p in body["pairs"]})
+    for pair in body["pairs"]:
+        assert pair["distance_um"] <= 0.5 and pair["partner_id"] in body["partners_both_ways"]
+    assert client.get("/api/neurons/i/943/reciprocal-synapses?search_radius_um=2").json()[
+        "search_radius_um"] == 2.0
+    assert client.get("/api/neurons/i/943/reciprocal-synapses?search_radius_um=0").status_code == 422
+    assert client.get("/api/neurons/i/99999999/reciprocal-synapses").status_code == 404
+
+
+def test_network_numbers_and_files(client, faked_viking):
+    body = client.get("/api/network/numbers?source=i&ids=943").json()
+    assert body["loaded"] == [943]
+    assert {"n_nodes", "n_edges", "n_components", "density"} <= set(body["summary"])
+    rows = {r["NeuronID"]: r for r in body["degrees"]}
+    assert rows[943]["Loaded"] is True and rows[943]["Label"] == "ON mBC"
+    assert all(r["Degree"] == r["InDegree"] + r["OutDegree"] for r in rows.values())
+    assert not any(r["Loaded"] for k, r in rows.items() if k != 943)
+    for fmt, head in (("degrees.csv", "NeuronID,Label,Loaded,InDegree"),
+                      ("adjacency.csv", "From \\ To,Label,c"), ("edges.csv", "SourceID,SourceLabel,"),
+                      ("net", "*Vertices ")):
+        answer = client.get(f"/api/network.{fmt}?source=i&ids=943")
+        assert answer.status_code == 200, fmt
+        assert answer.text.startswith(head), (fmt, answer.text[:60])
+        assert "NeitzInferiorMonkey-network-1-cells" in answer.headers["content-disposition"]
+    assert client.get("/api/network.gml?source=i&ids=943").status_code == 400
+    assert client.get("/api/network/numbers?source=i&ids=99999999").status_code == 404
+    assert client.get("/api/network/numbers?source=i&ids=x").status_code == 422
 
 
 def test_synapse_distances_endpoint(client, faked_viking):

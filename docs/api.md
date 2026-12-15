@@ -203,9 +203,15 @@ web process grows by 97 MB for 0.5 s for 1.70 M triangles and 263 MB for
 
 | Method | Path |
 |---|---|
-| GET | `/api/neurons/{source}/{id}/linked-neurons?order=neuron|type&refresh=` |
-| GET | `/api/neurons/{source}/{id}/linked-neurons.csv?order=` |
-| GET | `/api/neurons/{source}/{id}/linked-neurons.xlsx?order=` |
+| GET | `/api/neurons/{source}/{id}/linked-neurons?order=neuron|type&refresh=&ipl_method=column|normal` |
+| GET | `/api/neurons/{source}/{id}/linked-neurons.csv?order=&ipl_method=` |
+| GET | `/api/neurons/{source}/{id}/linked-neurons.xlsx?order=&ipl_method=` |
+
+Since 2.91.0 each row carries `ipl_depth_pct` (the synapse's IPL depth, 0 at the
+INL and 100 at the GCL, measured along Z (`column`, the default) or along the
+layers' normals (`normal`); `null` in a volume with no IPL boundary markers),
+the answer says `has_depth` and `ipl_method`, and the files end with an
+`IPLDepth_pct` column.
 
 The `getAllLinkedNeurons` table for a loaded neuron: `rows` (partner, synapse
 ID, type, label, direction, position in µm), `partners` (synapse counts per
@@ -355,6 +361,75 @@ sheet; with `groups`, a Groups sheet and a Colors sheet), `box.png`, `box.pdf`, 
 `topdown.svg`; the download is named `c{id}-{source}-synapse-distances` (and
 `-box`, `-topdown`). A Viking query that fails is a 502.
 
+Since 2.91.0 the GET forms take `ipl_method=column|normal` and the body an
+`ipl_method`: each row carries `ipl_depth_pct`, and the files an
+`IPLDepth_pct` column.
+
+## Input composition
+
+| Method | Path |
+|---|---|
+| GET | `/api/neurons/{source}/{id}/composition?group_by=&ipl_method=` |
+| POST | `/api/neurons/{source}/{id}/composition` (a JSON body: `group_by`, `ipl_method`, `label_map`, `groups`, `colors`) |
+| GET, POST | `/api/neurons/{source}/{id}/composition.{fmt}` (the same; `side` and `share` for a figure) |
+| POST | `/api/composition/cells` (`cells: [{source, id, copy?}]`, `side`, `group_by`, `ipl_method`, `share`, `label_maps`, `colors`) |
+| POST | `/api/composition/cells.{csv,xlsx}` (the same body) |
+
+What a loaded cell's synapses connect to (`sbfsem.analysis.composition`, 2.91.0),
+for each side: `input` (the …Post types), `output` (the …Pre types) and `other`
+(gap junctions, touches, desmosomes). `group_by` is `class` (the partner's class
+read from its label: GC, AC, BC, HC or PR, or the class `label_map` gives the
+label; the default), `label`, `partner`, `type`, `stratum` (S1 to S5 at the
+synapse's IPL depth, 20 % each from the INL) or `group` (the person's `groups`,
+`[{name, ids}]`, each ID a synapse or a partner cell of this cell, as in the
+Synapse distance body). A synapse counts once per partner it is linked to (a
+*contact*: a ribbon dyad onto two cells is two) under `class`, `label`,
+`partner` and `group`, and once under `type` and `stratum`.
+
+The answer: `sides` (each with `unit` (`contact` or `synapse`), `n_contacts`,
+`n_synapses`, `n_linked`, `n_unlinked`, `n_partners`, `n_identified`, `n_total`
+and `groups`), `labels` (every partner label with `from_words` (the class its
+words name), `mapped` (the class the map gives it, or `null`), `counted`,
+`contacts` and `partners`), `has_depth`, `ipl_method`, `ids_not_found` (of
+`groups`), and `asked_at`, `answered_from` and `labels_missing` as for linked
+neurons. Each group has `group`, `identified`, `contacts`, `synapses`,
+`partners`, `share_pct` (of every contact or synapse on the side),
+`share_of_identified_pct` (of those in a known group; `null` for the unknown
+groups `(unclassified)`, `(no label)`, `(not linked)`, `(in no group)`,
+`(outside the IPL)` and `(no depth)`), `partner_id` and `partner_label` (under
+`partner`), `color` and `by_type`. A `label_map` naming one of the unknown
+groups as a class is a 422; at most 2,000 labels.
+
+`fmt` is `csv` (every side's groups, a `Side` column), `xlsx` (Inputs, Outputs,
+Other contacts, By type, Contacts (each synapse and partner with its class,
+depth and stratum), Label map and About sheets), or `bar.png`, `bar.svg`,
+`bar.pdf`, `pie.png`, `pie.svg`, `pie.pdf` (one `side`, `share` `Share_pct` or
+`ShareOfIdentified_pct`). The downloads are named `c{id}-{source}-composition`
+and `c{id}-{source}-{side}-composition-{bar,pie}`.
+
+`/api/composition/cells` compares up to 50 loaded cells by `class`, `label`,
+`type` or `stratum`, each volume's cells under its own label map in
+`label_maps`, each cell answered from its `copy` (the summary's `copy_tag`):
+`cells` (each with `label`, `n_total` and `n_identified`, or the `error` it was
+left out for), `rows` (each group's `values` per cell, `cells`, `mean_pct`,
+`sd_pct` (n − 1), `median_pct` and `pooled_pct`, every cell's count together),
+`unit` and `share`.
+
+## Reciprocal synapses
+
+| Method | Path |
+|---|---|
+| GET | `/api/neurons/{source}/{id}/reciprocal-synapses?search_radius_um=0.5` |
+
+The cell's outputs onto a partner with an input from that partner within
+`search_radius_um` (0 to 10, default 0.5, after Tsukamoto & Omi 2016;
+MATLAB's `ReciprocalSynapses`), 2.91.0: `pairs` (each `partner_id`,
+`partner_label`, `output_synapse_id`, `output_type`, `output_location_id`,
+`input_synapse_id`, `input_type`, `input_location_id`, `distance_um`, the least
+distance between the two synapses' annotations), `partners_both_ways` (the
+partners the cell both gives synapses to and takes them from, at any distance),
+`n_reciprocal_partners`, `asked_at` and `answered_from`.
+
 ## Saved workspaces
 
 Named JSON documents on the server, in one level of user-named folders: what
@@ -425,9 +500,22 @@ requests; a bad pattern is a 400, a Viking failure a 502.
 | Method | Path |
 |---|---|
 | GET | `/api/network?source=&ids=1,2,3` |
+| GET | `/api/network/numbers?source=&ids=1,2,3` |
+| GET | `/api/network.{degrees.csv,adjacency.csv,edges.csv,net}?source=&ids=1,2,3` |
 | GET | `/api/neurons/{source}/{id}/export/{swc,json,dae,stl,obj,ply,glb}` — the mesh formats (and `mesh.glb`) take the same geometry options as `mesh`, `pixel_size_um` (the closed-curve raster, default 0.05) included since 2026-10-15 `curve_avg_discs`, `curve_avg_paths`, `curve_links_um`, `curve_tie_um`, `curve_bridge_um` and `curve_link_bridge_um` since 2026-10-16, `surface_smooth_um` and `exact_tube_deg` since 2.9.0, `tube_depth_um` since 2.49.0, so a Closed curve or Hybrid cell exports the mesh that is on screen, and `clip_ipl` (with `keep_above` and `ipl_method`) and `clip_z`, which cut the file as the mesh route cuts a render: the viewer sends the clip of a cell clipped on screen (a cut that leaves nothing is the empty-mesh 400); SWC takes `?swc_branch_types=true|false` (default true: branch points 5 and tips 6 as MATLAB wrote them; the app passes false, every neurite node 3). The SWC header lists the type codes present, and since 2026-09-21 `SECTION_THICKNESS_UM`, `ANNOTATION_GRAPH` (annotations, links, connected pieces, loops), `ROOTS`, `DROPPED_LINKS` with one `DROPPED_LINK a b rows n m` per loop (the links in Viking a tree cannot hold: both Location IDs, then their rows in the file) `POSITIONS` (`viking`, or `relaxed f=… bound=…` with `RELAXED_STATS`) and `OPTIONS`; since 2026-09-25 also `ANNOTATIONS_STAMP` (the newest LastModified of the cell's annotations; since 2026-10-16 in UTC whatever zone Viking's OData labeled it with, so one cell's stamp no longer depends on the age of the cache), z written to four decimals (two broke the Temporal volume's 75 nm sections), `SAMPLING` and `R_COLUMN` (what the rows and the radius column are), and `OPTIONS` names every option, defaults included. Since 2026-10-07 `SOMA` gives the soma cutoff (`soma_fraction` of the largest stored radius of the cell's own annotations, not its synapses', and where that radius is), how many rows are typed 1, and that the soma is typed only: no row is moved or dropped for it and every link counts in the file's length (`SOMA none` with `has_soma=false`). `?swc_relax=0…1` writes each node moved toward its neighbors to shorten the path but never outside that fraction of its own annotation (`swc_relax_bound=outline`: its traced outline scaled about its centroid, or its circle; `radius`: a circle of its stored radius — which does not keep a closed curve's node inside its outline); tips fixed, z and R untouched. `?swc_lamellae=true` writes each lamella stack as the chain along it in place of its annotations (header `LAMELLAE`, `LAMELLA_RULE`, one `LAMELLA k locations … sections … rows … cable= joins= joins_inside= internal= leaving= replaced= beyond=` per stack; a chain node's R is half the local width; not with `swc_relax`, 400). `?swc_sampling=sphere` keeps only the rows of Bradley & Withers's minimal sphere network (eq. 1) along each unbranched path, tips, branch points, roots and dropped-link ends always kept (`SAMPLING sphere: N of M rows kept …`). `?swc_radius=modal` writes a closed curve's modal radius in R, a circle's stored radius, and Viking's stored radius of each closed curve as `R_STORED row r`. A build the export cannot run (a Closed curve raster over its voxel limit, an unknown `method`, a render option the service does not have) is a 400 with the reason. The download is named `c{id}-{source}.{fmt}` (`c{id}-{source}-wireframe.{fmt}` for a wireframe): the volume travels with the ID |
 
 `/api/network` returns Cytoscape.js `elements` plus a degree table.
+`/api/network/numbers` (2.91.0) returns the same network in numbers: `summary`
+(`n_nodes`, `n_edges` (directed pairs of cells), `n_components`,
+`largest_component`, `mean_degree`, `max_degree`, `density`) and `degrees` (each
+cell's `NeuronID`, `Label`, `Loaded`, `InDegree`, `OutDegree`, `InWeight`,
+`OutWeight` (synapses) and `Degree`); a partner that is not loaded counts only
+its synapses with the loaded cells. `/api/network.{fmt}` downloads it:
+`degrees.csv`, `adjacency.csv` (synapses from the row's cell to the column's,
+each row labeled), `edges.csv` (one row per directed pair: the synapses and their
+types) or `net` (Pajek, MATLAB's `pajekNET`, each vertex `c<ID> <label>`), named
+`{source}-network-{n}-cells-{kind}`. `ids` must be loaded cells (404 otherwise),
+one to 500.
 
 ## Settings: the debug tools
 
