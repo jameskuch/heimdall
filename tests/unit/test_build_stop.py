@@ -9,10 +9,8 @@ request still waits on keeps going.
 
 from __future__ import annotations
 
-import glob
 import os
 import sys
-import tempfile
 import threading
 import time
 from types import SimpleNamespace
@@ -136,20 +134,35 @@ def svc_factory(c943, tmp_path):
         svc.close()
 
 
-def _stop_files() -> set[str]:
-    return set(glob.glob(os.path.join(tempfile.gettempdir(), "sbfsem-stop-*")))
+@pytest.fixture
+def stop_files(monkeypatch):
+    """The stop files this test's builds were given.  The temporary directory is
+    shared, so another test run's files come and go in it: on 2026-12-16 one
+    written by a second suite running beside this one failed the comparison of
+    everything there before and after."""
+    from sbfsem.service import facade
+
+    made: list[str] = []
+    make = facade._stop_file
+
+    def recorded(token: str) -> str:
+        made.append(make(token))
+        return made[-1]
+
+    monkeypatch.setattr(facade, "_stop_file", recorded)
+    return made
 
 
 @pytest.mark.parametrize("processes", [0, 1])
-def test_a_stopped_build_leaves_nothing_cached(svc_factory, tmp_path, processes):
+def test_a_stopped_build_leaves_nothing_cached(svc_factory, tmp_path, processes, stop_files):
     svc = svc_factory(processes)
-    before = _stop_files()
     started = time.monotonic()
     with progress.stoppable(lambda: True), pytest.raises(progress.Stopped):
         svc.mesh_object(943, "i", method="cylinder", pathway="voxel2")
     assert not svc._meshes
     assert not list((tmp_path / "cache").rglob("*.npz"))
-    assert _stop_files() == before            # the build's stop file is gone with it
+    assert len(stop_files) == processes       # a build in a process is stopped through a file,
+    assert not [path for path in stop_files if os.path.exists(path)]   # gone with the build
     assert time.monotonic() - started < 30    # a pool's first worker spawns and imports
     # The service builds on: the pool is whole, and the stop was no failure left
     # for the next request of the same surface.

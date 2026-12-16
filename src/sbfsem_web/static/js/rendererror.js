@@ -22,6 +22,7 @@ import {
 import { linkErrors, ribbonAlpha, ribbonOf, ribbonValues, skeletonLinks } from './errorribbon.js';
 import { rimWhiskers, whiskerColors } from './errorwhiskers.js';
 import { ErrorSectionPanel } from './errorsection.js';
+import { classifySpots, errorPins, pinColor, pinHelp, pinText } from './errorpins.js';
 import { betweenShares, mapValues, paintBetween, vertexRadii } from './errorvalues.js';
 import { vertexAreas } from './errorpaint.js';
 
@@ -83,6 +84,8 @@ export class RenderErrorMap {
     this.annotations = annotations;
     this.locate = locate;
     this.sectionOpen = false;   // the Section view, opened from the legend; not kept
+    this.spotsOpen = false;     // the worst spots' pins and list, opened from the legend; not kept
+    this.spotAt = null;         // the pin last flown to: { result, n }
     this.section = null;        // its panel, made when first opened
     this.sectionLine = null;    // the cell whose section's cut is drawn in the 3D view
     this.onChange = onChange;
@@ -163,6 +166,7 @@ export class RenderErrorMap {
     if (!cell) return;
     this._stop(cell);
     this.renderer.removePoints(key);
+    this.renderer.removeErrorPins?.(key);
     this._unribbon(cell);
     if (this.section?.key === key) { this._unline(); this.section.clear(); }
     this.cells.delete(key);
@@ -216,6 +220,96 @@ export class RenderErrorMap {
   setSectionOpen(on) {
     this.sectionOpen = !!on && !!this.annotations;
     this._update();
+  }
+
+  /** The worst spots of the legend's cell as numbered pins in the view and a list in the legend (errorpins.js). */
+  setSpotsOpen(on) {
+    this.spotsOpen = !!on;
+    this._update();
+  }
+
+  /** Fly to a pin; the Section view, when open, goes to its section there. */
+  goToSpot(key, pin) {
+    const cell = this.cells.get(key);
+    if (!cell) return;
+    this.spotAt = { result: cell.result, n: pin.n };
+    const point = { x: pin.xyz[0], y: pin.xyz[1], z: pin.xyz[2] };
+    this.locate?.(cell.record, point);
+    this.pickedAt(key, point);
+    this._update();
+  }
+
+  /**
+   * The pins and the list as the legend's cell and the look are: drawn for a cell with a painted
+   * map while Spots is open, else put away.  Made again only when what they show changed.
+   */
+  _syncSpots(focus) {
+    const g = this.legend;
+    const open = this.spotsOpen && !!focus;
+    for (const cell of this.cells.values()) {
+      if (cell.pinsDrawn && (!open || cell !== focus)) {
+        this.renderer.removeErrorPins?.(cell.key);
+        cell.pinsDrawn = null;
+      }
+    }
+    if (g) {
+      g.spotsButton.hidden = !Array.isArray(focus?.result?.signed_spots);
+      g.spotsButton.textContent = open ? 'Spots ▾' : 'Spots ▸';
+      g.spotsButton.setAttribute('aria-pressed', String(open));
+      g.spots.hidden = !open;
+    }
+    if (!open) return;
+    const look = this.look.get();
+    const dev = focus.result;
+    const values = this._values(focus);
+    if (focus.spotsOf !== dev) {
+      focus.spotsOf = dev;
+      focus.spots = classifySpots(dev, focus.mesh.vertices, values.mask);
+    }
+    // Hide within is a distance only while the maps are in µm.
+    const threshold = this._umOptions(focus).threshold;
+    const found = errorPins(focus.spots, { spans: values.spans, threshold });
+    const at = this.spotAt?.result === dev ? this.spotAt.n : null;
+    const drawn = [values.spans, threshold, look.bigColor, look.smallColor, look.spanColor].join('|');
+    if (focus.pinsDrawn !== drawn) {
+      this.renderer.setErrorPins?.(focus.key, found.pins.map((pin) => ({
+        xyz: pin.xyz, text: String(pin.n), color: pinColor(pin, look, values.spans),
+      })));
+      this.renderer.setStyle(focus.key, { visible: focus.record.visible !== false });
+      focus.pinsDrawn = drawn;
+    }
+    if (!g) return;
+    const listed = `${focus.key}|${drawn}|${at}`;
+    if (g.spotsListed === listed && g.spotsOf === dev) return;
+    g.spotsListed = listed;
+    g.spotsOf = dev;
+    g.spots.replaceChildren();
+    const note = (text) => g.spots.append(el('li', 'note', text));
+    const tolerance = Number(dev.signed?.tolerance_um);
+    const volume = focus.record.source ?? '';
+    for (const pin of found.pins) {
+      const li = el('li');
+      const go = el('button', pin.side > 0 ? 'too-big' : 'too-small');
+      go.type = 'button';
+      go.dataset.spot = String(pin.n);
+      if (pin.n === at) go.setAttribute('aria-current', 'true');
+      const swatch = el('span', 'swatch');
+      swatch.style.background = pinColor(pin, look, values.spans);
+      go.append(swatch, el('span', '', pinText(pin)));
+      this.help(go, pinHelp(pin, { volume, tolerance }));
+      go.addEventListener('click', (e) => {
+        e?.stopPropagation?.();
+        this.goToSpot(focus.key, pin);
+      });
+      li.append(go);
+      g.spots.append(li);
+    }
+    if (!found.pins.length && !found.hidden && !found.between) note('Nothing past the tolerance on either side.');
+    if (found.between) {
+      note(`${found.between} more between annotations` + (values.spans === 'plain'
+        ? ', drawn as agreeing (Display → Between)' : ': Display → Between, As error, lists them by size'));
+    }
+    if (found.hidden) note(`${found.hidden} more nearer than ${umText(threshold)} µm (Hide within)`);
   }
 
   /** A click on a cell in the 3D view, at `point` (µm, the cell's frame): the Section view goes to its section. */
@@ -707,11 +801,23 @@ export class RenderErrorMap {
       this.setSectionOpen(!this.sectionOpen);
     });
     buttons.append(sectionButton);
+    const spotsButton = el('button', 'display-toggle spots-toggle', 'Spots ▸');
+    spotsButton.type = 'button';
+    this.help(spotsButton, 'The places that carry the most error, as numbered pins on the cell and a list here: up to '
+      + '10, largest first, no two of a side within 2 µm. A row flies to its pin. A pin on surface that lies between '
+      + 'annotated sections is drawn as Display → Between draws that surface: in its own color, as error, or left out.');
+    spotsButton.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      this.setSpotsOpen(!this.spotsOpen);
+    });
+    buttons.append(spotsButton);
+    const spots = el('ol', 'worst-spots');
+    spots.hidden = true;
     row.append(within, buttons);
     const stats = el('div', 'diff-stats');
-    L.append(stage.tab, title, brief, bar, labels, row, display.root, stats);
+    L.append(stage.tab, title, brief, bar, labels, row, spots, display.root, stats);
     this.host.append(L, stage.chip);
-    this.legend = { root: L, stage, name, state, brief, bar, labels, left, middle, pin, row, slider, out, display, stats, sectionButton };
+    this.legend = { root: L, stage, name, state, brief, bar, labels, left, middle, pin, row, slider, out, display, stats, sectionButton, spotsButton, spots };
     return this.legend;
   }
 
@@ -720,6 +826,7 @@ export class RenderErrorMap {
     const wanted = [...this.cells.values()].filter((c) => this._wants(c));
     if (!wanted.length) {
       this._syncSection(null);
+      this._syncSpots(null);
       if (this.legend) {
         this.legend.root.hidden = true;
         syncStage(this.legend.stage, this.legend.root, this.stage, { shown: false });
@@ -745,6 +852,7 @@ export class RenderErrorMap {
       : failed.length && !ready.length ? ` · ${this.label(failed[0].record)}: ${failed[0].message}` : '';
     const has = !!focus;
     this._syncSection(focus);
+    this._syncSpots(focus);
     g.sectionButton.textContent = this.sectionOpen ? 'Section ▾' : 'Section ▸';
     g.sectionButton.setAttribute('aria-pressed', String(this.sectionOpen));
     for (const part of [g.bar, g.labels, g.row, g.stats, g.brief]) part.hidden = !has;

@@ -4875,6 +4875,50 @@ def rendererror(c: Chrome, r: Report, ctx):
             and stepped['section'] > opened['section'] and stepped['line']
             and closed['hidden'] and not closed['line'] and not closed['open'],
             {'opened': opened, 'stepped': stepped, 'closed': closed})
+    # 2.139.0: the worst spots as numbered pins and a list; a row flies there and brings the Section view.
+    spots = f"""(() => {{ const E = {ERRMAP}; const g = window.sbfsem.renderer.errorPins.get({k});
+        const rows = [...document.querySelectorAll('.render-error-legend .worst-spots li')];
+        const first = g?.children[0]; const R = window.sbfsem.renderer;
+        return {{ open: E.spotsOpen, pins: g?.userData.pins ?? 0, size: first?.material.size ?? 0,
+          ratio: R.webgl.getPixelRatio(), depth: first?.material.depthTest ?? null,
+          rows: rows.filter((li) => li.querySelector('button')).map((li) => li.textContent),
+          notes: rows.filter((li) => !li.querySelector('button')).map((li) => li.textContent),
+          current: document.querySelector('.render-error-legend .worst-spots [aria-current]')?.textContent ?? null,
+          target: R.controls.target.toArray(), section: E.section?.open ? E.section.view.section : null,
+          want: E.cells.get({k}).spots?.length ?? 0,
+          first: (() => {{ const c = E.cells.get({k}); if (!c.spots) return null;
+            const s = c.spots.find((x) => !x.between) || c.spots[0];
+            return {{ world: R.toWorld(s.xyz, c.record.source).toArray?.() ?? R.toWorld(s.xyz, c.record.source), section: s.section }}; }})() }}; }})()"""
+    no_pins = js(c, spots)
+    click(*center("document.querySelector('.render-error-legend .spots-toggle')"))
+    c.settle(1)
+    pinned = js(c, spots)
+    click(*center("document.querySelector('.render-error-legend .section-toggle')"))
+    c.wait_for(f"{ERRMAP}.section?.open && {ERRMAP}.section.key === {k}", 30)
+    c.settle(2)
+    click(*center("document.querySelector('.render-error-legend .worst-spots button')"))
+    # The flight eases in over 1.4 s; headless, frames come slowly.
+    c.wait_for(f"""(() => {{ const R = window.sbfsem.renderer; const c = {ERRMAP}.cells.get({k});
+        const s = c.spots.find((x) => !x.between) || c.spots[0]; const w = R.toWorld(s.xyz, c.record.source);
+        const t = R.controls.target; return Math.hypot(t.x - w[0], t.y - w[1], t.z - w[2]) < 0.05; }})()""", 30)
+    flown = js(c, spots)
+    click(*center("document.querySelector('.render-error-legend .section-toggle')"))
+    click(*center("document.querySelector('.render-error-legend .spots-toggle')"))
+    c.settle(1)
+    unpinned = js(c, spots)
+    near = lambda a, b: sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5 < 0.05  # noqa: E731
+    r.check('Spots, in the legend, pins the worst spots on the cell with numbers, 20 px discs over everything, and '
+            'lists them; a row flies to its pin, is marked, and brings the section it lies on to the Section view; Spots again '
+            'takes the pins away',
+            no_pins['pins'] == 0 and not no_pins['open']
+            and pinned['open'] and 0 < pinned['pins'] <= 10 and pinned['pins'] == len(pinned['rows'])
+            and pinned['rows'][0].startswith('1. ') and abs(pinned['size'] - 20 * pinned['ratio']) < 1e-6
+            and pinned['depth'] is False
+            and flown['current'] == flown['rows'][0] and near(flown['target'], flown['first']['world'])
+            # The section the point lies on, which is within a few of its annotation's.
+            and flown['section'] is not None and abs(flown['section'] - flown['first']['section']) <= 10
+            and unpinned['pins'] == 0 and not unpinned['open'],
+            {'none': no_pins, 'pinned': pinned, 'flown': flown, 'unpinned': unpinned})
     # 2.130.0: the error as a share of the local radius, and the surface between annotated sections.
     pick = lambda text: f"[...{panel}.querySelectorAll('button.choice')].find((b) => b.textContent === '{text}')"  # noqa: E731
     state = f"""(() => {{ const E = {ERRMAP}; const c = E.cells.get({k}); const v = E._values(c);

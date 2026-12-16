@@ -442,6 +442,7 @@ export class Renderer3D {
     this.moveSets = new Map();   // key -> the rings of what a manual step moves (setMoveSet)
     this.damaged = new Map();    // key -> where the cell crosses a damaged section (setDamaged)
     this.errorRibbons = new Map(); // key -> an error map along the skeleton, a set width on screen (setErrorRibbon)
+    this.errorPins = new Map();     // key -> an error map's worst spots as numbered pins (setErrorPins)
     this.errorWhiskers = new Map(); // key -> an error map's rim error as lines, exaggerated (setErrorWhiskers)
     this._quietCells = new Set(); // keys whose rings and annotation wireframe are put away (setQuiet)
     // key -> the cell as GraphApp draws it (setGraphCell): one group of the skeleton,
@@ -2405,6 +2406,64 @@ export class Renderer3D {
   removeErrorRibbon(key) { this._dispose(this.errorRibbons, key); }
 
   /**
+   * An error map's worst spots as numbered pins (errorpins.js): `pins` is `[{ xyz, text, color }]`,
+   * µm in the cell's own frame, each a disc `size` pixels across in `color` with `text` on it, the
+   * same size at every zoom and under either camera, drawn over everything so a pin inside a soma
+   * still shows.  Replaces the cell's pins; none takes them away.  Not picked: the legend's list
+   * is what flies to one.
+   */
+  setErrorPins(key, pins, { size = 20 } = {}) {
+    this.removeErrorPins(key);
+    if (!pins?.length) return null;
+    const group = new THREE.Group();
+    group.name = key;
+    const ratio = this.webgl.getPixelRatio();
+    for (const pin of pins) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 64;
+      canvas.height = 64;
+      const ctx = canvas.getContext('2d');
+      ctx.beginPath();
+      ctx.arc(32, 32, 27, 0, 2 * Math.PI);
+      ctx.fillStyle = pin.color;
+      ctx.fill();
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#0b0d10';
+      ctx.stroke();
+      ctx.font = `bold ${String(pin.text).length > 1 ? 30 : 36}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#0b0d10';
+      ctx.fillText(String(pin.text), 32, 34);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(pin.xyz.slice(0, 3), 3));
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const point = new THREE.Points(geometry, new THREE.PointsMaterial({
+        map: texture, size: size * ratio, sizeAttenuation: false, transparent: true,
+        depthTest: false, depthWrite: false,
+      }));
+      point.raycast = () => {};
+      point.frustumCulled = false;
+      point.renderOrder = 12;
+      point.userData.role = 'errorPins';
+      group.add(point);
+    }
+    group.userData.pins = pins.length;
+    this._place(group, this._sourceOf(key));
+    group.visible = !this._hiddenCells.has(key);
+    this.renderLayer.add(group);
+    this.errorPins.set(key, group);
+    return group;
+  }
+
+  removeErrorPins(key) {
+    // A pin's number is a texture of its own, which `_dispose` does not let go of.
+    this.errorPins.get(key)?.traverse((child) => child.material?.map?.dispose());
+    this._dispose(this.errorPins, key);
+  }
+
+  /**
    * Put a cell's annotation rings and annotation wireframe away (`on`) or back, without taking
    * them from the scene: an error map's quiet look, which leaves the cell's own settings as they
    * are.  Kept for rings and a wireframe drawn later, and through a change of visibility.
@@ -2687,7 +2746,7 @@ export class Renderer3D {
   _cellLayers() {
     return [this.meshes, this.skeletons, this.synapses, this.discs, this.annoWires,
       this.shifts, this.points, this.lines, this.moveArrows, this.moveSets, this.damaged, this.errorRibbons,
-      this.errorWhiskers, this.graphs];
+      this.errorWhiskers, this.errorPins, this.graphs];
   }
 
   removeAll(key) {

@@ -28,7 +28,9 @@ class FakeEl {
   set className(v) { this.classList = new FakeClassList(); for (const c of String(v).split(/\s+/)) if (c) this.classList.add(c); }
   get className() { return [...this.classList.set].join(' '); }
   append(...nodes) { this.children.push(...nodes); for (const n of nodes) n.parentElement = this; }
+  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   addEventListener(type, fn) { if (!this.listeners.has(type)) this.listeners.set(type, []); this.listeners.get(type).push(fn); }
   fire(type, event = {}) { for (const fn of this.listeners.get(type) || []) fn(event); }
 }
@@ -59,6 +61,9 @@ function fakeRenderer() {
     recolorErrorRibbon(key, rgba) { r.calls.push(['recolorErrorRibbon', key]); const o = r.ribbons.get(key); if (!o) return false; o.rgba = rgba; return true; },
     removeErrorRibbon(key) { r.ribbons.delete(key); },
     setQuiet(key, on) { if (on) r.quiet.add(key); else r.quiet.delete(key); },
+    pins: new Map(),
+    setErrorPins(key, pins) { r.calls.push(['setErrorPins', key]); if (pins?.length) r.pins.set(key, pins); else r.pins.delete(key); return {}; },
+    removeErrorPins(key) { r.pins.delete(key); },
     whiskers: new Map(),
     setErrorWhiskers(key, positions, rgba) { r.calls.push(['setErrorWhiskers', key]); r.whiskers.set(key, { positions, rgba }); return {}; },
     recolorErrorWhiskers(key, rgba) { r.calls.push(['recolorErrorWhiskers', key]); const o = r.whiskers.get(key); if (!o) return false; o.rgba = rgba; return true; },
@@ -507,6 +512,65 @@ test('the ribbon draws a link that is too big only between annotated sections in
   await flush();
   const plain = colorOf();
   assert.ok(Math.abs(plain.big[0] - plain.big[2]) < 0.1 && plain.big[3] <= 0.31, `agreeing, a faint line: ${plain.big}`);
+});
+
+test('Spots, in the legend, pins the worst spots on the cell and lists them; a row flies there; Between and Hide within are followed', async () => {
+  const { mesh, result } = meshAndResult();
+  // Three spots: too big on the vertex between sections (vertex 2), too small at a rim, too big on a supported vertex.
+  result.signed_spots = [
+    { side: 1, xyz: [0, 1, 0], section: 12, annotation_id: 501, excess_um3: 0.5, share: 0.5, mean: 0.3, max: 0.4 },
+    { side: -1, xyz: [1, 0, 0], section: 14, annotation_id: 502, excess_um3: 0.3, share: 0.3, mean: 0.15, max: 0.2 },
+    { side: 1, xyz: [1, 1, 0], section: 15, annotation_id: 503, excess_um3: 0.1, share: 0.1, mean: 0.05, max: 0.06 },
+  ];
+  const flown = [];
+  const s = setup({ result, spans: null });
+  s.map.locate = (record, info) => flown.push([record.key, info.x, info.y, info.z]);
+  s.map.surfaceDrawn(cell(), mesh, { technique: 'voxel2' });
+  await flush();
+  const g = s.map.legend;
+  assert.equal(s.renderer.pins.size, 0, 'none until asked for');
+  assert.equal(g.spots.hidden, true);
+  assert.equal(g.spotsButton.hidden, false);
+  s.map.setSpotsOpen(true);
+  const pins = s.renderer.pins.get('i:943');
+  assert.deepEqual(pins.map((p) => p.text), ['1', '2', '3']);
+  assert.deepEqual(pins.map((p) => p.color), ['#3b73eb', '#db3838', '#3fae7a'], 'the sides, then between in its own color');
+  assert.deepEqual(pins[2].xyz, [0, 1, 0]);
+  const rows = () => g.spots.children.map((li) => li.children[0]?.children[1]?.textContent ?? li.textContent);
+  assert.deepEqual(rows(), [
+    '1. too small · to 0.20 µm · section 14',
+    '2. too big · to 0.060 µm · section 15',
+    '3. too big · to 0.40 µm · section 12 · between annotations',
+  ]);
+  assert.equal(g.spotsButton.textContent, 'Spots ▾');
+  // A row flies to its pin and is marked.
+  // The Section view, when open, is given the same point as an object (errorsection.js `setSectionAt`).
+  const sent = [];
+  s.map.pickedAt = (key, point) => sent.push(point);
+  g.spots.children[0].children[0].fire('click');
+  assert.deepEqual(sent, [{ x: 1, y: 0, z: 0 }]);
+  assert.deepEqual(flown, [['i:943', 1, 0, 0]]);
+  assert.equal(g.spots.children[0].children[0].getAttribute('aria-current'), 'true');
+  // As error: the server's order, largest first, and the first pin is red.  Agreeing: it is left out, the rest renumbered, and the list says so.
+  s.look.set({ spans: 'error' });
+  assert.equal(s.renderer.pins.get('i:943')[0].color, '#db3838');
+  assert.deepEqual(s.renderer.pins.get('i:943')[0].xyz, [0, 1, 0]);
+  s.look.set({ spans: 'plain' });
+  assert.deepEqual(s.renderer.pins.get('i:943').map((p) => [p.text, p.xyz[0]]), [['1', 1], ['2', 1]]);
+  assert.match(rows().at(-1), /^1 more between annotations/);
+  // Hide within leaves out a spot whose worst is nearer than it.
+  s.look.set({ spans: 'mark' });
+  s.map.setThreshold(0.1);
+  assert.equal(s.renderer.pins.get('i:943').length, 2);
+  assert.match(rows().at(-1), /^1 more nearer than 0\.10 µm/);
+  // Closed, or the map off: the pins go.
+  s.map.setSpotsOpen(false);
+  assert.equal(s.renderer.pins.size, 0);
+  assert.equal(g.spots.hidden, true);
+  s.map.setSpotsOpen(true);
+  assert.equal(s.renderer.pins.size, 1);
+  s.map.forget('i:943');
+  assert.equal(s.renderer.pins.size, 0);
 });
 
 test('Display → Error in × radius paints the error over the local radius; the scale and Hide within change unit', async () => {

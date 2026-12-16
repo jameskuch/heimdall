@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A test no longer fails when two suites run at once (2026-12-16)
+
+- `tests/unit/test_build_stop.py::test_a_stopped_build_leaves_nothing_cached` compared every `sbfsem-stop-*` file in the system's temporary directory before and after a stopped build. That directory is shared, so a stop file written by a second suite running beside it failed the test: the gate of 2.136.0 had 2,641 passed and this one failed, and the file passed alone. It now records the stop files its own builds are given (`facade._stop_file`) and checks that those are gone, and that a build in a process got one. No change to the program.
+
 ### A deploy no longer goes over a newer release (2026-12-16)
 
 - **On 2026-12-16 production went from 2.132.0 back to 2.131.1, until the newer release was deployed again.** Two sessions were shipping at once. The second one's tests began before the first's release went live, and when they ended it uploaded its tree, which did not have that release. It had fetched and found `origin/main` unchanged: production was ahead of `main`, as it is between a deploy and its push.
@@ -86,6 +90,18 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.139.0 — 2026-12-16
+
+### The error map's worst spots as numbered pins on the cell, and a list that flies to them
+
+The sixth of the seven ways put to the user on 2026-12-16 ("Now build 6"), in the 3D render's error legend. Off until asked for.
+
+- **Spots, a button beside Display and Section**, pins the places that carry the most error on the legend's cell: up to 10 numbered discs, 20 px across at every zoom and under either camera, drawn over everything so one inside a soma still shows, each in the color of its side. The legend lists them under the button: `1. too small · to 0.49 µm · section 1246`. **A row flies to its pin**, is marked, and brings the section the spot lies on to the Section view when that is open.
+- The spots are the measurement's own (`signed_spots`, Render compare's Worst spots: up to 12 a side, no two of a side within 2 µm), so nothing is measured again. Hide within leaves out a spot whose worst is nearer than it, and the list says how many.
+- **A spot on surface between annotated sections is told apart** (the surface vertex it stands on is one), is listed as `· between annotations`, and follows Display → Between. *Own color* (the default): the spots on annotated sections come first and the ones between annotations after them, in that surface's green. *As error*: the measurement's order, largest first, all in their side's color. *Agreeing*: the ones between annotations left out. Whatever does not fit or is left out is counted in a line under the list.
+- **Why the order matters, measured.** On Inferior Monkey c1178 (Hybrid) all 12 of the too-big spots lie between annotated sections, the largest beside the run of sections with no annotations (916 to 935), and by size they fill the list. The 12 too-small spots, all on sections 1244 to 1262 where the render stops 0.3 to 0.5 µm short of the rims, come after them in the measurement's order and none made the first ten. Under Own color the list is those ten.
+- Limits, as built. The pins are of the legend's cell only, one cell at a time. A pin cannot be clicked in the 3D view: its row is what flies to it. The Section view goes to the section the spot's point lies on, which can be a few sections from the annotation the spot names. While the map is drawn as shares of the radius, Hide within is a share and leaves no spot out. Whether Spots is open is not kept across a reload.
+- New: `errorpins.js` (pure), `render3d.js` `setErrorPins`, `RenderErrorMap.setSpotsOpen` and `goToSpot`. `tests/js/test_errorpins.mjs` (new, 4), `test_rendererror.mjs` (21, one new). `tools/check_app.py --only rendererror` 13 of 13 on c943 with a real mouse (one new: pinned, listed, flown to with the Section view following, unpinned). In the browser on c1178.
 ## 2.137.0 — 2026-12-16
 
 ### Screened Poisson prices its surface from each section's union and the slopes between

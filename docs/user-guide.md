@@ -4280,6 +4280,17 @@ legend says how much of a map that is: `between annotations 53 % of the surface
 Surface is called between annotations by its nearest annotation alone: a link's
 surface counts however well it follows the line between its two annotations.
 
+**The worst spots (2.139.0).** **Spots**, beside Display and Section, pins the
+places that carry the most error on the cell: up to 10 numbered discs, the same
+size at every zoom, each in the color of its side, and the same spots as a list
+under the button. Click a row to fly to its pin; the Section view, when open,
+goes to the section the spot lies on. A spot on surface between annotated
+sections says so and follows Display → Between: under *Own color* the spots on
+annotated sections are listed first and those between annotations after them in
+green; under *As error* they are listed by size; under *Agreeing* the ones
+between annotations are left out. Hide within leaves out the spots it hides. A
+pin is not clickable in the 3D view: use its row.
+
 ### Error maps: where a render and its annotations disagree
 
 Every solid layer has an **error** box in its editor (and the toolbar's **Error**
