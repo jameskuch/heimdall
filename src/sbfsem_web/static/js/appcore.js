@@ -647,9 +647,13 @@ export class StatusHold {
     this.missed = null;
   }
 
-  /** A message was flared at `at`: hold the line for `ms` from now (a second flare starts again). */
-  hold(at) {
-    this.until = at + this.ms;
+  /**
+   * A message was flared at `at`: hold the line for `ms` from now (a second flare starts
+   * again).  A message with a button on it holds the line as long as the button is
+   * offered (the ✕'s Undo, 2.106.1).
+   */
+  hold(at, ms = this.ms) {
+    this.until = at + ms;
     this.missed = null;
   }
 

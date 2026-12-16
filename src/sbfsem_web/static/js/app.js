@@ -169,14 +169,29 @@ function flareStatus(text) {
   statusEl.className = 'status';
   void statusEl.offsetWidth;
   statusEl.className = 'status flare';
-  statusHold.hold(performance.now());
+  holdStatusLine();
+}
+
+/**
+ * Keep what the status line says now from the busy tracker's "working…" and "ready"
+ * for `ms` (StatusHold): a flare until it has been read, an offer with a button on it
+ * for as long as the button is offered.  Then work still going on takes the line back;
+ * anything written over it meanwhile (an error, an answer) is left as it is.
+ */
+function holdStatusLine(ms = statusHold.ms) {
+  const text = statusEl.textContent;
+  statusHold.hold(performance.now(), ms);
   clearTimeout(statusHoldTimer);
   statusHoldTimer = setTimeout(() => {
-    // Work still going on takes the line back; anything written over the
-    // flare meanwhile (an error, an answer) is left as it is.
     const update = statusHold.release();
     if (update && statusEl.textContent === text) showBusy(update);
-  }, statusHold.ms);
+  }, ms);
+}
+
+/** End a hold early (its button was pressed): the tracker has the line again. */
+function releaseStatusLine() {
+  clearTimeout(statusHoldTimer);
+  statusHold.release();
 }
 
 // The status line never wraps (app.css); whatever it cuts off is its tooltip.
@@ -431,6 +446,11 @@ const undoStack = []; // [..., current]; undo needs at least two entries
 const redoStack = [];
 let applyingHistory = false;
 let historyTimer = null;
+// Unload all is one step however long the server takes to let each cell go: each
+// cell it forgets is a state change, and an unload slower than HISTORY_MERGE_MS
+// made one step per cell, so Undo brought back only the last cell let go
+// (2.106.1, found by check_app's undo section on a busy server).
+let historyHeld = false;
 
 function historySnapshot() {
   const snap = session.snapshot(state, renderer, uiFlags());
@@ -459,7 +479,7 @@ function historySnapshot() {
 
 /** Record shortly after a burst of changes settles (a color drag is one step). */
 function scheduleHistoryPush() {
-  if (applyingHistory || restoring) return;
+  if (applyingHistory || restoring || historyHeld) return;
   clearTimeout(historyTimer);
   historyTimer = setTimeout(pushHistoryNow, HISTORY_MERGE_MS);
 }
@@ -467,7 +487,7 @@ function scheduleHistoryPush() {
 function pushHistoryNow() {
   clearTimeout(historyTimer);
   historyTimer = null;
-  if (applyingHistory || restoring) return;
+  if (applyingHistory || restoring || historyHeld) return;
   const snap = historySnapshot();
   const json = JSON.stringify(snap);
   if (undoStack.length && undoStack[undoStack.length - 1].json === json) return;
@@ -486,7 +506,7 @@ function updateUndoButtons() {
 }
 
 async function undoHistory() {
-  if (applyingHistory) return;   // a step is still being applied
+  if (applyingHistory || historyHeld) return;   // a step is still being applied or made
   pushHistoryNow(); // a change still sitting in the merge window is a step too
   if (undoStack.length < 2) return;
   redoStack.push(undoStack.pop());
@@ -494,7 +514,7 @@ async function undoHistory() {
 }
 
 async function redoHistory() {
-  if (applyingHistory || !redoStack.length) return;
+  if (applyingHistory || historyHeld || !redoStack.length) return;
   const entry = redoStack.pop();
   undoStack.push(entry);
   await applyHistory(entry.snap);
@@ -5223,10 +5243,17 @@ function offerUndo(snapshot) {
   button.textContent = 'Undo';
   button.addEventListener('click', async () => {
     clearTimeout(undoTimer);
+    releaseStatusLine();
     await restoreUnloaded(snapshot);
   });
   statusEl.append(button);
   statusEl.className = 'status';
+  // A request begun before the ✕ and ending after the offer was put up (work still in
+  // flight for the other cells) said "ready" over it within milliseconds, before anyone
+  // could press Undo: 17 ms in check_app's undo section, which pressed the toolbar's
+  // Undo instead and so passed (2.106.1).  Hold the line for as long as Undo is offered;
+  // set before the timer below, so it ends first.
+  holdStatusLine(UNDO_MS);
   undoTimer = setTimeout(() => {
     if (statusEl.contains(button)) {
       statusEl.textContent = 'ready';
@@ -5838,18 +5865,24 @@ async function clearAllCells() {
   statusEl.textContent = `Unloading ${records.length} cell${records.length === 1 ? '' : 's'}…`;
   statusEl.className = 'status busy';
   const failed = [];
-  for (const record of records) {
-    try {
+  // One history step for all of them, made once the last is let go.
+  historyHeld = true;
+  try {
+    for (const record of records) {
       try {
-        await api.unload(record.source, record.id);
+        try {
+          await api.unload(record.source, record.id);
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 404)) throw error;
+        }
+        forgetCell(record);
       } catch (error) {
-        if (!(error instanceof ApiError && error.status === 404)) throw error;
+        console.error(error);
+        failed.push({ record, error });
       }
-      forgetCell(record);
-    } catch (error) {
-      console.error(error);
-      failed.push({ record, error });
     }
+  } finally {
+    historyHeld = false;
   }
   persist();
   renderNeuronList();

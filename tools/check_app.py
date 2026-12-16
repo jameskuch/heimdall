@@ -480,38 +480,91 @@ def undo(c: Chrome, r: Report, ctx):
     weight = js(c, "window.sbfsem.cacheInfo().meshes")
     r.check('the tab holds the surfaces it drew', weight >= 2, weight)
 
-    def back(open_undo: str, wanted: list[str]) -> float | None:
+    # The ✕'s own Undo, in the status line: offered once the server has let the cell go.
+    # This waited a fixed 2 s and pressed the toolbar's Undo whenever no offer was there,
+    # which hid two faults (2.106.1).  The offer was there for 17 ms only: a request begun
+    # before the ✕ said "ready" over it, so the toolbar's Undo did the work and the check
+    # passed.  And right after `draws`, whose last build ran on, the unload took longer than
+    # 2 s: the toolbar's Undo then undid the step before the ✕ (the second cell's load) and
+    # the ✕ took the first, so Undo of Unload all had no two cells to bring back.  Wait for
+    # the offer and press only it.
+    offer = ("[...document.querySelectorAll('#status .undo-btn')]"
+             ".find((b) => b.textContent.trim() === 'Undo')")
+
+    def back(open_undo: str, wanted: list[str]) -> tuple[float | None, float | None]:
+        """Run `open_undo`, wait for its Undo offer, press it; the seconds the unload took
+        (None: no offer in 60 s) and the milliseconds until `wanted` were drawn again."""
+        # What the status line says meanwhile, printed if no offer is seen.
+        js(c, """(() => { const st = document.getElementById('status'); window.__statusSeen = [];
+            const t0 = performance.now();
+            window.__statusWatch = new MutationObserver(() => window.__statusSeen.push(
+              `${Math.round(performance.now() - t0)} ms: ${st.innerHTML.slice(0, 120)}`));
+            window.__statusWatch.observe(st, { childList: true, subtree: true, characterData: true }); })()""")
         js(c, open_undo)
-        c.settle(2)
-        return js(c, """(async () => { const t0 = performance.now();
-            const button = document.querySelector('.undo-btn') || document.getElementById('undo-btn');
-            button.click();
+        t0 = time.time()
+        gone = ' && '.join(f'!{STATE}.neurons.has({json.dumps(k)})' for k in wanted)
+        seen = c.wait_for(f'!!({offer}) && {gone}', 60)
+        js(c, 'window.__statusWatch.disconnect()')
+        if not seen:
+            for line in js(c, 'window.__statusSeen')[:12]:
+                print(f'       status {line}')
+            return None, None
+        took = time.time() - t0
+        return took, js(c, """(async () => { const t0 = performance.now();
+            (%s).click();
             const want = %s;
             for (let i = 0; i < 6000; i += 1) {
               if (want.every((k) => window.sbfsem.renderer.meshes.has(k))) return performance.now() - t0;
               await new Promise((resolve) => setTimeout(resolve, 5));
             }
-            return null; })()""" % json.dumps(wanted), wait=True)
+            return null; })()""" % (offer, json.dumps(wanted)), wait=True)
 
-    one = back(f"{row(first, '.unload')}.click()",
-               [first])
-    r.check('Undo of a ✕ draws the cell again', one is not None)
+    took, one = back(f"{row(first, '.unload')}.click()", [first])
+    print(f'     the ✕ let the cell go in {took:.1f} s' if took is not None
+          else '     the ✕ offered no Undo in 60 s')
+    r.check('Undo of a ✕ draws the cell again', one is not None,
+            'no Undo offered' if took is None else f'not back in 30 s after {took:.1f} s to unload')
     made = js(c, 'window.sbfsem.api.__calls.length') - calls
     r.check('without asking the server for its surface again', made == 0, f'{made} mesh requests, {one} ms')
     print(f'     Undo of one cell: {one:.0f} ms' if one is not None else '     Undo of one cell: not back')
 
-    # Unload all, then the Undo button (the history step).
+    # Unload all, then the Undo button (the history step).  Each cell's unload is a request
+    # of its own, and a busy server answers them slowly: wait for every one.
+    listed = js(c, f'{STATE}.neurons.size')
     js(c, "document.getElementById('clear-all').click()")
-    c.wait_for(f'{STATE}.neurons.size === 0', 20)
+    emptied = c.wait_for(f'{STATE}.neurons.size === 0', 60)
     c.settle(2)
     t0 = time.time()
     js(c, "document.getElementById('undo-btn').click()")
     both = c.wait_for(f'{STATE}.neurons.size === 2 && window.sbfsem.renderer.meshes.size === 2', 120)
     elapsed = time.time() - t0
-    r.check('Unload all, then Undo, brings both cells back', both)
+    r.check('Unload all, then Undo, brings both cells back', both,
+            f'{listed} listed before, emptied: {emptied}; after Undo '
+            f'{js(c, f"{STATE}.neurons.size")} listed, {js(c, "window.sbfsem.renderer.meshes.size")} drawn')
     made = js(c, 'window.sbfsem.api.__calls.length') - calls
     r.check('with no surface asked for again', made == 0, f'{made} mesh requests, {elapsed:.2f} s')
     print(f'     Undo of Unload all (2 cells): {elapsed * 1000:.0f} ms')
+
+    # A busy server: each unload answered a second late, longer than the history's merge
+    # window (350 ms).  Each cell Unload all let go was then a step of its own, and one Undo
+    # brought back only the last of them (2.106.1).
+    js(c, """(() => { const real = window.fetch; window.__fastFetch = real;
+        window.fetch = async (input, init) => {
+          if ((init?.method || 'GET').toUpperCase() === 'DELETE') {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+          return real(input, init); }; })()""")
+    try:
+        js(c, "document.getElementById('clear-all').click()")
+        emptied = c.wait_for(f'{STATE}.neurons.size === 0', 60)
+        c.settle(1)
+        js(c, "document.getElementById('undo-btn').click()")
+        slow = c.wait_for(f'{STATE}.neurons.size === 2 && window.sbfsem.renderer.meshes.size === 2', 120)
+    finally:
+        js(c, 'window.fetch = window.__fastFetch')
+    r.check('so does one Undo when the server takes a second to let each cell go', slow,
+            f'emptied: {emptied}; after Undo {js(c, f"{STATE}.neurons.size")} listed, '
+            f'{js(c, "window.sbfsem.renderer.meshes.size")} drawn')
 
     # Rebuild all renders still empties the tab's surfaces.
     js(c, "document.getElementById('rebuild').click()")

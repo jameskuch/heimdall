@@ -449,6 +449,20 @@ test('at the end of the hold, work still going on takes the line back, and a "re
   assert.equal(hold.release(), null, 'nothing missed, nothing given back');
 });
 
+test('an offer with a button holds the line as long as it is offered (the ✕\'s Undo, 2.106.1)', () => {
+  // check_app --only undo: a request begun before the ✕ ended 17 ms after "Unloaded c943
+  // [Undo]" was put up, and its "ready" took the line before Undo could be pressed.
+  const hold = new StatusHold();
+  hold.hold(0, 12000);
+  assert.equal(hold.admit(ready, 17), false, 'the "ready" waits');
+  assert.equal(hold.admit(working, FLARE_HOLD_MS + 1), false, 'past a flare\'s hold too');
+  assert.equal(hold.admit(working, 11999), false, 'up to the end of the offer');
+  assert.deepEqual(hold.release(), working, 'then work still going on takes the line back');
+  assert.equal(hold.admit(ready, 12000), true);
+  hold.hold(20000);
+  assert.equal(hold.admit(ready, 20000 + FLARE_HOLD_MS), true, 'a flare after it holds for its own length');
+});
+
 test('a second flare starts the hold again and forgets what the first one turned away', () => {
   const hold = new StatusHold(1000);
   hold.hold(0);
