@@ -273,8 +273,8 @@ test('one cell loaded: no choice to apply to more cells', () => {
 
 test('the four choices in the user\'s words and order, all before selected in each pair', () => {
   const choices = V.lookChoices({ total: 4, selected: ['V/1', 'V/3'], key: 'V/1' });
-  assert.deepEqual(choices.map((c) => c.label), ['Apply all appearance+render', 'Apply selected appearance+render',
-    'Apply all appearance only', 'Apply selected appearance only']);
+  assert.deepEqual(choices.map((c) => c.label), ['Apply all appearance+render', 'Apply enabled appearance+render',
+    'Apply all appearance only', 'Apply enabled appearance only']);
   const c = byId(choices);
   assert.equal(c['all-render'].appearanceOnly, false);
   assert.equal(c['all-appearance'].appearanceOnly, true);

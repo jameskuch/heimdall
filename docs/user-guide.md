@@ -846,21 +846,21 @@ shading, so every triangle shows — the way to judge a mesh's resolution).
 The eleventh, *Unlit*, draws the cell in its own color with no light or shade
 at all, a flat silhouette (the *Golgi* look below); the editor's *Unlit* box
 gives any material that.
-`→ selected` and `→ all` beside the menu hand the finish to other cells, and
+`→ enabled` and `→ all` beside the menu hand the finish to other cells, and
 *Edit…* opens it in the editor.
 
 **The Materials group** in Display & context has a Material menu that works
-like the Map menu: choosing a material gives it to the selected cells, or to
-every cell when none is selected, and *Apply to selected / all cells* beside
+like the Map menu: choosing a material gives it to the enabled cells, or to
+every cell when none is enabled, and *Apply to enabled / all cells* beside
 it hands the current choice on. **The material editor** sits below it, under
 *Edit materials…*. Pick a material, drag its properties — roughness, metalness,
 highlight strength, clearcoat, sheen, glow, reflections, transmission,
 refraction, iridescence, the sheen and highlight colors, flat shading, unlit — and
-the selected cells (or every cell, when none is selected) preview it as you
+the enabled cells (or every cell, when none is enabled) preview it as you
 go. *Save to library* stores it on the server under the name you give it;
 the library is shared, so it appears on every user's Material menu (starred)
 at once. Built-in presets cannot be overwritten or deleted, only copied;
-your own entries can. *Apply to selected / all cells* assigns the chosen
+your own entries can. *Apply to enabled / all cells* assigns the chosen
 material without editing it.
 **Colormap** applies to cells rendered with *Color by IPL depth*: pick a map
 from the same 18 the MATLAB `RenderApp` offered, in the same order — Spectral
@@ -996,9 +996,9 @@ Flip Z draws one: a scale of −1 along Z draws what Flip Z draws.
 
 **Side by side** lines the volumes up along X as they are turned and scaled,
 centered on the first in Y and Z, with a gap of 15 % of the widest volume (at
-least 5 µm); the first volume stays put. **Align selected somas** moves every
-other volume so the soma of its selected cell sits on the soma of the first
-selected cell, for overlaying cells of one type from different retinas.
+least 5 µm); the first volume stays put. **Align enabled somas** moves every
+other volume so the soma of its enabled cell sits on the soma of the first
+enabled cell, for overlaying cells of one type from different retinas.
 **Reset** forgets your placements, so every volume in view goes back to its
 own placement; ↺ beside a volume's name forgets yours for that one.
 
@@ -1026,7 +1026,7 @@ Reviewers keep its other defaults in Settings → Volumes. For anyone else the
 volume's block is a single line,
 with no boxes, saying where it is drawn (its placement for everyone, or its
 own frame), and a note under the blocks says why; **Side by side** and
-**Align selected somas** show only when you may place every volume in view,
+**Align enabled somas** show only when you may place every volume in view,
 and the Volumes group is not shown at all when you may place none and none
 is placed. A session, a visualization or a Render compare file that places a
 volume you may not place leaves it where it is, and the status line says so
@@ -1150,7 +1150,7 @@ exactly and stays the default of the Python library and the bare mesh API, so
 the port remains parity-first.
 
 **Defaults are per technique.** Each technique has its own best parameters,
-so "Defaults to selected/all" (in the **More ▾** menu at the end of the
+so "Defaults to enabled/all" (in the **More ▾** menu at the end of the
 strip) keeps the Method + Pathway you are on and resets only its knobs — to
 your own saved values for that technique if you have any, to the recommended
 ones otherwise. **Save technique defaults** remembers the current parameters
@@ -1162,8 +1162,8 @@ Two further levels of preference stack on top. **Set as startup default**
 makes the current technique *and* parameters what this browser opens with —
 and therefore what newly loaded cells start from — instead of the app
 default (Voxel remesh); **Clear startup default** reverts. That preference
-lives in the browser. **Attach render to selected cell(s)** goes one step
-further and saves each selected cell's current render settings to that cell
+lives in the browser. **Attach render to enabled cell(s)** goes one step
+further and saves each enabled cell's current render settings to that cell
 *on the server*: from then on, loading the cell — in any browser, by anyone
 — starts it with its attached settings (re-attach any time to update them,
 **Remove attached render** to detach). When both exist, a cell's attached
@@ -1583,7 +1583,7 @@ you are showing several at once.
 fits a tangent frame per annotation and aligns each ring by Nelder-Mead, which
 is roughly 25× the work of Tube: 17 s against 0.6 s for an 11,000-annotation
 cell locally, and about five times that on the server. The panel estimates the
-build time for the selected cells and warns when it runs long.
+build time for the enabled cells and warns when it runs long.
 
 **Outline detail** appears for the closed-curve method and sets the rasterization
 resolution. 0.05 µm is the default and is already finer than the 0.07-0.09 µm
@@ -1622,7 +1622,7 @@ beside it (the arrow): anything from 0.005 µm (the native pixel of the Temporal
 and Nasal volumes, MATLAB's own was 0.01) to 1 µm; Enter or leaving the box sets
 it, Escape or anything it cannot read puts the size back, and ArrowUp and
 ArrowDown step through the named sizes. As the size changes, the cost chip at the
-end of the row shows the server's estimate for the selected cells before anything
+end of the row shows the server's estimate for the enabled cells before anything
 is built — "≈ 9.6 M tri · 3.6 GB · 1 min 14 s" is RPC1 c2628 at 0.025 µm:
 triangles, the server's memory (the build plus sending it) and the production
 server's seconds; the reasoning, cell by cell, is in its hover. It turns amber
@@ -1639,7 +1639,7 @@ Chrome parses, which the page has not read since it began collecting meshes as
 binary (2.15.0). Apply,
 loading a cell and Render compare build each cell at the finest size that fits
 *that* cell, so a small cell keeps a size a large one cannot, and a notice names
-each cell and its size; when every selected cell ends at one size the box shows
+each cell and its size; when every enabled cell ends at one size the box shows
 it. The estimate is made from the outlines without building (`docs/api.md`,
 `render-estimate`): the voxels exactly, the faces from one raster of the cell at
 0.1 µm (or its last build) scaled as 1 / size in the planes and 1 / size² between
@@ -1668,13 +1668,13 @@ Since 2.18.0 the render panel says so before Apply. The controls to change turn
 black with red text, and a row at the top of the panel says why, cell by cell, and
 lists what to change, best first. Each fix is a button that puts its settings into
 the controls; nothing is built until Apply, and Apply as set still builds (see the
-row's last line). The server answers it from the selected cells' estimates
+row's last line). The server answers it from the enabled cells' estimates
 (`render-estimate`, `docs/api.md`), worked out the way the build works them out,
 without building:
 
 - **Closed curve and Hybrid: an Outline detail past a limit** (the raster's voxels, its
   voxel faces, the server's memory, the browser's memory). **Outline detail** is marked; the first
-  fix is the finest size that fits every selected cell (each cell's own is named).
+  fix is the finest size that fits every enabled cell (each cell's own is named).
   When the limit is the server's memory and **Join gaps** or the smoothing (Smooth
   discs, Smooth outlines) is on, each of which only adds memory, it is marked too, and
   the fix with it off names the finer size that then fits. Applied as set, each cell
@@ -1748,7 +1748,7 @@ panes as set either way.
 
 **Leave it unbuilt and mark its settings: settings are built as set**, even when a cell cannot be built with them. The
 cell is left without a surface and the banner says so; while the render panel holds
-those settings for the selected cell, the controls to change are marked black with red
+those settings for the enabled cell, the controls to change are marked black with red
 text, under any technique, and the row at the top of the panel lists the same ways to
 fix it, best first: the technique (**Method**, **Pathway**) for a build that came back
 empty or broke, **Outline detail** for an outline raster refused or out of memory, **Detail µm**
@@ -2295,7 +2295,7 @@ What to read in it:
 Closed curve cell is one body unless its pieces are farther apart than that; set it
 to 0 to see the bodies as the grid makes them. The library and the API keep 0, as
 MATLAB drew them (CLAUDE.md ground rule 1). A cell whose render was saved with Join
-bodies at 0 keeps that setting; *Defaults to selected* (or *to all*) in the render
+bodies at 0 keeps that setting; *Defaults to enabled* (or *to all*) in the render
 panel's menu gives it the 5 µm, unless you saved Closed curve technique defaults of
 your own, which then win.
 Other methods ignore the option, and it is left out of their cache keys, so their
@@ -2538,9 +2538,10 @@ Each row carries two controls, at opposite ends so they are never confused:
 - the box on the right (the **on** column) **enables** the cell: Apply and the other
   many-cell actions act on the enabled cells. Shift-click extends from the last one you
   ticked; **Enable all** and **Enable none** sit over the list. Newly loaded cells arrive
-  enabled. (Until 2.170.0 the list said *select*: *sel*, *Select all*, *2 of 2 selected*.
-  The render panel's and other tabs' buttons that act on these cells still say
-  *selected*, as in **Apply to selected**.)
+  enabled. (Until 2.170.0 the list said *select*: *sel*, *Select all*, *2 of 2 selected*;
+  until 2.171.0 the buttons that act on these cells did too, as in **Apply to selected** and
+  **Align selected somas**. *Selected* now means only an annotation chosen in the 3D view,
+  and Find's **Add selected** the ticked rows of its table.)
 
 **Quick picks for many cells** (since 2.166.0). **More ▸** beside **Enable all**
 opens them; they stay folded until then, and the browser keeps whether they are
@@ -2667,8 +2668,8 @@ length and direction, so you can see which way each synapse faces. Real
 annotations run 0.1–0.25 µm, so switching shape also moves Size to a sensible
 thickness for it (0.5 µm round, 0.1 µm oval).
 
-At the bottom of an open cell, **Apply this cell to selected** and **Apply this
-cell to all** copy that cell's color, opacity, depth shading and every
+At the bottom of an open cell, **Apply this cell's visualization to** **N enabled** and
+**all** copy that cell's color, opacity, depth shading and every
 per-type synapse setting onto the others — the button names the count, so it is
 always clear what is about to change. Under them, **Annotations: each cell's
 surface hue turned** (2.103.0) says how the annotations' color goes: ticked,
@@ -3043,10 +3044,10 @@ the same list under **Visualizations**. Choosing one draws that cell so and, wit
 more than one cell loaded, offers four choices where the menu was (2.167.0; before,
 **Apply "…" to all N cells** and, since 2.165.0, **Appearance only**):
 
-- **Apply all appearance+render** and **Apply selected appearance+render** give every
+- **Apply all appearance+render** and **Apply enabled appearance+render** give every
   loaded cell, or the cells whose boxes are ticked in the list, the whole look: what is
   shown, colors, finish and opacity, and its render technique and options.
-- **Apply all appearance only** and **Apply selected appearance only** give them the
+- **Apply all appearance only** and **Apply enabled appearance only** give them the
   look's appearance and leave each cell's render its own; the cell the look was chosen
   on goes back to the render it had, and no other surface is built again.
 
@@ -3060,7 +3061,7 @@ Where the look changed that cell's render, **Keep c…'s render** gives it back 
 render with the look's appearance. The same offer, below the dropdown, follows a look
 chosen from an open row's **Look** dropdown, with one cell loaded too (Keep c…'s render
 alone). **Apply this cell's visualization to** at the foot of the cell
-panel copies an open cell's appearance to the selected cells or all of them, each
+panel copies an open cell's appearance to the enabled cells or all of them, each
 keeping its own render (only IPL-depth coloring goes with it, and only the cells it
 changes are built again).
 
@@ -3093,7 +3094,7 @@ rebuild anything on its own — a mesh build is seconds of server time, so it
 happens when you ask for it:
 
 - **loading a neuron** gives it whatever the panel currently says;
-- **Apply to selected** rebuilds just the selected neuron;
+- **Apply to enabled** rebuilds just the enabled cells;
 - **Apply to all** rebuilds every loaded neuron;
 - **Rebuild all renders** re-fetches everything under each neuron's *own*
   settings, discarding the browser's mesh cache.
@@ -3106,7 +3107,7 @@ depth; an open row spells out the volume and the technique under the cell's
 number. Selecting a neuron loads its settings back into the panel, so the panel
 always describes the cell you are looking at.
 
-Apply to selected counts the cells it would act on (**Apply to 3** when three
+Apply to enabled counts the cells it would act on (**Apply to 3** when three
 are ticked), and when every one of them already uses the panel's settings the
 status line answers "Those cells already use these settings" and nothing is
 rebuilt. The note above the buttons says whether the panel matches the ticked
@@ -3919,7 +3920,7 @@ against each other where they overlap. Up to four per pane.
   Inferior Monkey cell in the next, or both in one pane, each volume moved, turned
   and scaled as the 3D render draws it. Two volumes' cells usually sit hundreds of
   µm apart, and with **Sync cameras** on every pane shares one view: place them
-  near each other first (**Side by side** or **Align selected somas**), or untick
+  near each other first (**Side by side** or **Align enabled somas**), or untick
   Sync cameras to frame each pane on its own cell. Choosing another cell takes off what the
   layer drew, and Compare builds the new one; a cell unloaded since says so on the
   layer. A Difference measures two renderings of the compared cell only, and says
@@ -4120,7 +4121,7 @@ The window's **More ▾** ends with six bridges, each with a hover explanation:
 |---|---|
 | **Use 3D render settings** | The layer takes what the 3D render panel shows now. The panel is not touched. |
 | **Use this cell's settings** | The layer takes the render the cell was last built with in the 3D render tab. |
-| **Send to 3D render** | Puts the layer's geometry options into the 3D render panel's controls (Clip IPL stays). Nothing is applied: press *Apply to selected* there. |
+| **Send to 3D render** | Puts the layer's geometry options into the 3D render panel's controls (Clip IPL stays). Nothing is applied: press *Apply to enabled* there. |
 | **Copy tuning to other layers** | Copies this layer's tuning — every knob but the technique, the MeshLab mode and Clip IPL — to each other technique layer (in this pane and the others), only the knobs *both* layers' techniques use (a knob either one hides or grays out is left as it is, so a Wrap layer's Cube size survives a copy from a Voxel remesh layer). The layers go out of date; nothing rebuilds. |
 | **Reset to technique defaults** | Puts the layer's knobs back to your saved defaults for its technique, or the recommended values; the technique stays. |
 | **Save as my technique defaults** | Keeps the layer's tuning as your defaults for its technique, in this browser — the same store the 3D render's picker and Defaults buttons read. |

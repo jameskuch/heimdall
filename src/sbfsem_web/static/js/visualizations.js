@@ -452,7 +452,8 @@ export function fileName(list) {
 
 // -- applying a look to more cells (2.167.0) -----------------------------------------------
 // The user's words (2026-12-16): offer "Apply all appearance+render", "Apply selected
-// appearance+render", "Apply all appearance only" and "Apply selected appearance only"; and
+// appearance+render", "Apply all appearance only" and "Apply selected appearance only"
+// ("enabled" for "selected" since 2.171.0, the user's word for the list's boxes); and
 // "if a cell has been set to a specific render, ask to override for cells that have been
 // assigned a specific render type".
 
@@ -467,21 +468,21 @@ export function lookChoices({ total, selected = [], key }) {
   if (total < 2) return [];
   const others = [...new Set(selected)].filter((k) => k !== key).length;
   const sel = others + 1;
-  const none = 'Tick the boxes of cells in the list to choose them';
+  const none = 'Tick the boxes of cells in the list to enable them';
   const whole = 'what is shown, colors, finish and opacity, and its render technique and options';
   const looks = 'what is shown, colors, finish and opacity only: each cell keeps its own render technique '
     + 'and options, so no surface is built again';
   return [
     { id: 'all-render', label: 'Apply all appearance+render', scope: 'all', appearanceOnly: false, n: total,
       disabled: false, title: `The whole look on all ${total} cells: ${whole}` },
-    { id: 'selected-render', label: 'Apply selected appearance+render', scope: 'selected', appearanceOnly: false,
+    { id: 'selected-render', label: 'Apply enabled appearance+render', scope: 'selected', appearanceOnly: false,
       n: sel, disabled: !others,
-      title: others ? `The whole look on the ${sel} selected cells (this one with them): ${whole}` : none },
+      title: others ? `The whole look on the ${sel} enabled cells (this one with them): ${whole}` : none },
     { id: 'all-appearance', label: 'Apply all appearance only', scope: 'all', appearanceOnly: true, n: total,
       disabled: false, title: `The look on all ${total} cells, ${looks}` },
-    { id: 'selected-appearance', label: 'Apply selected appearance only', scope: 'selected',
+    { id: 'selected-appearance', label: 'Apply enabled appearance only', scope: 'selected',
       appearanceOnly: true, n: sel, disabled: !others,
-      title: others ? `The look on the ${sel} selected cells (this one with them), ${looks}` : none },
+      title: others ? `The look on the ${sel} enabled cells (this one with them), ${looks}` : none },
   ];
 }
 

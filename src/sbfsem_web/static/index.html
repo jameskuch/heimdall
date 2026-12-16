@@ -423,7 +423,7 @@
               <span id="render-scope" class="scope-inline"></span>
             </div>
             <div class="rp-row">
-              <button id="apply-selected" class="primary" type="button">Apply to selected</button>
+              <button id="apply-selected" class="primary" type="button">Apply to enabled</button>
               <button id="apply-all" type="button">Apply to all</button>
               <span class="menu">
                 <button id="defaults-menu-btn" type="button" aria-haspopup="true" aria-expanded="false"
@@ -432,7 +432,7 @@
                   <div id="speed-tiers" class="menu-group" role="group" aria-label="Render speed"></div>
                   <hr>
                   <button id="defaults-selected"
-                          data-help="Reset the selected cells to THIS technique's default parameters — your saved defaults for it if you have any, the recommended values otherwise. The technique itself is kept; only its knobs reset. Per-cell display choices (color, opacity, depth coloring, wireframe, skeleton, synapses) are left alone.">Defaults to selected</button>
+                          data-help="Reset the enabled cells to THIS technique's default parameters — your saved defaults for it if you have any, the recommended values otherwise. The technique itself is kept; only its knobs reset. Per-cell display choices (color, opacity, depth coloring, wireframe, skeleton, synapses) are left alone.">Defaults to enabled</button>
                   <button id="defaults-all"
                           data-help="Reset every loaded cell to THIS technique's default parameters — your saved defaults for it if you have any, the recommended values otherwise. The technique itself is kept; only its knobs reset. Per-cell display choices (color, opacity, depth coloring, wireframe, skeleton, synapses) are left alone.">Defaults to all</button>
                   <hr>
@@ -447,9 +447,9 @@
                           data-help="Forget the startup default and go back to the app default (Voxel remesh).">Clear startup default</button>
                   <hr>
                   <button id="attach-render"
-                          data-help="Save each SELECTED cell's current render settings to that cell on the server. From then on, loading the cell — in any browser, by anyone — starts it with these settings. Re-attach any time to update them.">Attach render to selected cell(s)</button>
+                          data-help="Save each ENABLED cell's current render settings to that cell on the server. From then on, loading the cell — in any browser, by anyone — starts it with these settings. Re-attach any time to update them.">Attach render to enabled cell(s)</button>
                   <button id="detach-render"
-                          data-help="Remove the render settings attached to the selected cell(s) on the server; future loads go back to the defaults.">Remove attached render</button>
+                          data-help="Remove the render settings attached to the enabled cell(s) on the server; future loads go back to the defaults.">Remove attached render</button>
                   <hr>
                   <button id="rebuild"
                           data-help="Re-fetch every loaded cell from the server under its own per-cell settings. Unlike Apply to all, this changes no settings — use it to refresh geometry after a server update while keeping each cell's rendering.">Rebuild all</button>
@@ -482,12 +482,12 @@
             <p id="mat-desc" class="panel-note"></p>
             <div class="row editor-row">
               <span class="muted">Apply to</span>
-              <button id="mat-apply-selected" type="button">selected</button>
+              <button id="mat-apply-selected" type="button">enabled</button>
               <button id="mat-apply-all" type="button">all cells</button>
             </div>
             <details id="mat-editor" class="editor">
               <summary data-help-delay="2000" data-help-side="right"
-                       data-help="Choosing a material gives it to the selected cells, or to every cell when none is selected; a cell's own Surface section can override it. Changes made here preview on the selected cells as you drag. The library is shared: a material saved here is on every user's menu.">Edit materials…</summary>
+                       data-help="Choosing a material gives it to the enabled cells, or to every cell when none is enabled; a cell's own Surface section can override it. Changes made here preview on the enabled cells as you drag. The library is shared: a material saved here is on every user's menu.">Edit materials…</summary>
               <div id="mat-fields" class="editor-fields"></div>
               <label class="field">Name <input id="mat-name" type="text" maxlength="63" placeholder="Name to save as"></label>
               <label class="field">Notes <input id="mat-desc-input" type="text" maxlength="200" placeholder="What it is for"></label>
@@ -560,7 +560,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             <p class="panel-note" id="vol-right" hidden></p>
             <div class="vol-actions">
               <button type="button" id="vol-arrange" data-help="Line the loaded volumes up along X, centered on the first in Y and Z, with a gap between them; the first volume stays put.">Side by side</button>
-              <button type="button" id="vol-align" data-help="Move every other volume so the soma of its selected cell lands on the soma of the first selected cell.">Align selected somas</button>
+              <button type="button" id="vol-align" data-help="Move every other volume so the soma of its enabled cell lands on the soma of the first enabled cell.">Align enabled somas</button>
               <button type="button" id="vol-reset" data-help="Put every volume in view back to its own placement: its own frame, unless one was set for everyone.">Reset</button>
             </div>
           </div>
@@ -612,7 +612,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <!-- Render options opens like Display & context, its ▸ the same; ⧉ beside
                it opens them in a window of their own (renderdock.js).  The render
                technique is the one setting reached for constantly, so it sits in
-               the toolbar beside them.  Picking one here applies it to the selected
+               the toolbar beside them.  Picking one here applies it to the enabled
                cells at once; the render options' own picker sets the panel for Apply. -->
           <span class="quick-render" data-fold="99">
             <button id="toggle-render" class="panel-toggle" type="button"
@@ -623,7 +623,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
                     title="Open the render options in a window of their own"
                     aria-label="Open the render options in a window of their own">&#10697;</button>
             <select id="quick-technique"
-                    title="Render technique — applied to the selected cells as soon as you pick one"></select>
+                    title="Render technique — applied to the enabled cells as soon as you pick one"></select>
           </span>
 
           <span class="tool-divider" data-fold="97" aria-hidden="true"></span>

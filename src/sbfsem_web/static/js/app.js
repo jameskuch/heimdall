@@ -2854,7 +2854,7 @@ function showEstimateChip(chip, targets, options) {
     chip.hidden = false;
     chip.textContent = '≈ …';
     chip.classList.remove('warn', 'over');
-    chip.dataset.help = 'Asking the server what building the selected cells at this Outline detail would '
+    chip.dataset.help = 'Asking the server what building the enabled cells at this Outline detail would '
       + 'cost (it answers in about a second, a few the first time for a cell never built with outlines).';
     chip.title = '';
     return true;
@@ -3415,10 +3415,10 @@ function updateScopeNote() {
   applySelected.disabled = chosen.length === 0;
   // Short, because this lives in a horizontal bar where every pixel competes.
   applySelected.textContent = chosen.length > 1
-    ? `Apply to ${chosen.length}` : 'Apply to selected';
+    ? `Apply to ${chosen.length}` : 'Apply to enabled';
 
   if (!chosen.length) {
-    note.textContent = 'nothing selected';
+    note.textContent = 'nothing enabled';
     note.dataset.help = 'These settings seed the next cell you load. '
       + 'Tick cells in the Loaded list to apply them to existing ones.';
     note.classList.remove('pending');
@@ -3432,8 +3432,8 @@ function updateScopeNote() {
     ? (chosen.length === 1 ? `matches c${chosen[0].id}` : `matches all ${chosen.length}`)
     : `${differing.length} of ${chosen.length} differ`;
   note.dataset.help = differing.length === 0
-    ? 'The controls match what the selected cells are already rendered with.'
-    : `${differing.length} of the ${chosen.length} selected cells are rendered with `
+    ? 'The controls match what the enabled cells are already rendered with.'
+    : `${differing.length} of the ${chosen.length} enabled cells are rendered with `
       + 'different settings. Apply rebuilds them.';
   note.classList.toggle('pending', differing.length > 0);
 }
@@ -3614,7 +3614,7 @@ async function applyDefaultsTo(records) {
  */
 async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
   if (!records.length) {
-    statusEl.textContent = 'Select one or more cells first';
+    statusEl.textContent = 'Enable one or more cells first';
     statusEl.className = 'status error';
     return;
   }
@@ -6427,7 +6427,7 @@ async function applyLookTo(record, vis, { whole = [], appearance = [] }, choice 
     const live = state.neurons.get(r.key);
     if (live) await drawLook(live, build.has(live.key));
   }
-  const which = choice?.scope === 'selected' ? ' selected' : '';
+  const which = choice?.scope === 'selected' ? ' enabled' : '';
   statusEl.textContent = !wholeKeys.size
     ? `${n}${which} cells are drawn with ${what}, each in its own render${placed}`
     : `${n}${which} cells are drawn as "${vis.name}"`
@@ -9464,8 +9464,8 @@ function cellPanel(record) {
       });
       const toSel = document.createElement('button');
       toSel.type = 'button';
-      toSel.textContent = '→ selected';
-      toSel.title = 'Give the selected cells this finish';
+      toSel.textContent = '→ enabled';
+      toSel.title = 'Give the enabled cells this finish';
       toSel.addEventListener('click', () => applyMaterialTo(selectedRecords(), finish.value));
       const toAll = document.createElement('button');
       toAll.type = 'button';
@@ -9990,10 +9990,10 @@ function cellPanel(record) {
   const toSelected = document.createElement('button');
   toSelected.type = 'button';
   const others = state.selection.size - (isSelected(record.key) ? 1 : 0);
-  toSelected.textContent = others > 0 ? `${others} selected` : 'selected';
+  toSelected.textContent = others > 0 ? `${others} enabled` : 'enabled';
   toSelected.disabled = others <= 0;
   toSelected.title = others > 0
-    ? `Copy c${record.id}'s appearance to the other selected cells: what is shown, colors, finish and opacity; `
+    ? `Copy c${record.id}'s appearance to the other enabled cells: what is shown, colors, finish and opacity; `
       + 'each keeps its own render technique and options'
     : 'Tick other cells first';
   // How the annotations' color goes with the look (2.103.0): each cell's own surface hue

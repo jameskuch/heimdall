@@ -94,6 +94,12 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.171.0 — 2026-12-16
+
+### Every button that acts on the enabled cells says "enabled"
+
+- **Every button that acts on those cells says so too** (the user's word, 2026-12-16): the render panel's **Apply to enabled** (and *nothing enabled*, *Enable one or more cells first*), **Defaults to enabled**, **Attach render to enabled cell(s)** and the help of Remove attached render, the technique picker's hover and the cost chip's; the materials' **→ enabled** and **enabled** and their help; Volume alignment's **Align enabled somas**; the open cell's **Apply this cell's visualization to N enabled**; the Look's **Apply enabled appearance+render** and **Apply enabled appearance only** and the status line they leave (*2 enabled cells are drawn …*); Render compare's *Send to 3D render* note. Outline detail's and Clip IPL's help say *enabled* (`render_schema.py`, `render-schema.js` made again). *Selected* is left for what it still means: an annotation chosen in the 3D view, and Find's **Add selected**, the ticked rows of its table.
+
 ## 2.170.0 — 2026-12-16
 
 ### The cell list says "enabled", not "selected"

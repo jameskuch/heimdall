@@ -6410,8 +6410,8 @@ def placement(c: Chrome, r: Report, ctx):
     c.settle(1)
 
 
-FOUR = ['Apply all appearance+render', 'Apply selected appearance+render', 'Apply all appearance only',
-        'Apply selected appearance only']
+FOUR = ['Apply all appearance+render', 'Apply enabled appearance+render', 'Apply all appearance only',
+        'Apply enabled appearance only']
 
 
 def visualizations(c: Chrome, r: Report, ctx):
@@ -6507,11 +6507,11 @@ def visualizations(c: Chrome, r: Report, ctx):
     before = looks()
     choose('selected-render')
     question = js(c, "document.querySelector('.vis-offer-question')?.textContent") or ''
-    r.check('Apply selected appearance+render asks first about the selected cell with a render of its own',
+    r.check('Apply enabled appearance+render asks first about the enabled cell with a render of its own',
             question.startswith('1 cell has a render of its own') and f'c{ctx.cell}' in question
             and f'c{ctx.traced}' not in question, question)
     choose('keep-theirs')
-    kept = c.wait_for("/2 selected cells are drawn as .*1 of them in their own render/"
+    kept = c.wait_for("/2 enabled cells are drawn as .*1 of them in their own render/"
                       ".test(document.getElementById('status').textContent)", 180)
     after = looks()
     r.check('... Keep their render: it takes the appearance and keeps its Hybrid; the cell not selected is untouched',
@@ -6555,17 +6555,17 @@ def visualizations(c: Chrome, r: Report, ctx):
     asked = js(c, 'window.__asked') or []
     r.check('... and builds no surface for the cells whose render it was not chosen on',
             int(ctx.cell) not in asked and int(ctx.traced) not in asked, asked)
-    # Apply selected appearance only: the first and the cell the look is chosen on, the third left as it is.
+    # Apply enabled appearance only: the first and the cell the look is chosen on, the third left as it is.
     select_only({first})
     widths = looks()
     js(c, "window.__asked = []")
     js(c, rclick % (json.dumps(second), json.dumps('Emphasis · Skeleton'), ''))
     c.settle(1)
     choose('selected-appearance')
-    some = c.wait_for("/^2 selected cells are drawn with .* each in its own render/"
+    some = c.wait_for("/^2 enabled cells are drawn with .* each in its own render/"
                       ".test(document.getElementById('status').textContent)", 180)
     now = looks()
-    r.check('Apply selected appearance only: the selected cells take the appearance in their own render, the rest '
+    r.check('Apply enabled appearance only: the enabled cells take the appearance in their own render, the rest '
             'nothing', some and now[first][4] == now[second][4] == 0.15 and now[third] == widths[third]
             and [now[k][0] for k in (first, second)] == [widths[k][0] for k in (first, second)]
             and int(ctx.cell) not in (js(c, 'window.__asked') or []), [widths, now])
@@ -6604,7 +6604,7 @@ def visualizations(c: Chrome, r: Report, ctx):
     doc = json.loads(file) if file else {}
     r.check('the manager saves it to a file that says what the look is (only what differs from the defaults)',
             doc.get('kind') == 'sbfsem-visualizations' and doc['visualizations'][0]['name'] == 'Check look'
-            # Emphasis · Skeleton's appearance, the last given to this cell (Apply selected appearance only).
+            # Emphasis · Skeleton's appearance, the last given to this cell (Apply enabled appearance only).
             and doc['visualizations'][0]['display'].get('skeletonWidth') == 0.15, doc)
     js(c, "window.sbfsem.serverCopy.settled()", wait=True)
     server = js(c, "fetch('/api/personal').then((r) => r.json()).then((d) => d.items.looks.value.map((v) => v.name))",
