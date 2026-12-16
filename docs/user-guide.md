@@ -2472,8 +2472,18 @@ that sends the server work for the 3D view: Apply and the toolbar's technique
 Viking, and a cell's error map being measured (`c943 · error map`). A rebuild
 the tab already holds says nothing. The title turns red if any task failed, and
 the queue goes away a few seconds after the last task ends. **Stop** shows
-while a load or restore runs and stops it; the status line above the queue
-still shows the last message and its history.
+whenever anything in the queue runs or waits, a rebuild and an error map as
+well as a load or restore, and stops all of it; the render options have the
+same **Stop** in their header, beside ⧉, in the page and in their own window.
+The status line above the queue still shows the last message and its history.
+
+**One build per cell, the newest.** Change a cell's settings while it is
+still building, and again, and the builds do not pile up: each change ends
+the build before it at once, on the server too, and only the newest
+settings are built. (Since 2.169.0; before, an older build was let go of
+only at its next check, and could hold the server's build queue.) A build
+another tab or another person is waiting for is never stopped for them:
+it goes on for whoever still wants it, and is shared, not built twice.
 
 A load into an empty viewer frames the view on the first thing of it to appear (a cell's dots or
 its surface) and frames the whole scene when it ends. You can turn, pan and zoom the view while
@@ -2496,16 +2506,25 @@ the scene's extent left it out whenever any cell had a surface, so Reset view fr
 left it out of sight. A cell with a surface is still framed on that surface alone: its rings never
 widen the view.
 
-**Stop**, at the right of the strip, ends the load at once: no further cells
-start, and every cell of the load that is not drawn yet — still fetching its
-annotations, or queued or building on the server — is dropped from the list
-as its ✕ would drop it, and its queued build is cancelled. Cells already on
-screen stay, and so does any cell that was in the list before the load
-began. A build the server has already started stops too, at its next step
-(within about a second for a Voxel remesh; a Screened Poisson solve is ended
-at once), and nothing of it is kept; a build that another tab or window is
-waiting for keeps going for that one. The strip then reads `Stopped · 37 of 207 cells
-loaded`. Ids that do not
+**Stop**, at the right of the strip, ends everything the queue lists at
+once: no further cells start, and every cell of a load that is not drawn
+yet — still fetching its annotations, or queued or building on the server —
+is dropped from the list as its ✕ would drop it, and its queued build is
+cancelled. Cells already on screen stay, and so does any cell that was in
+the list before the load began, or whose settings you changed and applied
+before the load drew it. A rebuild stops too (a setting changed,
+Apply, Apply to all): the cells not started keep their new settings, and a
+cell whose new surface was building keeps its settings and no surface; the
+status line names them, and applying the settings again builds them. An
+error map being measured stops, and says so. A build the server has already
+started stops too, at its next step (measured on c1178: 0.5 to 1 s for a
+Voxel remesh; a Screened Poisson solve is ended at once, its process
+killed), and nothing of it is kept; the page also tells the server to let go
+of everything this tab asked for, so the builds end there even if the page's
+own word is lost. A build that another tab or window is waiting for keeps
+going for that one. Until 2.169.0 Stop showed only for a load and stopped
+only the load: a rebuild beside it went on building. The strip then reads
+`Stopped · 37 of 207 cells loaded`. Ids that do not
 exist in the chosen volume are named in the status line and the rest still
 load. Two hundred cells per request is the cap. Built
 meshes are kept on the server's disk, so loading the same cells again, or

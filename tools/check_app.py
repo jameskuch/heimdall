@@ -214,6 +214,15 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
   built and drawn where its volume's placement puts it, and a placement typed in Display reaches the panes.  A
   reload keeps the placement; Reset puts every volume back in its own frame.  A volume the page may not place
   (2.92.0, ``may_place`` false) is a line with no boxes.  ``--shots DIR`` writes the two panes.
+* ``newestwins`` -- one build per cell, the newest (2.169.0): c1178 of NeitzInferiorMonkey under Screened Poisson
+  (about 27 s on a Mac), three Face caps applied 1.5 s apart while it builds; at no time are two of its builds
+  running on the server, the first two end there cancelled, and one is built, with the last settings.
+* ``stopbuild`` -- Stop mid-build (2.169.0): the same build stopped while its solver runs; the server reports the
+  job cancelled within seconds, the page has nothing under way, and (a server on this machine) the build
+  processes use no CPU 2 s later.
+* ``stopvisible`` -- Stop is shown and takes the click while a build runs (2.169.0): the render queue's and the
+  render options' header's, at 1920 x 1080, 1440 x 900, 1190 x 800, an iPad's 1024 x 768 and 820 x 1180, and 768 x 1024, and the
+  options' Stop in their own window; each press ends the build.
 """
 
 # ruff: noqa: UP031
@@ -11031,6 +11040,217 @@ def alignmentgrid(c: Chrome, r: Report, ctx):
     r.check('Flatten and the grid are put back for everyone', back == {'flatten': None, 'grid': None}, back)
 
 
+# -- one build per cell, the newest; Stop (2.169.0) ------------------------------------------------------
+
+#: The slow cell: Screened Poisson on c1178 takes about 27 s on a Mac (2026-12-16), most of it in the solver.
+SLOW = ('NeitzInferiorMonkey', 1178)
+
+
+def _activity(c: Chrome) -> dict:
+    """The server's builds, queued, running and ended, as the Settings tab's Activity has them (an admin's:
+    a check server with no sign-in is its own machine's)."""
+    return js(c, "fetch('/api/admin/activity?limit=1').then((r) => r.json()).then((a) => ({ now: a.now, "
+                 "active: a.builds.active, ended: a.builds.ended }))", wait=True)
+
+
+def _slow_jobs(c: Chrome, since: float) -> dict:
+    """The slow cell's Screened Poisson jobs asked for since `since` (server time): active and ended."""
+    a = _activity(c)
+    label = f'c{SLOW[1]} {SLOW[0]} poisson'
+    mine = lambda lines: [j for j in lines if j['label'].startswith(label) and j['created'] >= since]  # noqa: E731
+    return {'now': a['now'], 'active': mine(a['active']), 'ended': mine(a['ended'])}
+
+
+def _server_children_cpu(url: str, seconds: float = 2.0) -> float | None:
+    """CPU seconds the server's descendant processes (its build pool, MeshLab's solver) used over `seconds`;
+    None when the server is not on this machine."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.hostname not in ('127.0.0.1', 'localhost'):
+        return None
+    try:
+        pid = subprocess.run(['lsof', '-t', f'-iTCP:{parts.port or 80}', '-sTCP:LISTEN'],
+                             capture_output=True, text=True, check=False).stdout.split()[0]
+    except IndexError:
+        return None
+
+    def sample() -> dict[str, float]:
+        out = subprocess.run(['ps', '-axo', 'pid=,ppid=,time='], capture_output=True, text=True,
+                             check=False).stdout
+        rows = [line.split() for line in out.splitlines() if len(line.split()) == 3]
+        kids: dict[str, list[str]] = {}
+        for p, pp, _t in rows:
+            kids.setdefault(pp, []).append(p)
+        times = {p: t for p, _pp, t in rows}
+        found, todo = {}, list(kids.get(pid, []))
+        while todo:
+            p = todo.pop()
+            minutes, _, secs = times[p].rpartition(':')
+            found[p] = float(minutes or 0) * 60 + float(secs)
+            todo += kids.get(p, [])
+        return found
+
+    before = sample()
+    time.sleep(seconds)
+    after = sample()
+    return sum(max(0.0, t - before.get(p, 0.0)) for p, t in after.items())
+
+
+def _apply_slow(c: Chrome, key: str, faces: int) -> None:
+    """Screened Poisson at Face cap `faces` (unique per run: the server keeps built surfaces on disk), applied to
+    the slow cell alone, as a person does it in the render options."""
+    select_only(c, [key])
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), "
+          "document.querySelector('[data-level-pick=\"1\"]').click())")
+    set_control(c, 'render-method', 'poisson')
+    set_control(c, 'poisson-faces', str(faces))
+    js(c, "document.getElementById('apply-selected').click()")
+
+
+def _fresh_faces() -> int:
+    return 600_000 + int(time.time() * 10) % 300_000
+
+
+def newestwins(c: Chrome, r: Report, ctx):
+    r.start('newestwins: three settings applied fast while a cell builds leave one build, the newest')
+    boot(c, ctx.url)
+    since = _activity(c)['now']
+    key = load(c, SLOW[1], source=SLOW[0], mesh=False)
+    faces = _fresh_faces()
+    most = 0
+    for i in range(3):
+        _apply_slow(c, key, faces + i)
+        time.sleep(1.5)
+        jobs = _slow_jobs(c, since)
+        most = max(most, sum(1 for j in jobs['active'] if j['status'] == 'running'))
+    time.sleep(2.0)
+    jobs = _slow_jobs(c, since)
+    r.check('at most one of its builds runs on the server at any time', most <= 1, most)
+    r.check('one build of it is left, queued or running', len(jobs['active']) == 1,
+            [(j['id'], j['status']) for j in jobs['active']])
+    r.check('the page has one build under way', js(c, 'window.sbfsem.builds().count') == 1,
+            js(c, 'window.sbfsem.builds()'))
+    drawn = c.wait_for('window.sbfsem.renderer.meshes.has(%s)' % json.dumps(key), 240)
+    r.check('the cell is drawn', drawn)
+    render = js(c, f'{STATE}.neurons.get({json.dumps(key)}).render')
+    r.check('… with the last settings', render.get('method') == 'poisson' and render.get('poisson_faces') == faces + 2,
+            {k: render.get(k) for k in ('method', 'poisson_faces')})
+    jobs = _slow_jobs(c, since)
+    states = sorted(j['status'] for j in jobs['ended'])
+    r.check('on the server, the two earlier builds ended cancelled and one was built',
+            states.count('cancelled') >= 2 and states.count('done') == 1 and not jobs['active'], states)
+    done = [j for j in jobs['ended'] if j['status'] == 'done']
+    late = [j for j in jobs['ended'] if j['status'] == 'cancelled' and done and j['created'] > done[0]['created']]
+    r.check('the one built was asked for last', bool(done) and not late, [(j['created'], j['status']) for j in jobs['ended']])
+
+
+def stopbuild(c: Chrome, r: Report, ctx):
+    r.start('stopbuild: Stop while the server builds ends the build there')
+    boot(c, ctx.url)
+    key = load(c, SLOW[1], source=SLOW[0], mesh=False)
+    since = _activity(c)['now']
+    _apply_slow(c, key, _fresh_faces())
+    solving = False
+    end = time.time() + 90
+    while time.time() < end:
+        jobs = _slow_jobs(c, since)
+        if any(j['status'] == 'running' and 'solving' in (j['stage'] or '') for j in jobs['active']):
+            solving = True
+            break
+        time.sleep(0.5)
+    r.check('the build reaches the solver', bool(solving))
+    visible = js(c, "!document.querySelector('#load-progress .load-stop').hidden")
+    r.check('Stop shows', visible)
+    x, y, *_ = c.center('#load-progress .load-stop')
+    pressed = time.time()
+    c.click(x, y)
+    ended = None
+    while time.time() - pressed < 10:
+        jobs = _slow_jobs(c, since)
+        if not jobs['active'] and jobs['ended']:
+            ended = time.time() - pressed
+            break
+        time.sleep(0.2)
+    r.check('the server reports the build cancelled within 10 s', ended is not None
+            and all(j['status'] == 'cancelled' for j in jobs['ended']),
+            {'seconds': None if ended is None else round(ended, 2), 'ended': [j['status'] for j in jobs['ended']]})
+    r.check('the page has nothing under way, and Stop is gone', js(c, 'window.sbfsem.builds().count') == 0
+            and js(c, "document.getElementById('rp-stop').hidden"))
+    r.check('the status line says it stopped', js(c, "document.getElementById('status').textContent").startswith('Stopped'),
+            js(c, "document.getElementById('status').textContent"))
+    cpu = _server_children_cpu(ctx.url)
+    if cpu is None:
+        print('  note: the server is not on this machine: its processes were not looked at', flush=True)
+    else:
+        r.check('the server\'s build processes use no CPU 2 s after (under 0.3 s of it in 2 s)', cpu < 0.3,
+                round(cpu, 2))
+
+
+def _stop_takes_click(c: Chrome, selector: str) -> dict:
+    return js(c, """(() => { const b = document.querySelector(%s); if (!b) return { found: false };
+        const box = b.getBoundingClientRect(); const x = box.left + box.width / 2, y = box.top + box.height / 2;
+        const top = document.elementFromPoint(x, y);
+        return { found: true, hidden: b.hidden, w: Math.round(box.width), h: Math.round(box.height),
+          inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+          hit: top === b || b.contains(top) }; })()""" % json.dumps(selector))
+
+
+def stopvisible(c: Chrome, r: Report, ctx):
+    r.start('stopvisible: Stop is there and takes the click while a build runs, at every size and in a window')
+    boot(c, ctx.url)
+    key = load(c, SLOW[1], source=SLOW[0], mesh=False)
+    faces = _fresh_faces()
+    sizes = [(1920, 1080), (1440, 900), (1190, 800), (1024, 768), (820, 1180), (768, 1024)]
+    for i, (w, h) in enumerate(sizes):
+        c.emulate('mac', w, h)
+        time.sleep(0.4)
+        tier = js(c, 'document.documentElement.dataset.density')
+        _apply_slow(c, key, faces + i)
+        started = c.wait_for('window.sbfsem.builds().count > 0', 30)
+        c.wait_for("!document.querySelector('#load-progress .load-stop').hidden", 15)
+        queue = _stop_takes_click(c, '#load-progress .load-stop')
+        panel = _stop_takes_click(c, '#rp-stop')
+        r.check(f'{w} x {h} ({tier}): the queue\'s Stop is shown, on screen and takes the click',
+                started and queue.get('found') and not queue['hidden'] and queue['inside'] and queue['hit'], queue)
+        r.check(f'{w} x {h} ({tier}): the render options\' Stop too', panel.get('found') and not panel['hidden']
+                and panel['inside'] and panel['hit'], panel)
+        which = '#load-progress .load-stop' if i % 2 == 0 else '#rp-stop'
+        x, y, *_ = c.center(which)
+        c.click(x, y)
+        r.check(f'{w} x {h}: pressing it ends the build', c.wait_for('window.sbfsem.builds().count === 0', 10))
+        # A cell whose load had not drawn it yet when new settings were applied is the person's from then
+        # on: Stop keeps it (it used to be dropped as the load's, and every later size found no cell to build).
+        r.check(f'{w} x {h}: … and the cell stays, with its settings', js(c, f'{STATE}.neurons.has({json.dumps(key)})'))
+    c.emulate('mac', 1440, 900)
+    # The render options in their own window: their Stop goes with them.
+    if js(c, "!document.getElementById('panel-render').hidden"):
+        js(c, "document.getElementById('rp-close').click()")
+    x, y, *_ = c.center('#pop-render')
+    c.click(x, y)
+    moved = c.wait_for("document.getElementById('panel-render') === null", 10)
+    r.check('the render options move into their window', moved)
+    if not moved:
+        return
+    win = "window.open('', 'sbfsem-render-options')"
+    _apply_slow_from = """(() => { const w = %s; const d = w.document;
+        const m = d.getElementById('render-method'); m.value = 'poisson'; m.dispatchEvent(new Event('change', { bubbles: true }));
+        const f = d.getElementById('poisson-faces'); f.value = '%d';
+        f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new Event('change', { bubbles: true }));
+        d.getElementById('apply-selected').click(); })()"""
+    select_only(c, [key])
+    js(c, _apply_slow_from % (win, faces + len(sizes)))
+    started = c.wait_for('window.sbfsem.builds().count > 0', 30)
+    state = js(c, """(() => { const w = %s; const b = w.document.getElementById('rp-stop');
+        if (!b) return { found: false }; const box = b.getBoundingClientRect();
+        return { found: true, hidden: b.hidden, display: w.getComputedStyle(b).display,
+          inside: box.left >= 0 && box.top >= 0 && box.right <= w.innerWidth && box.bottom <= w.innerHeight }; })()"""
+               % win)
+    r.check('in the window, its Stop shows while the build runs', started and state.get('found')
+            and not state['hidden'] and state['display'] != 'none' and state['inside'], state)
+    js(c, "%s.document.getElementById('rp-stop').click()" % win)
+    r.check('… and ends it', c.wait_for('window.sbfsem.builds().count === 0', 10))
+    r.check('… and hides again', c.wait_for("%s.document.getElementById('rp-stop').hidden" % win, 5))
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -11102,6 +11322,9 @@ SECTIONS = {
     'alignmentfull': alignmentfull,
     'settingslayout': settingslayout,
     'cellpick': cellpick,
+    'newestwins': newestwins,
+    'stopbuild': stopbuild,
+    'stopvisible': stopvisible,
 }
 
 

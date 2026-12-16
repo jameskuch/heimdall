@@ -24,9 +24,11 @@
  * the last one ends.  The status line keeps its own final report.
  *
  * Stop (asked for in #ai-requests on 2026-10-14: "how do I cancel the generation of the
- * entire batch?") stops every load the queue shows: each run's `onStop` drops what the
- * load has not drawn, and a stopped run starts no further cells.  A run with no `onStop`
- * (a rebuild, an error map) has no Stop of its own.
+ * entire batch?") stops every task the queue shows: each run's `onStop` drops what the
+ * load has not drawn, a stopped run starts no further cells, and the page's `onStopAll`
+ * ends every build and measurement under way, on the server too (app.js stopEverything).
+ * Until 2.169.0 a run with no `onStop` (a rebuild, an error map) had no Stop, and the Stop
+ * a load showed beside it left it building: Stop shows now whenever anything runs.
  *
  * The bookkeeping is node-tested (tests/js/test_loadprogress.mjs) against a stand-in for
  * the page.
@@ -153,7 +155,7 @@ export class LoadProgress {
    * @param {HTMLElement} root  the queue's container, hidden while idle
    * @param {{ now?: () => number }} [options]  `now`, the clock (tests)
    */
-  constructor(root, { now = () => Date.now() } = {}) {
+  constructor(root, { now = () => Date.now(), onStopAll = null, onActive = null } = {}) {
     this.root = root;
     this.title = root.querySelector('.load-title');
     // The overall bar, and its line of text under it.
@@ -169,12 +171,32 @@ export class LoadProgress {
     this.colors = 0;         // the next line's color
     this.serial = 0;
     this.lines = new Map();  // a task's uid -> its line's elements
+    // What else Stop ends (the page's builds), and who hears that the queue started or ended.
+    this.onStopAll = onStopAll;
+    this.onActive = onActive;
+    this.active = false;     // anything listed and not stopped
+    this.extraStop = false;  // the page has builds under way that no line lists yet
     this.stopButton?.addEventListener('click', () => this.stop());
   }
 
-  /** Stop every load in progress. */
+  /** Stop every task in progress, and whatever else the page says Stop ends. */
   stop() {
     for (const run of this.runs) run.stop();
+    this.onStopAll?.();
+  }
+
+  /** The page has builds under way (or none): Stop shows while it has, lines or not. */
+  showStop(on) {
+    this.extraStop = !!on;
+    if (this.stopButton && !this.root.hidden) {
+      this.stopButton.hidden = !(on || this.active);
+    }
+  }
+
+  _setActive(on) {
+    if (this.active === on) return;
+    this.active = on;
+    try { this.onActive?.(on); } catch (error) { console.error(error); }
   }
 
   /** A task's bookkeeping: its line's color is dealt now and kept for its life. */
@@ -313,13 +335,16 @@ export class LoadProgress {
     const live = runs.filter((r) => !r.ended && !(r.stopped && !r.cells.size));
 
     if (!live.length) {
+      this._setActive(false);
       this.finish(total, done - dropped, failed, stopped, runs);
       return;
     }
     this.tick(true);
     this.root.hidden = false;
     this.root.classList.remove('finished', 'has-failures');
-    if (this.stopButton) this.stopButton.hidden = !live.some((r) => r.stoppable && !r.stopped);
+    const going = live.some((r) => !r.stopped);
+    this._setActive(going);
+    if (this.stopButton) this.stopButton.hidden = !(going || this.extraStop);
     const verbs = new Set(live.map((r) => r.verb));
     const verb = verbs.size === 1 ? live[0].verb : 'Rendering';
     const nouns = new Set(live.map((r) => r.noun));
@@ -398,7 +423,8 @@ export class LoadProgress {
   finish(total, done, failed, stopped = false, runs = [...this.runs]) {
     this.tick(false);
     this.lines.clear();
-    if (this.stopButton) this.stopButton.hidden = true;
+    // A build the page still has under way that no line lists keeps Stop on the report.
+    if (this.stopButton) this.stopButton.hidden = !this.extraStop;
     if (!total) { this.root.hidden = true; return; }
     this.root.hidden = false;
     this.root.classList.add('finished');

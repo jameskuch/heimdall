@@ -46,6 +46,20 @@ of points the same way (2.56.5).  Until 2.56.4 a running build could not be stop
 2026-12-12 Screened Poisson builds the page had let go of ran for 20 minutes and
 kept the server's four cores busy.  Work between its steps runs on (numpy cannot
 be interrupted), and a build another request is waiting on keeps going.
+
+A page names itself (2.169.0): a request that carries a ``holder`` (the page's own id,
+``?page=`` on the mesh route) is counted as that page's, and one with a ``slot`` (that
+page's 3D render of one cell, volume and ID) replaces whatever the page asked for in the
+same slot before: a person who changes a cell's settings three times while it builds
+leaves one build of it running, the newest, and the others are let go of on the server
+at once, without waiting for the page to say so.  A page's hold on a job is counted, so
+that page asking for the same render twice and letting go once still holds it; another
+page's hold (a second tab, another person) is never let go of by this one, and a build
+anyone else still waits on keeps going (the rule since 2.56.4).  The page's Stop lets go
+of everything it holds at once (:meth:`MeshJobStore.release`).  Measured on c1178 of
+NeitzInferiorMonkey on a Mac (2026-12-16): a stopped Voxel remesh ended 0.45 to 1.0 s
+after the stop, contouring or after it, and a stopped Screened Poisson 0.34 to 0.44 s,
+its solver's process killed, the build process idle again within a second.
 """
 
 from __future__ import annotations
@@ -179,6 +193,9 @@ class MeshJob:
     #: A running job of a :data:`STOPPABLE_KINDS` kind was asked to stop: it
     #: stops at its next :func:`sbfsem.progress.check_stop`.
     stop_asked: bool = False
+    #: The requests among ``waiters`` that named the page that asked (``holder``):
+    #: how many each page holds.  What a page lets go of is its own, and only its own.
+    holders: dict[str, int] = field(default_factory=dict)
     #: Polls waiting for the job to end (:meth:`MeshJobStore.wait`): each is called
     #: once, from the thread that ends it, under the store's lock.
     watchers: list[Callable[[], None]] = field(default_factory=list, repr=False, compare=False)
@@ -238,6 +255,11 @@ class MeshJobStore:
         # What the machine has free (MB, None where it cannot say).
         self._available_mb = available_mb
         self._by_key: dict[Hashable, str] = {}
+        # A page's slot (its 3D render of one cell) -> the job it asked for last there.
+        self._slots: dict[Hashable, str] = {}
+        # The newest `order` each slot was asked under: a request that left the page before
+        # another of the same slot but arrived after it never takes the slot from it.
+        self._slot_order: dict[Hashable, int] = {}
         self._lock = threading.Lock()
         self.workers = max(1, int(workers or DEFAULT_WORKERS))
         self.memory_mb = float(memory_mb or DEFAULT_MEMORY_MB)
@@ -256,7 +278,9 @@ class MeshJobStore:
         self._on_end = on_end
 
     def submit(self, key: Hashable, fn: Callable[[], Any], *, weight_mb: float = 0.0,
-               kind: str = "mesh", label: str = "", user: str | None = None) -> MeshJob:
+               kind: str = "mesh", label: str = "", user: str | None = None,
+               holder: str | None = None, slot: Hashable | None = None,
+               order: int | None = None) -> MeshJob:
         """Start a build, or return the live/finished job for the same request.
 
         A job that errored or was cancelled does not block a retry: only
@@ -269,9 +293,20 @@ class MeshJobStore:
         until it fits beside what is already running (a build heavier than
         the whole budget still runs -- alone).  ``user`` is who asked (the
         signed-in name, or None): kept on the job, and added to one it joins.
+
+        ``holder`` names the page that asked (counted in ``MeshJob.holders``, so
+        :meth:`cancel` and :meth:`release` let go of that page's hold only).  ``slot``
+        (with a holder) is what the request is for on that page, its 3D render of one
+        cell: the job the page asked for in the same slot before is let go of now, by
+        every hold the page had on it, and stops unless another request waits on it.
+        ``order`` is the page's number for the request, larger for a later one: two
+        requests in the air at once can arrive the other way round, and one arriving
+        under a smaller number than the slot's newest is an older draw's, already
+        retired on the page.  It takes nothing from the slot (the page lets go of it).
         """
         with self._lock:
             self._sweep()
+            job = None
             existing_id = self._by_key.get(key)
             if existing_id is not None:
                 existing = self._jobs.get(existing_id)
@@ -281,12 +316,36 @@ class MeshJobStore:
                         existing.waiters += 1
                         if user and user not in existing.users:
                             existing.users.append(user)
-                    return existing
-            job = MeshJob(id=uuid.uuid4().hex[:12], key=key, kind=kind, label=label,
-                          weight_mb=max(0.0, float(weight_mb)), users=[user] if user else [])
-            self._jobs[job.id] = job
-            self._by_key[key] = job.id
-        self._pool.submit(self._run, job, fn)
+                        if holder:
+                            existing.holders[holder] = existing.holders.get(holder, 0) + 1
+                    job = existing
+            started = job is None
+            if job is None:
+                job = MeshJob(id=uuid.uuid4().hex[:12], key=key, kind=kind, label=label,
+                              weight_mb=max(0.0, float(weight_mb)), users=[user] if user else [],
+                              holders={holder: 1} if holder else {})
+                self._jobs[job.id] = job
+                self._by_key[key] = job.id
+            stale = (holder and slot is not None and order is not None
+                     and order < self._slot_order.get(slot, order))
+            if stale:
+                log.info("%s job %s (%s) asked for after a newer request of the same page: "
+                         "the slot keeps the newer", job.kind, job.id, job.label or "-")
+            elif holder and slot is not None:
+                if order is not None:
+                    self._slot_order[slot] = order
+                earlier_id = self._slots.get(slot)
+                self._slots[slot] = job.id
+                earlier = self._jobs.get(earlier_id) if earlier_id and earlier_id != job.id else None
+                if earlier is not None and not earlier.ended:
+                    held = earlier.holders.pop(holder, 0)
+                    if held:
+                        log.info("%s job %s (%s) replaced by %s for the page that asked: "
+                                 "let go of after %.0f s", earlier.kind, earlier.id,
+                                 earlier.label or "-", job.id, earlier.seconds)
+                        self._let_go(earlier, held)
+        if started:
+            self._pool.submit(self._run, job, fn)
         return job
 
     def _fits(self, job: MeshJob) -> bool:
@@ -508,7 +567,7 @@ class MeshJobStore:
                     job.watchers.remove(wake)
         return job.ended
 
-    def cancel(self, job_id: str) -> bool:
+    def cancel(self, job_id: str, holder: str | None = None) -> bool:
         """Let go of a job; stop it when nobody else waits on it.
 
         A queued job is cancelled at once; a running one of a
@@ -516,32 +575,69 @@ class MeshJobStore:
         (:func:`sbfsem.progress.check_stop`).  A build two requests joined (two
         tabs, two people, the same surface) used to be stopped by the first one's
         cancel -- a cell unloaded in one tab left the other with no surface and no
-        error; now it is stopped only by the last.
+        error; now it is stopped only by the last.  With ``holder`` (2.169.0) the
+        cancel lets go of one of that page's holds on the job, and of nothing when it
+        holds none (a slot already replaced it, or Stop let go of it): a page's late
+        or repeated cancel never takes another's hold.  Answers whether the job was
+        stopped or cancelled by this.
         """
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is not None and job.status == "running" and job.kind in STOPPABLE_KINDS:
-                # Work in steps: the last one waiting asks it to stop at its next step.
-                job.waiters -= 1
-                if job.waiters > 0:
+            if job is None or job.ended:
+                return False
+            if holder:
+                held = job.holders.get(holder, 0)
+                if held <= 0:
                     return False
-                if not job.stop_asked:
-                    log.info("%s job %s (%s) asked to stop after %.0f s, during %r", job.kind,
-                             job.id, job.label or "-", job.seconds, job.stage)
-                job.stop_asked = True
-                return True
-            if job is not None and job.status == "queued":
-                job.waiters -= 1
-                if job.waiters > 0:
-                    return False
-                job.status, job.finished = "cancelled", time.time()
-                if job.waiting == "worker":
-                    job.waiting = ""
-                self._gate.notify_all()
-                _wake(job)
-                self._record_end(job)
-                return True
-            return False
+                if held == 1:
+                    del job.holders[holder]
+                else:
+                    job.holders[holder] = held - 1
+            return self._let_go(job, 1)
+
+    def release(self, holder: str) -> int:
+        """Let go of every hold page ``holder`` has on a queued or running job (the
+        page's Stop, 2.169.0), and forget its slots.  Each job stops unless another
+        request still waits on it.  Answers how many jobs were stopped or cancelled."""
+        stopped = 0
+        with self._lock:
+            for job in list(self._jobs.values()):
+                held = job.holders.pop(holder, 0)
+                if held and not job.ended and self._let_go(job, held):
+                    stopped += 1
+            # A slot names its page (the route's ("render", page, volume, id)).
+            for slot in [s for s in self._slots if isinstance(s, tuple) and holder in s]:
+                self._slots.pop(slot, None)
+                self._slot_order.pop(slot, None)
+        if stopped:
+            log.info("page %s let go of everything it held: %d job(s) stopped", holder, stopped)
+        return stopped
+
+    def _let_go(self, job: MeshJob, n: int) -> bool:
+        """``n`` of the requests waiting on ``job`` leave; the last one out stops it.
+        Called under the lock.  Answers whether the job was stopped or cancelled."""
+        if job.status == "running" and job.kind in STOPPABLE_KINDS:
+            # Work in steps: the last one waiting asks it to stop at its next step.
+            job.waiters -= n
+            if job.waiters > 0:
+                return False
+            if not job.stop_asked:
+                log.info("%s job %s (%s) asked to stop after %.0f s, during %r", job.kind,
+                         job.id, job.label or "-", job.seconds, job.stage)
+            job.stop_asked = True
+            return True
+        if job.status == "queued":
+            job.waiters -= n
+            if job.waiters > 0:
+                return False
+            job.status, job.finished = "cancelled", time.time()
+            if job.waiting == "worker":
+                job.waiting = ""
+            self._gate.notify_all()
+            _wake(job)
+            self._record_end(job)
+            return True
+        return False
 
     def close(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
@@ -553,3 +649,7 @@ class MeshJobStore:
                 self._jobs.pop(job_id, None)
                 if self._by_key.get(job.key) == job_id:
                     self._by_key.pop(job.key, None)
+        for slot, job_id in list(self._slots.items()):
+            if job_id not in self._jobs:
+                self._slots.pop(slot, None)
+                self._slot_order.pop(slot, None)

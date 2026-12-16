@@ -613,7 +613,7 @@ function jobFailure(job, what) {
  * and `error.serverDetail` carry the parts of its message.
  */
 export async function pollJob(start, {
-  label = 'working…', what = 'job', signal, alive, onStatus, onSubmitted, timing,
+  label = 'working…', what = 'job', signal, alive, onStatus, onSubmitted, timing, page,
 } = {}) {
   const {
     first, every, wait, giveUp, requestTimeout, stallTimeout, downloadTries, now: clock,
@@ -621,8 +621,11 @@ export async function pollJob(start, {
   // A poll that waits on the server is sent at once; the server answers when there is news.
   const firstDelay = wait > 0 ? 0 : first;
   const begin = typeof start === 'function' ? start : () => start;
+  // `page` (2.169.0): the job was asked for as this page's (`?page=`), and is let go of
+  // as the page's, so a cancel the server has already done for it is not done twice.
   const cancel = (jobId) => {
-    fetch(`/api/mesh-jobs/${jobId}`, { method: 'DELETE' }).catch(() => {});
+    const own = page ? `?page=${encodeURIComponent(page)}` : '';
+    fetch(`/api/mesh-jobs/${jobId}${own}`, { method: 'DELETE' }).catch(() => {});
   };
   const stopped = (jobId, message) => {
     if (jobId) cancel(jobId);
@@ -1063,12 +1066,26 @@ export const api = {
     }
     return response.json();
   },
-  mesh: async (source, id, opts = {}, { alive, signal, onStatus, onSubmitted } = {}) => {
+  /**
+   * `page` (2.169.0, the page's own id): the build is this page's 3D render of the cell,
+   * and the server lets go of the page's earlier builds of it the moment it is asked for.
+   * `order`, the draw's number (larger for a later one): a request that arrives after a
+   * later one of the cell, both in the air at once, does not replace it on the server.
+   */
+  mesh: async (source, id, opts = {}, { alive, signal, onStatus, onSubmitted, page, order } = {}) => {
+    const own = page ? { ...opts, page, ...(order != null ? { order } : {}) } : opts;
     const job = await pollJob(
-      () => getJSON(`/api/neurons/${source}/${id}/mesh-job${q(opts)}`, `meshing c${id}…`),
-      { label: `meshing c${id}…`, what: `c${id} build`, alive, signal, onStatus, onSubmitted });
+      () => getJSON(`/api/neurons/${source}/${id}/mesh-job${q(own)}`, `meshing c${id}…`),
+      { label: `meshing c${id}…`, what: `c${id} build`, alive, signal, onStatus, onSubmitted, page });
     return job.mesh;
   },
+  /**
+   * The page's Stop (2.169.0): the server lets go of every build the page asked for as
+   * its own (`page`), each stopped unless another tab or person waits on it.  Resolves
+   * with how many it stopped, or null when the server could not be asked.
+   */
+  releasePage: (page) => fetch(`/api/mesh-jobs?page=${encodeURIComponent(page)}`, { method: 'DELETE' })
+    .then((r) => (r.ok ? r.json() : null)).then((b) => (b ? b.stopped : null)).catch(() => null),
   /**
    * Have the server keep the whole-cell grid of the render `opts` describes, built
    * in the background when it has none (`GET .../grid-job`): asked when move mode

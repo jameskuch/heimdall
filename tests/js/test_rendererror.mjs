@@ -189,6 +189,12 @@ test('a failed measurement says what failed; an aborted one says nothing', async
   t.map.surfaceDrawn(cell(), mesh, {});
   await flush();
   assert.equal(t.map.statusOf('i:943').status, 'measuring', 'left as it was: the next draw decides');
+  // The page's Stop (2.169.0) is said: the map is not left reading "measuring".
+  const u = setup({ fail: Object.assign(new Error('stopped'), { aborted: true, pageStop: true }) });
+  u.map.surfaceDrawn(cell(), mesh, {});
+  await flush();
+  assert.equal(u.map.statusOf('i:943').status, 'failed');
+  assert.match(u.map.statusOf('i:943').message, /^Stopped before it was measured/);
 });
 
 test('turning it off draws the surface plain and takes the rims away; on again paints from the map it has', async () => {

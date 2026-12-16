@@ -36,13 +36,14 @@ const {
   LoadProgress, MAX_LINES, PHASE, TASK_COLORS, elapsedText, jobProgress, stageFraction,
 } = await load('loadprogress.js');
 
-function strip({ now } = {}) {
+function strip({ now, onStopAll, onActive } = {}) {
   const parts = {
     '.load-title': element(), progress: element(), '.load-cells': element(), '.load-stop': element(),
     '.load-overall-text': element(),
   };
   const root = { ...element(), querySelector: (selector) => parts[selector] };
-  return { strip: new LoadProgress(root, now ? { now } : {}), parts, root };
+  const options = { ...(now ? { now } : {}), onStopAll, onActive };
+  return { strip: new LoadProgress(root, options), parts, root };
 }
 
 /** The lines drawn: each task's name, stage, state, color and bar width. */
@@ -204,17 +205,63 @@ test('a draw a newer one took over leaves the queue without counting, done or fa
   assert.equal(parts['.load-title'].textContent, 'Rebuilt 1 cell');
 });
 
-test('Stop shows only for a run that can be stopped', () => {
+test('Stop shows for every kind of run, a rebuild and an error map too (2.169.0)', () => {
   const { strip: bar, parts } = strip();
   const rebuild = bar.begin(1, { verb: 'Rebuilding' });
   rebuild.cell(1, 'V/1');
-  assert.equal(parts['.load-stop'].hidden, true, 'a rebuild has no Stop of its own');
+  assert.equal(parts['.load-stop'].hidden, false, 'a rebuild shows Stop: until 2.169.0 it had none');
   const load = bar.begin(1, { onStop: () => {} });
   load.cell(2, 'V/2');
   assert.equal(parts['.load-stop'].hidden, false);
   assert.equal(parts['.load-title'].textContent, 'Rendering 0 of 2 cells', 'two kinds of run at once');
   rebuild.end();
   load.end();
+  const measure = bar.begin(1, { verb: 'Measuring', noun: 'error map', suffix: 'error map' });
+  measure.cell(3, 'V/3');
+  assert.equal(parts['.load-stop'].hidden, false, 'an error map shows Stop');
+  measure.end();
+});
+
+test('Stop stops every run, the ones with no onStop too, and the page\'s builds', () => {
+  let pageStops = 0;
+  const { strip: bar, parts } = strip({ onStopAll: () => { pageStops += 1; } });
+  const rebuild = bar.begin(3, {
+    verb: 'Rebuilding', waiting: [{ id: 2, key: 'V/2' }, { id: 3, key: 'V/3' }],
+  });
+  rebuild.cell(1, 'V/1');
+  let loadStopped = 0;
+  const load = bar.begin(1, { onStop: () => { loadStopped += 1; } });
+  load.cell(4, 'V/4');
+  bar.stop();
+  assert.equal(pageStops, 1, 'the page is told once');
+  assert.equal(loadStopped, 1);
+  assert.ok(rebuild.stopped && load.stopped, 'both runs are stopped');
+  assert.equal(rebuild.queue.size, 0, 'the rebuild\'s waiting cells will not start');
+  assert.equal(parts['.load-stop'].hidden, true, 'nothing left to stop');
+  assert.match(parts['.load-title'].textContent, /^Stopped/);
+});
+
+test('the page says it is busy or idle, and Stop follows builds no line lists', () => {
+  const heard = [];
+  const { strip: bar, parts, root } = strip({ onActive: (on) => heard.push(on) });
+  const run = bar.begin(1, { verb: 'Rebuilding' });
+  const cell = run.cell(1, 'V/1');
+  assert.equal(bar.active, true);
+  cell.done(true);
+  run.end();
+  assert.deepEqual(heard, [true, false]);
+  // A new run: the page has a build no line lists yet, Stop shows for it as well.
+  const again = bar.begin(1, { verb: 'Rebuilding' });
+  again.cell(2, 'V/2');
+  bar.showStop(true);
+  assert.equal(parts['.load-stop'].hidden, false);
+  again.stop();
+  bar.showStop(true);
+  assert.equal(root.hidden, false);
+  assert.equal(parts['.load-stop'].hidden, false, 'still a build the page holds: Stop stays');
+  bar.showStop(false);
+  assert.equal(parts['.load-stop'].hidden, true);
+  again.end();
 });
 
 test('an error map is its own kind of task', () => {

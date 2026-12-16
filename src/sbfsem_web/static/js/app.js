@@ -127,6 +127,7 @@ import { installSelectPicker } from './selectpicker.js';
 import { buildSkeletonCheck, skeletonCheckSummary, forgetSkeletonCheck } from './skeletoncheck.js';
 import { showAnnotators, closeAnnotators } from './annotators.js';
 import { LoadProgress, PHASE, stageText } from './loadprogress.js';
+import { CellBuilds, STOPPED, makePageId } from './cellbuilds.js';
 import { ShiftController, onlyShiftKeys } from './shiftcontrol.js';
 import { buildShiftPanel, shiftSummary } from './shiftpanel.js';
 import { pickShiftText } from './shiftlayer.js';
@@ -336,6 +337,20 @@ const skeletonCache = new Map();
 const flatSkeletonCache = new Map();
 // The newest draw of each cell: an older one still waiting on a build stands down.
 const draws = new DrawTokens();
+// This tab's own id to the server (2.169.0): its 3D render's build of a cell replaces the
+// one it asked for before, there too, and Stop lets go of all it holds (cellbuilds.js).
+const PAGE_ID = makePageId();
+// One build per cell, the newest, aborted at once when a newer one begins; every one of
+// them, and the error maps' measurements, ended by Stop (`stopEverything`).
+const cellBuilds = new CellBuilds({ onChange: () => showStopButtons() });
+// Stop pressed: a batch of rebuilds (Apply to all, settings for several cells) started
+// before it starts no further cell.
+let stopEpoch = 0;
+// The cells each load under way has added and not drawn yet (its `started`): what its Stop
+// drops.  A cell the person rebuilds meanwhile (new settings applied before the load's first
+// surface arrived) is theirs from then on, not the load's: Stop keeps it with its settings
+// and no surface, as it keeps any rebuild (2.169.0; it used to be unloaded).
+const loadsUnderway = new Set();
 
 // Short tags for the loaded list, so differing render styles are visible at a
 // glance instead of only after selecting each neuron.
@@ -444,7 +459,7 @@ async function volumeFlattenChanged(source) {
   if (source === state.source) await applyVolumeFlatten(source);
   if (!iplFlat || before !== iplFlat) return;
   const sheets = display?.flattenChanged();
-  for (const record of [...state.neurons.values()].filter((r) => r.source === source)) await rebuildOne(record);
+  await rebuildEach([...state.neurons.values()].filter((r) => r.source === source));
   await sheets;
   await updateFlatNote();
 }
@@ -851,17 +866,29 @@ async function boot() {
       const task = lazyTask(record, { verb: 'Measuring', noun: 'error map', suffix: 'error map' });
       task.stage('asking the server');
       let result = 'failed';
+      // Stop ends it too (cellbuilds.js), as well as the error map's own stop.
+      const own = new AbortController();
+      const relay = () => own.abort(signal?.reason);
+      if (signal?.aborted) relay();
+      signal?.addEventListener('abort', relay, { once: true });
+      const untrack = cellBuilds.track(own);
       try {
         const answer = await api.deviationJob(record.source, record.id, options, {
-          signal, alive: () => state.neurons.has(record.key),
+          signal: own.signal, alive: () => state.neurons.has(record.key),
           onStatus: (job) => { task.job(job); onStatus?.(job); },
         });
         result = 'drawn';
         return answer;
       } catch (error) {
-        if (error?.aborted) result = 'skipped';
+        if (error?.aborted) {
+          result = 'skipped';
+          // Stop, not the map's own stop or an unload: the map says so (rendererror.js).
+          if (own.signal.reason === STOPPED && !signal?.aborted) error.pageStop = true;
+        }
         throw error;
       } finally {
+        untrack();
+        signal?.removeEventListener('abort', relay);
         task.end(result);
       }
     },
@@ -1448,6 +1475,7 @@ async function restoreSession(saved, { workspace = false, automatic = false } = 
     // put back in the saved order afterwards, whatever order they finished.
     // Cells this restore added to the list, until each is drawn: what Stop drops.
     const started = new Set();
+    loadsUnderway.add(started);
     const strip = loadStrip().begin(saved.neurons.length, {
       verb: 'Restoring', onStop: () => stopLoad(started),
       waiting: saved.neurons.map((n) => ({ id: n.id, key: keyOf(n.source, n.id) })),
@@ -1529,7 +1557,7 @@ async function restoreSession(saved, { workspace = false, automatic = false } = 
         record.visible = entry.visible !== false;
         record.opacity = entry.opacity ?? record.opacity;
         if (!listed) started.add(key);
-        await addToScene(record, { frame: false, progress: cell, framing });
+        await addToScene(record, { frame: false, progress: cell, framing, load: started });
         if (strip.stopped && !state.neurons.has(key)) {
           dropped = true;
           return;
@@ -1549,6 +1577,7 @@ async function restoreSession(saved, { workspace = false, automatic = false } = 
       }
     }, { stopped: () => strip.stopped });
     strip.end();
+    loadsUnderway.delete(started);
     checkFreshness(saved.neurons.map((n) => state.neurons.get(keyOf(n.source, n.id))));
     const ordered = saved.neurons
       .map((n) => keyOf(n.source, n.id)).filter((k) => state.neurons.has(k));
@@ -2269,8 +2298,54 @@ async function inParallel(items, limit, fn, { stopped = null } = {}) {
 let loadProgress = null;
 /** The render queue over the viewport, made on first use. */
 function loadStrip() {
-  loadProgress ??= new LoadProgress($('load-progress'));
+  loadProgress ??= new LoadProgress($('load-progress'), {
+    onStopAll: () => stopEverything(), onActive: () => showStopButtons(),
+  });
   return loadProgress;
+}
+
+/**
+ * Stop (2.169.0): the render queue's and the render options' Stop.  Every build and
+ * measurement this tab has under way ends, each load and batch starts no further cell, and
+ * the server is told to let go of everything this tab holds, so the builds end there too
+ * (each in about a second, at its next step; one another tab or person still waits on goes
+ * on for them).  Until then the queue's Stop stopped the loads only, and a rebuild after a
+ * settings change, Apply to all or an error map had no Stop at all.  A cell whose new
+ * surface was building keeps its settings and no surface, as its line says.
+ */
+let stopping = false;
+function stopEverything() {
+  if (stopping) return;
+  stopping = true;
+  try {
+    stopEpoch += 1;
+    const pending = [...cellBuilds.byKey.keys()];
+    const ended = cellBuilds.stopAll();
+    loadProgress?.stop();
+    renderNeuronListWhenIdle();
+    const unbuilt = pending.map((key) => state.neurons.get(key))
+      .filter((r) => r && !renderer.meshes.has(r.key) && !r.surfaceDeferred);
+    const note = unbuilt.length
+      ? `; ${describeCells(unbuilt)}: settings kept, no surface built (apply them again to build it)`
+      : '';
+    statusEl.textContent = `Stopped ${ended || 'every'} build${ended === 1 ? '' : 's'}${note}`;
+    statusEl.className = 'status';
+    api.releasePage(PAGE_ID).then((n) => {
+      if (n) console.info(`the server let go of ${n} build(s) of this tab`);
+    });
+    holdStatusLine();
+  } finally {
+    stopping = false;
+    showStopButtons();
+  }
+}
+
+/** The render options' Stop shows whenever the queue's does: while anything builds or waits. */
+function showStopButtons() {
+  const busy = cellBuilds.count > 0 || !!loadProgress?.active;
+  const button = $('rp-stop');
+  if (button) button.hidden = !busy;
+  loadProgress?.showStop(busy);
 }
 
 /** Load a set of structure IDs of the current volume (see loadCells). */
@@ -2348,6 +2423,7 @@ async function loadCells(entries) {
   progress('');
   // Cells this load added to the list, until each is drawn: what Stop drops.
   const started = new Set();
+  loadsUnderway.add(started);
   const strip = loadStrip().begin(total, {
     onStop: () => stopLoad(started), waiting: entries.map(({ source, id }) => ({ id, key: keyOf(source, id) })),
   });
@@ -2384,7 +2460,7 @@ async function loadCells(entries) {
       }
       const record = upsertNeuron(detail, settings);
       if (!listed) started.add(key);
-      await addToScene(record, { frame: false, progress: cell, framing });
+      await addToScene(record, { frame: false, progress: cell, framing, load: started });
       if (strip.stopped && !state.neurons.has(key)) {
         dropped = true;
         return;
@@ -2406,6 +2482,7 @@ async function loadCells(entries) {
     }
   }, { stopped: () => strip.stopped });
   strip.end();
+  loadsUnderway.delete(started);
   checkFreshness(entries.map(({ source, id }) => state.neurons.get(keyOf(source, id))));
 
   // Frame once at the end rather than after each, or a batch load walks the
@@ -3011,6 +3088,8 @@ function buildRenderPanel() {
   for (const button of $('rp-levels').querySelectorAll('[data-level-pick]')) {
     button.addEventListener('click', () => setPanelLevel(Number(button.dataset.levelPick)));
   }
+  // The render queue's Stop, in the options' header too (it goes into their window with them).
+  $('rp-stop')?.addEventListener('click', () => stopEverything());
   renderDock = new RenderDock({
     panel: $('panel-render'),
     home: document.querySelector('#view-render .tool-panels'),
@@ -3602,8 +3681,11 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
   const run = changed.length > 1
     ? loadStrip().begin(changed.length, { verb: 'Rebuilding', first: 'asking the server', waiting: waitingTasks(changed) })
     : null;
+  const epoch = stopEpoch;
   try {
     for (const record of changed) {
+      // Stop pressed: the cells not started are left as they are, set and not built.
+      if (stopEpoch !== epoch) break;
       renderer.removeMesh(record.key);
       const result = run ? await drawAsTask(run, record, { frame: false }) : await addToScene(record, { frame: false });
       if (result === 'failed') failed.push(record);
@@ -3615,6 +3697,8 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
   renderNeuronListWhenIdle();
   updateScopeNote();
   persist();
+  // Stopped: the status line says what Stop did (stopEverything), not "rebuilt".
+  if (stopEpoch !== epoch) return;
   if (failed.length) {
     // addToScene said why on the banner over the render; do not say "rebuilt" over it.
     statusEl.textContent = `Rebuilt ${changed.length - failed.length} of ${changed.length} `
@@ -3713,7 +3797,7 @@ async function iplMethodChanged() {
     drawsIplDepth(normalizeRender(r.render)) || flatFor(r) === 'warp'));
   // The flattened sheets lie where the method puts them too.
   const sheets = iplFlat ? display?.flattenChanged() : null;
-  for (const record of depthDrawn) await rebuildOne(record);
+  await rebuildEach(depthDrawn);
   await sheets;
   if (depthDrawn.length) {
     statusEl.textContent = `IPL depth ${iplMethodWords()}: redrew ${describeCells(depthDrawn)}`;
@@ -3755,7 +3839,7 @@ async function setIplFlat(on, { why = '' } = {}) {
   const records = [...state.neurons.values()];
   statusEl.textContent = `${on ? 'Flattening' : 'Unflattening'} the IPL: drawing ${describeCells(records)}…`;
   statusEl.className = 'status busy';
-  for (const record of records) await rebuildOne(record);
+  await rebuildEach(records);
   await sheets;
   if (records.length && !display?.holdLimits) renderer.resetView();
   await updateFlatNote();
@@ -3968,7 +4052,7 @@ async function drawAsTask(run, record, options = {}) {
 const waitingTasks = (records) => records.map((r) => ({ id: r.id, key: r.key, label: r.summary?.label }));
 
 async function drawToScene(record, {
-  frame = true, progress = null, framing = null, extrasEarly = false,
+  frame = true, progress = null, framing = null, extrasEarly = false, load = null,
 } = {}) {
   // A batch that took its cells before one was unloaded (Apply to all, Copy to)
   // reaches that cell with nothing left to draw it into: its load generation is
@@ -3986,7 +4070,12 @@ async function drawToScene(record, {
   // running starts another, which retires this one -- the older build used to
   // be able to land last.
   const drawn = draws.begin(record.key);
-  const current = () => sameLoad() && draws.current(record.key, drawn);
+  // And the server's build of it: the older draw's is let go of now, not at its next poll
+  // (cellbuilds.js); Stop ends this one.
+  const build = cellBuilds.begin(record.key);
+  // A draw no load asked for (a rebuild): the cell is no longer a load's to drop on Stop.
+  if (!load) for (const cells of loadsUnderway) cells.delete(record.key);
+  const current = () => sameLoad() && draws.current(record.key, drawn) && !build.signal.aborted;
   let early = null;
   let waiting = null;
   // Once the server has taken the build, which it runs in a process of its own:
@@ -4064,7 +4153,7 @@ async function drawToScene(record, {
     waiting ??= showWaitingPoints(record, current, framing);
     progress?.stage('queued on the server');
     mesh = await api.mesh(record.source, record.id, withIplMethod(opts, depthMethod, flat, grid), {
-      alive: current,
+      alive: current, signal: build.signal, page: PAGE_ID, order: drawn,
       onSubmitted: askExtras,
       onStatus: progress ? (job) => progress.job(job) : undefined,
     });
@@ -4235,6 +4324,7 @@ async function drawToScene(record, {
       { downloaded: error instanceof DownloadFailedError });
     return 'failed';
   } finally {
+    build.end();
     if (draws.current(record.key, drawn)) {
       // The newest draw of the cell ends however it ends, and no later draw is
       // left to clear the points, so it clears them whether it made them or
@@ -6036,6 +6126,15 @@ async function rebuildOne(record) {
   await addToScene(record, { frame: false });
 }
 
+/** Rebuild `records` one after another; Stop pressed meanwhile starts no further one. */
+async function rebuildEach(records) {
+  const epoch = stopEpoch;
+  for (const record of records) {
+    if (stopEpoch !== epoch) return;
+    await rebuildOne(record);
+  }
+}
+
 /**
  * Change one cell's display settings.
  *
@@ -6393,8 +6492,10 @@ async function copyCellTo(source, targets, { hue = undefined } = {}) {
   const run = rebuilt.length > 1
     ? loadStrip().begin(rebuilt.length, { verb: 'Rebuilding', first: 'asking the server', waiting: waitingTasks(rebuilt) })
     : null;
+  const epoch = stopEpoch;
   try {
     for (const target of rebuilt) {
+      if (stopEpoch !== epoch) break;
       if (!run) {
         await rebuildOne(target);
         continue;
@@ -6405,6 +6506,7 @@ async function copyCellTo(source, targets, { hue = undefined } = {}) {
   } finally {
     run?.end();
   }
+  if (stopEpoch !== epoch) return;
   statusEl.textContent = `Applied c${source.id}'s settings to ${others.length} cell(s)`;
 }
 
@@ -6570,6 +6672,7 @@ function forgetCell(record) {
   // unload draws the cell again from them instead of downloading them again.
   forgetDrawn(record, { keepSurfaces: true });
   draws.forget(record.key);
+  cellBuilds.cancel(record.key);
   expandedCells.delete(record.key);
   forgetSkeletonCheck(record.key);
   metricsCache.delete(record.key);
@@ -13483,6 +13586,8 @@ function bindUpdateBanner() {
 // browser console, and it is how the render state is debugged.
 window.sbfsem = {
   get renderer() { return renderer; },
+  /** This tab's builds under way, one per cell, and its id to the server (2.169.0), for the browser check. */
+  builds: () => ({ count: cellBuilds.count, keys: [...cellBuilds.byKey.keys()], page: PAGE_ID }),
   /** The minute check of the cells against Viking (2.158.0): its timing, for the browser check. */
   vikingPoll,
   /** Settings → Volume alignment (2.113.0): its panel, and its view's renderer once opened. */

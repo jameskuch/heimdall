@@ -1411,6 +1411,8 @@ def test_every_route_with_a_body_is_gated_by_the_guard_or_by_itself(signed_in):
         ("PUT", "/api/library/{kind}/{name}"),
         ("DELETE", "/api/library/{kind}/{name}"),
         ("DELETE", "/api/mesh-jobs/{job_id}"),
+        # The page's Stop (2.169.0): lets go of the jobs the page itself asked for.
+        ("DELETE", "/api/mesh-jobs"),
         # No volume: the Settings tab's server tools (an admin's: api/admin.py) and
         # the browser's own cached files.
         ("POST", "/api/admin/clear-renders"),

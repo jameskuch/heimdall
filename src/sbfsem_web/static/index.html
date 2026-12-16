@@ -370,6 +370,10 @@
             <h2 id="rp-title" class="rp-title">Render · next load</h2>
             <span id="rp-custom" class="custom-mark" hidden>&#9670;</span>
             <span class="rp-head-actions">
+              <!-- Stop (2.169.0): the render queue's Stop, here too, so it is at hand in the
+                   options' own window; shown while anything builds or waits. -->
+              <button id="rp-stop" class="rp-stop" type="button" hidden
+                      title="Stop every build and error map under way or waiting, here and on the server. Cells already drawn stay; a cell whose new surface was building keeps its settings and no surface">Stop</button>
               <button id="rp-pop" class="icon-btn" type="button"
                       title="Open the render options in a window of their own" aria-label="Open in a window of its own">&#10697;</button>
               <button id="rp-close" class="icon-btn" type="button"
@@ -990,7 +994,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <div class="load-head">
             <div class="load-title" role="status" aria-live="polite"></div>
             <button type="button" class="load-stop" hidden
-              title="Stop this load: cells not drawn yet are dropped and their builds cancelled; cells already on screen stay">Stop</button>
+              title="Stop every build and error map under way or waiting, here and on the server: cells a load has not drawn yet are dropped, cells already drawn stay, and a cell whose new surface was building keeps its settings and no surface">Stop</button>
           </div>
           <ul class="load-cells"></ul>
           <div class="load-overall">

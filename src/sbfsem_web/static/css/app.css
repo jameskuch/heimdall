@@ -1276,6 +1276,14 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 }
 .load-progress .load-stop:hover { border-color: var(--danger); color: var(--danger); }
 .load-progress .load-stop[hidden] { display: none; }
+/* The render options' own Stop (2.169.0), in their header beside ⧉ and ✕, in the page and
+   in their window: shown while anything builds or waits, in the danger color. */
+.rp-stop {
+  flex: none; margin-right: 6px; cursor: pointer; padding: 1px 10px; font: inherit; font-size: 12px; font-weight: 600;
+  color: var(--danger); background: var(--panel); border: 1px solid var(--danger); border-radius: var(--radius);
+}
+.rp-stop:hover { color: var(--panel); background: var(--danger); }
+.rp-stop[hidden] { display: none; }
 .load-progress .load-cells { list-style: none; margin: 6px 0 0; padding: 0; }
 .load-progress .load-cells:empty { display: none; }
 /* A task: its name and stage on a line, in its color, and its bar under them. */

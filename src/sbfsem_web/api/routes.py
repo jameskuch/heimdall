@@ -1159,7 +1159,18 @@ def _job_label(neuron_id: int, source: str, options: dict) -> str:
 
 @router.get("/neurons/{source}/{neuron_id}/mesh-job")
 def start_mesh_job(request: Request, source: str, neuron_id: int,
-                   params: dict = Depends(mesh_params)):
+                   params: dict = Depends(mesh_params),
+                   page: Annotated[str | None, Query(
+                       max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
+                       description="The asking page's own id, for its 3D render of this cell: "
+                       "the newest build the page asks for the cell replaces the ones it asked "
+                       "for before, which are let go of (stopped unless another request waits "
+                       "on them); DELETE /api/mesh-jobs?page= lets go of all of them")] = None,
+                   order: Annotated[int | None, Query(
+                       ge=0, le=2**53,
+                       description="With page: the page's number for this request, larger for a "
+                       "later one; a request arriving after a later one of the same cell "
+                       "(both in the air at once) does not replace it")] = None):
     """Start (or join) a background build of exactly the mesh GET's render.
 
     A job is shared only between requests for the same copy of the cell.  A
@@ -1167,6 +1178,9 @@ def start_mesh_job(request: Request, source: str, neuron_id: int,
     cell loaded again with another registration setting (or updated from
     Viking) was handed the surface built before: on 2026-09-23, c21768's
     surface stayed put while its annotations moved up to 11 um.
+
+    With ``page`` (2.169.0) the request is that page's render of the cell, by volume and
+    ID: one build per cell and page, the newest (``MeshJobStore.submit``'s ``slot``).
     """
     svc = service(request)
     src = _source(source)
@@ -1189,6 +1203,8 @@ def start_mesh_job(request: Request, source: str, neuron_id: int,
     job = request.app.state.mesh_jobs.submit(
         key, lambda: _encoded_mesh(svc.render_buffers(neuron_id, src, neuron=neuron, **params)),
         weight_mb=weight, label=_job_label(neuron_id, src, params), user=_asker(request),
+        holder=page, slot=("render", page, src, int(neuron_id)) if page else None,
+        order=order if page else None,
     )
     return {"job_id": job.id, "status": job.status, "weight_mb": weight}
 
@@ -1484,12 +1500,27 @@ async def mesh_job_status(
     return await run_in_threadpool(lambda: _job_status_response(_job_status_body(job), binary=binary))
 
 
+#: A page's own id, as the mesh routes take it (``?page=``).
+_PAGE_ID = Query(max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
+                 description="The page's own id, as it asked for the job with it")
+
+
 @router.delete("/mesh-jobs/{job_id}")
-def cancel_mesh_job(request: Request, job_id: str):
+def cancel_mesh_job(request: Request, job_id: str,
+                    page: Annotated[str | None, _PAGE_ID] = None):
     """Let go of a job: the last request waiting on it stops it, a queued one at
     once and a running one at its next step (``MeshJobStore.cancel``), with
-    nothing of it cached."""
-    return {"cancelled": request.app.state.mesh_jobs.cancel(job_id)}
+    nothing of it cached.  With ``page`` (2.169.0), one of that page's holds on it,
+    and nothing when the page holds none."""
+    return {"cancelled": request.app.state.mesh_jobs.cancel(job_id, holder=page)}
+
+
+@router.delete("/mesh-jobs")
+def release_page_jobs(request: Request, page: Annotated[str, _PAGE_ID]):
+    """The page's Stop (2.169.0): let go of every job the page holds, queued or
+    running.  Each stops unless another request (another tab, another person) still
+    waits on it.  Answers how many were stopped or cancelled."""
+    return {"stopped": request.app.state.mesh_jobs.release(page)}
 
 
 #: The longest pane picture a report request may carry, as base64 text (about

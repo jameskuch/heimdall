@@ -505,7 +505,15 @@ export class RenderErrorMap {
       if (cell.controller !== controller) return;
       cell.controller = null;
       cell.measuring = null;
-      if (error?.aborted || error?.name === 'AbortError') return;
+      if (error?.aborted || error?.name === 'AbortError') {
+        // The page's Stop ended it (2.169.0, `pageStop` from app.js): said, not left measuring.
+        if (error?.pageStop && !controller.signal.aborted) {
+          cell.status = 'failed';
+          cell.message = 'Stopped before it was measured: turn the error map off and on to measure it.';
+          this._changed();
+        }
+        return;
+      }
       cell.status = 'failed';
       cell.message = String(error?.detail || error?.message || error);
       this._changed();
