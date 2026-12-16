@@ -34,6 +34,8 @@ export const SIDES = {
   input: ['Inputs', 'the cell is postsynaptic: every …Post type'],
   output: ['Outputs', 'the cell is presynaptic: every …Pre type'],
   other: ['Other contacts', 'no side: gap junctions, touches, desmosomes'],
+  glial: ['Glial contacts', 'a Glial Adjacency and the synapse it lies against: on a glial cell its '
+    + 'Glial Adjacencies with the neurons, on a neuron its synapses with the glial cells; never inputs or outputs'],
 };
 
 /** The two shares a bar and a figure can show. */

@@ -152,7 +152,7 @@ from ..network import coupling as coupling_analysis
 from ..network import motifs as motif_analysis
 from ..network import type_connectivity as type_conn
 from ..network.graph import cytoscape_elements, degree_table, network_from_links
-from ..network.links import all_linked_neurons, count_linked_neurons, link_report
+from ..network.links import GLIAL, all_linked_neurons, count_linked_neurons, link_report
 from ..network.metrics import adjacency_matrix
 from ..network.metrics import summary as network_summary
 from ..network.paths import (
@@ -6435,7 +6435,8 @@ class SbfsemService:
             stacked = stacked[["Side", *composition_analysis.COMPOSITION_COLUMNS]]
             return composition_analysis.composition_to_csv(stacked).encode("utf-8")
         if fmt == "xlsx":
-            names = {"input": "Inputs", "output": "Outputs", "other": "Other contacts"}
+            names = {"input": "Inputs", "output": "Outputs", "other": "Other contacts",
+                     "glial": "Glial contacts"}
             by_type = pd.concat([
                 composition_analysis.composition_by_type(frames[k], group_by=group_by).assign(Side=k)
                 for k in comps], ignore_index=True)
@@ -6456,7 +6457,8 @@ class SbfsemService:
             raise ValueError("format must be csv, xlsx, or bar or pie as .png, .svg or .pdf")
         if side not in comps:
             raise ValueError(f"side must be one of {sorted(comps)}")
-        words = {"input": "inputs", "output": "outputs", "other": "other contacts"}[side]
+        words = {"input": "inputs", "output": "outputs", "other": "other contacts",
+                 "glial": "glial contacts"}[side]
         title = f"{neuron.source} c{neuron.id}{' ' + str(neuron.label) if neuron.label else ''}: {words}"
         fig = composition_analysis.composition_plot(comps[side], kind=kind, title=title,
                                                     colors=colors, share=share)
@@ -7455,7 +7457,15 @@ class SbfsemService:
                 # two loaded cells (listed by each) is one link in the graph.
                 other = getattr(row, "PartnerSynapseID", None)
                 other = None if other is None or pd.isna(other) else int(other)
-                if row.Direction == "pre":
+                if row.Direction == GLIAL:
+                    # A glial contact: from the neuron to the glial cell, whichever
+                    # of the two listed it (2.163.0).
+                    own_glial = StructureTypes.from_str(str(row.SynapseType)).is_glial
+                    neuron_end, glial_end = (partner, int(neuron.id)) if own_glial else (int(neuron.id), partner)
+                    rows.append({"SourceID": neuron_end, "TargetID": glial_end,
+                                 "SynapseID": int(row.SynapseID), "PartnerSynapseID": other,
+                                 "SynapseType": StructureTypes.GlialAdjacency.value})
+                elif row.Direction == "pre":
                     rows.append({"SourceID": int(neuron.id), "TargetID": partner,
                                  "SynapseID": int(row.SynapseID), "PartnerSynapseID": other,
                                  "SynapseType": row.SynapseType})
@@ -7623,7 +7633,7 @@ class SbfsemService:
         linked = links.dropna(subset=["NeuronID"]) if links is not None and len(links) else pd.DataFrame(
             columns=["NeuronID", "SynapseID", "SynapseType", "NeuronLabel"])
         pairs = synapse_analysis.reciprocal_synapses(neuron, linked, search_radius=search_radius_um)
-        sides = linked["SynapseType"].map(composition_analysis.side_of) if len(linked) else pd.Series(dtype=str)
+        sides = composition_analysis.link_sides(linked) if len(linked) else pd.Series(dtype=str)
         gives = {int(v) for v in linked.loc[sides == "output", "NeuronID"]} if len(linked) else set()
         takes = {int(v) for v in linked.loc[sides == "input", "NeuronID"]} if len(linked) else set()
         labels = {int(r.NeuronID): str(r.NeuronLabel or "") for r in linked.itertuples(index=False)}

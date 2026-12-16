@@ -21,7 +21,8 @@ export const CHECK_KINDS = [
   ['duplicate', 'Duplicate', 'Another synapse to the same partner at the same place', 'duplicated'],
   ['unlinked', 'Unlinked', 'Linked to no partner', 'unlinked'],
 ];
-export const SIDES = [['input', 'Inputs'], ['output', 'Outputs'], ['other', 'Other contacts'], ['all', 'All']];
+export const SIDES = [['input', 'Inputs'], ['output', 'Outputs'], ['other', 'Other contacts'],
+  ['glial', 'Glial contacts'], ['all', 'All']];
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 

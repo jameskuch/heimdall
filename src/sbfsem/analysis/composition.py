@@ -13,9 +13,16 @@ bipolar cells"), as one table per side of the synapse:
     The cell is presynaptic: every ``...Pre`` type.
 ``other``
     Contacts with no side: gap junctions, touches, desmosomes.
+``glial``
+    Glial contacts (2.163.0): a glial cell's Glial Adjacencies, each with the
+    neuron whose synapse it lies against, or a neuron's synapses with the glial
+    cell against them. A synapse's glial contact is on this side only, never
+    among its inputs or outputs.
 
 The side comes from the synapse's Viking type, not the link: Viking's Source
-and Target of an undirected link are arbitrary.
+and Target of an undirected link are arbitrary.  The one exception is a link to
+a Glial Adjacency, a glial contact whatever the synapse's type
+(:data:`~sbfsem.network.links.GLIAL`).
 
 **What is counted.**  A *contact* is one synapse with one partner: a ribbon
 dyad onto a ganglion cell and an amacrine cell is two contacts, one in each of
@@ -53,6 +60,7 @@ import numpy as np
 import pandas as pd
 
 from ..core.types import StructureTypes
+from ..network.links import GLIAL
 from .compare_stats import contingency_test
 from .synapse_distance import (
     _CLASS_COLORS,
@@ -73,6 +81,7 @@ from .synapse_distance import (
 
 __all__ = [
     "SIDES",
+    "link_sides",
     "GROUPINGS",
     "STRATA",
     "CONTACT_COLUMNS",
@@ -100,6 +109,7 @@ SIDES: dict[str, str] = {
     "input": "Inputs: the cell is postsynaptic (the ...Post types)",
     "output": "Outputs: the cell is presynaptic (the ...Pre types)",
     "other": "Contacts with no side (gap junctions, touches, desmosomes)",
+    "glial": "Glial contacts: a Glial Adjacency and the synapse it lies against",
 }
 
 #: Grouping -> what a group is.
@@ -141,7 +151,7 @@ COMPOSITION_COLUMNS = [
 
 # -- what each synapse and partner is ----------------------------------------
 def side_of(kind) -> str:
-    """``input``, ``output`` or ``other`` for a Viking synapse type."""
+    """``input``, ``output``, ``glial`` or ``other`` for a Viking synapse type."""
     try:
         member = StructureTypes.from_str(kind)
     except ValueError:
@@ -150,7 +160,20 @@ def side_of(kind) -> str:
         return "output"
     if member.is_post:
         return "input"
+    if member.is_glial:
+        return "glial"
     return "other"
+
+
+def link_sides(links: pd.DataFrame) -> pd.Series:
+    """Each row's side of a link table: its synapse type's (:func:`side_of`), but
+    ``glial`` for a glial contact, which is no input or output of the cell."""
+    if links is None or links.empty:
+        return pd.Series(dtype=str, index=getattr(links, "index", None))
+    sides = links["SynapseType"].map(side_of)
+    if "Direction" in links.columns:
+        sides = sides.mask(links["Direction"].astype(str) == GLIAL, "glial")
+    return sides
 
 
 def _label_key(label) -> str:
@@ -244,8 +267,7 @@ def contacts(links: pd.DataFrame, *, side: str = "input", label_map=None, groups
     frame = links if links is not None else pd.DataFrame()
     rows = []
     if not frame.empty:
-        sides = frame["SynapseType"].map(side_of)
-        frame = frame[sides == side]
+        frame = frame[link_sides(frame) == side]
     if not frame.empty:
         frame = frame.drop_duplicates(subset=["SynapseID", "NeuronID"])
         linked = frame.dropna(subset=["NeuronID"])

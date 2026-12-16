@@ -30,12 +30,12 @@ import logging
 
 import pandas as pd
 
-from ..core.types import StructureTypes
+from ..core.types import GLIAL_TYPE_IDS, StructureTypes
 
 log = logging.getLogger(__name__)
 
 __all__ = ["linked_neurons", "all_linked_neurons", "count_linked_neurons",
-           "LINK_COLUMNS", "REPORT_COLUMNS", "LINK_ORDERS", "attach_synapse_xyz", "attach_tags",
+           "GLIAL", "glial_rows", "LINK_COLUMNS", "REPORT_COLUMNS", "LINK_ORDERS", "attach_synapse_xyz", "attach_tags",
            "sort_links", "link_report", "links_to_csv", "links_to_xlsx"]
 
 #: ``PartnerSynapseID`` is the structure at the other end of the StructureLink
@@ -43,6 +43,30 @@ __all__ = ["linked_neurons", "all_linked_neurons", "count_linked_neurons",
 #: of its cells is one link, not two (:func:`sbfsem.network.graph.network_from_links`).
 LINK_COLUMNS = ["NeuronID", "SynapseID", "SynapseType", "NeuronLabel", "Direction",
                 "PartnerSynapseID"]
+
+#: ``Direction`` of a glial contact (2.163.0): a link with a Glial Adjacency at
+#: either end (:attr:`StructureTypes.is_glial`). A glial cell's own Glial
+#: Adjacency has it, and so has a neuron's synapse where it is linked to one; the
+#: synapse keeps its ``SynapseType``, and its partner is the glial cell, which is
+#: no synaptic partner. ``pre`` and ``post`` say which side of a synapse the cell is.
+GLIAL = "glial"
+
+
+def glial_rows(links: pd.DataFrame) -> pd.Series:
+    """Which rows of a link table are glial contacts (``Direction`` :data:`GLIAL`)."""
+    if links is None or links.empty or "Direction" not in links.columns:
+        return pd.Series(False, index=getattr(links, "index", None), dtype=bool)
+    return links["Direction"].astype(str) == GLIAL
+
+
+def _end_type(link: dict, end: str) -> int | None:
+    """The Viking type ID of one end of a StructureLink, when it was expanded."""
+    node = link.get(end) or {}
+    type_id = node.get("TypeID")
+    try:
+        return None if type_id is None else int(type_id)
+    except (TypeError, ValueError):
+        return None
 
 
 def _partner_id(link: dict, is_pre: bool) -> int | None:
@@ -69,6 +93,12 @@ def linked_neurons(
     them is arbitrary.  ``structure_links`` are StructureLinks already fetched
     (:meth:`~sbfsem.io.odata.ODataClient.fetch_structure_links`) for these
     synapses and maybe others; without them Viking is asked.
+
+    A link with a Glial Adjacency at either end is a glial contact (``Direction``
+    :data:`GLIAL`), matched from both ends: a glial cell's Glial Adjacency, or a
+    neuron's synapse linked to one, whose partner is then the glial cell.  A
+    synapse whose only links are glial contacts is also listed as linked to no
+    neuron, as it is to none.
     """
     kind = StructureTypes.from_str(synapse_type)
     synapse_ids = neuron.synapse_ids(kind)
@@ -87,20 +117,22 @@ def linked_neurons(
         for own_id, is_pre in ((source_id, True), (target_id, False)):
             if own_id is None or int(own_id) not in wanted:
                 continue
-            if kind.is_pre and not is_pre:
+            glial = kind.is_glial or _end_type(link, "Target" if is_pre else "Source") in GLIAL_TYPE_IDS
+            if not glial and kind.is_pre and not is_pre:
                 continue
-            if kind.is_post and is_pre:
+            if not glial and kind.is_post and is_pre:
                 continue
             partner = _partner_id(link, is_pre)
             other_id = target_id if is_pre else source_id
-            seen_synapses.add(int(own_id))
+            if kind.is_glial or not glial:
+                seen_synapses.add(int(own_id))
             rows.append(
                 {
                     "NeuronID": partner,
                     "SynapseID": int(own_id),
                     "SynapseType": kind.value,
                     "NeuronLabel": "",
-                    "Direction": "pre" if is_pre else "post",
+                    "Direction": GLIAL if glial else ("pre" if is_pre else "post"),
                     "PartnerSynapseID": int(other_id) if other_id is not None else None,
                 }
             )
@@ -113,7 +145,7 @@ def linked_neurons(
                     "SynapseID": int(sid),
                     "SynapseType": kind.value,
                     "NeuronLabel": "",
-                    "Direction": "pre" if kind.is_pre else "post",
+                    "Direction": GLIAL if kind.is_glial else ("pre" if kind.is_pre else "post"),
                     "PartnerSynapseID": None,
                 }
             )
@@ -175,11 +207,15 @@ def all_linked_neurons(neuron, client, *, resolve_labels: bool = True) -> pd.Dat
 
 
 def count_linked_neurons(links: pd.DataFrame) -> pd.DataFrame:
-    """Synapse counts per partner neuron and type.  Ports ``countLinkedNeurons``."""
+    """Synapse counts per partner neuron and type.  Ports ``countLinkedNeurons``.
+
+    A glial contact (``Direction`` :data:`GLIAL`) is counted as ``GlialAdjacency``,
+    whichever of its two structures the cell holds."""
     if links is None or links.empty:
         return pd.DataFrame(columns=["NeuronID", "NeuronLabel", "SynapseType", "Count"])
     known = links.dropna(subset=["NeuronID"]).copy()
     known["NeuronID"] = known["NeuronID"].astype(int)
+    known.loc[glial_rows(known), "SynapseType"] = StructureTypes.GlialAdjacency.value
     grouped = (
         known.groupby(["NeuronID", "NeuronLabel", "SynapseType"], as_index=False)
         .size()

@@ -1532,7 +1532,7 @@ def test_composition_endpoint(client, faked_viking):
     assert body["neuron_id"] == 943 and body["source"] == "NeitzInferiorMonkey"
     assert body["group_by"] == "class" and body["has_depth"] is True
     sides = {s["side"]: s for s in body["sides"]}
-    assert set(sides) == {"input", "output", "other"}
+    assert set(sides) == {"input", "output", "other", "glial"}
     for side in sides.values():
         assert side["n_contacts"] == sum(g["contacts"] for g in side["groups"])
         known = [g for g in side["groups"] if g["identified"]]

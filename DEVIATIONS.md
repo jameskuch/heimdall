@@ -570,6 +570,15 @@ synapse table and the viewer list them by name (requested 2026-10-07 for
 `GlialAdjacency` on RC1 and RPC1). The Neitz volumes stop below 257 and are
 unchanged.
 
+Since 2.163.0 a link with a `GlialAdjacency` at either end is a glial contact,
+not a synapse (Becca Pfeiffer, 2026-12-16). MATLAB read type 267 as `Unknown`,
+an undirected synapse matched from both ends, so a neuron's ribbon linked to a
+glial cell's Glial Adjacency gave the glial cell as one of its partners. The
+link table marks such a row `glial` in `Direction`; the Connectivity tab makes
+it one `GlialAdjacency` edge from the neuron to the glial cell, not chemical;
+composition puts it on a `glial` side of its own; and the glial cell is left
+out of the synapse's partners everywhere else.
+
 ### 5.9 Closed curve renders a cell's discs as circles
 
 `renderClosedCurveOutlines` raises "No geometries imported from OData!" on a

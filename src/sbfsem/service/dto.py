@@ -1760,7 +1760,9 @@ class LinkRowDTO(BaseModel):
     synapse_id: int
     synapse_type: str
     neuron_label: str = ""
-    #: ``pre`` when this neuron is the presynaptic side.
+    #: ``pre`` when this neuron is the presynaptic side, ``post`` the
+    #: postsynaptic, ``glial`` for a glial contact (a link to or from a Glial
+    #: Adjacency, whose partner is the glial cell or, on a glial cell, the neuron).
     direction: str = ""
     synapse_xyz_um: list[float] | None = None
     #: The synapse structure's Viking tags, as ``A;B``.

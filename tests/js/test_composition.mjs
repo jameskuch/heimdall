@@ -40,7 +40,7 @@ test('the menus name what the server takes', () => {
   assert.deepEqual(GROUPINGS.map((g) => g[0]), ['class', 'label', 'partner', 'type', 'stratum', 'group']);
   for (const [, , help] of GROUPINGS) assert.ok(help.length > 40);
   assert.deepEqual(SHARES.map((s) => s[0]), ['share_pct', 'share_of_identified_pct']);
-  assert.deepEqual(Object.keys(SIDES), ['input', 'output', 'other']);
+  assert.deepEqual(Object.keys(SIDES), ['input', 'output', 'other', 'glial']);
   // The server's unknown groups (sbfsem.analysis.composition.UNIDENTIFIED).
   assert.deepEqual([...UNKNOWN].sort(), ['(in no group)', '(no depth)', '(no label)', '(not linked)',
     '(outside the IPL)', '(unclassified)']);

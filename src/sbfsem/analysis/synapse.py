@@ -26,6 +26,7 @@ import pandas as pd
 
 from ..core.structure import SynapseNotFoundError
 from ..core.types import StructureTypes
+from ..network.links import GLIAL
 from .dendrite import nearest_annotation, path_distance
 
 __all__ = [
@@ -179,6 +180,9 @@ def reciprocal_synapses(neuron, links: pd.DataFrame, search_radius: float = 0.5)
     """
     if links is None or links.empty:
         return pd.DataFrame(columns=["NeuronID", "PreID", "PostID", "Distance"])
+    if "Direction" in links.columns:
+        # A glial contact is no synapse with the glial cell (2.163.0).
+        links = links[links["Direction"].astype(str) != GLIAL]
 
     is_pre = links["SynapseType"].map(lambda t: StructureTypes.from_str(t).is_pre)
     is_post = links["SynapseType"].map(lambda t: StructureTypes.from_str(t).is_post)

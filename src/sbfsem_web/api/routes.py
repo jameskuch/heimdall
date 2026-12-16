@@ -2709,7 +2709,7 @@ class CompositionBody(BaseModel):
     groups: list[SynapseDistanceGroupBody] = Field(default_factory=list, max_length=_MAX_GROUPS)
     colors: dict[str, str] = Field(default_factory=dict)
     #: For a figure: the side drawn and the share.
-    side: str = Field("input", pattern="^(input|output|other)$")
+    side: str = Field("input", pattern="^(input|output|other|glial)$")
     share: str = Field("Share_pct", pattern="^(Share_pct|ShareOfIdentified_pct)$")
 
     def checked(self) -> dict:
@@ -2778,7 +2778,7 @@ def composition_named(request: Request, source: str, neuron_id: int, body: Compo
 def composition_file(request: Request, source: str, neuron_id: int, fmt: str,
                      group_by: str = Query("class", pattern=_COMPOSITION_GROUPS),
                      ipl_method: str = Query("column", pattern=_IPL_METHODS),
-                     side: str = Query("input", pattern="^(input|output|other)$"),
+                     side: str = Query("input", pattern="^(input|output|other|glial)$"),
                      share: str = Query("Share_pct", pattern="^(Share_pct|ShareOfIdentified_pct)$")):
     """The tables (``csv``: every side; ``xlsx``: a sheet per side, by type, every
     contact, the definitions) or one side's figure (``bar.png|pdf|svg``,
@@ -2807,7 +2807,7 @@ class CompositionCompareBody(BaseModel):
     """Loaded cells to compare, one side, one grouping, the share."""
 
     cells: list[CompositionCellBody] = Field(min_length=1, max_length=_MAX_COMPARED)
-    side: str = Field("input", pattern="^(input|output|other)$")
+    side: str = Field("input", pattern="^(input|output|other|glial)$")
     group_by: str = Field("class", pattern="^(class|label|type|stratum)$")
     ipl_method: str = Field("column", pattern=_IPL_METHODS)
     share: str = Field("ShareOfIdentified_pct", pattern="^(Share_pct|ShareOfIdentified_pct)$")
@@ -3416,7 +3416,7 @@ class DensityBody(CompositionBody):
 
 
 def _density_query(
-    side: str = Query("input", pattern="^(input|output|other)$"),
+    side: str = Query("input", pattern="^(input|output|other|glial)$"),
     group_by: str = Query("class", pattern=_COMPOSITION_GROUPS),
     ipl_method: str = Query("column", pattern=_IPL_METHODS),
     axon: str = Query("", max_length=1000, pattern=_AXON),

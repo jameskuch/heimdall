@@ -154,7 +154,9 @@ def _is_directed(synapse_type: str) -> bool:
 
     Gap junctions, adherens (``Desmosome``), touches and ``Unknown`` do not:
     Viking's Source/Target for them is whichever end was annotated first, so
-    the browser draws them without an arrowhead.
+    the browser draws them without an arrowhead.  A glial contact
+    (``GlialAdjacency``) is no synapse but has an arrow, from the neuron to the
+    glial cell.
 
     This is one of three answers to "is this link directed".  A link table
     (:func:`sbfsem.network.links.linked_neurons`) matches a type from the side
@@ -176,7 +178,8 @@ def _is_directed(synapse_type: str) -> bool:
         kind = StructureTypes.from_str(synapse_type)
     except ValueError:
         return False
-    return kind.is_pre or kind.is_post
+    # A glial contact is drawn from the neuron to the glial cell (2.163.0).
+    return kind.is_pre or kind.is_post or kind.is_glial
 
 
 def cytoscape_elements(

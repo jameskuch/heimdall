@@ -513,8 +513,10 @@ the `All synapses` row last. The downloads are named
 | POST | `/api/composition/cells.{csv,xlsx}` (the same body) |
 
 What a loaded cell's synapses connect to (`sbfsem.analysis.composition`, 2.91.0),
-for each side: `input` (the …Post types), `output` (the …Pre types) and `other`
-(gap junctions, touches, desmosomes). `group_by` is `class` (the partner's class
+for each side: `input` (the …Post types), `output` (the …Pre types), `other`
+(gap junctions, touches, desmosomes) and `glial` (2.163.0: glial contacts, a
+link to or from a Glial Adjacency, which is on no other side; a linked-neurons
+row's `direction` says `glial`). `group_by` is `class` (the partner's class
 read from its label: GC, AC, BC, HC or PR, or the class `label_map` gives the
 label; the default), `label`, `partner`, `type`, `stratum` (S1 to S5 at the
 synapse's IPL depth, 20 % each from the INL) or `group` (the person's `groups`,
@@ -538,7 +540,7 @@ groups `(unclassified)`, `(no label)`, `(not linked)`, `(in no group)`,
 groups as a class is a 422; at most 2,000 labels.
 
 `fmt` is `csv` (every side's groups, a `Side` column), `xlsx` (Inputs, Outputs,
-Other contacts, By type, Contacts (each synapse and partner with its class,
+Other contacts, Glial contacts, By type, Contacts (each synapse and partner with its class,
 depth and stratum), Label map and About sheets), or `bar.png`, `bar.svg`,
 `bar.pdf`, `pie.png`, `pie.svg`, `pie.pdf` (one `side`, `share` `Share_pct` or
 `ShareOfIdentified_pct`). The downloads are named `c{id}-{source}-composition`
@@ -998,7 +1000,7 @@ before it is done, 404 after or for another name.
 `_pct`, `tagged_not_tips`, `edge` (the line every export carries), `synapses`,
 `with_soma_pct`, `without_soma_pct`, `unlinked_pct`, `min_soma_um`), `tips` (a
 row per tip: `Volume`, `CellID`, `LocationID`, `Kind`, `Section`, `X_um`,
-`Y_um`, `Z_um`), `attachment` (a row per side, `input`, `output`, `other` and
+`Y_um`, `Z_um`), `attachment` (a row per side, `input`, `output`, `other`, `glial` and
 `all`: `Synapses`, `WithSoma`, `WithoutSoma`, `Unlinked`, each with `_pct`,
 `Partners`, `PartnersWithSoma`) and `attachments` (what each kind means). A tip
 is an annotation linked to one other or none, not 5 µm across or more (the

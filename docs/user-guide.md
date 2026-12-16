@@ -4726,6 +4726,13 @@ both whole-string, case-insensitive regular expressions — `DB4.*`,
 types use this tool's names for the presynaptic side (`ConvPre`,
 `RibbonPre`, `BipConvPre`, `GABAPre`) and the undirected kinds
 (`GapJunction`, `Desmosome`, `Touch`, `Unknown`); the box suggests them.
+**`GlialAdjacency`** (2.163.0) is a glial contact, not a synapse: a link with a
+Glial Adjacency (Viking type 267, RC1 and RPC1) at either end is one hop from
+the neuron to the glial cell lying against its synapse, whichever end Viking
+made the source. It is no chemical synapse, so a neuron's outputs and a hop's
+input share leave it out; `GlialAdjacency` in a hop box, or `MC.*` as the end,
+finds the glial cells. Before, the hop took the synapse's type: 55 of the 89
+output synapses of RC1's CBb3 c1637 went to Müller cells.
 Paths never visit a neuron twice unless asked (see *Allow repeats*
 below); Graffinity's own search allowed it, and a gap junction walked out
 and back is not a two-hop connection.
@@ -5237,8 +5244,13 @@ br.branches_plot(tree, "topdown", field=field).savefig("topdown.pdf")
 The `getAllLinkedNeurons` table: one row per synapse of the cell with the
 partner neuron it links to (blank when Viking has no link for it), the
 partner's label, the synapse type and structure ID, the direction (`pre`
-when this cell is the presynaptic side) and the synapse's position in
-microns. The summary line above it counts the synapses, how many are linked
+when this cell is the presynaptic side, `post` the postsynaptic, `glial` for a
+glial contact) and the synapse's position in microns. A glial contact
+(2.163.0) is a link to or from a Glial Adjacency: on a glial cell, its Glial
+Adjacency with the neuron whose synapse it lies against; on a neuron, its
+synapse with the glial cell, which is no synaptic partner, so a synapse linked
+to a glial cell alone is also listed as unlinked. **Synapses per partner**
+counts them as `GlialAdjacency`. The summary line above it counts the synapses, how many are linked
 and to how many distinct partners, and how many are unlinked.
 
 **Order** offers the two orderings in use in the lab: by partner, as the
@@ -5599,8 +5611,11 @@ dn.rayleigh(dn.directions(keyed, soma_xy=neuron.get_soma_xyz())["Angle_deg"])
 What the cell's synapses connect to, as counts and shares: the number most
 connectomics papers report for a cell ("74 % of its input is from bipolar
 cells"). Added in 2.91.0. The card shows **Inputs** (the cell is postsynaptic:
-every …Post type), **Outputs** (…Pre types) and **Other contacts** (gap
-junctions, touches, desmosomes), each with a line of totals, a bar and a table.
+every …Post type), **Outputs** (…Pre types), **Other contacts** (gap
+junctions, touches, desmosomes) and **Glial contacts** (2.163.0: a glial cell's
+Glial Adjacencies with the neurons, or a neuron's synapses with the glial cells
+against them; never inputs or outputs), each with a line of totals, a bar and a
+table. A side with nothing on it is left out.
 
 **Group by**:
 

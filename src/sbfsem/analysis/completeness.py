@@ -39,7 +39,7 @@ import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
 
-from .composition import side_of
+from .composition import link_sides, side_of
 from .synapse_distance import synapse_name
 
 __all__ = [
@@ -127,19 +127,26 @@ def edge_text(neuron) -> str:
 
 # -- attachment -----------------------------------------------------------------
 def _partners(links: pd.DataFrame | None) -> dict[int, set[int]]:
-    """Synapse ID -> its partner cells' IDs (empty for an unlinked synapse)."""
+    """Synapse ID -> its partner cells' IDs (empty for an unlinked synapse).
+
+    The glial cell a synapse is linked to through a Glial Adjacency is no partner
+    of it (2.163.0): a ribbon linked to a Müller cell alone is unlinked.  A glial
+    cell's own Glial Adjacency has the neuron as its partner."""
     out: dict[int, set[int]] = {}
     if links is None or links.empty:
         return out
-    for row in links.itertuples(index=False):
+    glial = link_sides(links) == "glial"
+    for row, contact in zip(links.itertuples(index=False), glial, strict=True):
         partners = out.setdefault(int(row.SynapseID), set())
+        if contact and side_of(row.SynapseType) != "glial":
+            continue
         if not pd.isna(row.NeuronID):
             partners.add(int(row.NeuronID))
     return out
 
 
 def attachment(neuron, links: pd.DataFrame, with_soma: set[int]) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Per side (input, output, other and all), how many synapses are attached to
+    """Per side (input, output, other, glial and all), how many synapses are attached to
     a partner with a soma, one without, or nothing; and a row per synapse.
 
     ``links`` is the cell's link table (:func:`~sbfsem.network.links.all_linked_neurons`),
@@ -156,7 +163,7 @@ def attachment(neuron, links: pd.DataFrame, with_soma: set[int]) -> tuple[pd.Dat
                             "PartnerIDs": "; ".join(str(c) for c in sorted(cells))})
     synapses = pd.DataFrame(per_synapse, columns=["SynapseID", "SynapseType", "Side", "Attachment", "PartnerIDs"])
     rows = []
-    for side in ("input", "output", "other", "all"):
+    for side in ("input", "output", "other", "glial", "all"):
         part = synapses if side == "all" else synapses[synapses["Side"] == side]
         n = len(part)
         count = Counter(part["Attachment"])

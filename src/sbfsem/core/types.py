@@ -36,6 +36,7 @@ __all__ = [
     "UNTAGGED_POLICIES",
     "PARTNER_POST_KIND",
     "SUGGESTED_TAGS",
+    "GLIAL_TYPE_IDS",
 ]
 
 
@@ -229,6 +230,16 @@ class StructureTypes(Enum):
     @property
     def is_undirected(self) -> bool:
         return self in _UNDIRECTED
+
+    @property
+    def is_glial(self) -> bool:
+        """A glial cell's side of a contact, not a synapse (``GlialAdjacency``).
+
+        Viking links it the way it links a postsynapse, from the presynaptic
+        structure of a neural pair to the glial cell lying against it (844 of
+        RC1's 848 links, 2026-12-16), so a link with one at either end is a glial
+        contact: neither an input, an output nor a gap junction of either cell."""
+        return self in _GLIAL
 
     # ``is_synapse`` and ``is_boundary_marker`` below are reached only from
     # tests (audit 2026-10-15); the viewer asks the Viking type instead.
@@ -450,6 +461,13 @@ _UNDIRECTED = frozenset(
         StructureTypes.Touch,
     }
 )
+
+#: Becca Pfeiffer's request of 2026-12-16: a glial cell's contact with a
+#: synapse is its own kind (``StructureTypes.is_glial``).
+_GLIAL = frozenset({StructureTypes.GlialAdjacency})
+
+#: The Viking type IDs whose structure makes a link a glial contact.
+GLIAL_TYPE_IDS = frozenset({int(VikingStructureTypes.GlialAdjacency)})
 
 _NOT_SYNAPSE = frozenset(
     {

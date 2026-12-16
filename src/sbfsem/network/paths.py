@@ -44,7 +44,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..core.types import StructureTypes, VikingStructureTypes
+from ..core.types import GLIAL_TYPE_IDS, StructureTypes, VikingStructureTypes
 
 __all__ = [
     "ANY",
@@ -135,8 +135,8 @@ def is_chemical(synapse_type: str) -> bool:
     """Whether an edge of this type is a chemical synapse, from its presynaptic
     cell to its postsynaptic one: an edge takes its source child's type, so a
     ``...Pre`` type (``ConvPre``, ``RibbonPre``, ``BipConvPre``, ...).  Gap
-    junctions, touches, desmosomes and the reverse edges of a bidirectional link
-    are not."""
+    junctions, touches, desmosomes, glial contacts (``GlialAdjacency``) and the
+    reverse edges of a bidirectional link are not."""
     name = str(synapse_type or "")
     if name.endswith("Pre"):
         return True
@@ -150,6 +150,18 @@ def _undirected(name: str) -> bool:
     try:
         return StructureTypes.from_str(name).is_undirected
     except ValueError:
+        return False
+
+
+#: The edge type of a glial contact: a link with a Glial Adjacency at either end.
+GLIAL_ADJACENCY = StructureTypes.GlialAdjacency.value
+
+
+def _glial_end(end: dict) -> bool:
+    type_id = end.get("TypeID")
+    try:
+        return type_id is not None and int(type_id) in GLIAL_TYPE_IDS
+    except (TypeError, ValueError):
         return False
 
 
@@ -167,6 +179,13 @@ def neuron_edges_from_structure_links(rows: Iterable[dict[str, Any]]) -> list[Ne
     ``Desmosome`` as undirected because their Source/Target assignment is
     arbitrary (``getLinkedNeurons.m``).  Both rules apply: such a link yields
     an edge in each direction, as Graffinity's loader did.
+
+    A link with a Glial Adjacency at either end is a glial contact (2.163.0):
+    one edge of type ``GlialAdjacency`` from the neuron to the glial cell,
+    whichever end Viking made the source, and no chemical synapse
+    (:func:`is_chemical`), so a neuron's outputs and a hop's input share leave it
+    out.  Before, the edge took the synapse's type and counted as one: 55 of the
+    89 output synapses of RC1's CBb3 c1637 went to Müller cells.
     """
     edges: dict[tuple[int, int, str], NeuronEdge] = {}
 
@@ -190,6 +209,11 @@ def neuron_edges_from_structure_links(rows: Iterable[dict[str, Any]]) -> list[Ne
             continue
         s_parent, t_parent = int(s_parent), int(t_parent)
         pair = (int(s_child), int(t_child))
+        if _glial_end(tgt) or _glial_end(src):
+            if _glial_end(src) and not _glial_end(tgt):
+                s_parent, t_parent, pair = t_parent, s_parent, (pair[1], pair[0])
+            add(s_parent, t_parent, GLIAL_ADJACENCY, pair, False)
+            continue
         s_type = synapse_type_name(src.get("TypeID"), src.get("Tags"))
         bidir = bool(row.get("Bidirectional")) or _undirected(s_type)
         add(s_parent, t_parent, s_type, pair, bidir)

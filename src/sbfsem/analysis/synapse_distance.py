@@ -74,6 +74,7 @@ import numpy as np
 import pandas as pd
 
 from ..core.types import StructureTypes
+from ..network.links import GLIAL
 from .compare_stats import GroupComparison, about_lines, compare_groups
 
 __all__ = [
@@ -149,6 +150,7 @@ _SYNAPSE_NAMES = {
     StructureTypes.GABAPost: "GABA input",
     StructureTypes.GapJunction: "Gap junction",
     StructureTypes.UntaggedPost: "Untagged input",
+    StructureTypes.GlialAdjacency: "Glial adjacency",
 }
 
 #: The order synapse types are listed in: outputs, inputs, then the rest.
@@ -156,7 +158,7 @@ _TYPE_ORDER = [
     StructureTypes.RibbonPre, StructureTypes.ConvPre, StructureTypes.BipConvPre,
     StructureTypes.GABAPre, StructureTypes.RibbonPost, StructureTypes.ConvPost,
     StructureTypes.BipConvPost, StructureTypes.GABAPost, StructureTypes.UntaggedPost,
-    StructureTypes.GapJunction,
+    StructureTypes.GapJunction, StructureTypes.GlialAdjacency,
 ]
 
 #: Colors of the partner classes (the viewer's synapse palette has none).
@@ -179,6 +181,13 @@ NO_GROUP = "(in no group)"
 NO_PARTNER = "(not linked)"
 NO_LABEL = "(no label)"
 UNCLASSIFIED = "(unclassified)"
+
+
+def _is_glial(kind) -> bool:
+    try:
+        return StructureTypes.from_str(kind).is_glial
+    except ValueError:
+        return False
 
 
 def synapse_name(kind) -> str:
@@ -655,6 +664,9 @@ def synapse_distances(
         for row in links.itertuples(index=False):
             if pd.isna(row.NeuronID):
                 continue
+            if str(row.Direction or "") == GLIAL and not _is_glial(row.SynapseType):
+                # The glial cell against a synapse is no partner of it (2.163.0).
+                continue
             label = str(row.NeuronLabel or "").strip() if not pd.isna(row.NeuronLabel) else ""
             entry = (int(row.NeuronID), label, str(row.Direction or ""))
             bucket = partners.setdefault(int(row.SynapseID), [])
@@ -678,7 +690,8 @@ def synapse_distances(
             kind = str(info["LocalName"]) if info is not None and "LocalName" in info else ""
             try:
                 member = StructureTypes.from_str(kind)
-                default_dir = "pre" if member.is_pre else ("post" if member.is_post else "")
+                default_dir = ("pre" if member.is_pre else "post" if member.is_post
+                               else GLIAL if member.is_glial else "")
             except ValueError:
                 default_dir = ""
             tag_status = str(info["TagStatus"]) if info is not None and "TagStatus" in info else ""

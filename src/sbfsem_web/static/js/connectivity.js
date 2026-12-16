@@ -24,7 +24,7 @@ import { chooseSource } from './appcore.js';
 
 const EDGE_TYPE_SUGGESTIONS = [
   'ConvPre', 'RibbonPre', 'BipConvPre', 'GABAPre', 'GapJunction', 'Desmosome',
-  'Touch', 'Unknown', 'CisternPre', 'ConvPre|RibbonPre', 'Ribbon.*|BipConv.*',
+  'Touch', 'Unknown', 'CisternPre', 'GlialAdjacency', 'ConvPre|RibbonPre', 'Ribbon.*|BipConv.*',
 ];
 const METRIC_TITLES = {
   paths: 'Number of paths', min_length: 'Shortest path (hops)', synapses: 'Number of synapses',

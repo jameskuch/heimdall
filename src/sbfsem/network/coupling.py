@@ -44,6 +44,7 @@ import numpy as np
 import pandas as pd
 
 from ..analysis.composition import NO_LABEL, UNIDENTIFIED, normalize_label_map
+from .links import glial_rows
 from .type_connectivity import GROUPINGS, LoadedCell, _clean, group_of
 
 __all__ = [
@@ -145,7 +146,7 @@ def coupling(cells: Sequence[LoadedCell], *, group_by: str = "class", label_map=
         cid = int(cell.id)
         frame = cell.links if cell.links is not None else pd.DataFrame()
         if not frame.empty:
-            frame = frame[frame["SynapseType"].astype(str).isin(kinds)]
+            frame = frame[frame["SynapseType"].astype(str).isin(kinds) & ~glial_rows(frame)]
         annotated: set[int] = set()
         linked: set[int] = set()
         own_links: set[tuple[int, ...]] = set()
