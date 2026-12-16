@@ -90,6 +90,7 @@ import { axonParam, fillBranchesCard, morphologyNumbers, readAxon } from './bran
 import { fillDensityCard } from './density.js';
 import { fillCompareGroups, readCellGroups, setCellGroup } from './comparegroups.js';
 import { fillNetworkNumbersCard, fillReciprocalCard } from './connections.js';
+import { fillTypeConnectivityCard } from './typeconnectivity.js';
 import {
   cellsToLoad, csvFilename, labelOptions, matchesCsv, nextSort, sortMatches, typeText, withLabel,
 } from './searchtable.js';
@@ -10812,6 +10813,15 @@ async function renderAnalyses() {
   network.classList.add('wide');
   container.append(network);
   await fillNetworkNumbersCard(network, record, { api, volumeName, loadedCells, pick: pickStructure });
+  if (superseded()) return;
+
+  // Type x type connectivity, convergence and divergence, and the partners the
+  // loaded cells share (2.107.0; the analysis plan's B1 to B3).
+  const byType = card(`Connectivity by type — ${volumeName(record.source)}`,
+    { name: 'an-types', open: 'spacious' });
+  byType.classList.add('wide');
+  container.append(byType);
+  await fillTypeConnectivityCard(byType, record, { api, volumeName, loadedCells, pick: pickStructure });
 }
 
 // -- morphometrics ---------------------------------------------------------

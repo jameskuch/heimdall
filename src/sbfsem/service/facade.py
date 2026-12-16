@@ -21,6 +21,7 @@ import logging
 import math
 import multiprocessing
 import os
+import re
 import tempfile
 import threading
 import time
@@ -129,6 +130,7 @@ from ..io.corrections import CorrectionsError, CorrectionsProvider, choose_set, 
 from ..io.loader import NeuronLoader
 from ..io.odata import ODataClient, ODataError, odata_utc
 from ..io.registration import RegistrationError, RegistrationProvider
+from ..network import type_connectivity as type_conn
 from ..network.graph import cytoscape_elements, degree_table, network_from_links
 from ..network.links import all_linked_neurons, count_linked_neurons, link_report
 from ..network.metrics import adjacency_matrix
@@ -200,6 +202,7 @@ from .dto import (
     HullDTO,
     IERatioDTO,
     InvalidEntryDTO,
+    JaccardDTO,
     LabelResolutionDTO,
     LinkedNeuronsDTO,
     LinkPartnerDTO,
@@ -218,6 +221,7 @@ from .dto import (
     NodeTableDTO,
     NodeTableRowDTO,
     OutlineRuleDTO,
+    PartnerSummaryDTO,
     PrimaryDendriteDTO,
     RayleighDTO,
     ReciprocalDTO,
@@ -227,6 +231,7 @@ from .dto import (
     SearchResultDTO,
     SectionCorrectionDTO,
     SegmentDTO,
+    SharedPartnerDTO,
     ShiftSummaryDTO,
     ShollPointDTO,
     SkeletonCheckDTO,
@@ -243,6 +248,11 @@ from .dto import (
     SynapseFieldDTO,
     SynapsePointDTO,
     SynapseTypeCountDTO,
+    TypeCellDTO,
+    TypeConnectionDTO,
+    TypeConnectivityDTO,
+    TypePairDTO,
+    TypeTablesDTO,
     VolumeFactsDTO,
     VolumeInfoDTO,
 )
@@ -494,6 +504,91 @@ def group_comparison_dto(result: compare_stats.GroupComparison) -> GroupComparis
         about=compare_stats.about_lines(result.unit, n_boot=result.n_boot, ci=result.ci,
                                         seed=result.seed),
     )
+
+
+#: The type connectivity's tables' columns by the field names the page sees (2.107.0).
+TYPE_CELL_FIELDS = {
+    "neuron_id": "CellID", "label": "Label", "group": "Group", "inputs": "Inputs",
+    "inputs_linked": "InputsLinked", "outputs": "Outputs", "outputs_linked": "OutputsLinked",
+    "autapses": "Autapses",
+}
+TYPE_CONNECTION_FIELDS = {
+    "pre_id": "PreID", "pre_label": "PreLabel", "pre_group": "PreGroup", "pre_loaded": "PreLoaded",
+    "post_id": "PostID", "post_label": "PostLabel", "post_group": "PostGroup", "post_loaded": "PostLoaded",
+    "synapses": "Synapses", "counted_on": "CountedOn", "types": "Types", "post_inputs": "PostInputs",
+    "input_fraction": "InputFraction",
+}
+
+
+def _snake(column: str) -> str:
+    """``SynapsesPerConnection_mean`` -> ``synapses_per_connection_mean``."""
+    head, _, tail = column.partition("_")
+    name = re.sub(r"(?<!^)(?=[A-Z])", "_", head).lower()
+    return f"{name}_{tail}" if tail else name
+
+
+def type_tables_dto(tc: type_conn.TypeConnectivity, *, threshold: int = 1, shared_side: str = "input",
+                    shared_group: str = "", shared_min_cells: int = 2) -> TypeTablesDTO:
+    """The tables of :mod:`~sbfsem.network.type_connectivity` at ``threshold`` for JSON."""
+    group = shared_group or None
+    pairs = type_conn.type_pairs(tc, threshold=threshold)
+    shared = type_conn.shared_partners(tc, side=shared_side, threshold=threshold, partner_group=group,
+                                       min_cells=shared_min_cells)
+    summary = type_conn.partner_summary(tc, side=shared_side, threshold=threshold, partner_group=group)
+    jac = type_conn.jaccard(tc, side=shared_side, threshold=threshold, partner_group=group)
+    counts = (int, np.integer)
+    pair_rows = []
+    for record in pairs.to_dict("records"):
+        fields: dict[str, Any] = {}
+        for column, value in record.items():
+            key = _snake(column)
+            if column in ("PreGroup", "PostGroup"):
+                fields[key] = str(value)
+            elif isinstance(value, counts) and not isinstance(value, bool):
+                fields[key] = int(value)
+            else:
+                fields[key] = _finite(value)
+        pair_rows.append(TypePairDTO(**fields))
+    cell_columns = [f"c{c}" for c in tc.loaded]
+    synapses = tc.connections["Synapses"]
+    return TypeTablesDTO(
+        threshold=int(threshold), groups=type_conn.group_order(tc), pairs=pair_rows,
+        shared_side=shared_side, shared_group=shared_group, shared_min_cells=int(shared_min_cells),
+        cells=tc.loaded,
+        partners=PartnerSummaryDTO(
+            n=int(summary["n"]), shared=int(summary["shared"]), synapses_mean=_finite(summary["mean"]),
+            synapses_sd=_finite(summary["sd"]), synapses_median=_finite(summary["median"]),
+            synapses_max=_finite(summary["max"])),
+        shared=[SharedPartnerDTO(
+            partner_id=int(r["PartnerID"]), partner_label=str(r["PartnerLabel"] or ""),
+            partner_group=str(r["PartnerGroup"]), partner_loaded=bool(r["PartnerLoaded"]),
+            shared_by=int(r["SharedBy"]), synapses=int(r["Synapses"]),
+            counts=[int(r[c]) for c in cell_columns]) for _, r in shared.iterrows()],
+        jaccard=[JaccardDTO(
+            cell_a=int(r["CellA"]), cell_b=int(r["CellB"]), shared=int(r["Shared"]),
+            partners_a=int(r["PartnersA"]), partners_b=int(r["PartnersB"]), union=int(r["Union"]),
+            jaccard=_finite(r["Jaccard"])) for _, r in jac.iterrows()],
+        max_synapses=int(synapses.max()) if len(synapses) else 0,
+    )
+
+
+def type_connectivity_from_dtos(cells, connections, *, group_by: str = "class",
+                                volume: str = "") -> type_conn.TypeConnectivity:
+    """The tables back from the page's rows (:class:`TypeCellDTO`, :class:`TypeConnectionDTO`)."""
+    cell_rows = [{column: getattr(c, key) for key, column in TYPE_CELL_FIELDS.items()}
+                 for c in cells if not c.error]
+    if not cell_rows:
+        raise ValueError("no loaded cell to count from")
+    loaded = {row["CellID"] for row in cell_rows}
+    conn_rows = []
+    for c in connections:
+        row = {column: getattr(c, key) for key, column in TYPE_CONNECTION_FIELDS.items()}
+        if row["PreID"] not in loaded and row["PostID"] not in loaded:
+            raise ValueError(f"connection c{row['PreID']} to c{row['PostID']} touches no loaded cell")
+        row["PostInputs"] = np.nan if row["PostInputs"] is None else row["PostInputs"]
+        row["InputFraction"] = np.nan if row["InputFraction"] is None else row["InputFraction"]
+        conn_rows.append(row)
+    return type_conn.TypeConnectivity.from_rows(cell_rows, conn_rows, group_by=group_by, volume=volume)
 
 
 def contingency_dto(test: Mapping) -> ContingencyTestDTO:
@@ -6421,6 +6516,135 @@ class SbfsemService:
         table = pd.DataFrame(rows, columns=["SourceID", "TargetID", "SynapseID",
                                             "PartnerSynapseID", "SynapseType"])
         return network_from_links(table), labels
+
+    # -- connectivity by type (2.107.0) ------------------------------------
+    def type_connectivity(self, cells, source, *, group_by: str = "class", label_map=None,
+                          ) -> tuple[type_conn.TypeConnectivity, list[TypeCellDTO], list, bool]:
+        """Every connection that touches one of the loaded ``cells`` of ``source``
+        (each ``id`` or ``(id, copy)``), grouped by ``group_by``
+        (:mod:`~sbfsem.network.type_connectivity`); each cell's counts or why it is
+        left out; the answers Viking could not give now; whether labels are missing.
+        The links and labels are Viking's now (:meth:`links`)."""
+        loaded: list[type_conn.LoadedCell] = []
+        info: list[TypeCellDTO] = []
+        old: list = []
+        labels_missing = False
+        seen: set[int] = set()
+        for entry in cells:
+            neuron_id, copy = (entry, None) if isinstance(entry, int) else (entry[0], entry[1])
+            if int(neuron_id) in seen:
+                continue
+            seen.add(int(neuron_id))
+            try:
+                with requested_copy(copy) if copy else contextlib.nullcontext():
+                    neuron = self.neuron(int(neuron_id), source)
+                    links = self.links(int(neuron_id), source)
+            except (NeuronNotLoadedError, ODataError, ValueError) as exc:
+                why = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
+                info.append(TypeCellDTO(neuron_id=int(neuron_id), copy_tag=copy, error=why))
+                continue
+            old.extend(links.attrs.get("old_answers", ()))
+            labels_missing = labels_missing or bool(links.attrs.get("labels_missing"))
+            loaded.append(type_conn.LoadedCell(int(neuron.id), str(neuron.label or ""), links))
+            info.append(TypeCellDTO(neuron_id=int(neuron.id), copy_tag=copy))
+        if not loaded:
+            raise ValueError("no loaded cell could be read: " + "; ".join(
+                f"c{c.neuron_id}: {c.error}" for c in info))
+        tc = type_conn.type_connectivity(loaded, group_by=group_by, label_map=label_map, volume=str(source))
+        counted = {int(r["CellID"]): r for r in tc.cells.to_dict("records")}
+        for k, cell in enumerate(info):
+            row = counted.get(cell.neuron_id)
+            if row is None or cell.error:
+                continue
+            fields: dict[str, Any] = {
+                key: (str(row[column]) if key in ("label", "group") else int(row[column]))
+                for key, column in TYPE_CELL_FIELDS.items()}
+            info[k] = TypeCellDTO.model_validate({**fields, "copy_tag": cell.copy_tag})
+        return tc, info, old, labels_missing
+
+    def type_connectivity_report(self, cells, source, *, group_by: str = "class", label_map=None,
+                                 threshold: int = 1, shared_side: str = "input",
+                                 shared_group: str = "", shared_min_cells: int = 2) -> TypeConnectivityDTO:
+        """:meth:`type_connectivity` for the page: the cells, every connection and
+        the tables at ``threshold``."""
+        asked_at = datetime.now(UTC)
+        tc, info, old, labels_missing = self.type_connectivity(cells, source, group_by=group_by,
+                                                               label_map=label_map)
+        stamps = [a.stored_at for a in old if getattr(a, "stored_at", None) is not None]
+        answered_from = (datetime.fromtimestamp(min(stamps), UTC) if stamps
+                         else (asked_at if old else None))
+        def connection(row: dict[str, Any]) -> TypeConnectionDTO:
+            fields: dict[str, Any] = {}
+            for key, column in TYPE_CONNECTION_FIELDS.items():
+                value = row[column]
+                if key in ("post_inputs", "input_fraction"):
+                    fields[key] = _finite(value)
+                elif key in ("pre_loaded", "post_loaded"):
+                    fields[key] = bool(value)
+                elif key in ("pre_id", "post_id", "synapses"):
+                    fields[key] = int(value)
+                else:
+                    fields[key] = str(value or "")
+            return TypeConnectionDTO.model_validate(fields)
+
+        connections = [connection(row) for row in tc.connections.to_dict("records")]
+        return TypeConnectivityDTO(
+            source=str(source), group_by=group_by, cells=info, connections=connections,
+            tables=type_tables_dto(tc, threshold=threshold, shared_side=shared_side, shared_group=shared_group,
+                                   shared_min_cells=shared_min_cells),
+            asked_at=asked_at, answered_from=answered_from, labels_missing=labels_missing)
+
+    @staticmethod
+    def type_tables_report(cells, connections, source, *, group_by: str = "class", threshold: int = 1,
+                           shared_side: str = "input", shared_group: str = "",
+                           shared_min_cells: int = 2) -> TypeTablesDTO:
+        """The tables again at another threshold, side or partner group, from the
+        cells and connections the page holds (:meth:`type_connectivity_report`'s):
+        nothing is asked of Viking."""
+        tc = type_connectivity_from_dtos(cells, connections, group_by=group_by, volume=str(source))
+        return type_tables_dto(tc, threshold=threshold, shared_side=shared_side, shared_group=shared_group,
+                               shared_min_cells=shared_min_cells)
+
+    def type_tables_file(self, cells, connections, source, fmt: str, *, group_by: str = "class",
+                         table: str = "pairs", threshold: int = 1, shared_side: str = "input",
+                         shared_group: str = "", shared_min_cells: int = 2) -> bytes:
+        """:meth:`type_connectivity_file` from the rows the page holds."""
+        if fmt not in ("csv", "xlsx"):
+            raise ValueError("format must be csv or xlsx")
+        tc = type_connectivity_from_dtos(cells, connections, group_by=group_by, volume=str(source))
+        return self.type_connectivity_file(tc, fmt, table=table, threshold=threshold,
+                                           shared_side=shared_side, shared_group=shared_group,
+                                           shared_min_cells=shared_min_cells)
+
+    @staticmethod
+    def type_connectivity_file(tc: type_conn.TypeConnectivity, fmt: str, *, table: str = "pairs",
+                               threshold: int = 1, shared_side: str = "input",
+                               shared_group: str = "", shared_min_cells: int = 2) -> bytes:
+        """The tables as ``csv`` (one: ``pairs``, ``connections``, ``shared``,
+        ``jaccard`` or ``cells``) or ``xlsx`` (every one, and the definitions)."""
+        from .. import __version__
+
+        group = shared_group or None
+        if fmt == "xlsx":
+            made = [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")),
+                    ("SBFSEM-tools", __version__)]
+            return type_conn.type_connectivity_to_xlsx(tc, threshold=threshold, side=shared_side,
+                                                       partner_group=group, min_cells=shared_min_cells,
+                                                       made=made)
+        if fmt != "csv":
+            raise ValueError("format must be csv or xlsx")
+        tables = {
+            "pairs": lambda: type_conn.type_pairs(tc, threshold=threshold),
+            "connections": lambda: tc.connections[tc.connections["Synapses"] >= int(threshold)],
+            "shared": lambda: type_conn.shared_partners(tc, side=shared_side, threshold=threshold,
+                                                        partner_group=group, min_cells=shared_min_cells),
+            "jaccard": lambda: type_conn.jaccard(tc, side=shared_side, threshold=threshold,
+                                                 partner_group=group),
+            "cells": lambda: tc.cells,
+        }
+        if table not in tables:
+            raise ValueError(f"table must be one of {sorted(tables)}")
+        return type_conn.table_to_csv(tables[table](), tc.volume).encode("utf-8")
 
     # -- reciprocal synapses -------------------------------------------------
     def reciprocal_report(self, neuron_id: int, source, *,

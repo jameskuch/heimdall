@@ -870,6 +870,21 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 /* Holm's p under 0.05: the row in the accent color's weight, not a color alone. */
 .card table.compare-groups tr.significant td { font-weight: 600; }
 .card table.compare-groups tr.significant td.holm { color: var(--accent); }
+/* Connectivity by type (2.107.0): the type matrix, a pair's histogram, the shared partners. */
+.card table.metrics.type-matrix { min-width: 0; width: auto; }
+.card table.type-matrix th { white-space: nowrap; }
+.card table.type-matrix thead th:not(:first-child) { text-align: center; padding: 2px 8px; }
+.card table.type-matrix td.type-cell { cursor: pointer; text-align: center; min-width: 4em; padding: 2px 8px; }
+.card table.type-matrix td.chosen { outline: 2px solid var(--accent); outline-offset: -2px; }
+.card .type-threshold input[type=range] { width: 9em; vertical-align: middle; }
+.card .type-detail { margin: 6px 0; }
+.card .type-detail p, .card p.type-partners { margin: 2px 0; font-size: 12px; }
+.card .type-histogram { margin: 6px 0; font-size: 12px; max-width: 420px; }
+.card .type-hist-row { display: grid; grid-template-columns: 2.5em 1fr 3em; gap: 6px; align-items: center; }
+.card .type-hist-bar { height: 10px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.card .type-hist-bar > span { display: block; height: 100%; background: var(--accent); }
+.card .type-hist-k, .card .type-hist-n { text-align: right; font-variant-numeric: tabular-nums; }
+.card h4.type-subhead { margin: 12px 0 4px; }
 .empty { color: var(--muted); padding: 24px; text-align: center; }
 
 /* -- deploy notification --------------------------------------------------- */

@@ -1581,6 +1581,58 @@ def test_composition_of_several_cells(client, faked_viking):
         "cells": [{"source": "i", "id": 943}], "group_by": "group"}).status_code == 422
 
 
+def test_type_connectivity_endpoints(client, faked_viking):
+    """Connectivity by type (2.107.0): the cells, every connection, the tables at a
+    threshold, then the tables again and the files from the rows the page holds."""
+    body = client.post("/api/connectivity/types", json={
+        "source": "i", "cells": [{"id": 943}, {"id": 99999999}]}).json()
+    assert body["source"] == "NeitzInferiorMonkey" and body["group_by"] == "class"
+    cells = {c["neuron_id"]: c for c in body["cells"]}
+    assert cells[943]["error"] == "" and cells[943]["label"] == "ON mBC" and cells[943]["group"] == "BC"
+    assert "not loaded" in cells[99999999]["error"]
+    conns = body["connections"]
+    assert conns and all(c["pre_id"] == 943 or c["post_id"] == 943 for c in conns)
+    for c in conns:
+        if c["post_id"] == 943:
+            assert c["counted_on"] == "post" and c["post_inputs"] == cells[943]["inputs"]
+            assert c["input_fraction"] == pytest.approx(c["synapses"] / cells[943]["inputs"])
+        else:
+            assert c["counted_on"] == "pre" and c["input_fraction"] is None
+    tables = body["tables"]
+    assert tables["threshold"] == 1 and tables["cells"] == [943] and tables["groups"][0] == "BC"
+    total = sum(p["synapses"] for p in tables["pairs"])
+    assert total == sum(c["synapses"] for c in conns)
+    assert tables["max_synapses"] == max(c["synapses"] for c in conns)
+    # One loaded cell: no pair of loaded cells to test, nothing shared.
+    assert all(p["pairs_tested"] == 0 for p in tables["pairs"]) and tables["shared"] == []
+    assert tables["partners"]["shared"] == 0 and tables["shared_min_cells"] == 2
+    every = client.post("/api/connectivity/types", json={"source": "i", "cells": [{"id": 943}],
+                                                         "shared_min_cells": 1}).json()["tables"]
+    assert len(every["shared"]) == every["partners"]["n"] == len({c["pre_id"] for c in conns if c["post_id"] == 943})
+    assert every["partners"]["synapses_mean"] == pytest.approx(
+        sum(s["synapses"] for s in every["shared"]) / len(every["shared"]))
+
+    held = {"source": "i", "cells": body["cells"], "connections": conns, "threshold": 2}
+    again = client.post("/api/connectivity/types/tables", json=held).json()
+    assert again["threshold"] == 2
+    assert sum(p["connections"] for p in again["pairs"]) == sum(c["synapses"] >= 2 for c in conns)
+    csv = client.post("/api/connectivity/types/tables.csv", json={**held, "table": "connections"})
+    assert csv.status_code == 200 and csv.text.startswith("Volume,PreID,PreLabel,PreGroup")
+    assert "NeitzInferiorMonkey-type-connectivity-2-connections.csv" in csv.headers["content-disposition"]
+    book = client.post("/api/connectivity/types/tables.xlsx", json=held)
+    assert book.status_code == 200 and book.content[:2] == b"PK"
+    assert client.post("/api/connectivity/types/tables.pdf", json=held).status_code == 400
+    # A connection that touches no loaded cell was not sent by this page.
+    stray = {**held, "connections": [{**conns[0], "pre_id": 5, "post_id": 6}]}
+    assert client.post("/api/connectivity/types/tables", json=stray).status_code == 400
+    assert client.post("/api/connectivity/types", json={"source": "i", "cells": [{"id": 99999999}]}).status_code == 400
+    assert client.post("/api/connectivity/types", json={"source": "i", "cells": [{"id": 943}],
+                                                        "threshold": 0}).status_code == 422
+    by_label = client.post("/api/connectivity/types", json={"source": "i", "cells": [{"id": 943}],
+                                                            "group_by": "label"}).json()
+    assert by_label["cells"][0]["group"] == "ON mBC"
+
+
 def test_reciprocal_synapses_endpoint(client, faked_viking):
     body = client.get("/api/neurons/i/943/reciprocal-synapses").json()
     assert body["neuron_id"] == 943 and body["source"] == "NeitzInferiorMonkey"

@@ -657,6 +657,75 @@ kept from query to query and only `refresh` started it again. `refresh` is
 still accepted and changes nothing. Each hop costs two batched Viking
 requests; a bad pattern is a 400, a Viking failure a 502.
 
+## Connectivity by type
+
+| Method | Path |
+|---|---|
+| POST | `/api/connectivity/types` |
+| POST | `/api/connectivity/types/tables` |
+| POST | `/api/connectivity/types/tables.{csv,xlsx}` |
+
+2.107.0 (the analysis plan's B1 to B3): the loaded cells of one volume and their
+partners, grouped. The first route asks Viking; the other two count again from
+what the first answered, so a page moving its threshold asks Viking nothing.
+
+```json
+{"source": "i", "cells": [{"id": 4555}, {"id": 8232, "copy": "neighbor.1"}],
+ "group_by": "class", "label_map": {"sON BC": "BC"},
+ "threshold": 1, "shared_side": "input", "shared_group": "", "shared_min_cells": 2}
+```
+
+`cells` (1 to 200) are the loaded cells, each with the copy it is drawn from.
+`group_by` is `class` (the class a label's words name, or the one `label_map`
+gives it: the Input composition card's label map) or `label` (each label as
+written). A **connection** is a presynaptic and a postsynaptic cell with at least
+one chemical synapse between them (the `…Pre` and `…Post` types; gap junctions,
+touches and desmosomes are left out), one of them loaded. Its synapses are
+counted as contacts on the target when the target is loaded, else on the source
+(`counted_on` `post` or `pre`). A cell's synapses onto itself are no connection
+(`autapses` on its row).
+
+The answer holds:
+
+- `cells`: each loaded cell's `label`, `group`, `inputs`, `inputs_linked`,
+  `outputs`, `outputs_linked`, `autapses`, and an `error` when it could not be read
+  (it is then left out);
+- `connections`: `pre_id`, `pre_label`, `pre_group`, `pre_loaded`, the same for
+  `post`, `synapses`, `counted_on`, `types` (e.g. `Ribbon input 3`), `post_inputs`
+  and `input_fraction` (the synapses over every input synapse of a loaded target);
+- `tables`, at `threshold` synapses a connection:
+  - `groups`, in order: the loaded cells' groups first, then by synapses, unknown last;
+  - `pairs`, one per presynaptic and postsynaptic group: `connections`, `synapses`,
+    `synapses_per_connection_mean`, `_sd`, `_median` and `_max`, `pairs_tested` and
+    `pairs_connected` (ordered pairs of distinct loaded cells) and
+    `connection_probability`, `input_fraction_mean`, `_sd`, `_n` (over the loaded
+    targets of the group; the denominator stays every input at any threshold),
+    `convergence_mean`, `_sd`, `_n` (presynaptic cells per loaded target, zeros
+    included) and `divergence_*` (targets per loaded presynaptic cell). A pair is
+    listed when it has a connection at threshold 1, or when both groups hold a
+    loaded cell, so the rows stay as the threshold moves;
+  - `shared`: the partners on `shared_side` of at least `shared_min_cells` loaded
+    cells (`1`: every partner), of `shared_group` if named, with `shared_by`,
+    `synapses` and `counts` (one per loaded cell, in `cells`' order);
+  - `partners`: every partner on that side, pooled: `n`, `shared` (with two or more
+    loaded cells), and each one's synapses with the loaded cells together
+    (`synapses_mean`, `_sd`, `_median`, `_max`), the number a paper pooling a few
+    cells reports;
+  - `jaccard`: each pair of loaded cells' partners on that side: `shared`,
+    `partners_a`, `partners_b`, `union`, `jaccard` (`null` when neither has one);
+  - `max_synapses`, the most any connection has;
+- `asked_at`, `answered_from` (an older answer when Viking could not be reached)
+  and `labels_missing`.
+
+`/tables` takes `{"source", "group_by", "cells", "connections"}` as the first answer
+gave them, with the threshold and shared options, and returns `tables`. Every
+connection must touch a cell in `cells` (else 400), up to 50,000. `.csv` is one
+table, `table` `pairs` (default), `connections` (at the threshold), `shared`,
+`jaccard` or `cells`, named `{source}-type-connectivity-{threshold}-{table}.csv`;
+`.xlsx` holds them all with an About sheet, as
+`{source}-type-connectivity-{threshold}.xlsx`. Each table starts with a
+`Volume` column. The library is `sbfsem.network.type_connectivity`.
+
 ## Network and export
 
 | Method | Path |

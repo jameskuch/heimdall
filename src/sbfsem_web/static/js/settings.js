@@ -152,6 +152,11 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:cell-groups', 'sbfsem:compare-groups'],
   },
   {
+    id: 'type-connectivity', label: 'Connectivity by type',
+    help: 'The Connectivity by type card\'s choices: the grouping, what the matrix shows, the synapses a connection needs, and the shared partners\' side and group',
+    keys: ['sbfsem:type-connectivity'],
+  },
+  {
     id: 'axon-starts', label: 'Axon starts and Branches settings',
     help: 'Where you said each cell\'s axon starts (per volume and cell), left out of the Branches card and the Morphology card\'s field, and the Branches card\'s Sholl choices',
     keys: ['sbfsem:axon-starts', 'sbfsem:branches'],

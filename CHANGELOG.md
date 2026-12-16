@@ -67,6 +67,36 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.107.0 — 2026-12-16
+
+### Connectivity by type: who connects to whom, how strongly, and which partners cells share
+
+The analysis plan's B1 to B3 (`docs/context/analysis-gaps-plan-2026-12-15.md`), as a new
+Analyses card after Network of the loaded cells, for the loaded cells of a volume and their
+partners.
+
+- **A type matrix**, presynaptic groups by postsynaptic groups, grouped by class (with the
+  Input composition card's label map) or by label. It shows synapses, connections, synapses
+  per connection, the connection probability between loaded cells (with its denominator:
+  the ordered pairs of loaded cells), the input fraction (of each loaded target's every
+  input), convergence or divergence.
+- **A threshold**, the synapses a connection needs, counted again on the server from what
+  the page holds, with no new Viking request.
+- **A pair's detail**: its numbers in words, a histogram of synapses per connection, and
+  its connections.
+- **Shared partners**: on the input or output side, of one group or any, shared by two or
+  more loaded cells or every partner, with the pooled synapses per partner and each pair
+  of cells' Jaccard index.
+- **Downloads**: each table as .csv, and all of them as .xlsx with an About sheet.
+- **API**: `POST /api/connectivity/types`, `/types/tables` and `/types/tables.{csv,xlsx}`.
+  The library is `sbfsem.network.type_connectivity`.
+- **Checked against Patterson et al. (2020, Curr Biol R1409).** Inferior Monkey's two M2
+  ipRGCs, c4555 and c8232, receive from 23 and 26 S-ON bipolar cells. That gives 3.30 ±
+  2.68 ribbons from each (n = 43) against the paper's 3.28 ± 2.64 (n = 43), and 142 S-ON
+  ribbons against 143.
+- **Not in the Connectivity tab's matrix**, as the plan had it. That matrix counts paths
+  and has no denominator, and an input fraction needs each target's whole input.
+
 ## 2.106.1 — 2026-12-16
 
 ### The ✕'s Undo stays offered, and Unload all is one Undo however slow the server

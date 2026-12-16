@@ -1224,6 +1224,16 @@ export const api = {
     postDownload(`/api/neurons/${source}/${id}/composition.${fmt}`, body, filename),
   /** Several loaded cells' compositions side by side, each cell sent with the copy this tab holds. */
   compositionCells: (body) => postJSON('/api/composition/cells', withCopies(body), 'comparing cells…'),
+  /**
+   * Connectivity by type among a volume's loaded cells `ids` (typeconnectivity.js, 2.107.0):
+   * every connection that touches one, and the tables at the body's threshold.
+   */
+  typeConnectivity: (source, ids, body) => postJSON('/api/connectivity/types', {
+    ...body, source, cells: ids.map((id) => ({ id, copy: copies.get(cellKey(source, id)) || undefined })),
+  }, 'connectivity by type…'),
+  /** The tables again from the cells and connections the page holds: nothing asked of Viking. */
+  typeTables: (body) => postJSON('/api/connectivity/types/tables', body, 'tables at the threshold…'),
+  typeTablesFile: (fmt, body, filename) => postDownload(`/api/connectivity/types/tables.${fmt}`, body, filename),
   compositionCellsFile: (fmt, body, filename) =>
     postDownload(`/api/composition/cells.${fmt}`, withCopies(body), filename),
   /**

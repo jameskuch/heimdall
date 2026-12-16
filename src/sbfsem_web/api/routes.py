@@ -79,6 +79,10 @@ from sbfsem.service.dto import (
     StratificationDTO,
     SynapseDistancesDTO,
     SynapsePointDTO,
+    TypeCellDTO,
+    TypeConnectionDTO,
+    TypeConnectivityDTO,
+    TypeTablesDTO,
     VolumeFactsDTO,
     VolumeInfoDTO,
 )
@@ -2667,6 +2671,106 @@ def composition_cells_file(request: Request, fmt: str, body: CompositionCompareB
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return Response(content=content, media_type=_COMPOSITION_FILES[fmt], headers={
         "Content-Disposition": f'attachment; filename="composition-{body.side}-{len(body.cells)}-cells.{fmt}"'})
+
+
+# -- connectivity by type (2.107.0) -------------------------------------------
+_MAX_TYPE_CELLS = 200
+_MAX_TYPE_CONNECTIONS = 50_000
+_TYPE_TABLES = "^(pairs|connections|shared|jaccard|cells)$"
+
+
+class TypeCellRef(BaseModel):
+    id: int = Field(gt=0)
+    #: The copy of the cell the page holds (its ``copy_tag``).
+    copy_tag: str | None = Field(None, max_length=120, validation_alias="copy")
+
+
+class _TypeOptions(BaseModel):
+    source: str = Field(min_length=1, max_length=120)
+    group_by: str = Field("class", pattern="^(class|label)$")
+    #: A connection has at least this many synapses.
+    threshold: int = Field(1, ge=1, le=1000)
+    shared_side: str = Field("input", pattern="^(input|output)$")
+    #: Shared partners of this group only; every group when empty.
+    shared_group: str = Field("", max_length=_MAX_LABEL_CHARS)
+    #: The shared partners listed are those of at least this many loaded cells (1: every partner).
+    shared_min_cells: int = Field(2, ge=1, le=_MAX_TYPE_CELLS)
+
+    def checked_source(self, request: Request) -> str:
+        src = _source(self.source)
+        _require_volume(request, src)
+        return src
+
+
+class TypeConnectivityBody(_TypeOptions):
+    """A volume's loaded cells, how to group them and the tables' threshold."""
+
+    cells: list[TypeCellRef] = Field(min_length=1, max_length=_MAX_TYPE_CELLS)
+    label_map: dict[str, str] = Field(default_factory=dict)
+
+
+class TypeTablesBody(_TypeOptions):
+    """The cells and connections a :class:`TypeConnectivityDTO` gave, sent back for
+    the tables at another threshold, side or partner group, or as a file."""
+
+    cells: list[TypeCellDTO] = Field(min_length=1, max_length=_MAX_TYPE_CELLS)
+    connections: list[TypeConnectionDTO] = Field(max_length=_MAX_TYPE_CONNECTIONS)
+    #: The table a ``csv`` holds.
+    table: str = Field("pairs", pattern=_TYPE_TABLES)
+
+    def options(self) -> dict:
+        return {"group_by": self.group_by, "threshold": self.threshold,
+                "shared_side": self.shared_side, "shared_group": self.shared_group,
+                "shared_min_cells": self.shared_min_cells}
+
+
+@router.post("/connectivity/types", response_model=TypeConnectivityDTO)
+def connectivity_types(request: Request, body: TypeConnectivityBody):
+    """Connectivity by type among a volume's loaded cells and their partners
+    (:mod:`sbfsem.network.type_connectivity`): every connection that touches a
+    loaded cell, and at ``threshold`` the type pairs (synapses, connections,
+    synapses per connection, connection probability between loaded cells, input
+    fraction, convergence, divergence) and the partners the cells share with the
+    Jaccard index.  The links and labels are Viking's now; a cell not loaded, or
+    that Viking could not answer for, is listed with why."""
+    src = body.checked_source(request)
+    try:
+        return service(request).type_connectivity_report(
+            [(c.id, c.copy_tag) for c in body.cells], src, group_by=body.group_by,
+            label_map=_checked_label_map(body.label_map), threshold=body.threshold,
+            shared_side=body.shared_side, shared_group=body.shared_group,
+            shared_min_cells=body.shared_min_cells)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ODataError as exc:
+        raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
+
+
+@router.post("/connectivity/types/tables", response_model=TypeTablesDTO)
+def connectivity_type_tables(request: Request, body: TypeTablesBody):
+    """The tables again from the cells and connections the page holds, at another
+    threshold, side or partner group: nothing is asked of Viking."""
+    src = body.checked_source(request)
+    try:
+        return service(request).type_tables_report(body.cells, body.connections, src, **body.options())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/connectivity/types/tables.{fmt}")
+def connectivity_type_tables_file(request: Request, fmt: str, body: TypeTablesBody):
+    """The tables as ``csv`` (``table``: ``pairs``, ``connections``, ``shared``,
+    ``jaccard`` or ``cells``) or ``xlsx`` (every one, and what each column is)."""
+    src = body.checked_source(request)
+    try:
+        # The service refuses any format but csv and xlsx.
+        content = service(request).type_tables_file(body.cells, body.connections, src, fmt,
+                                                    table=body.table, **body.options())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    name = f"{src}-type-connectivity-{body.threshold}" + (f"-{body.table}.csv" if fmt == "csv" else ".xlsx")
+    return Response(content=content, media_type=_COMPOSITION_FILES[fmt],
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 # -- groups compared (2.104.0) -------------------------------------------------

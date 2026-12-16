@@ -1329,6 +1329,14 @@ def test_the_freshness_batch_asks_only_for_the_volumes_the_account_may_open(sign
 VOLUME_IN_BODY = {
     ("POST", "/api/connectivity/query"): (
         "connectivity_query", lambda src: {"source": src, "hops": 1, "start_ids": [1178]}),
+    # Connectivity by type (2.107.0): the loaded cells, and the tables again from
+    # the rows the page holds (they carry that volume's IDs).
+    ("POST", "/api/connectivity/types"): (
+        "type_connectivity_report", lambda src: {"source": src, "cells": [{"id": 1178}]}),
+    ("POST", "/api/connectivity/types/tables"): (
+        "type_tables_report", lambda src: {"source": src, "cells": [{"neuron_id": 1178}], "connections": []}),
+    ("POST", "/api/connectivity/types/tables.{fmt}"): (
+        "type_tables_file", lambda src: {"source": src, "cells": [{"neuron_id": 1178}], "connections": []}),
     ("POST", "/api/neurons"): (
         "load_neuron", lambda src: {"id": 1178, "source": src}),
 }

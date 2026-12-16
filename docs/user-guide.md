@@ -5359,6 +5359,58 @@ The downloads are:
 - **Edges .csv**: one row per connected pair, with the synapses' types.
 - **Pajek .net**: the file MATLAB's `pajekNET` wrote.
 
+### Connectivity by type
+
+The loaded cells of the selected cell's volume and their partners, by class or
+label (2.107.0). Rows are presynaptic groups and columns postsynaptic ones.
+**Group by** is **class** (the class a label's words name, or the one your label
+map on the Input composition card gives it) or **label** (each Viking label as
+written).
+
+A **connection** is a pair of cells with at least one chemical synapse from one to
+the other, at least one of them loaded; gap junctions, touches and desmosomes are
+not counted. A partner that is not loaded is known only through its synapses with
+the loaded cells. A connection's synapses are counted on the target when it is
+loaded, else on the source.
+
+**Show** picks what the matrix shows:
+
+- **Synapses** and **Connections**.
+- **Synapses per connection**: the mean over the pair's connections.
+- **Connection probability**: of the ordered pairs of two distinct loaded cells,
+  the share that are connected. Only between two loaded cells can one tell that
+  they are not connected, so the cell is blank without two.
+- **Input fraction**: the share of each loaded target's input, every input synapse
+  linked or not, that comes from the row's group. The mean over those targets.
+- **Convergence**: how many cells of the row's group each loaded target receives
+  connections from, the mean. **Divergence**: how many cells of the column's group
+  each loaded presynaptic cell connects onto.
+
+**A connection needs** is a threshold: the synapses a connection must have, from 1.
+A single synapse may be an annotation error; watch how the numbers move as it
+rises. The input fraction still divides by every input. Moving it counts again from
+what the card has, without asking Viking.
+
+Click a cell of the matrix for the pair in words (mean ± SD, median and most
+synapses per connection; probability with its pairs; input fraction, convergence
+and divergence with their n), a histogram of synapses per connection, and the
+connections themselves with each one's share of its target's input.
+
+**Shared partners** lists the partner cells on the side of the loaded cells' inputs
+or outputs, of one group or any. It shows those **shared by two or more** loaded
+cells, or **every partner**, with each loaded cell's synapses with each. The line
+above the table pools every partner: how many, how many two or more cells share,
+and each one's synapses with the loaded cells together. Papers that pool a few
+cells report this number. Patterson et al. (2020) give 3.28 ± 2.64 ribbons from
+each S-ON bipolar cell onto the two wide-field ganglion cells (n = 43). Inferior
+Monkey's c4555 and c8232 with the group **sON BC** give 3.30 ± 2.68 (n = 43) here.
+The **Jaccard** table gives each pair of loaded cells' shared partners over all the
+partners either has.
+
+The downloads are **Type pairs .csv**, **Connections .csv**, **Shared .csv**,
+**Jaccard .csv** and **All .xlsx** (every table, the cells, and what each column
+is), each at the threshold shown.
+
 ## Settings
 
 The last tab, set apart at the far end of the tab row. When the window is too narrow for

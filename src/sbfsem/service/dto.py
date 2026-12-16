@@ -1802,6 +1802,134 @@ class ContingencyTestDTO(BaseModel):
     note: str = ""
 
 
+# -- connectivity by type (2.107.0) -------------------------------------------
+class TypeCellDTO(BaseModel):
+    """A loaded cell of the type connectivity: its group and its synapse counts
+    (contacts: a synapse once per partner), or why it is left out."""
+
+    neuron_id: int
+    label: str = ""
+    group: str = ""
+    inputs: int = 0
+    inputs_linked: int = 0
+    outputs: int = 0
+    outputs_linked: int = 0
+    autapses: int = 0
+    copy_tag: str | None = None
+    error: str = ""
+
+
+class TypeConnectionDTO(BaseModel):
+    """One connection: a presynaptic cell, a postsynaptic cell, one of them loaded,
+    and the synapses between them, counted on the target when it is loaded."""
+
+    pre_id: int
+    pre_label: str = ""
+    pre_group: str = ""
+    pre_loaded: bool = False
+    post_id: int
+    post_label: str = ""
+    post_group: str = ""
+    post_loaded: bool = False
+    synapses: int = Field(ge=1)
+    counted_on: str = "post"
+    types: str = ""
+    post_inputs: float | None = None
+    input_fraction: float | None = None
+
+
+class TypePairDTO(BaseModel):
+    """One presynaptic group onto one postsynaptic group, at the threshold
+    (:data:`sbfsem.network.type_connectivity.PAIR_COLUMNS`)."""
+
+    pre_group: str
+    post_group: str
+    connections: int = 0
+    synapses: int = 0
+    synapses_per_connection_mean: float | None = None
+    synapses_per_connection_sd: float | None = None
+    synapses_per_connection_median: float | None = None
+    synapses_per_connection_max: float | None = None
+    pairs_tested: int = 0
+    pairs_connected: int = 0
+    connection_probability: float | None = None
+    input_fraction_mean: float | None = None
+    input_fraction_sd: float | None = None
+    input_fraction_n: int = 0
+    convergence_mean: float | None = None
+    convergence_sd: float | None = None
+    convergence_n: int = 0
+    divergence_mean: float | None = None
+    divergence_sd: float | None = None
+    divergence_n: int = 0
+
+
+class SharedPartnerDTO(BaseModel):
+    """A partner cell two or more loaded cells share; ``counts`` follows the cells' order."""
+
+    partner_id: int
+    partner_label: str = ""
+    partner_group: str = ""
+    partner_loaded: bool = False
+    shared_by: int = 0
+    synapses: int = 0
+    counts: list[int] = Field(default_factory=list)
+
+
+class JaccardDTO(BaseModel):
+    cell_a: int
+    cell_b: int
+    shared: int = 0
+    partners_a: int = 0
+    partners_b: int = 0
+    union: int = 0
+    jaccard: float | None = None
+
+
+class PartnerSummaryDTO(BaseModel):
+    """Every partner cell on the shared partners' side and group: how many, how many
+    two or more loaded cells share, and each one's synapses with the loaded cells
+    together."""
+
+    n: int = 0
+    shared: int = 0
+    synapses_mean: float | None = None
+    synapses_sd: float | None = None
+    synapses_median: float | None = None
+    synapses_max: float | None = None
+
+
+class TypeTablesDTO(BaseModel):
+    """The tables at one threshold: the type pairs, and the partners the loaded
+    cells share on one side (of one group, or every one) with their Jaccard index."""
+
+    threshold: int = 1
+    groups: list[str] = Field(default_factory=list)
+    pairs: list[TypePairDTO] = Field(default_factory=list)
+    shared_side: str = "input"
+    shared_group: str = ""
+    #: The shared partners listed are those of at least this many loaded cells.
+    shared_min_cells: int = 2
+    cells: list[int] = Field(default_factory=list)
+    shared: list[SharedPartnerDTO] = Field(default_factory=list)
+    partners: PartnerSummaryDTO = Field(default_factory=PartnerSummaryDTO)
+    jaccard: list[JaccardDTO] = Field(default_factory=list)
+    max_synapses: int = 0
+
+
+class TypeConnectivityDTO(BaseModel):
+    """Connectivity by type among a volume's loaded cells and their partners."""
+
+    source: str
+    group_by: str = "class"
+    cells: list[TypeCellDTO] = Field(default_factory=list)
+    connections: list[TypeConnectionDTO] = Field(default_factory=list)
+    tables: TypeTablesDTO = Field(default_factory=TypeTablesDTO)
+    asked_at: datetime | None = None
+    answered_from: datetime | None = None
+    labels_missing: bool = False
+
+
 # -- synapse distances ------------------------------------------------------
 class SynapseDistanceReferenceDTO(BaseModel):
     """A point distances are measured from (:class:`~sbfsem.analysis.synapse_distance.Reference`)."""
