@@ -159,6 +159,12 @@ def test_each_synapse_gets_its_section_and_place_along_it():
     assert table.loc[501, ["Section", "X"]].tolist() == [plus_x, pytest.approx(3 / 11)]
     assert table.loc[501, "PartnerIDs"] == "900" and table.loc[503, "PartnerIDs"] == ""
     assert table.loc[504, "Region"] == "dendrite"
+    # NEURON's distance() from soma(0.5): the parents' lengths and the way along, nothing
+    # inside the soma. 502 is halfway along a 16 µm child of the 11 µm +X section; the
+    # card's path also runs the 5 µm from the soma's center to its edge.
+    assert table.loc[501, "NeuronPath_um"] == pytest.approx(3.0)
+    assert table.loc[502, "NeuronPath_um"] == pytest.approx(11.0 + 8.0)
+    assert (table["PathDistance_um"] - table["NeuronPath_um"]).tolist() == pytest.approx([5.0] * 4)
 
 
 # -- the snapshot (D6) --------------------------------------------------------------------

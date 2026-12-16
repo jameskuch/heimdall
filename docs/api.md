@@ -1030,7 +1030,11 @@ and the setting, its tips and the retina position. `synapses.csv` gives each
 synapse's `Section` and `X` (0 to 1 along it, the soma `0.5`) for a point
 process: `Volume`, `CellID`, `SynapseID`, `LocationID`, `SynapseType`,
 `SynapseName`, `PartnerIDs`, `Section`, `X`, `Region`, `PathDistance_um`,
-`X_um`, `Y_um`, `Z_um`. `placement` is the Synapse distance card's:
+`NeuronPath_um`, `X_um`, `Y_um`, `Z_um`. `PathDistance_um` runs from the soma's
+center annotation through its stack (the Synapse distance card's);
+`NeuronPath_um` is NEURON's `distance()` from `soma(0.5)` to `Section(X)`
+(2.140.0). A synapse on a piece the soma never reaches has both blank, with no
+`Section`. `placement` is the Synapse distance card's:
 `annotation` (on the nearest annotation) or `segment` (on the nearest link).
 
 **The data snapshot** takes

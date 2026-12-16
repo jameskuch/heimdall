@@ -90,6 +90,20 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.140.0 — 2026-12-16
+
+### The NEURON export, loaded in NEURON: its own path distance, and what it leaves out
+
+2.136.0's `.hoc` had been checked by its structure only. It has now been loaded and run in NEURON 9.0.2, on RC1 c476 and c514 from production and on a test cell with an axon.
+
+- **What held:** each file loads as one tree rooted at the soma. The soma's area is 4πr². Each section is as long as the Branches card's segment, to 0.4 nm (c476: 280 sections, 849.0 µm). Each synapse lies a median 0.42 µm from its `Section(X)`, about a dendrite's radius. A 40 ms run with a synapse on every input fires the soma on all three.
+- **New column `NeuronPath_um`** in *synapses by section .csv*: the path along the sections from `soma(0.5)` to `Section(X)`, which NEURON's `distance()` gives. With 2,001 compartments a section, NEURON's number matches it to 6 nm on every placed synapse of c476. `PathDistance_um` stays the Synapse distance card's, from the soma's center annotation through the soma's own annotations; on c476 it is 8.7 to 15.6 µm longer, which a model built from this file would not see.
+- **`distance()` and the compartments:** NEURON measures to the middle of the compartment that holds `X`. With the file's one compartment a section, `X` 0.1 and 0.9 on a 7.9 µm section both give 3.9 µm, so set `nseg` before you compare.
+- **The user guide now says what the file leaves to you or leaves out:**
+  - A synapse on a piece not linked to the soma has no section: 137 of c476's 576 synapses, on 187 µm of cable. c514 places all 1,235.
+  - Each section is one compartment until you set `nseg`, for example by the d_lambda rule.
+  - It no longer says the file was never run in NEURON.
+
 ## 2.139.0 — 2026-12-16
 
 ### The error map's worst spots as numbered pins on the cell, and a list that flies to them

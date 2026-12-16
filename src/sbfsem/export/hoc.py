@@ -28,7 +28,8 @@ import pandas as pd
 __all__ = ["SYNAPSE_COLUMNS", "hoc_text", "section_names", "synapse_sections"]
 
 SYNAPSE_COLUMNS = ["Volume", "CellID", "SynapseID", "LocationID", "SynapseType", "SynapseName",
-                   "PartnerIDs", "Section", "X", "Region", "PathDistance_um", "X_um", "Y_um", "Z_um"]
+                   "PartnerIDs", "Section", "X", "Region", "PathDistance_um", "NeuronPath_um",
+                   "X_um", "Y_um", "Z_um"]
 
 
 def section_names(tree) -> dict[int, str]:
@@ -114,12 +115,35 @@ def _links_index(tree) -> tuple[dict[tuple[int, int], tuple[int, float, float, f
     return links, nodes, lengths
 
 
+def _section_starts(tree, lengths: dict[int, float]) -> dict[int, float]:
+    """How far each section's 0 end is from ``soma(0.5)`` along the sections, as NEURON's
+    ``distance()`` counts it: the parents' lengths, the soma none (every child of the soma
+    is connected at its middle)."""
+    parent = {int(s): int(p) for s, p in zip(tree.segments["SegmentID"], tree.segments["ParentSegmentID"],
+                                             strict=True)}
+    starts: dict[int, float] = {}
+    for seg in parent:
+        chain = []
+        at = seg
+        while at not in starts and at != 0:
+            chain.append(at)
+            at = parent[at]
+        base = 0.0 if at == 0 else starts[at] + lengths[at]
+        for s in reversed(chain):
+            starts[s] = base
+            base += lengths[s]
+    return starts
+
+
 def synapse_sections(neuron, tree, *, links: pd.DataFrame | None = None,
                      placement: str = "annotation") -> pd.DataFrame:
     """Each synapse's section and position along it, 0 to 1 (:data:`SYNAPSE_COLUMNS`).
 
     A synapse placed in the soma is on ``soma`` at 0.5; one on a link the tree
-    left out (a loop's) or on an annotation it never reached has no section."""
+    left out (a loop's) or on an annotation it never reached has no section.
+    ``PathDistance_um`` is the Synapse distance card's path, from the soma's center
+    annotation through its stack; ``NeuronPath_um`` is what NEURON's ``distance()`` gives
+    from ``soma(0.5)`` to ``Section(X)``, the stretch inside the soma left out."""
     from ..analysis.synapse_distance import _path_to, _place_synapses, _synapse_points, synapse_name
 
     points = _synapse_points(neuron)
@@ -127,6 +151,8 @@ def synapse_sections(neuron, tree, *, links: pd.DataFrame | None = None,
         return pd.DataFrame(columns=SYNAPSE_COLUMNS)
     names = section_names(tree)
     by_link, by_node, lengths = _links_index(tree)
+    starts = _section_starts(tree, lengths)
+    by_name = {v: k for k, v in names.items()}
     in_soma = set(tree.soma.location_ids)
     xyz = points[["Xum", "Yum", "Zum"]].to_numpy(dtype=float)
     raw = _place_synapses(tree.skeleton, xyz, placement)
@@ -165,14 +191,19 @@ def synapse_sections(neuron, tree, *, links: pd.DataFrame | None = None,
                 section, x = "soma", 0.5
         sid = int(row.SynapseID)
         kind = kinds.get(sid, "")
+        x = float(np.clip(x, 0.0, 1.0)) if section else np.nan
+        seg_of = by_name.get(section)
+        neuron_path = (0.0 if section == "soma" else
+                       starts[seg_of] + x * lengths[seg_of] if seg_of is not None else np.nan)
         rows.append({
             "Volume": str(neuron.source), "CellID": int(neuron.id), "SynapseID": sid,
             "LocationID": int(row.LocationID), "SynapseType": kind,
             "SynapseName": synapse_name(kind) if kind else "",
             "PartnerIDs": "; ".join(str(p) for p in sorted(set(partners.get(sid, [])))),
-            "Section": section, "X": float(np.clip(x, 0.0, 1.0)) if section else np.nan,
+            "Section": section, "X": x,
             "Region": "" if not section else section.split("[")[0].replace("dend", "dendrite"),
             "PathDistance_um": _path_to(place, tree.skeleton.from_soma),
+            "NeuronPath_um": neuron_path,
             "X_um": float(xyz[k, 0]), "Y_um": float(xyz[k, 1]), "Z_um": float(xyz[k, 2]),
         })
     return pd.DataFrame(rows, columns=SYNAPSE_COLUMNS)

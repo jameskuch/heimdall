@@ -6241,8 +6241,27 @@ each annotation a 3-D point with its diameter in µm, and the soma a cylinder as
 long as it is wide. Pieces the soma cannot reach are left out and named in the
 file's header with the cable they hold. **synapses by section .csv** gives each
 synapse's section and its position along it (0 to 1) for a point process, with
-its partners. Load it in NEURON with `load_file("c476-RC1.hoc")`. The file has
-not been run in NEURON here; it follows NEURON's `pt3dadd` and `connect` forms.
+its partners. Load it in NEURON with `load_file("c476-RC1.hoc")`.
+
+- **A synapse on a piece the soma cannot reach has no section:** its `Section`,
+  `X` and both path columns are blank. On RC1 c476 that is 137 of 576 synapses,
+  on the 187 µm of cable not linked to the soma; c514, fully linked, places all
+  1,235. Link the pieces in Viking (the Skeleton check lists them) to place them.
+- **Two path distances.** `PathDistance_um` is the Synapse distance card's, from
+  the soma's center annotation along the links, through the soma's own stack of
+  annotations. `NeuronPath_um` (2.140.0) is what NEURON's `distance()` gives from
+  `soma(0.5)` to `Section(X)`: every dendrite starts at the soma's middle, so the
+  stretch inside the soma is left out. On c476 it is 8.7 to 15.6 µm shorter.
+- **Each section is one compartment** (NEURON's default `nseg = 1`); set `nseg`
+  by your own rule, such as the d_lambda rule, before you simulate. NEURON's
+  `distance()` measures to the middle of the compartment that holds `X`, so it
+  matches `NeuronPath_um` only once the compartments are short: with one per
+  section, `X` 0.1 and 0.9 give the same distance.
+- **Checked in NEURON 9.0.2** (2.140.0) on RC1 c476 and c514 and a test cell
+  with an axon: each loads as one tree rooted at the soma, the soma's area is
+  4πr², each section is as long as the Branches card's segment (to 0.4 nm), each
+  synapse lies a median 0.42 µm from its `Section(X)`, `NeuronPath_um` equals
+  `distance()` to 6 nm with 2,001 compartments a section, and a 40 ms run with a synapse on each input fires the soma.
 
 ### Data snapshot
 
