@@ -668,6 +668,8 @@ test('a kept extra weighs its numbers: outline points two each, annotations ten,
   assert.equal(extrasWeight([{ id: 1, xyz_um: [0, 0, 0] }, { id: 2, xyz_um: [1, 1, 1] }]), 20);
   assert.equal(extrasWeight({ segments: [{ points_um: [[0, 0, 0], [1, 1, 1]] }, { points_um: [[2, 2, 2]] }] }), 4 + 15);
   assert.equal(extrasWeight([]), 0, 'a cell traced only as discs');
+  // A cell's parts (2.129.0): an ID each.
+  assert.equal(extrasWeight({ soma: [1, 2], thick: [3], thin: [4, 5, 6], thick_um: 1 }), 4 + 6);
   // A synapse type's markers, a mesh as the surfaces are (2.60.0).
   assert.equal(extrasWeight({ name: 'Ribbon', vertices: [0, 0, 0, 1, 1, 1], faces: [0, 1, 0] }), 9);
   // RPC1 c430's three as production answered them (2026-10-20: 897 outlines of 185,771 points

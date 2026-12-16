@@ -44,6 +44,7 @@ from sbfsem.service.dto import (
     AnnotationWireDTO,
     AnnotatorsDTO,
     BranchesDTO,
+    CellPartsDTO,
     ClosedCurveDTO,
     CompositionCompareDTO,
     CompositionDTO,
@@ -937,6 +938,20 @@ def neuron_skeleton(request: Request, source: str, neuron_id: int,
         return svc.skeleton(neuron_id, src, ipl_flatten=ipl_flatten, ipl_method=ipl_method,
                             ipl_flatten_by=ipl_flatten_by)
     except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/neurons/{source}/{neuron_id}/parts", response_model=CellPartsDTO)
+def neuron_parts(request: Request, source: str, neuron_id: int,
+                 thick_um: float | None = Query(None, ge=0.01, le=20)):
+    """The cell's soma, thick and thin annotations by Location ID; ``thick_um`` is
+    where thick begins (µm of radius), left out for the cell's own."""
+    svc = service(request)
+    src = _source(source)
+    _neuron_or_404(svc, neuron_id, src)
+    try:
+        return svc.parts(neuron_id, src, thick_um=thick_um)
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 

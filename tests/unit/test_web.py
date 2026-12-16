@@ -2111,6 +2111,22 @@ def test_without_viking_the_organization_is_the_volume_tables(client):
     assert (volumes["DemoVolume"]["organization"], volumes["DemoVolume"]["organization_from"]) == (None, None)
 
 
+# -- a cell's parts: soma, thick and thin (2.129.0) ----------------------------
+def test_parts_endpoint(client):
+    """c943's widest annotation is 0.85 µm: no soma; the rest split at twice the median."""
+    body = client.get("/api/neurons/i/943/parts").json()
+    assert body["neuron_id"] == 943
+    assert body["soma"] == [] and body["soma_radius_um"] is None
+    assert body["thick_um"] == body["auto_thick_um"] > 0
+    assert body["counts"] == {"soma": 0, "thick": len(body["thick"]), "thin": len(body["thin"])}
+    assert body["thick"] and body["thin"] and not set(body["thick"]) & set(body["thin"])
+    lower = client.get(f"/api/neurons/i/943/parts?thick_um={body['auto_thick_um'] / 2}").json()
+    assert lower["auto_thick_um"] == body["auto_thick_um"]
+    assert len(lower["thick"]) > len(body["thick"])
+    assert sorted(lower["thick"] + lower["thin"]) == sorted(body["thick"] + body["thin"])
+    assert client.get("/api/neurons/i/943/parts?thick_um=0").status_code == 422
+
+
 # -- branches, Sholl, soma and field shape (2.95.0) ---------------------------
 def test_branches_endpoint(client):
     body = client.get("/api/neurons/i/943/branches").json()

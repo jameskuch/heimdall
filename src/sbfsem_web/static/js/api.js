@@ -980,6 +980,9 @@ export const api = {
   /** The cell's segments; `flat` as boundaryMesh's (the flattened view's skeleton). */
   skeleton: (source, id, flat = {}) =>
     getJSON(`/api/neurons/${source}/${id}/skeleton${q(flat)}`, 'skeleton…'),
+  /** The cell's soma, thick and thin annotations by Location ID (2.129.0). */
+  parts: (source, id, params = {}) =>
+    getJSON(`/api/neurons/${source}/${id}/parts${q(params)}`, 'parts…'),
   /** Every synapse of a cell as one point (GraphApp's synapse dots). */
   synapsePoints: (source, id) => getJSON(`/api/neurons/${source}/${id}/synapse-points`, 'synapses…'),
   /** The annotations as an averaged wireframe: rings, lines along, ties. */

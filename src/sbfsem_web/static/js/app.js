@@ -135,6 +135,7 @@ import { deleteNamed, namedRenders, renameNamed, renderChoices, saveNamed } from
 import { ServerCopy } from './personalsync.js';
 import { renderItems, renderSelect } from './rendermenu.js';
 import { SHOW_PRESETS, presetChanges, presetForKey, presetShown, presetStatus } from './showpresets.js';
+import { THICK_MAX_UM, THICK_MIN_UM, partColors, partsLegend, thickAsked, thickNote } from './cellparts.js';
 import { bindHelp, hideHelp, setHelp } from './helphover.js';
 import { ENDED as PIVOT_ENDED, pivotAtPointer } from './pivot.js';
 import { DAMAGED_COLOR, damagedText } from './damaged.js';
@@ -4223,6 +4224,15 @@ function askKept(record, name, send) {
   });
 }
 
+/**
+ * The cell's soma, thick and thin annotations (2.129.0; cellparts.js), kept per threshold
+ * (`askKept`): `thickUm` null is the cell's own.
+ */
+function askParts(record, thickUm) {
+  return askKept(record, `parts|${thickUm ?? 'auto'}`,
+    () => api.parts(record.source, record.id, thickUm === null ? {} : { thick_um: thickUm }));
+}
+
 /** A cell's closed-curve outlines, kept or asked for (`askKept`). */
 function askOutlines(record) {
   return askKept(record, 'outlines', () => api.closedCurves(record.source, record.id));
@@ -4459,6 +4469,14 @@ async function refreshExtras(record, { early = null } = {}) {
         outlinesCache.set(record.key, outlines);
       }
       if (gone()) return;
+      // Color by part (2.129.0): each annotation, ring or outline, in its part's color.
+      // Drawn in the annotations' own color when the parts cannot be had.
+      let byPart = null;
+      if (display.discParts) {
+        const parts = await askParts(record, thickAsked(display)).catch((error) => { fail(error); return null; });
+        if (gone()) return;
+        if (parts) byPart = partColors(parts);
+      }
       renderer.setDiscs(record.key, nodes, {
         color: discColorOf(record, display),
         opacity: display.discOpacity,
@@ -4467,6 +4485,8 @@ async function refreshExtras(record, { early = null } = {}) {
         flat: display.discFlat === true,
         through: display.discThrough !== false,
         outlines,
+        ringColors: byPart,
+        outlineColors: byPart,
       });
     } catch (error) { fail(error); }
   } else {
@@ -8985,44 +9005,97 @@ function cellPanel(record) {
         + 'Another cell\'s opaque surface in front still hides them. Off, only the rings that '
         + 'poke out of the surface are visible; on an opaque soma that is nearly none of them.');
 
-      // A color of their own, or the cell's hue turned (2.103.0, asked for 2026-12-15): the
-      // turn follows the cell's color, and copied to other cells gives each its own.
-      const hueOn = display.discHue !== null;
-      const dColor = document.createElement('input');
-      dColor.type = 'color';
-      dColor.value = discColorOf(record, display);
-      dColor.dataset.discColorFor = record.key;
-      field(body, 'Color', dColor);
-      const hueBox = showToggle(body, 'Hue turned from the surface', hueOn, (on) => {
-        // Off, the color on screen stays, as the annotations' own; on, the opposite hue.
-        setDisplay(record.key, on ? { discHue: DEFAULT_DISC_HUE } : { discHue: null, discColor: discColorOf(record) });
-        renderer.setDiscStyle(record.key, { color: discColorOf(record) });
-        persist();
-        renderNeuronList();
-      }, 'Draw the annotations in the cell\'s own color turned round the color wheel by Hue turn: '
-        + '180° is the opposite hue, the most contrast with the surface, 0° the surface\'s own. It '
-        + 'follows the cell\'s color when that changes, and copied to other cells (Apply this cell\'s '
-        + 'visualization to, below) each cell\'s annotations take the same turn of its own color. A gray '
-        + 'cell has no hue to turn, so its annotations are drawn lighter or darker instead. Picking a '
-        + 'Color turns it off. A cell loaded for the first time starts with it on, at 180°.');
-      dColor.addEventListener('input', () => {
-        // A color picked is the annotations' own: the turn goes off.
-        setDisplay(record.key, { discColor: dColor.value, discHue: null });
-        renderer.setDiscStyle(record.key, { color: dColor.value });
-        hueBox.checked = false;
-        persist();
-      });
-      if (hueOn) {
-        dColor.addEventListener('change', () => renderNeuronList());
-        slider(body, 'Hue turn', {
-          key: `${record.key}:dhue`, min: -180, max: 180, step: 5, boxStep: 1,
-          value: display.discHue, unit: '°', decimals: 0,
-          onLive: (v) => {
-            dColor.value = turnHue(record.color, v);
-            renderer.setDiscStyle(record.key, { color: dColor.value });
-          },
-          onSettle: (v) => { setDisplay(record.key, { discHue: v }); persist(); },
+      // Color by part (2.129.0, the render audit's §1f): the soma, the thick processes and
+      // the thin ones, each in a color of its own.  Nothing renders differently by part; it
+      // shows what a setting per part would act on.
+      showToggle(body, 'Color by part', display.discParts === true, (on) => {
+        applyDisplay(record, { discParts: on }).then(renderNeuronList);
+      }, 'Draw each annotation in the color of its part of the cell: the soma, the thick '
+        + 'processes and the thin ones. The soma is the stack of annotations linked to the widest '
+        + 'one, whose centers lie within its radius and that are at least a third as wide, when '
+        + 'that widest one is 1.5 µm or more in radius; a cell whose soma lies outside the volume '
+        + 'has none. Thick is every other annotation at least Thick from in radius; on its own '
+        + 'setting, twice the median radius of the annotations outside the soma (0.55 to 1.10 µm '
+        + 'on six cells measured, 11 % to 35 % of their processes). Nothing is rendered '
+        + 'differently by part.');
+      if (display.discParts) {
+        const asked = thickAsked(display);
+        const legend = document.createElement('div');
+        legend.className = 'parts-legend';
+        const note = document.createElement('div');
+        note.className = 'note parts-note';
+        body.append(legend, note);
+        let shown = null;
+        const fill = (parts) => {
+          shown = parts;
+          legend.replaceChildren(...partsLegend(parts).map((row) => {
+            const item = document.createElement('span');
+            item.className = 'parts-item';
+            item.dataset.part = row.name;
+            const swatch = document.createElement('i');
+            swatch.className = 'parts-swatch';
+            swatch.style.background = row.color;
+            item.append(swatch, document.createTextNode(` ${row.label} ${row.count.toLocaleString('en-US')}`));
+            return item;
+          }));
+          note.textContent = thickNote(parts, asked);
+        };
+        askParts(record, asked).then(fill).catch(() => { note.textContent = 'The parts could not be had.'; });
+        showToggle(body, 'Thick from: automatic', asked === null, (on) => {
+          // Off, the slider starts at the cell's own, so nothing moves until it is dragged.
+          const own = shown?.auto_thick_um ?? 1;
+          applyDisplay(record, { partsThickUm: on ? null : own }).then(renderNeuronList);
+        }, "Twice the median radius of the cell's annotations outside the soma, to 0.05 µm. Off, "
+          + 'set where thick begins yourself.');
+        if (asked !== null) {
+          slider(body, 'Thick from', {
+            key: `${record.key}:pthick`, min: THICK_MIN_UM, max: THICK_MAX_UM, step: 0.05, boxStep: 0.01,
+            value: asked, unit: 'µm', decimals: 2,
+            onSettle: (v) => applyDisplay(record, { partsThickUm: v }).then(renderNeuronList),
+          });
+        }
+      }
+
+      if (!display.discParts) {
+        // A color of their own, or the cell's hue turned (2.103.0, asked for 2026-12-15): the
+        // turn follows the cell's color, and copied to other cells gives each its own.
+        const hueOn = display.discHue !== null;
+        const dColor = document.createElement('input');
+        dColor.type = 'color';
+        dColor.value = discColorOf(record, display);
+        dColor.dataset.discColorFor = record.key;
+        field(body, 'Color', dColor);
+        const hueBox = showToggle(body, 'Hue turned from the surface', hueOn, (on) => {
+          // Off, the color on screen stays, as the annotations' own; on, the opposite hue.
+          setDisplay(record.key, on ? { discHue: DEFAULT_DISC_HUE } : { discHue: null, discColor: discColorOf(record) });
+          renderer.setDiscStyle(record.key, { color: discColorOf(record) });
+          persist();
+          renderNeuronList();
+        }, 'Draw the annotations in the cell\'s own color turned round the color wheel by Hue turn: '
+          + '180° is the opposite hue, the most contrast with the surface, 0° the surface\'s own. It '
+          + 'follows the cell\'s color when that changes, and copied to other cells (Apply this cell\'s '
+          + 'visualization to, below) each cell\'s annotations take the same turn of its own color. A gray '
+          + 'cell has no hue to turn, so its annotations are drawn lighter or darker instead. Picking a '
+          + 'Color turns it off. A cell loaded for the first time starts with it on, at 180°.');
+        dColor.addEventListener('input', () => {
+          // A color picked is the annotations' own: the turn goes off.
+          setDisplay(record.key, { discColor: dColor.value, discHue: null });
+          renderer.setDiscStyle(record.key, { color: dColor.value });
+          hueBox.checked = false;
+          persist();
         });
+        if (hueOn) {
+          dColor.addEventListener('change', () => renderNeuronList());
+          slider(body, 'Hue turn', {
+            key: `${record.key}:dhue`, min: -180, max: 180, step: 5, boxStep: 1,
+            value: display.discHue, unit: '°', decimals: 0,
+            onLive: (v) => {
+              dColor.value = turnHue(record.color, v);
+              renderer.setDiscStyle(record.key, { color: dColor.value });
+            },
+            onSettle: (v) => { setDisplay(record.key, { discHue: v }); persist(); },
+          });
+        }
       }
 
       slider(body, 'Opacity', {

@@ -49,6 +49,7 @@ from ..analysis import dendrite as dendrite_analysis
 from ..analysis import density as density_analysis
 from ..analysis import groups as group_analysis
 from ..analysis import mosaic as mosaic_analysis
+from ..analysis import parts as parts_analysis
 from ..analysis import synapse as synapse_analysis
 from ..analysis import synapse_distance as distance_analysis
 from ..analysis.boundary import (
@@ -173,6 +174,7 @@ from .dto import (
     BranchesDTO,
     BranchOrderDTO,
     BranchSegmentDTO,
+    CellPartsDTO,
     ClosedCurveDTO,
     CompositionCellDTO,
     CompositionCompareDTO,
@@ -3155,6 +3157,13 @@ class SbfsemService:
         ]
 
     # -- geometry ----------------------------------------------------------
+    def parts(self, neuron_id: int, source, *, thick_um: float | None = None) -> CellPartsDTO:
+        """The cell's soma, thick and thin annotations (:mod:`sbfsem.analysis.parts`),
+        for the cell panel's Annotations → Color by part.  ``thick_um`` None takes the
+        cell's own (twice the median radius outside the soma)."""
+        found = parts_analysis.cell_parts(self.neuron(neuron_id, source), thick_um=thick_um)
+        return CellPartsDTO(neuron_id=neuron_id, **found.to_dict())
+
     def skeleton(self, neuron_id: int, source, *, ipl_flatten: bool = False,
                  ipl_method: str = "column", ipl_flatten_by: str = "volume") -> SkeletonDTO:
         """Per-segment polylines, for a lightweight 3D view.

@@ -6497,6 +6497,104 @@ def showpresets(c: Chrome, r: Report, ctx):
     r.check('and choosing one shows it', two['skeleton'] and two['discs'] and not two['surface'], two)
 
 
+def cellparts(c: Chrome, r: Report, ctx):
+    """Color by part (2.129.0, the render audit's §1f): the cell panel's Annotations section
+    colors each annotation as the soma, thick or thin, with a legend, a note and where thick
+    begins, automatic or set."""
+    r.start('cellparts: Color by part, the soma, thick and thin annotations')
+    R = 'window.sbfsem.renderer'
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    key = load(c, ctx.cell, source=ctx.source)
+    k = json.dumps(key)
+    rec = f'{STATE}.neurons.get({k})'
+    chev = c.center(f'.neuron-item[data-key="{key}"] .chev')
+    c.click(chev[0], chev[1])
+    c.wait_for("!!document.querySelector('.cell-panel')", 10)
+    section = """[...document.querySelectorAll('.cell-panel .cell-section')]
+        .find((x) => x.querySelector('.sec-name').textContent === 'Annotations')"""
+
+    def open_all() -> None:
+        js(c, """document.querySelectorAll('.cell-panel .section-head[aria-expanded="false"]')
+            .forEach((e) => e.click())""")
+        c.settle(1)
+
+    def box(label: str) -> str:
+        return """(() => { const s = %s; const l = s && [...s.querySelectorAll('label.check')]
+            .find((x) => x.textContent.trim() === %s); return l ? l.querySelector('input') : null; })()""" % (
+            section, json.dumps(label))
+
+    def click(label: str) -> None:
+        open_all()
+        js(c, f'{box(label)}?.click()')
+
+    legend = """(() => { const s = %s; return s ? [...s.querySelectorAll('.parts-legend .parts-item')]
+        .map((x) => [x.dataset.part, Number(x.textContent.replace(/[^0-9]/g, ''))]) : null; })()""" % section
+    colors = f"""(() => {{ const o = {R}.discs.get({k}); if (!o) return null; const seen = new Set();
+        o.traverse((m) => {{ const a = m.geometry?.attributes?.color; if (!a) return;
+          for (let i = 0; i < a.count; i += 1) seen.add([a.getX(i), a.getY(i), a.getZ(i)].map((v) => v.toFixed(3)).join()); }});
+        return seen.size; }})()"""
+    open_all()
+    r.check('the Annotations section offers Color by part, off',
+            js(c, f'{box("Color by part")}?.checked') is False, js(c, f'{box("Color by part")}?.checked'))
+    plain = js(c, colors)
+    click('Color by part')
+    c.wait_for(f'{rec}.display.discParts === true', 10)
+    c.wait_for("""(() => { const s = %s; return s && s.querySelectorAll('.parts-legend .parts-item').length === 3; })()""" % section, 30)
+    c.settle(2)
+    open_all()
+    reply = js(c, f"window.sbfsem.api.parts({json.dumps(ctx.source)}, {ctx.cell})", wait=True)
+    rows = js(c, legend) or []
+    counts = (reply or {}).get('counts', {})
+    r.check('a legend lists the soma, thick and thin with the counts the server gives',
+            [p for p, _ in rows] == ['soma', 'thick', 'thin'] and dict(rows) == counts and sum(counts.values()) > 0,
+            [rows, counts])
+    parts_drawn = sum(1 for v in counts.values() if v)
+    r.check('and the rings are drawn in one color per part shown', js(c, colors) == parts_drawn,
+            [plain, js(c, colors), parts_drawn])
+    note = js(c, """(() => { const s = %s; return s?.querySelector('.parts-note')?.textContent ?? null; })()""" % section) or ''
+    soma_said = note.startswith('Soma:') if (reply or {}).get('soma_radius_um') else note.startswith('No soma')
+    r.check('the note says what the soma is and where thick begins, automatic',
+            soma_said and '(automatic)' in note, note)
+    r.check("the color controls are not offered while the parts color it",
+            js(c, f'{box("Hue turned from the surface")}') is None)
+    # Where thick begins, set by hand: lower, so more of it is thick.
+    click('Thick from: automatic')
+    c.wait_for(f'{rec}.display.partsThickUm !== null', 10)
+    c.settle(2)
+    open_all()
+    start = js(c, f'{rec}.display.partsThickUm')
+    r.check('untick automatic: a Thick from slider at the cell\'s own value',
+            reply and start == reply['auto_thick_um'], [start, (reply or {}).get('auto_thick_um')])
+    lower = round(max(0.05, (start or 1) / 2), 2)
+    # A large cell's rings redraw for a while, and the panel is built again after them.
+    c.wait_for("""(() => { document.querySelectorAll('.cell-panel .section-head[aria-expanded="false"]')
+        .forEach((e) => e.click()); const s = %s; return !!(s && [...s.querySelectorAll('.slider-field')]
+        .find((x) => x.querySelector('.slider-label')?.textContent.startsWith('Thick from'))); })()""" % section, 30)
+    js(c, """(() => { const s = %s; const f = [...s.querySelectorAll('.slider-field')]
+        .find((x) => x.querySelector('.slider-label')?.textContent.startsWith('Thick from'));
+        const b = f.querySelector('.numbox'); b.value = %s; b.dispatchEvent(new Event('change', { bubbles: true })); })()"""
+       % (section, json.dumps(str(lower))))
+    c.wait_for(f'{rec}.display.partsThickUm === {lower}', 10)
+    c.settle(3)
+    open_all()
+    c.wait_for("""(() => { const s = %s; return s && s.querySelectorAll('.parts-legend .parts-item').length === 3; })()""" % section, 20)
+    after = dict(js(c, legend) or [])
+    note = js(c, """(() => { const s = %s; return s?.querySelector('.parts-note')?.textContent ?? null; })()""" % section) or ''
+    r.check('a lower threshold makes more of the cell thick, and the note says it is set',
+            after.get('thick', 0) > counts.get('thick', 0) and after.get('soma') == counts.get('soma')
+            and sum(after.values()) == sum(counts.values()) and "the cell's automatic is" in note,
+            [counts, after, note])
+    # Off again: the annotations' own color, and the color controls back.
+    click('Color by part')
+    c.wait_for(f'{rec}.display.discParts === false', 10)
+    c.settle(2)
+    open_all()
+    r.check('off again: the rings in one color, the color controls back',
+            js(c, colors) in (0, 1, None) and js(c, f'{box("Hue turned from the surface")}') is not None,
+            [js(c, colors)])
+
+
 # -- locate ------------------------------------------------------------------------
 
 #: The selection, and whether its yellow ring is drawn: `{ id, kind, drawn }`, or null.
@@ -9160,6 +9258,7 @@ SECTIONS = {
     'namedrenders': namedrenders,
     'remembered': remembered,
     'showpresets': showpresets,
+    'cellparts': cellparts,
     'locate': locate,
     'hover': hover,
     'download': download,

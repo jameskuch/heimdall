@@ -68,6 +68,11 @@ export const DEFAULT_DISPLAY = Object.freeze({
   // little as they can, the rings that poke out of the surface, thin and one pixel
   // tall (asked for 2026-12-15).  A chosen one is drawn over everything either way.
   discThrough: false,
+  // Each annotation in its part's color, soma, thick or thin (2.129.0, the render audit's
+  // §1f; cellparts.js), and where thick begins in µm of radius: null is the cell's own,
+  // twice the median radius outside the soma (sbfsem.analysis.parts).
+  discParts: false,
+  partsThickUm: null,
   // Ring stroke width in microns: the Stroke slider's least since 2.87.0 (0.1 before).
   discStroke: 0.02,
   // Ring depth along Z in microns.  Never less than one pixel on the screen, so
@@ -302,6 +307,8 @@ export function displayNeedsRefetch(before, after) {
   if (a.discStroke !== b.discStroke) return true;
   if (a.discDepth !== b.discDepth) return true;
   if (a.discFlat !== b.discFlat) return true;
+  if (a.discParts !== b.discParts) return true;
+  if (b.discParts && a.partsThickUm !== b.partsThickUm) return true;
   if (SKELETON_GEOMETRY_KEYS.some((k) => a[k] !== b[k])) return true;
   if (typeGeometrySignature(a) !== typeGeometrySignature(b)) return true;
   return SERVER_DISPLAY_KEYS.some((k) => a[k] !== b[k]);

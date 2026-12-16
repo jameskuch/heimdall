@@ -844,6 +844,23 @@ class SkeletonDTO(BaseModel):
     soma_radius_um: float | None = None
 
 
+class CellPartsDTO(BaseModel):
+    """A cell's soma, thick and thin annotations by Location ID
+    (:mod:`sbfsem.analysis.parts`): the cell panel's Annotations → Color by part."""
+
+    neuron_id: int
+    soma: list[int]
+    thick: list[int]
+    thin: list[int]
+    #: Where thick begins (µm of radius): the one asked for, else ``auto_thick_um``.
+    thick_um: float
+    #: Twice the median radius outside the soma, to 0.05 µm.
+    auto_thick_um: float
+    #: The soma's widest annotation's radius (µm); None when the cell has no soma.
+    soma_radius_um: float | None = None
+    counts: dict[str, int]
+
+
 class AnnotationWireDTO(BaseModel):
     """The annotations as an averaged wireframe, in microns, as polylines.
 

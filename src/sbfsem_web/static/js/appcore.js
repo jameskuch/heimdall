@@ -249,6 +249,10 @@ export function extrasKey(record, name) {
  */
 export function extrasWeight(value) {
   if (value?.vertices) return meshWeight(value);
+  // A cell's parts (2.129.0): a Location ID each.
+  if (Array.isArray(value?.thin)) {
+    return 4 + (value.soma?.length ?? 0) + (value.thick?.length ?? 0) + value.thin.length;
+  }
   if (Array.isArray(value)) {
     let weight = 0;
     for (const item of value) {
