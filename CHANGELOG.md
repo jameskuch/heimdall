@@ -86,6 +86,42 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.136.0 — 2026-12-16
+
+### Completeness, the Synapse check, NEURON's .hoc and a data snapshot to cite
+
+The analysis plan's D4, D2, D5 and D6 (`docs/context/analysis-gaps-plan-2026-12-15.md`).
+
+- **A Completeness card** in the Analyses tab's This cell group (D4).
+  - **Tips by how they end:** Terminal and OffEdge (Viking's tags) or open. A tip is an annotation linked to one other or none. The soma, every annotation 5 µm across or more, is not one, so the sections of a soma's stack are not counted. Each open tip is listed; a click selects it in the 3D view and flies there.
+  - **The same line goes into every export of the cell:** the SWC's `TIPS` header, `tips` in the JSON and in a mesh file's notes, and the `.hoc`'s header.
+  - **What each synapse is attached to,** inputs, outputs and other contacts apart: a partner with its soma in the volume, one without, or nothing. A partner has its soma here when an annotation of it is 5 µm across or more, asked of Viking in one query. A synapse linked to several partners counts once, as the best attached.
+  - RC1 c476 (*GAC Aii*): 188 tips, 14 Terminal, none OffEdge, 174 open. Its 576 synapses: 22 % to a partner with its soma in the volume, 29 % to one without, 49 % unlinked. The unlinked count (281) and the partners (76) are the Linked neurons report's.
+  - *Tips .csv*, *Synapses .csv* and *All .xlsx*.
+- **A Synapse check card** (D2) lists the synapses to look at again, a row per synapse and problem, as the Skeleton check lists annotations:
+  - drawn in too few sections (at least 2, the papers' rule);
+  - none of its annotations within 1 µm of the cell's;
+  - another synapse to the same partner within 0.1 µm (or both unlinked and of one type);
+  - unlinked.
+  - The thresholds are the lab's to choose, kept in this browser. A row's Location selects the annotation in the 3D view (a synapse's is ringed) and flies there. On c476: 222 in one section, 4 far from the cell, 8 duplicate pairs, 281 unlinked. *Synapse check .csv*.
+- **NEURON** (D5): the Export card's *.hoc* is the cell for the NEURON simulator.
+  - A section per segment between branch points (the Branches card's), `axon[i]` past where that card says the axon starts, each annotation a `pt3dadd` point with its diameter in µm.
+  - The soma is a cylinder as long as it is wide. Fragments the soma's tree never reaches are left out and named in the header (c476: 673 annotations, 187 µm).
+  - The file is plain ASCII. *synapses by section .csv* gives each synapse's section and position along it, 0 to 1, for a point process.
+  - **Not loaded in NEURON:** it is not installed on this machine, so the file is checked by its structure only.
+- **A data snapshot** (D6): the Export card's *Data snapshot*, for this cell or every loaded cell, is one zip to deposit (Zenodo, for example) and cite.
+  - Each cell's annotations, links, synapses and partners as Viking has them now.
+  - The setting each was read under, what the page drew it with, the build and the volume's scale and retina position.
+  - A manifest of every file's size and SHA-256. The same data at the same minute gives the same bytes.
+  - Who drew each annotation is left out: account names are people's, and the zip is made to be public.
+- API: `GET /api/neurons/{source}/{id}/completeness` (and `/completeness/{name}`), `/synapse-check` (and `.csv`), `/hoc/{name}`, and `POST /api/snapshot`, which checks each cell's volume itself. Library: `sbfsem.analysis.completeness`, `sbfsem.export.hoc`, `sbfsem.export.snapshot`; `ODataClient.structures_with_wide_annotation` (asked live); `Arbor.chains` (each segment's annotations).
+- Checked:
+  - `tests/unit/test_completeness.py` (10);
+  - four routes in `test_web.py`;
+  - the snapshot's refusal in every spelling of JSON in `test_viking.py`;
+  - the new query's policy;
+  - `tests/js/test_completeness.mjs` (5);
+  - `tools/check_app.py --only completeness`, 11 of 11 on RC1 c476 and c514.
 ## 2.135.0 — 2026-12-16
 
 ### Display & context's messages stay on the status line long enough to read

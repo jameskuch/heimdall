@@ -98,7 +98,7 @@ QUERY_POLICIES: dict[str, str] = {
     "structure_freshness": "live", "count": "live", "count_cells_in_volume": "live",
     "count_locations_in_volume": "live", "structure_type_names": "live",
     "labeled_structures": "live", "structures_changed_since": "live",
-    "newest_structure_change": "live",
+    "newest_structure_change": "live", "structures_with_wide_annotation": "live",
     # checked: a cell's own rows, kept and checked against Viking before use
     "get_structure": "checked", "fetch_locations": "checked",
     "fetch_location_links": "checked", "fetch_children": "checked",
@@ -1104,6 +1104,19 @@ class ODataClient:
                 "parent_id": int(r["ParentID"]) if r.get("ParentID") is not None else None,
             }
         return out
+
+    def structures_with_wide_annotation(self, structure_ids: Iterable[int], min_radius: float) -> set[int]:
+        """Which of ``structure_ids`` have an annotation whose ``Radius`` is at least
+        ``min_radius`` (Viking's units, pixels): a cell with its soma in the volume,
+        for the attachment rate (the analysis plan's D4).  Live: partners are traced
+        without the cell changing."""
+        rows = self._id_filter_query(
+            "{base}Locations?$filter=({filter}) and Radius ge " + f"{float(min_radius):.3f}"
+            + "&$select=ParentID",
+            structure_ids,
+            max_age=LIVE,
+        )
+        return {int(r["ParentID"]) for r in rows if r.get("ParentID") is not None}
 
 
 def _unique_links(parts: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:

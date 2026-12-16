@@ -41,6 +41,11 @@ export const ANALYSES = [
     help: 'What the inputs, outputs and other contacts come from, by partner class, label, cell, type or stratum' },
   { name: 'an-reciprocal', label: 'Reciprocal synapses', short: 'Reciprocal', group: 'cell',
     help: 'Outputs onto a partner with an input back onto the cell close by' },
+  { name: 'an-completeness', label: 'Completeness', group: 'cell',
+    help: 'How the cell\'s tips end (Terminal, OffEdge or open), and what its synapses attach to: a partner '
+      + 'with its soma in the volume, one without, or nothing' },
+  { name: 'an-synapsecheck', label: 'Synapse check', group: 'cell',
+    help: 'Synapses to look at again: drawn in one section, far from the cell, duplicated, or unlinked' },
   { name: 'an-loaded', label: 'Loaded cells', group: 'loaded', min: 2,
     help: 'Every loaded cell\'s morphology side by side, from any volume' },
   { name: 'an-compare', label: 'Compare groups', group: 'loaded', min: 2, within: 'an-loaded',

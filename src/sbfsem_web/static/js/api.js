@@ -1278,6 +1278,22 @@ export const api = {
   },
   /** A finished mosaic's file (`cells.csv`, `profile.csv`, `xlsx`, `map.svg`, `profile.svg`), saved. */
   mosaicFile: (jobId, name, filename) => downloadFile(`/api/mosaic-files/${jobId}/${name}`, filename),
+  /** How the cell's tips end and what its synapses are attached to (completeness.js, 2.136.0). */
+  completeness: (source, id) =>
+    getJSON(`/api/neurons/${source}/${id}/completeness`, `completeness of c${id}…`),
+  completenessFile: (source, id, name, filename) =>
+    downloadFile(`/api/neurons/${source}/${id}/completeness/${name}`, filename),
+  /** The synapses to look at again; `opts` the thresholds (completeness.js). */
+  synapseCheck: (source, id, opts = {}) =>
+    getJSON(`/api/neurons/${source}/${id}/synapse-check${q(opts)}`, `checking the synapses of c${id}…`),
+  synapseCheckFile: (source, id, opts, filename) =>
+    downloadFile(`/api/neurons/${source}/${id}/synapse-check.csv${q(opts)}`, filename),
+  /** The cell as NEURON's .hoc (`name` 'hoc') or its synapses by section ('synapses.csv'). */
+  hocFile: (source, id, name, opts, filename) =>
+    downloadFile(`/api/neurons/${source}/${id}/hoc/${name}${q(opts)}`, filename),
+  /** The cells' data frozen in one zip, each read from the copy this tab holds. */
+  snapshot: (cells, note, filename) =>
+    postDownload('/api/snapshot', withCopies({ cells, note }), filename, 'making the snapshot…'),
   /** The motifs again from the cells and connections the page holds: nothing asked of Viking. */
   motifTables: (body) => postJSON('/api/connectivity/motifs/tables', body, 'motifs at these settings…'),
   motifTablesFile: (fmt, body, filename) => postDownload(`/api/connectivity/motifs/tables.${fmt}`, body, filename),

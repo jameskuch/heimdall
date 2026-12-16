@@ -1431,6 +1431,11 @@ class _FakeViking:
         return [r for r in links
                 if r["Source"]["ParentID"] in ids or r["Target"]["ParentID"] in ids]
 
+    # Completeness (2.136.0): c555 has a soma in the volume, c777 does not.
+    def structures_with_wide_annotation(self, ids, min_radius):
+        self.calls.append(("wide", sorted(ids), round(min_radius, 3)))
+        return {555} & set(ids)
+
     def get_structures_brief(self, ids):
         labels = {943: "GC", 555: "ON parasol", 777: "AC"}
         return {i: {"label": labels.get(i, ""), "type_id": 1, "parent_id": None} for i in ids}
@@ -2128,6 +2133,91 @@ def test_parts_endpoint(client):
 
 
 # -- branches, Sholl, soma and field shape (2.95.0) ---------------------------
+def test_completeness_endpoint(client, faked_viking):
+    """c943's tips and what its synapses attach to: c555 has its soma in the volume."""
+    body = client.get("/api/neurons/i/943/completeness").json()
+    assert body["volume"] == "NeitzInferiorMonkey" and body["cell_id"] == 943 and body["from_viking"]
+    s = body["summary"]
+    assert s["tips"] == s["tips_terminal"] + s["tips_offedge"] + s["tips_open"] > 0
+    assert s["edge"].startswith(f"{s['tips']} tips: ")
+    assert len(body["tips"]) == s["tips"] and {t["Kind"] for t in body["tips"]} <= {"Terminal", "OffEdge", "open"}
+    sides = {r["Side"]: r for r in body["attachment"]}
+    # c943's two inputs come from c777, with no soma in the volume; its two other contacts are
+    # linked to c555 and c777 both, and count once, as the best attached: c555's soma.
+    assert sides["all"]["Synapses"] == s["synapses"] == 4
+    assert [sides[k]["Synapses"] for k in ("input", "output", "other")] == [2, 0, 2]
+    assert (sides["input"]["WithoutSoma"], sides["other"]["WithSoma"]) == (2, 2)
+    assert sides["output"]["WithSoma_pct"] is None and s["with_soma_pct"] == 50.0
+    assert (sides["all"]["Partners"], sides["all"]["PartnersWithSoma"]) == (2, 1)
+    # One batched query, its radius 5 µm across in the volume's pixels.
+    wide = [c for c in faked_viking.calls if c and c[0] == "wide"]
+    scale = client.app.state.service.neuron(943, "i").volume_scale[0]
+    assert len(wide) == 1 and wide[0][1] == [555, 777] and wide[0][2] == round(2500 / scale, 3)
+    tips = client.get("/api/neurons/i/943/completeness/tips.csv")
+    assert tips.status_code == 200 and tips.text.startswith("Volume,CellID,LocationID")
+    assert 'filename="c943-NeitzInferiorMonkey-completeness-tips.csv"' in tips.headers["content-disposition"]
+    book = client.get("/api/neurons/i/943/completeness/xlsx")
+    assert book.status_code == 200 and book.content[:2] == b"PK"
+    assert client.get("/api/neurons/i/943/completeness/nope").status_code == 400
+    assert client.get("/api/neurons/i/99999/completeness").status_code == 404
+
+
+def test_synapse_check_endpoint(client, faked_viking):
+    base = "/api/neurons/i/943/synapse-check"
+    body = client.get(base).json()
+    assert body["thresholds"] == {"min_sections": 2, "max_gap_um": 1.0, "duplicate_um": 0.1}
+    assert body["synapses"] > 0 and set(body["counts"]) == {"one-section", "far", "duplicate", "unlinked"}
+    assert body["flagged"] == len({r["SynapseID"] for r in body["rows"]})
+    assert all(r["Volume"] == "NeitzInferiorMonkey" and r["CellID"] == 943 for r in body["rows"])
+    loose = client.get(f"{base}?min_sections=1&max_gap_um=50").json()
+    assert loose["counts"]["one-section"] == 0 and loose["counts"]["far"] == 0
+    assert client.get(f"{base}?min_sections=0").status_code == 422
+    csv = client.get(f"{base}.csv?min_sections=1")
+    assert csv.status_code == 200 and csv.text.startswith("Volume,CellID,Kind")
+
+
+def test_neuron_hoc_export(client, faked_viking):
+    hoc = client.get("/api/neurons/i/943/hoc/hoc")
+    assert hoc.status_code == 200 and hoc.text.isascii()
+    assert 'filename="c943-NeitzInferiorMonkey.hoc"' in hoc.headers["content-disposition"]
+    text = hoc.text
+    assert text.startswith("// c943 in NeitzInferiorMonkey") and "create soma\n" in text
+    created = int(text.split("create dend[")[1].split("]")[0])
+    assert text.count("connect dend[") == created and "create axon[" not in text
+    branches = client.get("/api/neurons/i/943/branches?figures=false").json()
+    assert created == branches["summary"]["n_segments"]
+    syn = client.get("/api/neurons/i/943/hoc/synapses.csv")
+    assert syn.status_code == 200 and syn.text.startswith("Volume,CellID,SynapseID,LocationID")
+    rows = syn.text.strip().splitlines()[1:]
+    assert len(rows) == 4 and all(",dend[" in r or ",soma," in r for r in rows)
+    assert client.get("/api/neurons/i/943/hoc/nope").status_code == 400
+
+
+def test_data_snapshot(client, faked_viking):
+    import hashlib
+    import io
+    import json
+    import zipfile
+
+    reply = client.post("/api/snapshot", json={
+        "cells": [{"source": "i", "id": 943, "settings": {"render": {"technique": "voxel2"}}}],
+        "note": "Figure 3"})
+    assert reply.status_code == 200 and reply.headers["content-type"] == "application/zip"
+    assert "NeitzInferiorMonkey-c943-snapshot-" in reply.headers["content-disposition"]
+    archive = zipfile.ZipFile(io.BytesIO(reply.content))
+    manifest = json.loads(archive.read("manifest.json"))
+    assert manifest["note"] == "Figure 3" and manifest["build"]["name"] == "SBFSEM-tools"
+    cell = manifest["cells"][0]
+    assert (cell["volume"], cell["id"]) == ("NeitzInferiorMonkey", 943)
+    assert cell["settings"] == {"render": {"technique": "voxel2"}} and cell["annotations"] > 0
+    assert cell["drawn_with"]["tips"]
+    for f in cell["files"]:
+        assert hashlib.sha256(archive.read(f["path"])).hexdigest() == f["sha256"]
+    assert "NeitzInferiorMonkey" in manifest["volumes"]
+    assert client.post("/api/snapshot", json={"cells": []}).status_code == 422
+    assert client.post("/api/snapshot", json={"cells": [{"source": "i", "id": 99999}]}).status_code == 404
+
+
 def test_branches_endpoint(client):
     body = client.get("/api/neurons/i/943/branches").json()
     assert body["neuron_id"] == 943 and body["source"] == "NeitzInferiorMonkey"

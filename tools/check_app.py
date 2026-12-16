@@ -1176,6 +1176,90 @@ def mosaic(c: Chrome, r: Report, ctx):
     js(c, '__release()')
 
 
+
+def completeness(c: Chrome, r: Report, ctx):
+    r.start('completeness: the Completeness and Synapse check cards, NEURON and the data snapshot (2.136.0)')
+    boot(c, ctx.url)
+    js(c, '__hold()')
+    js(c, "localStorage.removeItem('sbfsem:synapse-check')")
+    # Two cells, for the snapshot of every loaded cell; the cards are read for the one the tab describes.
+    first, second, *_ = ctx.motif_cells
+    load(c, first, source=ctx.motif_source, mesh=False)
+    load(c, second, mesh=False)
+    js(c, "document.querySelector('.tab[data-view=\"stats\"]').click()")
+    for name in ('an-completeness', 'an-synapsecheck'):
+        c.wait_for(f"!!document.querySelector('#analyses-index button[data-card=\"{name}\"]')", 60)
+    card = "document.querySelector('#analysis-cards > .card[data-card=\"an-completeness\"]')"
+    js(c, "document.querySelector('#analyses-index button[data-card=\"an-completeness\"]').click()")
+    done = c.wait_for(f"!!{card}?.querySelector('table')", 120)
+    # The cell the tab describes, from the card's title ("Completeness — c476 …").
+    first = int(js(c, f"{card}.querySelector('h3').textContent.match(/c(\\d+)/)[1]"))
+    got = js(c, f"""(() => {{ const k = {card}; const tables = [...k.querySelectorAll('table')];
+        return {{ text: k.querySelector('p').textContent, tables: tables.map((t) => [...t.querySelectorAll('tr')]
+          .map((tr) => [...tr.cells].map((d) => d.textContent))), open: k.querySelectorAll('.completeness-open button').length,
+          links: [...k.querySelectorAll('.actions a')].map((a) => a.textContent) }}; }})()""")
+    tips = got['tables'][0] if done and got else []
+    all_tips = int(tips[-1][1]) if tips else 0
+    r.check(f'c{first}: its tips by kind, the three adding up to All, and its open tips listed to select',
+            done and all_tips > 0 and sum(int(row[1]) for row in tips[1:4]) == all_tips
+            and got['open'] == int(tips[3][1]) and 'tips:' in got['text'], got and {**got, 'tables': got['tables'][:1]})
+    att = got['tables'][1] if done and len(got['tables']) > 1 else []
+    r.check('the attachment table: synapses with a partner with its soma, without, unlinked, All last',
+            bool(att) and att[0][:5] == ['Synapses', 'n', 'Partner with soma', 'Partner without', 'Unlinked']
+            and att[-1][0] == 'All' and got['links'] == ['Tips .csv', 'Synapses .csv', 'All .xlsx'], att)
+    R = 'window.sbfsem.renderer'
+    tip = js(c, f"(() => {{ const b = {card}.querySelector('.completeness-open button'); b.click(); return +b.textContent; }})()")
+    picked = c.wait_for(f"{R}.selection?.locationId === {tip}", 20)
+    r.check('an open tip\'s ID selects that annotation in the 3D view', picked, [tip, js(c, f'{R}.selection?.locationId')])
+    js(c, "window.__blobs = []; URL.createObjectURL = (b) => { window.__blobs.push(b); return 'blob:check'; }")
+    js(c, f"[...{card}.querySelectorAll('.actions a')].find((a) => a.textContent === 'Tips .csv').click()")
+    c.wait_for("window.__blobs.length > 0", 60)
+    csv = js(c, "window.__blobs.at(-1)?.text()", wait=True) or ''
+    r.check('Tips .csv: a row per tip, each with its volume', csv.startswith('Volume,CellID,LocationID')
+            and csv.count(f'\n{ctx.motif_source},{first},') == all_tips, csv[:160])
+
+    check = "document.querySelector('#analysis-cards > .card[data-card=\"an-synapsecheck\"]')"
+    status = f"({check}?.querySelector('.synapse-check-tools + p')?.textContent || '')"
+    js(c, "document.querySelector('#analyses-index button[data-card=\"an-synapsecheck\"]').click()")
+    ran = c.wait_for(f"/synapses; /.test({status})", 120)
+    rows = js(c, f"{check}.querySelectorAll('.synapse-check-results tbody tr').length")
+    r.check('the synapse check runs at once with the default thresholds and lists what it finds',
+            ran and rows > 0 and 'to look at again' in js(c, status), [js(c, status), rows])
+    js(c, f"""(() => {{ const i = {check}.querySelector('.synapse-check-tools input'); i.value = '1';
+        i.dispatchEvent(new Event('input')); {check}.querySelector('.synapse-check-tools button').click(); }})()""")
+    c.wait_for(f"!/in too few sections/.test({status}) && /synapses; /.test({status})", 60)
+    saved = js(c, "JSON.parse(localStorage.getItem('sbfsem:synapse-check') || 'null')")
+    r.check('one section asked: none are listed for too few sections, and the threshold is kept in the browser',
+            'in too few sections' not in js(c, status) and (saved or {}).get('minSections') == 1, [js(c, status), saved])
+    js(c, f"""(() => {{ const i = {check}.querySelector('.synapse-check-tools input'); i.value = '0';
+        {check}.querySelector('.synapse-check-tools button').click(); }})()""")
+    refused = c.wait_for(f"/must be from 1 to 20/.test({status})", 10)
+    r.check('a threshold out of range is refused before asking the server', refused, js(c, status))
+    loc = js(c, f"""(() => {{ const b = {check}.querySelector('.synapse-check-results tbody button.cx-id');
+        if (!b) return null; b.click(); return +b.textContent; }})()""")
+    on = c.wait_for(f"{R}.selection?.locationId === {loc}", 20) if loc else False
+    r.check('a listed synapse\'s annotation is selected in the 3D view', on, [loc, js(c, f'{R}.selection?.locationId')])
+
+    export = "document.querySelector('#analysis-cards > .card[data-card=\"an-export\"]')"
+    js(c, "document.querySelector('#analyses-index button[data-card=\"an-export\"]').click()")
+    c.wait_for(f"!!{export}", 30)
+    js(c, "window.__had = window.__blobs.length")
+    js(c, f"[...{export}.querySelectorAll('.actions a')].find((a) => a.textContent === '.hoc').click()")
+    c.wait_for("window.__blobs.length > window.__had", 60)
+    hoc = js(c, "window.__blobs.at(-1)?.text()", wait=True) or ''
+    r.check('NEURON .hoc: the soma and a section per segment, each connected', hoc.startswith(f'// c{first} in ')
+            and 'create soma' in hoc and hoc.count('\nconnect ') == hoc.count(' {\n  pt3dclear()') - 1, hoc[:240])
+    js(c, "window.__had = window.__blobs.length")
+    js(c, f"[...{export}.querySelectorAll('.actions a')].find((a) => a.textContent.startsWith('every loaded cell')).click()")
+    c.wait_for("window.__blobs.length > window.__had", 120)
+    zip_ = js(c, """(async () => { const b = window.__blobs.at(-1);
+        return b ? { type: b.type, size: b.size, head: String.fromCharCode(...new Uint8Array(await b.slice(0, 2).arrayBuffer())) } : null; })()""",
+              wait=True)
+    r.check('a data snapshot of every loaded cell comes back as one zip', bool(zip_) and zip_['head'] == 'PK'
+            and zip_['size'] > 10000, zip_)
+    js(c, "localStorage.removeItem('sbfsem:synapse-check')")
+    js(c, '__release()')
+
 def strata(c: Chrome, r: Report, ctx):
     r.start('strata: the Stratification tab and its statistics')
     boot(c, ctx.url)
@@ -9539,7 +9623,7 @@ def alignmentgrid(c: Chrome, r: Report, ctx):
 
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
-    'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
+    'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
     'layout': layout, 'twod': twod, 'sheets': sheets, 'volume': volume,
     'hold': hold,
     'graphapp': graphapp,

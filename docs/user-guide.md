@@ -5887,6 +5887,48 @@ On RC1, the 74 cells labeled exactly "GAC Aii" give 38 with a soma: 791 per mm²
 26.0 ± 6.1 µm over all 38 (Marc et al.: 30 ± 8), regularity index 6.0 against
 1.95 for random points.
 
+### Completeness
+
+How finished the selected cell's tracing is (2.136.0). **Tips** counts its
+tips by how they end: *Terminal* and *OffEdge* are Viking's tags (the process
+ends there; it leaves the volume or the traced region), *open* is a tip with
+neither, not finished or not said to be. A tip is an annotation linked to one
+other or none; the soma, every annotation 5 µm across or more, is not one, and
+a tip tagged both counts as OffEdge. *The open tips* lists each one: a click
+selects it in the 3D view and flies there. The same line ("188 tips: 14
+Terminal (7 %), 0 OffEdge (0 %), 174 open (93 %)") is written into every export
+of the cell: the SWC's `TIPS` header, the JSON, a mesh file's notes and the
+`.hoc`.
+
+**Attachment** says what each synapse is linked to, inputs, outputs and other
+contacts apart: a partner with its soma in the volume (an annotation of it 5 µm
+across or more, asked of Viking now), a partner without (a piece of a cell whose
+soma lies elsewhere or is not traced), or nothing. A synapse with several
+partners counts once, as the best attached. *Tips .csv*, *Synapses .csv* (each
+synapse's attachment and partners) and *All .xlsx* hold the tables.
+
+On RC1 c476 (*GAC Aii*): 576 synapses, 22 % to a partner with its soma in the
+volume, 29 % to one without, 49 % unlinked.
+
+### Synapse check
+
+Synapses to look at again in Viking (2.136.0), as the Skeleton check lists
+annotations. Each row is one synapse and one problem:
+
+- **Too few sections**: drawn in fewer sections than **At least sections**
+  (2: the papers count a synapse seen in two sections or more).
+- **Far from the cell**: none of its annotations within **Within µm of the
+  cell** (1) of the edge of one of the cell's, in the section plane and across
+  the sections between.
+- **Duplicate**: another synapse to the same partner within **Duplicates within
+  µm** (0.1), or both unlinked and of one type; each of the pair has a row.
+- **Unlinked**: linked to no partner.
+
+The thresholds are kept in this browser; **Check** (or Enter) runs again, and
+**Show** picks one kind. A row's Location is the annotation to look at: a click
+selects it in the 3D view (a synapse's is ringed where it is) and flies there.
+*Synapse check .csv* has every row, with positions in µm.
+
 ## Settings
 
 The last tab, set apart at the far end of the tab row. When the window is too narrow for
@@ -6178,6 +6220,29 @@ for the voxel limit, the finest Pixel size that fits. The bulk archive draws
 every cell the same way, so cells whose Registration or section-correction
 choices differ are exported as separate archives (`RC1-swc-1.zip`,
 `RC1-swc-2.zip`), as are more than 200 cells.
+
+### NEURON
+
+The Export card's **NEURON: .hoc** (2.136.0) writes the cell for the NEURON
+simulator: a section per segment between branch points (the Branches card's),
+`axon[i]` past where that card says the axon starts and `dend[i]` for the rest,
+each annotation a 3-D point with its diameter in µm, and the soma a cylinder as
+long as it is wide. Pieces the soma cannot reach are left out and named in the
+file's header with the cable they hold. **synapses by section .csv** gives each
+synapse's section and its position along it (0 to 1) for a point process, with
+its partners. Load it in NEURON with `load_file("c476-RC1.hoc")`. The file has
+not been run in NEURON here; it follows NEURON's `pt3dadd` and `connect` forms.
+
+### Data snapshot
+
+The Export card's **Data snapshot** (2.136.0) freezes the data behind a figure
+in one zip: for this cell, or for every loaded cell, its annotations, their
+links, its synapses and their partners as Viking has them now, with the setting
+each was read under (correction and registration), what the page drew it with,
+the build, and a manifest of every file's size and SHA-256. Who drew each
+annotation is left out, because the zip is made to be published. Deposit it (on
+Zenodo, for example) and cite its DOI beside the volume's paper: the checksums
+show the files are the ones the figure used.
 
 ### SWC
 

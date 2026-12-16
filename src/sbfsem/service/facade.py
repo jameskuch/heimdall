@@ -45,6 +45,7 @@ from pydantic import BaseModel, TypeAdapter
 from .. import progress
 from ..analysis import branches as branch_analysis
 from ..analysis import compare_stats
+from ..analysis import completeness as completeness_analysis
 from ..analysis import composition as composition_analysis
 from ..analysis import dendrite as dendrite_analysis
 from ..analysis import density as density_analysis
@@ -771,6 +772,23 @@ def canonical_tag(tag: str | None) -> str | None:
         return tag
     return f"{mode}{dot}{rest}" if dot else tag
 
+
+
+def _records(frame: pd.DataFrame) -> list[dict]:
+    """A table as JSON rows: NaN, inf and pandas' NA as null."""
+    j = mosaic_analysis.json_value
+    return [{k: (None if v is pd.NA else j(v)) for k, v in row.items()} for row in frame.to_dict("records")]
+
+
+def _copy_words(tag: str | None) -> str:
+    """A copy's setting in words: ``"neighbor.1"`` is the section correction
+    ``neighbor`` with the volume's current registration."""
+    if not tag:
+        return "the volume's default setting"
+    head, _, rest = str(canonical_tag(tag)).partition(".")
+    live, _, moved = rest.partition(".")
+    words = f"section correction {head}, live registration {'on' if live == '1' else 'off'}"
+    return words + (", with manual moves" if moved else "")
 
 def _status_mode(status: Mapping[str, Any]) -> str:
     """The correction mode a cell's status names, as :func:`correction_mode` reads
@@ -6554,6 +6572,134 @@ class SbfsemService:
         made = [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")), ("SBFSEM-tools", __version__)]
         made += self.retina_rows(dict.fromkeys(str(c.get("volume", "")) for c in cells))
         return group_analysis.summary_to_xlsx(result, made=made)
+
+    # -- completeness, the synapse check, NEURON and snapshots (2.136.0; D4, D2, D5, D6) --
+    def partners_with_soma(self, neuron, partner_ids: Iterable[int], *,
+                           min_soma_um: float = completeness_analysis.MIN_SOMA_UM) -> set[int]:
+        """Which partners have their soma in the volume: an annotation at least
+        ``min_soma_um`` across, asked of Viking in one batched query."""
+        ids = sorted({int(i) for i in partner_ids})
+        if not ids:
+            return set()
+        scale_x_nm = float(np.asarray(neuron.volume_scale, dtype=float).ravel()[0])
+        min_radius = (min_soma_um / 2.0) * 1000.0 / scale_x_nm
+        return self.client(neuron.source).structures_with_wide_annotation(ids, min_radius)
+
+    def _completeness(self, neuron_id: int, source):
+        neuron = self.neuron(neuron_id, source)
+        try:
+            links = self.links(neuron_id, source)
+        except NotFromViking:
+            links = None
+        partners = set()
+        if links is not None and not links.empty:
+            partners = {int(v) for v in links["NeuronID"].dropna()}
+        with_soma = self.partners_with_soma(neuron, partners) if partners else set()
+        return neuron, completeness_analysis.completeness(neuron, links, with_soma), links is not None
+
+    def completeness(self, neuron_id: int, source) -> dict:
+        """How the cell's tips end and what its synapses are attached to (D4), for its card."""
+        neuron, c, from_viking = self._completeness(neuron_id, source)
+        return {
+            "volume": c.volume, "cell_id": c.cell_id, "label": c.label, "summary": c.summary(),
+            "from_viking": from_viking, "attachment": _records(c.attachment),
+            "tips": _records(c.tips.table), "attachments": completeness_analysis.ATTACHMENTS,
+        }
+
+    def completeness_file(self, neuron_id: int, source, name: str) -> tuple[bytes, str, str]:
+        """``tips.csv``, ``synapses.csv`` (each synapse's attachment) or ``xlsx``."""
+        neuron, c, _ = self._completeness(neuron_id, source)
+        stem = f"c{neuron.id}-{neuron.source}-completeness"
+        if name == "tips.csv":
+            return c.tips.table.to_csv(index=False).encode("utf-8"), "text/csv", f"{stem}-tips.csv"
+        if name == "synapses.csv":
+            frame = c.synapses.assign(Volume=c.volume, CellID=c.cell_id)
+            frame = frame[["Volume", "CellID", *c.synapses.columns]]
+            return frame.to_csv(index=False).encode("utf-8"), "text/csv", f"{stem}-synapses.csv"
+        if name == "xlsx":
+            return (completeness_analysis.completeness_to_xlsx(c, made=self._made_rows(neuron.source)),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", f"{stem}.xlsx")
+        raise ValueError("name must be tips.csv, synapses.csv or xlsx")
+
+    def synapse_check(self, neuron_id: int, source, *, min_sections: int = 2, max_gap_um: float = 1.0,
+                      duplicate_um: float = 0.1) -> completeness_analysis.SynapseCheck:
+        """The synapses to look at again (D2)."""
+        neuron = self.neuron(neuron_id, source)
+        try:
+            links = self.links(neuron_id, source)
+        except NotFromViking:
+            links = None
+        return completeness_analysis.check_synapses(neuron, links, min_sections=min_sections,
+                                                    max_gap_um=max_gap_um, duplicate_um=duplicate_um)
+
+    def hoc_file(self, neuron_id: int, source, name: str, *, axon=(),
+                 placement: str = "annotation") -> tuple[bytes, str, str]:
+        """The cell as NEURON's ``.hoc`` (``hoc``), or its synapses by section
+        (``synapses.csv``), D5."""
+        from .. import __version__
+        from ..export import hoc
+
+        neuron = self.neuron(neuron_id, source)
+        tree = branch_analysis.arbor(neuron, axon=[int(a) for a in axon or ()])
+        stem = f"c{neuron.id}-{neuron.source}"
+        if name == "hoc":
+            made = [("Made", f"{datetime.now(UTC):%Y-%m-%d %H:%M UTC} by SBFSEM-tools {__version__}"),
+                    ("Drawn with", _copy_words(_REQUEST_COPY.get() or self._tag_of(neuron))),
+                    ("Tips", completeness_analysis.edge_text(neuron)), *self.retina_rows([neuron.source])]
+            text = hoc.hoc_text(tree, header=hoc.header_lines(neuron, tree, made=made))
+            return text.encode("utf-8"), "text/plain", f"{stem}.hoc"
+        if name == "synapses.csv":
+            try:
+                links = self.links(neuron_id, source)
+            except NotFromViking:
+                links = None
+            frame = hoc.synapse_sections(neuron, tree, links=links, placement=placement)
+            return frame.to_csv(index=False).encode("utf-8"), "text/csv", f"{stem}-hoc-synapses.csv"
+        raise ValueError("name must be hoc or synapses.csv")
+
+    #: The most cells one snapshot holds.
+    SNAPSHOT_MAX_CELLS = 200
+
+    def snapshot(self, cells: Sequence[tuple[str, int, str | None]], *, settings: Mapping[str, Any] | None = None,
+                 note: str = "", build: Mapping[str, Any] | None = None) -> tuple[bytes, str]:
+        """The loaded cells' data, frozen in one zip (D6): their annotations, links,
+        synapses and partners as Viking has them now, with the build and settings.
+        Each cell is ``(source, id, copy)``: read from that copy (``None``, the request's)."""
+        from .. import __version__
+        from ..export.snapshot import SnapshotCell, snapshot_zip
+
+        if not cells:
+            raise ValueError("A snapshot needs at least one cell")
+        if len(cells) > self.SNAPSHOT_MAX_CELLS:
+            raise ValueError(f"A snapshot holds at most {self.SNAPSHOT_MAX_CELLS} cells")
+        out, volumes = [], {}
+        for source, neuron_id, held in cells:
+            with requested_copy(held or _REQUEST_COPY.get()):
+                neuron = self.neuron(int(neuron_id), source)
+                tag = _REQUEST_COPY.get() or self._tag_of(neuron)
+                try:
+                    partners = self.links(int(neuron_id), source)
+                except NotFromViking:
+                    partners = None
+            stamp, count = cell_freshness(neuron)
+            key = f"{neuron.source}:{int(neuron.id)}"
+            out.append(SnapshotCell(
+                volume=str(neuron.source), id=int(neuron.id), label=str(neuron.label or ""),
+                nodes=neuron.nodes, edges=neuron.edges, synapses=getattr(neuron, "synapses", pd.DataFrame()),
+                partners=partners, newest_utc=stamp.isoformat().replace("+00:00", "Z") if stamp else None,
+                annotations=int(count), drawn_with={"copy": tag or "", "words": _copy_words(tag),
+                                                    "tips": completeness_analysis.edge_text(neuron)},
+                settings=(settings or {}).get(key) if isinstance(settings, Mapping) else None))
+            if neuron.source not in volumes:
+                scale = [float(v) for v in np.asarray(neuron.volume_scale, dtype=float).ravel()[:3]]
+                volumes[neuron.source] = {"scale_nm_per_px": scale[:2], "section_nm": scale[2],
+                                          "retina": self.retina_of(neuron.source)}
+        data = snapshot_zip(out, made_utc=datetime.now(UTC),
+                            build={"name": "SBFSEM-tools", "version": __version__, **(build or {})},
+                            volumes=volumes, note=note)
+        name = (f"{out[0].volume}-c{out[0].id}" if len(out) == 1
+                else f"{'-'.join(sorted(volumes))}-{len(out)}-cells")
+        return data, f"{name}-snapshot-{datetime.now(UTC):%Y%m%d-%H%M}.zip"
 
     # -- mosaics (2.128.0, the analysis plan's C1) ---------------------------------
     #: The most structures a label search may bring to a mosaic.

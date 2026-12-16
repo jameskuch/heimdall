@@ -113,6 +113,12 @@ def neuron_to_dict(neuron, *, retina: Mapping[str, Any] | None = None) -> dict:
         retina = table.as_dict() if table is not None else None
     if retina:
         out["retina"] = dict(retina)
+    # How the cell's tips end (the analysis plan's D4): Viking's Terminal and OffEdge tags.
+    from ..analysis.completeness import tips as tip_counts
+
+    ends = tip_counts(neuron)
+    if ends.n:
+        out["tips"] = {"n": ends.n, **ends.counts}
     return out
 
 

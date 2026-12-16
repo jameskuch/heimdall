@@ -100,6 +100,7 @@ import { fillTypeConnectivityCard } from './typeconnectivity.js';
 import { fillCouplingCard } from './coupling.js';
 import { fillMotifsCard } from './motifs.js';
 import { fillMosaicCard } from './mosaic.js';
+import { fillCompletenessCard, fillSynapseCheckCard, snapshotCells } from './completeness.js';
 import { ANALYSES, fillAnalysesHead, groupHeadings, indexEntries } from './analysesindex.js';
 import {
   cellsToLoad, csvFilename, labelOptions, labelsCsv, labelsReadText, matchesCsv, nextSort, sortLabels,
@@ -5236,6 +5237,28 @@ async function selectLocation(record, locationId) {
   if (!node || state.neurons.get(record.key) !== record) return false;
   renderer.select(annotationCandidate(record, node));
   activeMarker = renderer.selection;
+  return true;
+}
+
+/**
+ * A Completeness or Synapse check row's annotation in the 3D view (2.136.0), flown to as the
+ * Skeleton check's are: one of the cell's own is selected as a click selects it; a synapse's,
+ * not among them, is ringed where the row puts it.  False when the cell went.
+ */
+async function showRowAnnotation(record, row) {
+  if (state.neurons.get(record.key) !== record) return false;
+  const xyz = [row.X_um, row.Y_um, row.Z_um];
+  if (!(await selectLocation(record, row.LocationID))) {
+    renderer.select({
+      kind: 'nodes', key: record.key, point: xyz, links: [],
+      nodes: [{ id: row.LocationID, xyz_um: xyz, radius_um: 0.5 }],
+      locationId: row.LocationID, section: row.Section,
+      label: row.SynapseID != null ? `Synapse ${row.SynapseID} at Location ${row.LocationID}`
+        : `Location ${row.LocationID}`,
+    });
+    activeMarker = renderer.selection;
+  }
+  await renderer.flyTo(renderer.toWorld(xyz, record.source), { distance: 6 });
   return true;
 }
 
@@ -11556,6 +11579,10 @@ async function renderAnalyses() {
     { name: 'an-composition', open: 'spacious' })));
   const reciprocal = queued(wide(card(`Reciprocal synapses — ${where}`,
     { name: 'an-reciprocal', open: 'spacious' })));
+  // How the tips end and what the synapses attach to, and the synapses to check
+  // (2.136.0; the analysis plan's D4 and D2).
+  const completenessCard = queued(wide(card(`Completeness — ${where}`, { name: 'an-completeness' })));
+  const synapseCheckCard = queued(wide(card(`Synapse check — ${where}`, { name: 'an-synapsecheck' })));
   // Every loaded cell side by side, whatever volume it came from: the table
   // for "dendritic length per cell, compared across volumes".
   const all = state.neurons.size > 1
@@ -11572,7 +11599,7 @@ async function renderAnalyses() {
     { name: 'an-mosaic', open: 'spacious' })));
   container.append(
     groupHeading(headings.cell, 'cell'), summaryCard(record), exportCard(record), morphology, diameter,
-    branchCard, links, distances, densityCard, composition, reciprocal,
+    branchCard, links, distances, densityCard, composition, reciprocal, completenessCard, synapseCheckCard,
     groupHeading(headings.loaded, 'loaded'), ...(all ? [all] : []), network, byType, couplingCard, motifsCard,
     mosaicCard,
   );
@@ -11716,6 +11743,21 @@ async function renderAnalyses() {
     if (wanted(reciprocal)) {
       start(reciprocal);
       await fillReciprocalCard(reciprocal, record, { api, volumeName, pick: pickStructure });
+    }
+    if (superseded()) return;
+    const selectHere = (row) => showRowAnnotation(record, row);
+    if (wanted(completenessCard)) {
+      start(completenessCard);
+      try {
+        await fillCompletenessCard(completenessCard, record, { api, volumeName, select: selectHere });
+      } catch (error) { if (!superseded()) fail(error); }
+    }
+    if (superseded()) return;
+    if (wanted(synapseCheckCard)) {
+      start(synapseCheckCard);
+      try {
+        await fillSynapseCheckCard(synapseCheckCard, record, { api, volumeName, select: selectHere });
+      } catch (error) { if (!superseded()) fail(error); }
     }
     if (superseded()) return;
     if (wanted(network)) {
@@ -12549,7 +12591,91 @@ function exportCard(record) {
     actions.append(link);
   }
   node.append(actions);
+  node.append(neuronExportRow(record), snapshotRow(record));
   return node;
+}
+
+/** NEURON: the cell as .hoc, and its synapses by section (2.136.0; the analysis plan's D5). */
+function neuronExportRow(record) {
+  const row = document.createElement('div');
+  row.className = 'actions';
+  const label = document.createElement('span');
+  label.className = 'muted';
+  label.textContent = 'NEURON:';
+  row.append(label);
+  const failed = document.createElement('p');
+  failed.className = 'error';
+  failed.hidden = true;
+  for (const [name, text, help, filename] of [
+    ['hoc', '.hoc', 'A section per segment between branch points (axon[i] past where the Branches card says '
+      + 'the axon starts), each annotation a 3-D point with its diameter, in µm', `c${record.id}-${record.source}.hoc`],
+    ['synapses.csv', 'synapses by section .csv', 'Each synapse\'s section and position along it, 0 to 1, '
+      + 'for a point process', `c${record.id}-${record.source}-hoc-synapses.csv`],
+  ]) {
+    const link = document.createElement('a');
+    link.className = 'muted';
+    link.href = '#';
+    link.textContent = text;
+    link.title = help;
+    link.addEventListener('click', async (event) => {
+      event.preventDefault();
+      failed.hidden = true;
+      let axon = [];
+      try { axon = readAxon(localStorage, record.source, record.id); } catch { /* no storage */ }
+      try {
+        await api.hocFile(record.source, record.id, name, { axon: axonParam(axon) }, filename);
+      } catch (error) {
+        failed.textContent = `${text}: ${error?.detail || error?.message || String(error)}`;
+        failed.hidden = false;
+      }
+    });
+    row.append(link);
+  }
+  const holder = document.createElement('div');
+  holder.append(row, failed);
+  return holder;
+}
+
+/** A data snapshot: this cell, or every loaded cell, in one zip (2.136.0; D6). */
+function snapshotRow(record) {
+  const row = document.createElement('div');
+  row.className = 'actions';
+  const label = document.createElement('span');
+  label.className = 'muted';
+  label.textContent = 'Data snapshot:';
+  row.append(label);
+  const failed = document.createElement('p');
+  failed.className = 'error';
+  failed.hidden = true;
+  const drawn = (r) => ({ source: r.source, id: r.id, settings: { render: normalizeRender(r.render), color: r.color } });
+  for (const [text, help, every] of [
+    ['this cell .zip', 'Its annotations, links, synapses and partners as Viking has them now, the build and '
+      + 'its settings, with a manifest of every file\'s SHA-256: to deposit behind a figure', false],
+    ['every loaded cell .zip', 'The same for every loaded cell, from any volume', true],
+  ]) {
+    if (every && state.neurons.size < 2) continue;
+    const link = document.createElement('a');
+    link.className = 'muted';
+    link.href = '#';
+    link.textContent = every ? `every loaded cell (${state.neurons.size}) .zip` : text;
+    link.title = help;
+    link.addEventListener('click', async (event) => {
+      event.preventDefault();
+      failed.hidden = true;
+      const cells = snapshotCells(every ? [...state.neurons.values()].map(drawn) : [], drawn(record));
+      const name = cells.length === 1 ? `${record.source}-c${record.id}-snapshot.zip` : `${cells.length}-cells-snapshot.zip`;
+      try {
+        await api.snapshot(cells, '', name);
+      } catch (error) {
+        failed.textContent = `Snapshot: ${error?.detail || error?.message || String(error)}`;
+        failed.hidden = false;
+      }
+    });
+    row.append(link);
+  }
+  const holder = document.createElement('div');
+  holder.append(row, failed);
+  return holder;
 }
 
 /**

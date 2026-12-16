@@ -439,6 +439,12 @@ def provenance_lines(neuron, table: pd.DataFrame, options: dict, relaxed=None,
         f"ANNOTATION_GRAPH {graph.number_of_nodes()} annotations, {graph.number_of_edges()} links, "
         f"{pieces} connected piece(s), {loops} loop(s)")
     lines.append(f"ROOTS {roots} (one per connected piece; the first row is the soma's)")
+    # The analysis plan's D4: how much of the cell ends, leaves the volume or is unfinished.
+    from ..analysis.completeness import edge_text
+
+    tips = edge_text(neuron)
+    if tips:
+        lines.append(f"TIPS {tips}; Terminal and OffEdge are Viking's tags, open is untagged")
     # Rebecca Pfeiffer (2026-10-07): the Morphometrics dendritic length and
     # the Skeleton check's rim-corrected length each take something off for
     # the soma, and her pipeline takes off its own; the file says it takes

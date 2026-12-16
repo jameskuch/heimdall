@@ -253,6 +253,10 @@ class Arbor:
     axon_not_found: list[int] = field(default_factory=list)
     #: Each segment's points in microns (start, then each annotation), for the figure.
     paths: dict[int, np.ndarray] = field(default_factory=dict, repr=False)
+    #: Segment ID -> its annotations' Location IDs, from its start (the soma's or
+    #: its parent's last) to its end; ``paths`` holds their positions, the first moved
+    #: to where a primary dendrite leaves the soma (the NEURON export, 2.136.0).
+    chains: dict[int, list[int]] = field(default_factory=dict, repr=False)
     #: For the Sholl count: every link of the cell as two points, the soma's
     #: links left out and a process's first link starting where it leaves the soma.
     links: np.ndarray = field(default_factory=lambda: np.empty((0, 2, 3)), repr=False)
@@ -322,6 +326,7 @@ def arbor(neuron, *, axon=(), soma_ratio: float = SOMA_RATIO,
 
     rows: list[dict] = []
     paths: dict[int, np.ndarray] = {}
+    chains: dict[int, list[int]] = {}
     children_of: dict[int, list[int]] = {}
     primaries: list[dict] = []
     # Each primary dendrite: a tree link from the soma stack out of it.
@@ -376,6 +381,7 @@ def arbor(neuron, *, axon=(), soma_ratio: float = SOMA_RATIO,
             "Axon": bool(end in axon_ids),
         })
         paths[seg] = np.vstack([start_point, *[xyz[n] for n in chain[1:]]])
+        chains[seg] = [int(n) for n in chain]
         children_of[seg] = []
         if parent:
             children_of[parent].append(seg)
@@ -481,7 +487,7 @@ def arbor(neuron, *, axon=(), soma_ratio: float = SOMA_RATIO,
         neuron_id=int(neuron.id), source=str(neuron.source), soma=soma, segments=segments,
         primaries=primary_frame, not_reached=unreached, not_reached_um=cable_unreached,
         n_loops=max(n_loops, 0), axon_ids=frozenset(axon_ids), axon_starts=starts,
-        axon_not_found=not_found, paths=paths, links=links,
+        axon_not_found=not_found, paths=paths, chains=chains, links=links,
         link_axon=np.array(link_axon, dtype=bool),
         link_nodes=np.array(link_nodes, dtype=np.int64).reshape(-1, 2),
         link_from=np.array(link_from, dtype=float), skeleton=skeleton,

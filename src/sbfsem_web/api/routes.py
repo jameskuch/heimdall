@@ -2206,6 +2206,91 @@ def skeleton_check(request: Request, source: str, neuron_id: int):
     return svc.skeleton_check(neuron_id, src)
 
 
+# -- completeness, the synapse check and the NEURON export (2.136.0; the analysis plan's D4, D2, D5) --
+def _viking_call(call):
+    """``call()``, Viking's failures as 502 and refusals as 400."""
+    try:
+        return call()
+    except ODataError as exc:
+        raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/neurons/{source}/{neuron_id}/completeness")
+def completeness(request: Request, source: str, neuron_id: int) -> dict:
+    """How the cell's tips end (Terminal, OffEdge or open) and what each synapse is
+    attached to: a partner with its soma in the volume, one without, or nothing."""
+    svc = service(request)
+    src = _source(source)
+    _neuron_or_404(svc, neuron_id, src)
+    return _viking_call(lambda: svc.completeness(neuron_id, src))
+
+
+@router.get("/neurons/{source}/{neuron_id}/completeness/{name}")
+def completeness_file(request: Request, source: str, neuron_id: int, name: str):
+    """``tips.csv``, ``synapses.csv`` or ``xlsx``."""
+    svc = service(request)
+    src = _source(source)
+    _neuron_or_404(svc, neuron_id, src)
+    data, media, filename = _viking_call(lambda: svc.completeness_file(neuron_id, src, name))
+    return Response(content=data, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+def _synapse_check(request: Request, source: str, neuron_id: int, min_sections: int, max_gap_um: float,
+                   duplicate_um: float):
+    svc = service(request)
+    src = _source(source)
+    _neuron_or_404(svc, neuron_id, src)
+    return _viking_call(lambda: svc.synapse_check(neuron_id, src, min_sections=min_sections,
+                                                  max_gap_um=max_gap_um, duplicate_um=duplicate_um))
+
+
+@router.get("/neurons/{source}/{neuron_id}/synapse-check")
+def synapse_check(request: Request, source: str, neuron_id: int,
+                  min_sections: int = Query(2, ge=1, le=20),
+                  max_gap_um: float = Query(1.0, gt=0, le=50),
+                  duplicate_um: float = Query(0.1, gt=0, le=5)) -> dict:
+    """The cell's synapses to look at again, a row per synapse and problem: drawn in
+    fewer than ``min_sections`` sections, none of its annotations within ``max_gap_um``
+    of the cell's, another synapse to the same partner within ``duplicate_um``, or
+    linked to no partner."""
+    from sbfsem.analysis.completeness import CHECK_KINDS
+    from sbfsem.service.facade import _records
+
+    check = _synapse_check(request, source, neuron_id, min_sections, max_gap_um, duplicate_um)
+    return {"synapses": check.synapses, "thresholds": check.thresholds, "counts": check.counts(),
+            "flagged": check.flagged(), "kinds": CHECK_KINDS, "rows": _records(check.rows)}
+
+
+@router.get("/neurons/{source}/{neuron_id}/synapse-check.csv")
+def synapse_check_csv(request: Request, source: str, neuron_id: int,
+                      min_sections: int = Query(2, ge=1, le=20),
+                      max_gap_um: float = Query(1.0, gt=0, le=50),
+                      duplicate_um: float = Query(0.1, gt=0, le=5)):
+    check = _synapse_check(request, source, neuron_id, min_sections, max_gap_um, duplicate_um)
+    name = f"c{neuron_id}-{_source(source)}-synapse-check.csv"
+    return Response(content=check.rows.to_csv(index=False).encode("utf-8"), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/neurons/{source}/{neuron_id}/hoc/{name}")
+def hoc_file(request: Request, source: str, neuron_id: int, name: str,
+             axon: str = Query("", max_length=1000, pattern=_AXON),
+             placement: str = Query("annotation", pattern="^(annotation|segment)$")):
+    """The cell as NEURON's ``.hoc`` (``name`` ``hoc``): a section per segment
+    between branch points, ``axon[i]`` past ``axon``; or each synapse's section and
+    position along it (``synapses.csv``)."""
+    svc = service(request)
+    src = _source(source)
+    _neuron_or_404(svc, neuron_id, src)
+    data, media, filename = _viking_call(
+        lambda: svc.hoc_file(neuron_id, src, name, axon=_axon(axon), placement=placement))
+    return Response(content=data, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
 @router.get("/neurons/{source}/{neuron_id}/shift-summary", response_model=ShiftSummaryDTO)
 def shift_summary(request: Request, source: str, neuron_id: int,
                   pair: str = Query("correction", pattern="^(correction|transforms|both)$")):
@@ -3197,6 +3282,48 @@ class GroupSummaryBody(BaseModel):
         return cells, [m.model_dump() for m in self.measures]
 
 
+class SnapshotCellBody(BaseModel):
+    source: str = Field(min_length=1, max_length=100)
+    id: int = Field(gt=0)
+    #: The copy of the cell the page holds (its registration and correction).
+    copy_tag: str | None = Field(None, max_length=120, validation_alias="copy")
+    #: What the page drew it with (render options, colors), kept as it is in the manifest.
+    settings: dict[str, Any] | None = None
+
+
+class SnapshotBody(BaseModel):
+    """The cells behind a figure (2.136.0; the analysis plan's D6)."""
+
+    cells: list[SnapshotCellBody] = Field(min_length=1, max_length=200)
+    note: str = Field("", max_length=2000)
+
+
+@router.post("/snapshot")
+def snapshot(request: Request, body: SnapshotBody):
+    """The loaded cells' data in one zip: each cell's annotations, links, synapses and
+    partners as Viking has them now, the build and the settings, with a manifest of
+    every file's size and SHA-256.  Each cell's volume is checked first."""
+    import json
+
+    svc = service(request)
+    cells, settings = [], {}
+    for cell in body.cells:
+        src = _source(cell.source)
+        _require_volume(request, src)
+        cells.append((src, int(cell.id), cell.copy_tag))
+        if cell.settings is not None:
+            settings[f"{src}:{int(cell.id)}"] = cell.settings
+    if len(json.dumps(settings, default=str)) > 2_000_000:
+        raise HTTPException(status_code=422, detail="The settings are over 2 MB")
+    build = {"assets": getattr(request.app.state, "assets", "")}
+    try:
+        data, filename = _viking_call(lambda: svc.snapshot(cells, settings=settings, note=body.note, build=build))
+    except NeuronNotLoadedError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(content=data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
 @router.post("/stats/summary.{fmt}")
 def group_summary_file(request: Request, fmt: str, body: GroupSummaryBody,
                        table: str = Query("by_group", pattern="^(by_group|summary|cells)$")):
@@ -3631,16 +3758,21 @@ def _flatten_notes(mesh, source) -> dict | None:
     }
 
 
-def _export_notes(svc: SbfsemService, mesh, source) -> dict | None:
+def _export_notes(svc: SbfsemService, mesh, source, neuron=None) -> dict | None:
     """What a mesh export says of itself where the format has room: a flattened
-    mesh's notes (:func:`_flatten_notes`) and, when the volume has one, where it sits
-    in the retina (2.117.0), last, so an STL's 80 bytes keep the flattening first."""
+    mesh's notes (:func:`_flatten_notes`), when the volume has one, where it sits
+    in the retina (2.117.0), then how the cell's tips end (2.136.0), last, so an
+    STL's 80 bytes keep the flattening first."""
+    from sbfsem.analysis.completeness import edge_text
     from sbfsem.core.retina import retina_text
 
     notes = _flatten_notes(mesh, source) or {}
     where = retina_text(svc.retina_of(source))
     if where:
         notes["retina"] = where
+    tips = edge_text(neuron) if neuron is not None else ""
+    if tips:
+        notes["tips"] = tips
     return notes or None
 
 
@@ -3730,7 +3862,7 @@ def export_neuron(request: Request, source: str, neuron_id: int, fmt: str,
             if mesh.is_empty:
                 raise HTTPException(status_code=400,
                                     detail="Neuron produced an empty mesh")
-            notes = _export_notes(svc, mesh, src)
+            notes = _export_notes(svc, mesh, src, neuron)
             stem = _flat_stem(stem, notes)
             path = Path(tmp) / f"{stem}.{fmt}"
             _write_wireframe(mesh, fmt, path, thickness_um=wireframe_thickness_um,
@@ -3753,7 +3885,7 @@ def export_neuron(request: Request, source: str, neuron_id: int, fmt: str,
             mesh = _mesh_object_or_400(svc, neuron_id, src, geometry, clip)
             if mesh.is_empty:
                 raise HTTPException(status_code=400, detail="Neuron produced an empty mesh")
-            notes = _export_notes(svc, mesh, src)
+            notes = _export_notes(svc, mesh, src, neuron)
             stem = _flat_stem(stem, notes)
             path = Path(tmp) / f"{stem}.{fmt}"
             if fmt == "dae":
@@ -3832,14 +3964,14 @@ def export_annotation_wire(
             detail=f"Annotation wireframe export supports {ANNOTATION_WIRE_FORMATS}, "
                    f"not {fmt!r}",
         )
-    _neuron_or_404(svc, neuron_id, src)
+    neuron = _neuron_or_404(svc, neuron_id, src)
     segments = svc.annotation_wire_segments(neuron_id, src, **options)
     if not len(segments):
         raise HTTPException(status_code=400,
                             detail="Neuron produced an empty annotation wireframe")
     stem = f"c{neuron_id}-{src}-annotation-wire"
     notes = {"source": src, "neuron_id": neuron_id, "units": "micron", **options}
-    notes.update(_export_notes(svc, None, src) or {})
+    notes.update(_export_notes(svc, None, src, neuron) or {})
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / f"{stem}.{fmt}"
         _write_wireframe(segments, fmt, path, thickness_um=wireframe_thickness_um,
@@ -3948,11 +4080,11 @@ def mesh_glb(request: Request, source: str, neuron_id: int,
 
     svc = service(request)
     src = _source(source)
-    _neuron_or_404(svc, neuron_id, src)
+    neuron = _neuron_or_404(svc, neuron_id, src)
     mesh = _mesh_object_or_400(svc, neuron_id, src, geometry, clip)
     if mesh.is_empty:
         raise HTTPException(status_code=400, detail="Neuron produced an empty mesh")
     return Response(
-        content=mesh_to_glb_bytes(mesh, f"c{neuron_id}", notes=_export_notes(svc, mesh, src)),
+        content=mesh_to_glb_bytes(mesh, f"c{neuron_id}", notes=_export_notes(svc, mesh, src, neuron)),
         media_type="model/gltf-binary",
     )

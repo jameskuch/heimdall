@@ -36,6 +36,7 @@ CALLS = {
     "get_label": lambda c: c.get_label(1),
     "get_labels": lambda c: c.get_labels([1, 2]),
     "get_structures_brief": lambda c: c.get_structures_brief([1]),
+    "structures_with_wide_annotation": lambda c: c.structures_with_wide_annotation([1], 1000.0),
     "get_linked_ids": lambda c: c.get_linked_ids(5),
     "get_location": lambda c: c.get_location(5),
     "get_usernames": lambda c: c.get_usernames(1),

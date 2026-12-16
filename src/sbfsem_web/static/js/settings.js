@@ -192,6 +192,11 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:mosaic'],
   },
   {
+    id: 'synapse-check', label: 'Synapse check',
+    help: 'The Synapse check card\'s thresholds: the sections a synapse needs, how near the cell, and how near a duplicate',
+    keys: ['sbfsem:synapse-check'],
+  },
+  {
     id: 'axon-starts', label: 'Axon starts and Branches settings',
     help: 'Where you said each cell\'s axon starts (per volume and cell), left out of the Branches card and the Morphology card\'s field, and the Branches card\'s Sholl choices',
     keys: ['sbfsem:axon-starts', 'sbfsem:branches'],

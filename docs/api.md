@@ -978,6 +978,78 @@ shows it), `cells` (`Volume`, `CellID`, `Label`, `SomaX_um`, `SomaY_um`,
 position), `map.svg` or `profile.svg` of a finished job, for ten minutes; 409
 before it is done, 404 after or for another name.
 
+## Completeness, the synapse check, NEURON and the data snapshot
+
+| Method | Path |
+|---|---|
+| GET | `/api/neurons/{source}/{id}/completeness` |
+| GET | `/api/neurons/{source}/{id}/completeness/{name}` — `tips.csv`, `synapses.csv` or `xlsx` |
+| GET | `/api/neurons/{source}/{id}/synapse-check?min_sections=2&max_gap_um=1&duplicate_um=0.1` |
+| GET | `/api/neurons/{source}/{id}/synapse-check.csv` (the same query) |
+| GET | `/api/neurons/{source}/{id}/hoc/{name}?axon=&placement=annotation` — `hoc` or `synapses.csv` |
+| POST | `/api/snapshot` |
+
+2.136.0 (the analysis plan's D4, D2, D5 and D6; `sbfsem.analysis.completeness`,
+`sbfsem.export.hoc`, `sbfsem.export.snapshot`).
+
+**Completeness** answers `volume`, `cell_id`, `label`, `from_viking`,
+`summary` (`tips`, `tips_terminal`, `tips_offedge`, `tips_open` and each
+`_pct`, `tagged_not_tips`, `edge` (the line every export carries), `synapses`,
+`with_soma_pct`, `without_soma_pct`, `unlinked_pct`, `min_soma_um`), `tips` (a
+row per tip: `Volume`, `CellID`, `LocationID`, `Kind`, `Section`, `X_um`,
+`Y_um`, `Z_um`), `attachment` (a row per side, `input`, `output`, `other` and
+`all`: `Synapses`, `WithSoma`, `WithoutSoma`, `Unlinked`, each with `_pct`,
+`Partners`, `PartnersWithSoma`) and `attachments` (what each kind means). A tip
+is an annotation linked to one other or none, not 5 µm across or more (the
+soma); `Terminal` and `OffEdge` are Viking's tags, both read as `OffEdge`. A
+partner has its soma in the volume when an annotation of it is at least 5 µm
+across, asked of Viking in one query; a synapse with several partners counts
+once, as the best attached. A cell not from Viking has `from_viking` false and
+no partners. 502 when Viking cannot be asked.
+
+**The synapse check** answers `synapses`, `thresholds`, `counts` and
+`flagged` (synapses with any problem), `kinds`, and `rows` (`Volume`, `CellID`,
+`Kind` (`one-section`, `far`, `duplicate`, `unlinked`), `Problem` in words,
+`SynapseID`, `LocationID` (the annotation to look at), `SynapseType`,
+`SynapseName`, `PartnerIDs` (`;`-separated), `Value` (the sections, the gap in
+µm, or the other synapse), `Section`, `X_um`, `Y_um`, `Z_um`). A synapse is far
+when none of its annotations comes within `max_gap_um` of the edge of one of the
+cell's (in the section plane past its radius, with the gap between sections); a
+duplicate is another synapse within `duplicate_um` to the same partner, or both
+unlinked and of one type, and each of the pair has a row. `min_sections` 1 to
+20, `max_gap_um` above 0 to 50, `duplicate_um` above 0 to 5.
+
+**NEURON**: `hoc` is the cell as NEURON's hoc, in plain ASCII: `create soma`,
+`dend[n]` and `axon[m]` (past `axon`, the Location IDs where the axon starts, as
+`/branches`), each section a `pt3dclear()` and a `pt3dadd(x, y, z, diameter)`
+per annotation in µm, then `connect child(0), parent(1)` (or `soma(0.5)`). A
+section is a segment between branch points (`/branches`); the soma is a cylinder
+along X as long as it is wide. The header names the cell and volume, what was
+left out (the fragments the soma's tree never reaches, loops), when it was made
+and the setting, its tips and the retina position. `synapses.csv` gives each
+synapse's `Section` and `X` (0 to 1 along it, the soma `0.5`) for a point
+process: `Volume`, `CellID`, `SynapseID`, `LocationID`, `SynapseType`,
+`SynapseName`, `PartnerIDs`, `Section`, `X`, `Region`, `PathDistance_um`,
+`X_um`, `Y_um`, `Z_um`. `placement` is the Synapse distance card's:
+`annotation` (on the nearest annotation) or `segment` (on the nearest link).
+
+**The data snapshot** takes
+
+```json
+{"cells": [{"source": "RC1", "id": 476, "copy": "neighbor.1", "settings": {"render": {}}}], "note": "Figure 3"}
+```
+
+(1 to 200 cells; `copy` the copy the page holds, `settings` anything the page
+drew it with, kept as it is; at most 2 MB of settings; `note` at most 2000
+characters) and answers a zip: per cell `<volume>-c<id>/annotations.csv`,
+`annotation_links.csv`, `synapses.csv` and `partners.csv` as Viking has them now
+(no account names), with `manifest.json` (`format` `sbfsem-snapshot/1`,
+`made_utc`, `build`, `note`, `volumes` with their scale and retina position,
+and each cell's `annotations`, `synapses`, `newest_annotation_utc`,
+`drawn_with` and `files` with `bytes` and `sha256`), `manifest.csv` and
+`README.txt`. The same data at the same minute gives the same bytes. Each cell's
+volume is checked first (403); 404 for a cell not loaded.
+
 ## Network and export
 
 | Method | Path |
