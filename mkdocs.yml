@@ -20,6 +20,7 @@ nav:
   - Home: index.md
   - Installation: installation.md
   - User guide: user-guide.md
+  - Fixing skeleton errors in Viking: viking-skeleton-fixes.md
   - Backend guide: backend.md
   - HTTP API: api.md
   - Deploying to Lightsail: deployment.md

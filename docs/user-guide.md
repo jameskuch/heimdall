@@ -321,6 +321,13 @@ median, c8 28 µm). That is where Viking draws them now, and where the section
 correction expects them: with the switch off, the correction leaves most of a
 Nasal cell where it is.
 
+One exception, since 2.174.0: Nasal's sections 2353 and 2354 are drawn through
+files written at 1/32 scale, and their shift is scaled by 32 here, as a grid's
+points are. Viking does not scale it yet, a fault in its reader that is to be
+fixed. So annotations on those two sections are drawn about 16.5 µm from where
+Viking draws them today, and 5 µm from the sections before them instead of
+12 µm. No other section of the five volumes is at another scale.
+
 #### Viking's section correction
 
 Viking also measures, from every traced process in the volume, how far each
@@ -3645,8 +3652,10 @@ light up with the links between them (through the surface, whatever layers are
 shown), the pick readout takes the Location ID, and *Open in Viking* goes to
 that annotation. An annotation error is fixed in Viking, once, for everyone:
 fix it there, *Update* the cell here, and check again — the list is forgotten
-when the cell's annotations change. A misplaced annotation is listed once, by
-the first test that finds it, not once per test. The line under the button gives
+when the cell's annotations change. [Fixing skeleton errors in
+Viking](viking-skeleton-fixes.md) gives every click of each fix, kind by kind.
+A misplaced annotation is listed once, by the first test that finds it, not
+once per test. The line under the button gives
 the cell's pieces, loops and cable length, with the **length from the rims**
 beside it (hover for the detail, including the same correction computed from
 stored radii instead of traced outlines). `Esc` lets go of the highlight.

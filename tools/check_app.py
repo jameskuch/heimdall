@@ -11361,7 +11361,6 @@ SECTIONS = {
     'vikingcheck': vikingcheck,
     'compare': compare, 'comparekeys': comparekeys, 'comparestate': comparestate, 'comparememory': comparememory,
     'comparenamed': comparenamed,
-    'comparelayerdiff': comparelayerdiff,
     'compareoptions': compareoptions,
     'errorthreshold': errorthreshold,
     'worstspots': worstspots,
@@ -11415,6 +11414,7 @@ SECTIONS = {
     'newestwins': newestwins,
     'stopbuild': stopbuild,
     'stopvisible': stopvisible,
+    'comparelayerdiff': comparelayerdiff,
 }
 
 

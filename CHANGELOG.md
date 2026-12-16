@@ -94,6 +94,15 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.174.0 — 2026-12-16
+
+### Nasal Monkey's sections 2353 and 2354 line up with the sections before them
+
+- **A rigid stos is now scaled by its entry's pixel spacing, as a grid or mesh stos is.** Nasal Monkey's sections 2353 and 2354 are drawn through files of an older registration written at 1/32 scale (`pixelspacing="32"`), and their shift was read in the file's 1/32-scale pixels. They sat 12.0 µm from the six grid sections before them. Scaled, they sit 5.3 and 5.7 µm off, as 2351 and 2352 do (5.1 and 5.4 µm). Their annotations move 16.6 and 16.4 µm. Nasal c11782's link from 2350 to 2353 steps 3.9 µm instead of 14.1.
+- **This is where Viking will draw them once its reader is fixed, not where it draws them today.** Viking's two readers apply the pixel spacing to grid and mesh transforms only. [Viking-Server] confirmed that this is not intended, and the fix to Viking's reader waits on James Anderson. Until it lands, annotations on those two sections are drawn about 16.5 µm apart here and in Viking. The user decided on 2026-12-16 to scale now rather than wait.
+- Nothing else moves. 2353 and 2354 are the only entries with a pixel spacing other than 1 in the five volumes whose transforms are read (Inferior Monkey, Nasal Monkey, Cped, RPC1, RPC2). Nasal's other rigid sections are at a spacing of 1 and stay as they were: 1292 sits 126 µm off in Y and 1393 191 µm off, in Viking's own data.
+- Renders of the Nasal cells that cross those sections build again by themselves, because the surface's key holds the registration's moves. No `GEOMETRY_VERSION` change.
+
 ## 2.173.0 — 2026-12-16
 
 ### Render compare: the difference between two layers of one pane

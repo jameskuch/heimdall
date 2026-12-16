@@ -23,7 +23,9 @@ composing.  The stos transforms are parsed as Viking's
   points in row order, each cell split along its bottom-right/top-left
   diagonal.
 * ``Rigid2DTransform_double_2_2`` (2.172.0, for Nasal Monkey's six): a turn about
-  a center and a shift, never scaled by the pixel spacing (:class:`RigidTransform`).
+  a center and a shift (:class:`RigidTransform`).  Since 2.174.0 the shift and
+  the center are scaled by the entry's pixel spacing, as a grid's or mesh's
+  points are; Viking does not scale them yet (below).
 
 A point is mapped by barycentric interpolation in the triangle holding it.  A
 point outside every triangle is left where it is stored (Viking falls back to
@@ -200,20 +202,34 @@ class SectionTransform:
 
 
 class RigidTransform:
-    """A stos ``Rigid2DTransform_double_2_2`` as Viking applies it.
+    """A stos ``Rigid2DTransform_double_2_2``.
 
     Viking's ``TransformFactory.ParseRigidTransform`` and ``RigidTransform.cs``
     (github.com/jamesra/Viking, ``dev``, read 2026-12-16): ``vp 3 angle tx ty
     fp 2 cx cy`` maps a section point ``p`` to ``R(angle) (p - c) + c + t``, and
-    with an angle of 0 to ``p + t``.  Unlike a grid or mesh it is never scaled by
-    the entry's ``pixelspacing``, and the images' sizes on lines 5 and 6 are not
+    with an angle of 0 to ``p + t``.  The images' sizes on lines 5 and 6 are not
     used.  Every point maps; none is outside.
 
+    **Scaled by the pixel spacing, where Viking does not** (2.174.0, the user's
+    decision of 2026-12-16).  :func:`parse_stos` multiplies ``t`` and ``c`` by
+    the entry's ``pixelspacing``, as it does a grid's or a mesh's points: a file
+    written at 1/32 scale holds its shift in 1/32-scale pixels.  Viking's two
+    readers (``dev`` and the released Net4.8 client) apply the spacing to grid
+    and mesh transforms only, which [Viking-Server] confirmed is not intended
+    (#ai thread 1797455132.430849); a fix waits on James Anderson.  Until it
+    lands, the sections it touches are drawn here where Viking will draw them
+    after it, not where Viking draws them today.  At a spacing of 1 nothing
+    changes.
+
     Nasal Monkey's SliceToVolume1 has six (1292, 1393, 2351 to 2354, 2026-12-16).
-    On 2351 and 2352 this lands the annotations about 4 um from the grids of the
-    sections beside them.  2353 and 2354 are files of an older registration at
-    1/32 scale (``pixelspacing="32"``); unscaled, as Viking reads them, they land
-    about 13 um off, and 1292, a partial section, about 120 um off in Y.
+    Measured as the median distance of a 3x3 grid of points from where the six
+    nearest grid sections put them: 2351 and 2352 (spacing 1) land 5.1 and
+    5.4 um off.  2353 and 2354 are files of an older registration at 1/32
+    scale (``pixelspacing="32"``): 12.0 um off unscaled, as Viking reads them,
+    and 5.3 and 5.7 um scaled, with 2351 and 2352.  Nasal c11782's link from
+    2350 to 2353 steps 14.1 um unscaled, 3.9 um scaled.  1292, a partial
+    section, and 1393 are at spacing 1 and do not change: 126 um off in Y and
+    191 um off.
     """
 
     def __init__(self, kind: str, angle: float, offset, center):
@@ -310,7 +326,9 @@ def _parse_stos(text: str, pixel_spacing: float) -> SectionTransform | RigidTran
         if len(vp) != 3 or len(fp) != 2:
             raise RegistrationError(
                 f"a rigid transform with {len(vp)} variable and {len(fp)} fixed parameters")
-        return RigidTransform(name, vp[0], vp[1:3], fp[0:2])
+        # The shift and the center are in the file's own pixels, 1/ps of the
+        # section's; the angle is the same at any scale.
+        return RigidTransform(name, vp[0], vp[1:3] * ps, fp[0:2] * ps)
     raise RegistrationError(f"stos transform {name} is not supported")
 
 

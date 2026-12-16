@@ -533,9 +533,25 @@ def test_a_rigid_stos_maps_as_viking_maps_it():
     out = shift(points)
     np.testing.assert_allclose(out[:2], points[:2] + [-2815.099365234375, 1851.2239990234375])
     assert np.isnan(out[2, 0])
-    # Viking never scales a rigid shift by the entry's pixel spacing.
+    # The shift is in the file's own pixels: a 1/32-scale file's is scaled by
+    # its pixel spacing (where Viking, today, does not).
     np.testing.assert_allclose(reg.parse_stos(STOS_RIGID_2353, 32.0)([[100.0, 200.0]]),
+                               [[100.0 - 32 * 88.85087585449219, 200.0 + 32 * 59.23233413696289]])
+    np.testing.assert_allclose(reg.parse_stos(STOS_RIGID_2353)([[100.0, 200.0]]),
                                [[100.0 - 88.85087585449219, 200.0 + 59.23233413696289]])
+    # So is its center; the angle is the same at any scale.  A turn of the
+    # 1/32-scale image about (64, 32), then a shift of (4, -2), is the full
+    # image's turn about (2048, 1024) and shift of (128, -64).
+    small = STOS_RIGID_2353.replace(
+        "vp 3 -0.0 -88.85087585449219 59.23233413696289 fp 2 0.0 0.0",
+        "vp 3 0.3 4 -2 fp 2 64 32")
+    full = STOS_RIGID_2353.replace(
+        "vp 3 -0.0 -88.85087585449219 59.23233413696289 fp 2 0.0 0.0",
+        "vp 3 0.3 128 -64 fp 2 2048 1024")
+    points = [[0.0, 0.0], [5000.0, 3000.0]]
+    np.testing.assert_allclose(reg.parse_stos(small, 32.0)(points), reg.parse_stos(full)(points))
+    np.testing.assert_allclose(reg.parse_stos(small, 32.0)(points)[1] / 32,
+                               reg.parse_stos(small)(np.array(points[1:]) / 32)[0])
     # Turned about its center, then shifted: Viking's GeometryTests case
     # (``vp 3 0.3 150.5 -75.25 fp 2 2048 1024`` takes (0, 0) to (544.58, -634.74)).
     turned = reg.parse_stos(STOS_RIGID_2351.replace(
