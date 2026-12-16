@@ -3498,8 +3498,9 @@ async function iplMethodChanged() {
   const depthDrawn = [...state.neurons.values()].filter((r) => (
     drawsIplDepth(normalizeRender(r.render)) || flatFor(r)));
   // The flattened sheets lie where the method puts them too.
-  if (iplFlat) display?.flattenChanged();
+  const sheets = iplFlat ? display?.flattenChanged() : null;
   for (const record of depthDrawn) await rebuildOne(record);
+  await sheets;
   if (depthDrawn.length) {
     statusEl.textContent = `IPL depth ${iplMethodWords()}: redrew ${describeCells(depthDrawn)}`;
     statusEl.className = 'status';
@@ -3535,11 +3536,13 @@ async function setIplFlat(on, { why = '' } = {}) {
   display?.syncFlatten(iplFlat);
   if (on) renderer.clearSelection();
   renderer.clearPivot('flatten');
-  display?.flattenChanged();
+  // The sheets come beside the cells, and are waited for before the page says it is done.
+  const sheets = display?.flattenChanged();
   const records = [...state.neurons.values()];
   statusEl.textContent = `${on ? 'Flattening' : 'Unflattening'} the IPL: drawing ${describeCells(records)}…`;
   statusEl.className = 'status busy';
   for (const record of records) await rebuildOne(record);
+  await sheets;
   if (records.length && !display?.holdLimits) renderer.resetView();
   await updateFlatNote();
   const skipped = records.filter((r) => on && !volumeHasBoundary(r.source));
@@ -9915,7 +9918,7 @@ async function restoreKeptCompare(saved) {
   compareKeep.armed = true;
   const cell = kept?.state?.cell;
   if (!cell || !saved.neurons.some((n) => n.source === cell.source && n.id === cell.id)) return;
-  const opened = await openCompareState(kept.state, 'Render compare as you left it', kept.saved_at);
+  const opened = await openCompareState(kept.state, 'Render compare as you left it', kept.saved_at, { kept: true });
   if (opened && kept.light) {
     setCompareStatus(`${$('compare-status').textContent} Its renders were too large to keep in this browser `
       + '(over 300 MB): press Compare to build them again.');
@@ -10043,8 +10046,11 @@ async function openCompareBytes(buffer, label) {
 }
 
 /** A saved Render compare's state put back (`CompareView.savedState`, from a file or kept in the
- *  browser): the cells it shows loaded first when they are not.  Resolves true once it is back. */
-async function openCompareState(held, label, savedAt) {
+ *  browser): the cells it shows loaded first when they are not.  Resolves true once it is back.
+ *  `kept`: the copy this browser kept, whose placements were this person's when it was kept and are
+ *  kept apart (`sbfsem:volume-placement`): the page's own are drawn, never the copy's, which would
+ *  undo a Reset or a move made while it was coming back (2.109.1). */
+async function openCompareState(held, label, savedAt, { kept = false } = {}) {
   const file = { name: label };
   const doc = { saved_at: savedAt };
   const cell = held.cell;
@@ -10084,6 +10090,7 @@ async function openCompareState(held, label, savedAt) {
   // only where that is not the file's.
   const unplaced = [];
   for (const [source, placement] of Object.entries(result.placements ?? {})) {
+    if (kept) { drawPlacement(source); continue; }
     if (setPlacementChoice(source, placement)) continue;
     drawPlacement(source);
     if (!samePlacement(placementOf(source).placement, placement)) unplaced.push(volumeAbbrev(source));

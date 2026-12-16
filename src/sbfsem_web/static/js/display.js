@@ -806,6 +806,7 @@ export class DisplayPanel {
       mesh = await this.api.boundaryMesh(source, layer, 2, flat);
     } catch (error) {
       checkbox.checked = false;
+      this._dropStale(key);
       this.onStatus(error?.detail || `No ${layer} boundary for this volume`, 'error');
       return;
     } finally {
@@ -844,6 +845,7 @@ export class DisplayPanel {
       mesh = await this.api.vesselMesh(source, flat);
     } catch (error) {
       checkbox.checked = false;
+      this._dropStale(key);
       this.onStatus(error?.detail || String(error?.message || error), 'error');
       return;
     } finally {
@@ -881,6 +883,17 @@ export class DisplayPanel {
   }
 
   /** Whether the sheet `key` on the renderer is this volume's, flattened as the view is now. */
+  /**
+   * Its new copy failed: a context mesh kept from before lies as the view was then (another
+   * volume, flattened or not), so it is let go rather than left drawn in the wrong frame.
+   */
+  _dropStale(key) {
+    if (!this.contextLoaded.has(key) || this._loadedAsShown(key)) return;
+    this.renderer.removeContextMesh(key);
+    this.contextLoaded.delete(key);
+    this.contextFlat.delete(key);
+  }
+
   _loadedAsShown(key) {
     return this.contextLoaded.get(key) === this.state.source
       && this.contextFlat.get(key) === flatTag(this.flatParams(this.state.source));
@@ -889,9 +902,12 @@ export class DisplayPanel {
   /**
    * The view was flattened or unflattened (or its depth method changed): the sheets
    * shown are fetched again as it now draws them, and the ones hidden are let go,
-   * to be fetched so when next ticked.
+   * to be fetched so when next ticked.  Answers once the sheets fetched are drawn, so
+   * the page says it is done only then (2.109.1: on production the cells were drawn
+   * and "IPL no longer flattened" said while the INL and GCL sheets still lay flat).
    */
   flattenChanged() {
+    const fetching = [];
     for (const [key, box, toggle] of [
       ['boundary:INL', 'ctx-inl', (el) => this._toggleBoundary('INL', el)],
       ['boundary:GCL', 'ctx-gcl', (el) => this._toggleBoundary('GCL', el)],
@@ -899,13 +915,15 @@ export class DisplayPanel {
     ]) {
       if (!this.contextLoaded.has(key) || this._loadedAsShown(key)) continue;
       if ($(box)?.checked) {
-        toggle($(box));
+        // A sheet says its own failure (`onStatus`); it never keeps the cells' redraw from ending.
+        fetching.push(Promise.resolve(toggle($(box))).catch((error) => console.error(error)));
       } else {
         this.renderer.removeContextMesh(key);
         this.contextLoaded.delete(key);
         this.contextFlat.delete(key);
       }
     }
+    return Promise.all(fetching);
   }
 
   /**

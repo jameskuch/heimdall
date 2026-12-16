@@ -243,7 +243,14 @@ class Chrome:
         done = self.send('Runtime.evaluate', expression=expression, returnByValue=True,
                          awaitPromise=wait, userGesture=True)
         if 'exceptionDetails' in done:
-            raise RuntimeError(json.dumps(done['exceptionDetails'])[:600])
+            # The page's own words first ("TypeError: Cannot read properties of undefined
+            # (reading 'brief')"), then where, then the start of the script: the raw details
+            # put the description past where a report cuts the text off.
+            details = done['exceptionDetails']
+            said = (details.get('exception', {}).get('description') or details.get('text') or 'Uncaught').splitlines()
+            where = f"line {details.get('lineNumber', 0) + 1}, column {details.get('columnNumber', 0) + 1}"
+            script = ' '.join(expression.split())[:200]
+            raise RuntimeError(f'{said[0]} ({where} of: {script})')
         return done['result'].get('value')
 
     def settle(self, frames: int = 2):

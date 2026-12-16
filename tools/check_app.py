@@ -1322,6 +1322,10 @@ def layout(c: Chrome, r: Report, ctx):
     # The status line's history: what it said, with times, newest last; a busy line that only moved on
     # replaces the last.
     # One message a moment, as the page says them: what is written over in the same moment is never seen.
+    # Written once the page has nothing in flight, and judged by its own lines: on production a card's
+    # "reciprocal synapses of c943…" came between them and the last three were not these (2.109.1).
+    c.wait_for("!document.getElementById('status').classList.contains('busy')", 120)
+    c.settle(1)
     js(c, """(async () => { const s = document.getElementById('status');
         for (const [t, k] of [['c1: building… 10 %', 'status busy'], ['c1: building… 90 %', 'status busy'],
                               ['c1: drawn with Hybrid', 'status'], ['Viking answered 503', 'status error']]) {
@@ -1329,7 +1333,8 @@ def layout(c: Chrome, r: Report, ctx):
     c.settle(1)
     js(c, "document.getElementById('status-history').click()")
     c.settle(1)
-    log = js(c, """[...document.querySelectorAll('#status-log .status-log-line')].slice(-3).map((l) => ({
+    log = js(c, """[...document.querySelectorAll('#status-log .status-log-line')]
+        .filter((l) => /c1: (building|drawn)|Viking answered 503/.test(l.textContent)).slice(-4).map((l) => ({
         time: l.querySelector('time').textContent, text: l.textContent, cls: l.className }))""")
     r.check('▴ lists what the status line said, with times: the progress once, the error marked',
             len(log) == 3 and log[0]['text'].endswith('c1: building… 90 %') and log[1]['text'].endswith('drawn with Hybrid')
@@ -4905,9 +4910,14 @@ def settings(c: Chrome, r: Report, ctx):
             and all(x['open'] == (x['name'] in meant) for x in sections)
             and all(x['summary'] for x in sections if not x['open']), sections)
     account = js(c, "document.getElementById('settings-account').textContent")
-    r.check('Your settings say who is signed in (an open server: nobody, sign-in off), no Sign out',
-            account.startswith('Sign-in is off') and js(c, "document.querySelector('.settings-account a').hidden") is True,
-            account)
+    # As this server has it: an open one says sign-in is off; one with sign-in (production, reached on
+    # loopback) says nobody is signed in; a person signed in is named, with Sign out (2.109.1).
+    who = js(c, "fetch('/api/admin/whoami').then((x) => x.json())", wait=True) or {}
+    meant = ('Signed in as ' if who.get('user') else 'Not signed in.' if who.get('login') else 'Sign-in is off')
+    r.check(f'Your settings say who is signed in (this server: {meant.strip(" .")}), Sign out only for a person',
+            account.startswith(meant)
+            and js(c, "document.querySelector('.settings-account a').hidden") is (not who.get('user')),
+            [account, who])
     # The server's card is asked again every 5 s while the tab is shown, and not once it is not.
     live = "document.querySelector('.settings-live').textContent"
     first = js(c, live)
@@ -4923,6 +4933,9 @@ def settings(c: Chrome, r: Report, ctx):
     time.sleep(11)
     asked = js(c, "window.__asked")
     js(c, "window.fetch = window.__fetch; document.querySelector('[data-view=settings]').click()")
+    # Shown again, the tab reads every section at once; on production (six connections through the tunnel,
+    # the Correction log slow) the server card's read can come seconds later, inside the fold below.
+    c.wait_for("!document.getElementById('status').classList.contains('busy')", 60)
     c.settle(2)
     r.check('… and not asked while another tab is shown', asked == 0, asked)
     # 2.99.1: nor while This server is folded (the user's rule: only what is on screen is asked again).
@@ -4972,7 +4985,10 @@ def settings(c: Chrome, r: Report, ctx):
     r.check('the page is the build the server serves (on a freshly started server)', state == 'same', state)
     button = "[...document.querySelectorAll('#settings-panel button')].find((b) => b.textContent === %s)"
     restart = js(c, (button % "'Restart the server'") + "?.disabled")
-    r.check('Restart is not offered by a server systemd did not start', restart is True, restart)
+    supervised = js(c, "fetch('/api/admin/status').then((x) => x.json()).then((s) => !!s.supervised)", wait=True)
+    r.check('Restart is offered only by a server systemd started (this one: %s)'
+            % ('run by systemd' if supervised else 'not run by systemd'),
+            restart is (not supervised), [restart, supervised])
 
     js(c, "window.confirm = () => true; " + (button % "'Clear surfaces in memory'") + ".click()")
     cleared = c.wait_for("/^Cleared \\d+ surface/.test("
@@ -5213,6 +5229,10 @@ def correctionlog(c: Chrome, r: Report, ctx):
     real_click(c, f"{log}.querySelector('.drawer-pop')")
     out = c.wait_for(f"!{log}.contains(document.getElementById('correction-log-ratio'))"
                      " && !!document.querySelector('#taskbar [data-panel]')", 15)
+    # Its stylesheet comes a moment after its content (seconds through production's tunnel, 2.109.1).
+    c.wait_for("""(() => { const w = window.open('', 'sbfsem-panel-settings-correction-log');
+        const box = w.document.querySelector('.settings-log-scroll');
+        return !!box && w.getComputedStyle(box).overflowY === 'auto'; })()""", 10)
     inside = js(c, """(() => { const w = window.open('', 'sbfsem-panel-settings-correction-log');
         return { path: w.location.pathname, ratio: !!w.document.getElementById('correction-log-ratio'),
                  lines: w.document.querySelectorAll('.settings-log-line').length, title: w.document.title,
@@ -5489,6 +5509,26 @@ def placement(c: Chrome, r: Report, ctx):
         (folder / 'placement-compare.png').write_bytes(c.shot(clip=box))
 
     # -- kept across a reload; Reset puts every volume back -------------------------------------------------
+    # Render compare kept in the browser (2.98.0) as a reload keeps it, on pagehide, and read back until the
+    # tab's copy names the cell: a reload alone can cut that write short, and Render compare then does not
+    # come back (on production the copy kept before the reload had no cell, 2.109.1).
+    js(c, "window.dispatchEvent(new Event('pagehide'))")
+    kept_cell = None
+    for _ in range(30):
+        kept_cell = js(c, """new Promise((done) => { const q = indexedDB.open('sbfsem-compare-keep');
+            q.onerror = () => done(null);
+            q.onsuccess = () => { const db = q.result;
+              if (!db.objectStoreNames.contains('docs')) { db.close(); done(null); return; }
+              const t = db.transaction(['docs', 'arrays']);
+              const doc = t.objectStore('docs').get('tab:' + sessionStorage.getItem('sbfsem.tab'));
+              t.oncomplete = () => { db.close(); let cell = null;
+                try { cell = JSON.parse(doc.result?.text ?? 'null')?.state?.cell ?? null; } catch { cell = null; }
+                done(cell); }; }; })""", wait=True)
+        if kept_cell:
+            break
+        time.sleep(1)
+    r.check('Render compare is kept in this browser before the reload', bool(kept_cell) and kept_cell.get('id') == ctx.cell,
+            kept_cell)
     boot(c, ctx.url, keep=True)
     back = c.wait_for(f'window.sbfsem.renderer.placements.has({json.dumps(src)})', 60)
     kept = js(c, f'window.sbfsem.renderer.placement({json.dumps(src)})')
@@ -5499,14 +5539,19 @@ def placement(c: Chrome, r: Report, ctx):
     js(c, "document.getElementById('restore-yes').click()")
     restored = c.wait_for(f'window.sbfsem.renderer.meshes.has({json.dumps(other)})'
                           f' && window.sbfsem.renderer.meshes.has({json.dumps(first)})', 240)
-    c.settle(2)
+    # Reset at once, while Render compare is still coming back as it was left: it came back seconds later
+    # on production and put its own copy of the placement back over the Reset (2.109.1).
     js(c, "document.getElementById('vol-reset').click()")
+    reopened = c.wait_for(f'window.sbfsem.compare?.record?.key === {json.dumps(first)}', 120)
     c.settle(2)
+    reopened = reopened and js(c, "document.getElementById('compare-status').textContent")
     reset = js(c, """(() => ({ placed: window.sbfsem.renderer.placements.size,
         at: window.sbfsem.renderer.meshes.get(%s)?.position.toArray(),
         chip: document.getElementById('scaled-chip').hidden }))()""" % json.dumps(other))
-    r.check('Reset puts every volume back in its own frame, and the chip goes',
-            restored and reset == {'placed': 0, 'at': [0, 0, 0], 'chip': True}, [restored, reset])
+    r.check('Reset puts every volume back in its own frame, and the chip goes, '
+            'and Render compare coming back as it was left does not place it again',
+            restored and bool(reopened) and reset == {'placed': 0, 'at': [0, 0, 0], 'chip': True},
+            [restored, reopened, reset])
 
     # -- who may place (2.92.0): a Reviewer on the volume in Viking or a site admin ---------------------------
     rights = js(c, 'window.sbfsem.state.volumes.map((v) => [v.name, v.may_place])')
@@ -5832,11 +5877,12 @@ def locate(c: Chrome, r: Report, ctx):
 
     # The cell's annotations hidden: a ring at the annotation's radius, still.  (They are shown
     # on a first load since 2.103.0, so the cell panel's switch is ticked off for this.)
-    hide_annotations(c, key)
+    hidden = hide_annotations(c, key)
     got = typed(c, ids[0])
     sel = js(c, SELECTED)
     r.check('with the cell\'s annotations hidden it is drawn all the same',
-            got and js(c, f'!window.sbfsem.renderer.discs.has({json.dumps(key)})') and sel['drawn'], sel)
+            hidden and got and js(c, f'!window.sbfsem.renderer.discs.has({json.dumps(key)})') and sel['drawn'],
+            {'hidden': hidden, **(sel or {})})
 
 
 
@@ -6958,8 +7004,13 @@ def flatten(c: Chrome, r: Report, ctx):
     r.check(f'and names the file -ipl-flat-<µm>um.obj, the µm the thickness ({thickness:.4f})',
             tag is not None and abs(tag - thickness) < 1e-4, got and got['filename'])
 
-    # Unflattened: everything back as it was, to the bit.
+    # Unflattened: everything back as it was, to the bit.  The boundary sheets held back 6 s, as a busy
+    # server answers: production said "IPL no longer flattened" while they still lay flat (2.109.1).
+    js(c, """window.__slowSheets = window.fetch; window.fetch = (u, ...a) => (/\\/boundary\\/(INL|GCL)\\/mesh/.test(String(u))
+        ? new Promise((done) => setTimeout(done, 6000)).then(() => window.__slowSheets(u, ...a))
+        : window.__slowSheets(u, ...a));""")
     r.check('unticking it draws every cell again', flat_to(False), js(c, status))
+    js(c, 'window.fetch = window.__slowSheets')
     back = {layer: span(layer) for layer in ('surface', 'skeleton', 'INL', 'GCL')}
     for layer in ('surface', 'skeleton', 'INL', 'GCL'):
         r.check(f'unticked, the {layer}\'s Z come back exactly', back[layer] == before[layer],
@@ -7047,6 +7098,9 @@ def pivot(c: Chrome, r: Report, ctx):
     R = 'window.sbfsem.renderer'
     boot(c, ctx.url)
     key = load(c, ctx.cell)
+    # The surface alone: the rings a first load draws (2.103.0) are hit where the wheel and THIN_SPOT look
+    # for empty space and a thin process (2.109.1).
+    r.check('the cell\'s annotations hidden, so the surface is what the pointer meets', hide_annotations(c, key))
     status = "document.getElementById('status').textContent"
 
     def box() -> list[float]:
@@ -7134,7 +7188,15 @@ def pivot(c: Chrome, r: Report, ctx):
     if not spot:
         return
     process = spot['p']
-    x, y = spot['x'] + 80, spot['y']                   # held still beside it, as a person zooming past it
+    # Held still beside it, as a person zooming past it, where the pointer meets nothing: 80 px to its
+    # right had more of c943 under it on production, whose volume settings draw it otherwise (2.109.1).
+    x, y = js(c, """((sx, sy) => { const R = window.sbfsem.renderer; const canvas = R.webgl.domElement;
+        for (const [dx, dy] of [[80, 0], [-80, 0], [0, 80], [0, -80], [120, 0], [-120, 0], [80, 80], [-80, -80],
+                                [80, -80], [-80, 80], [0, 120], [0, -120]]) {
+          const x = sx + dx, y = sy + dy;
+          if (document.elementFromPoint(x, y) === canvas && !R._hitsAt(x, y).length) return [x, y];
+        }
+        return [sx + 80, sy]; })(%s, %s)""" % (spot['x'], spot['y']))
     for _ in range(160):
         wheel(x, y, -100)
         now = at(process)
