@@ -12,7 +12,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const jsDir = process.env.SBFSEM_JS_DIR
   || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'sbfsem_web', 'static', 'js');
-const { foldOrderOf, itemsToFold } = await import(pathToFileURL(path.join(jsDir, 'toolrow.js')).href);
+const { foldOrderOf, itemsToFold, pressKeepsMenu } = await import(pathToFileURL(path.join(jsDir, 'toolrow.js')).href);
 
 // The 3D render's toolbar as measured at 1190 x 620 (px): Display & context, Render options
 // with ⧉ and the technique, the divider, Axes, View cube, Pivot, Orthographic, Undo, Redo,
@@ -28,6 +28,14 @@ const fold = (available, widths = WIDTHS) => [...itemsToFold({ widths, ranks: RA
 
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
+
+test('a press on a select\'s in-page list leaves the ⋯ menu open; any other press outside does not', () => {
+  const at = (inList) => ({ closest: (sel) => (sel === '.sel-pop' && inList ? {} : null) });
+  assert.equal(pressKeepsMenu(at(true)), true);
+  assert.equal(pressKeepsMenu(at(false)), false);
+  assert.equal(pressKeepsMenu(null), false);
+  assert.equal(pressKeepsMenu({}), false);       // a text node or the document: no closest
+});
 
 test('the order: lowest rank first, the items without one never', () => {
   assert.deepEqual(foldOrderOf(RANKS), [10, 12, 6, 3, 4, 11, 5, 8, 7, 9]);

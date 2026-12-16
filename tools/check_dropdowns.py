@@ -504,6 +504,8 @@ def prepare(c: Chrome, sid: str) -> bool:
     """Bring a static select into view the way a person would: tabs, panels, menus, dialogs."""
     c.ev("document.querySelector('#defaults-menu') && !document.querySelector('#defaults-menu').hidden "
          "&& document.querySelector('#defaults-menu-btn').click()")
+    # A toolbar's ⋯ menu left open by the select before (toolrow.js, 2.90.0) would cover the next one.
+    c.ev("""[...document.querySelectorAll('.tool-more[aria-expanded="true"]')].forEach((b) => b.click())""")
     for dialog in c.ev("[...document.querySelectorAll('dialog[open]')].map((d) => d.id)"):
         c.ev(f"document.getElementById('{dialog}').close()")
     where = c.ev("""(() => {
@@ -533,6 +535,39 @@ def prepare(c: Chrome, sid: str) -> bool:
     if where['dialog']:
         c.ev(f"document.getElementById('{where['dialog']}').showModal()")
         c.settle()
+    # A toolbar's item that did not fit is in its ⋯ menu (toolrow.js, 2.90.0), a pop in the
+    # page's body named like its ⋯ button: the button's tab shown, the menu opened by a click.
+    more = c.ev("""(() => { const m = document.getElementById(%s).closest('.tool-menu');
+      if (!m) return null;
+      const b = [...document.querySelectorAll('.tool-more')].find((n) => n.getAttribute('aria-label') === m.getAttribute('aria-label'));
+      const view = b && b.closest('[id^="view-"]');
+      return b ? { label: m.getAttribute('aria-label'), view: view ? view.id.slice(5) : null } : null; })()""" % json.dumps(sid))
+    if more:
+        if more['view']:
+            show_view(c, more['view'])
+        button = '.tool-more[aria-label=%s]' % json.dumps(more['label'])
+        if c.ev("!!document.getElementById(%s).closest('.tool-menu[hidden]') && "
+                "!document.querySelector(%s).hidden" % (json.dumps(sid), json.dumps(button))):
+            x, y, *_ = c.center(button)
+            c.click(x, y)
+    # A drawer folded to its line (drawer.js, 2.90.0) shows its bar's open-only controls only
+    # once open: opened by its head, as a click does.
+    c.ev(f"""for (let d = document.getElementById('{sid}').closest('.drawer:not(.open)'); d;
+           d = d.parentElement && d.parentElement.closest('.drawer:not(.open)'))
+         d.querySelector(':scope > .drawer-bar > .drawer-head')?.click()""")
+    # Find and the rest of the Load row, under its ▸ where the row folds (2.106.0).
+    c.ev("""(() => { const more = document.getElementById('load-more');
+      if (document.getElementById(%s).closest('#load-extra') && more && !more.hidden
+          && more.getAttribute('aria-expanded') === 'false') more.click(); })()""" % json.dumps(sid))
+    if sid == 'search-label-filter' and c.ev("document.getElementById('search-found').hidden"):
+        # Its labels are the results' (none until a search): Find the loaded cell's label, when
+        # --cell loaded one; without one it stays a select with no options.
+        label = c.ev("[...window.sbfsem.state.neurons.values()][0]?.summary?.label || ''")
+        if label:
+            c.ev("""(() => { document.getElementById('search-label').value = %s;
+              document.getElementById('search-form').requestSubmit(); })()""" % json.dumps(label.split()[0]))
+            c.wait_for("!document.getElementById('search-found').hidden", 60)
+            c.settle()
     # A collapsed <details> (the gradient editor) hides what is inside it.
     c.ev(f"for (let n = document.getElementById('{sid}').closest('details'); n; n = n.parentElement && n.parentElement.closest('details')) n.open = true")
     if sid == 'pixel-size-menu':
@@ -678,22 +713,29 @@ def s_static(c: Chrome, r: Report, ctx):
     ids = [sid for sid in ctx['static'] if sid not in NEVER_SHOWN]
     problems: list[str] = []
     empty = []
+    disabled = []
     picked = 0
     for sid in ids:
-        if not prepare(c, sid):
+        reachable = prepare(c, sid)
+        want = c.ev(f"[...document.getElementById('{sid}').options].filter((o) => !o.hidden).length")
+        # No options yet (Find's Label filter, filled by a search, in results hidden until one) or
+        # disabled until there is something to choose (the Analyses tab's Cell box with no cell
+        # loaded, 2.108.0): no list, and the browser keeps them.  Checked by an untrusted press,
+        # which needs no place on screen.
+        if want == 0 or c.ev(f"document.getElementById('{sid}').disabled"):
+            (empty if want == 0 else disabled).append(sid)
+            if reachable:
+                c.center(f'#{sid}')
+            if synth_mousedown(c, f'#{sid}') != {'cancelled': False, 'open': False}:
+                problems.append(f'{sid}: a list opened for a select with no options or disabled')
+            continue
+        if not reachable:
             problems.append(f'{sid}: not reachable by a real click')
             continue
-        want = c.ev(f"[...document.getElementById('{sid}').options].filter((o) => !o.hidden).length")
         # The list's rows are the visible options (a hidden one, such as the Voxel size list's
         # row for a typed size, has none), so the selection is counted among those.
         sel = c.ev(f"""(() => {{ const s = document.getElementById('{sid}');
             return [...s.options].slice(0, s.selectedIndex).filter((o) => !o.hidden).length; }})()""")
-        if want == 0:
-            empty.append(sid)
-            c.center(f'#{sid}')
-            if synth_mousedown(c, f'#{sid}') != {'cancelled': False, 'open': False}:
-                problems.append(f'{sid}: a list opened for a select with no options')
-            continue
         c.log()
         pop = open_by_click(c, f'#{sid}')
         if not pop:
@@ -726,7 +768,9 @@ def s_static(c: Chrome, r: Report, ctx):
             problems.append(f'{sid}: the list stayed open after a pick')
         if want > 1:
             other = 1 if sel != 1 else 0
-            open_by_click(c, f'#{sid}')
+            if not open_by_click(c, f'#{sid}'):
+                problems.append(f'{sid}: no list opened again after a pick')
+                continue
             c.log()
             x, y = c.row_xy(other)
             c.click(x, y)
@@ -744,17 +788,21 @@ def s_static(c: Chrome, r: Report, ctx):
                 problems.append(f'{sid}: focus left the select')
             picked += 1
             # Put it back, through the list as well.
-            open_by_click(c, f'#{sid}')
+            if not open_by_click(c, f'#{sid}'):
+                problems.append(f'{sid}: no list opened to put it back')
+                continue
             x, y = c.row_xy(sel)
             c.click(x, y)
             c.log()
-    r.check(f'{len(ids) - len(empty)} selects with options each open a list with the right rows, '
+    r.check(f'{len(ids) - len(empty) - len(disabled)} selects with options each open a list with the right rows, '
             f'marked, focused and announced', not problems, '; '.join(problems[:6]))
     r.check(f'{picked} selects took a pick: one input then one change, bubbling, focus on the select',
             picked >= 20 and not problems, picked)
     if empty:
         r.check(f'{len(empty)} selects have no options yet ({", ".join(empty)}): no list, the browser keeps them',
                 True)
+    if disabled:
+        r.check(f'{len(disabled)} disabled now ({", ".join(disabled)}): a press opens no list', True)
     close_list(c)
 
 
@@ -815,6 +863,12 @@ def s_keys_closed(c: Chrome, r: Report, ctx):
 
 def s_keys_open(c: Chrome, r: Report, ctx):
     r.start('keys while a list is open (select-only combobox pattern)')
+    # The section before ends by typing on this select, which opens Chrome's type-ahead session
+    # for a second (selectpicker.js CHROME_TYPE_MS): a Space on the closed select inside it is a
+    # letter of the word, not an opener.  Since the browser draws frames without waiting for
+    # the display (5c130eef) these steps take about 150 ms, so the held Space at the end fell
+    # inside that second: let it end first.
+    time.sleep(1.1)
     prepare(c, 'rp-technique')
     sel = '#rp-technique'
     labels = c.ev("[...document.querySelector('#rp-technique').options].map((o) => o.text)")
@@ -927,8 +981,10 @@ def s_keys_open(c: Chrome, r: Report, ctx):
     c.log()
     c.key('Enter', repeat=True)
     c.key(' ', repeat=True)
+    held = c.log()
     r.check('and on the closed select it opens nothing, and cancels the keypress Chrome would open its list on',
-            c.pop() is None and dispatch_count(c.log(), 'keypress') == 0)
+            c.pop() is None and dispatch_count(held, 'keypress') == 0,
+            (c.pop() is not None, c.ev('document.activeElement.id'), held))
     # Ctrl combinations pass through.
     c.ev(f"document.querySelector('{sel}').focus()")
     reopen(0)
@@ -1065,49 +1121,53 @@ def s_placement(c: Chrome, r: Report, ctx):
     c.ev("document.getElementById('dd-box').remove()")
 
 
+#: A select a toolbar folds into its ⋯ menu at the check's 1,440 px (toolrow.js, 2.90.0): the
+#: Network's Names, the first of its row to go.
+MENU_SELECT = 'net-labels'
+
+
 def s_more_menu(c: Chrome, r: Report, ctx):
-    r.start('the More menu stays open while a select inside it is used')
-    if c.ev("!document.querySelector('#defaults-menu select')"):
-        # Since 2.56.0 the menu holds only actions: Clip IPL is in the View step.
-        r.skip('the More menu and a select inside it', 'the menu holds no select')
+    r.start('a ⋯ menu stays open while a select inside it is used')
+    # Since 2.56.0 the More menu (#defaults-menu) holds only actions; since 2.90.0 a toolbar
+    # folds what does not fit into a ⋯ menu, selects included.
+    sid = MENU_SELECT
+    prepare(c, sid)
+    menu = f"document.getElementById('{sid}').closest('.tool-menu')"
+    if c.ev(f"!{menu}"):
+        r.skip('a ⋯ menu and a select inside it', f'{sid} fits its toolbar at this width')
         return
-    prepare(c, 'clip-side')
-    shown = c.ev("!document.getElementById('defaults-menu').hidden")
-    r.check('the menu is open', bool(shown))
-    start = c.ev("document.getElementById('clip-side').selectedIndex")
-    pop = open_by_click(c, '#clip-side')
-    r.check('the list opens and the menu is still open',
-            bool(pop) and c.ev("!document.getElementById('defaults-menu').hidden"))
-    x, y = c.row_xy(1 - start)
+    shown = f"!{menu}.hidden"
+    r.check('the menu is open', bool(c.ev(shown)))
+    start = c.ev(f"document.getElementById('{sid}').selectedIndex")
+    other = 1 if start != 1 else 0
+    pop = open_by_click(c, f'#{sid}')
+    r.check('the list opens and the menu is still open', bool(pop) and c.ev(shown))
+    x, y = c.row_xy(other)
     c.click(x, y)
     r.check('clicking a row picks it and leaves the menu open',
-            c.ev("document.getElementById('clip-side').selectedIndex") == 1 - start
-            and c.ev("!document.getElementById('defaults-menu').hidden"))
+            c.ev(f"document.getElementById('{sid}').selectedIndex") == other and c.ev(shown))
     # Press on the select, drag to a row, release: the click lands on a common ancestor.
-    cx, cy, *_ = c.center('#clip-side')
+    cx, cy, *_ = c.center(f'#{sid}')
     c.press(cx, cy)
     popped = c.pop()
     rx, ry = c.row_xy(start)
     c.move(rx, ry, buttons=1)
     c.release(rx, ry)
     c.settle()
-    c.ev("1")
     r.check('press, drag onto a row and release picks it and leaves the menu open',
-            bool(popped) and c.pop() is None and c.ev("document.getElementById('clip-side').selectedIndex") == start
-            and c.ev("!document.getElementById('defaults-menu').hidden"))
-    # A click on a heading or padding inside the list does not close the menu either.
-    open_by_click(c, '#clip-side')
+            bool(popped) and c.pop() is None and c.ev(f"document.getElementById('{sid}').selectedIndex") == start
+            and c.ev(shown))
+    # A click on padding inside the list does not close the menu either.
+    open_by_click(c, f'#{sid}')
     pop = c.pop()
-    px = pop['left'] + 1.5
-    py = (pop['top'] + pop['bottom']) / 2
-    c.click(px, py)
-    r.check('a click on the list\'s padding keeps the list and the menu',
-            c.pop() is not None and c.ev("!document.getElementById('defaults-menu').hidden"))
-    close_list(c)
+    c.click(pop['left'] + 1.5, (pop['top'] + pop['bottom']) / 2)
+    r.check('a click on the list\'s padding keeps the list and the menu', c.pop() is not None and c.ev(shown))
+    # Escape is the list's: it closes the list, as the browser's own would, and leaves the menu.
+    c.key('Escape')
+    r.check('Escape closes the list and leaves the menu open', c.pop() is None and c.ev(shown))
     # The control: the menu really does close on a click outside it.
-    c.click(ctx['width'] / 2, 130)
-    r.check('control: a click outside the menu closes it',
-            c.ev("document.getElementById('defaults-menu').hidden"))
+    c.click(ctx['width'] / 2, ctx['height'] * 0.6)
+    r.check('control: a click outside the menu closes it', not c.ev(shown))
 
 
 def s_dismiss(c: Chrome, r: Report, ctx):
@@ -1142,8 +1202,10 @@ def s_dismiss(c: Chrome, r: Report, ctx):
     x, y, *_ = c.center('#post-order')
     c.click(x, y)
     pop = c.pop()
+    # The select that owns the list: the cell list's ◀ ▶ and the drawers' heads carry
+    # aria-expanded too (2.90.0, 2.106.0), and come first in the page.
     r.check('a press on another select closes the first list and opens that one\'s in one click',
-            bool(pop) and pop['count'] == 1 and pop['n'] == 2 and c.ev("document.querySelector('[aria-expanded=true]').id") == 'post-order', pop and pop['n'])
+            bool(pop) and pop['count'] == 1 and pop['n'] == 2 and c.ev("document.querySelector('select[aria-expanded=true]').id") == 'post-order', pop and pop['n'])
     # The select itself toggles.
     x, y, *_ = c.center('#post-order')
     c.click(x, y)
@@ -1627,12 +1689,22 @@ def mix(a, b, share: float):
     return tuple(round(x * share + y * (1 - share)) for x, y in zip(a, b, strict=True))
 
 
+#: Levels (of 255) in one channel that two pictures of an unchanged page may differ by.
+FAINT = 12
+
+
 def s_visual(c: Chrome, r: Report, ctx):
     r.start('screenshots and colors: the list is part of the page, closed controls are unchanged')
     from PIL import Image, ImageChops, ImageDraw
     prepare(c, 'rp-technique')
     clip = c.ev("""(() => { const r = document.querySelector('#panel-render').getBoundingClientRect();
       return { x: Math.max(0, r.left), y: Math.max(0, r.top - 330), width: Math.min(r.width, 700), height: r.height + 330 }; })()""")
+    # The pointer on the select before the first picture, where the click that opens the list
+    # puts it: else whatever it rested on from an earlier section (a number box shows its
+    # spinner only under the pointer) differs between the two pictures.
+    x, y, *_ = c.center('#rp-technique')
+    c.move(x, y)
+    c.settle(3)
     closed = Image.open(io.BytesIO(c.shot(clip))).convert('RGB')
     open_by_click(c, '#rp-technique')
     pop = c.pop()
@@ -1648,11 +1720,17 @@ def s_visual(c: Chrome, r: Report, ctx):
     # its border turns to the accent while a list is open.
     shadow = (box[0] - 24, box[1] - 24, box[2] + 24, box[3] + 32)
     ImageDraw.Draw(diff).rectangle(shadow, fill=(0, 0, 0))
-    rest = diff.getbbox()
+    # A change is one of more than FAINT levels in a channel.  After the sections before it, the
+    # panel's scroll bar beside the 3D view and the tab's rounded corner over it differ by 1 to 3
+    # levels (one pixel by 9) between two pictures a few frames apart; what this guards against
+    # differs by tens to hundreds (a number box's spinner under a pointer left there: 41; the
+    # select's accent border: 168).  Measured 2026-12-16.
+    rest = diff.point(lambda v: 255 if v > FAINT else 0).getbbox()
     sx0, sy0 = to_clip(select[0] - 3, select[1] - 3)
     sx1, sy1 = to_clip(select[2] + 3, select[3] + 3)
     ok = rest is None or (rest[0] >= sx0 and rest[1] >= sy0 and rest[2] <= sx1 and rest[3] <= sy1)
     if not ok and ctx.get('shots'):
+        Path(ctx['shots']).mkdir(parents=True, exist_ok=True)
         closed.save(Path(ctx['shots']) / 'visual-closed.png')
         opened.save(Path(ctx['shots']) / 'visual-open.png')
     r.check('opening it changes nothing else on the page except the select\'s accent border', ok,
@@ -1690,8 +1768,26 @@ def s_visual(c: Chrome, r: Report, ctx):
           const v = document.querySelector('#volume').getBoundingClientRect();
           return [r, q, v].map((b) => ({ x: b.left, y: b.top, width: b.width, height: b.height })); })()""")
         shots[mode] = [c.shot(rg) for rg in region]
+    differ = []
+    for name, a, b in zip(('technique', 'toolbar', 'Volume'), shots['page'], shots['native'], strict=True):
+        if a == b:
+            continue
+        one, two = Image.open(io.BytesIO(a)).convert('RGB'), Image.open(io.BytesIO(b)).convert('RGB')
+        if one.size != two.size:
+            box = ('size', one.size, two.size)
+        else:
+            # A select reloaded on another fraction of a pixel antialiases its rounded corner by a
+            # level or so (the Volume select's right edge, 1 run in 3, measured 2026-12-16).
+            box = ImageChops.difference(one, two).point(lambda v: 255 if v > FAINT else 0).getbbox()
+            if box is None:
+                continue
+        differ.append((name, box))
+        if ctx.get('shots'):
+            Path(ctx['shots']).mkdir(parents=True, exist_ok=True)
+            one.save(Path(ctx['shots']) / f'closed-{name}-page.png')
+            two.save(Path(ctx['shots']) / f'closed-{name}-native.png')
     r.check('the closed technique, toolbar and Volume selects are pixel-identical with the list on and off',
-            shots['page'] == shots['native'])
+            not differ, differ)
     c.ev("localStorage.removeItem('%s')" % STORAGE_KEY)
     c.ev('location.reload()')
     c.wait_for("document.querySelector('#volume') && document.querySelector('#volume').options.length > 0", 20)
@@ -1816,7 +1912,7 @@ def main() -> int:
 
     report = Report(args.verbose)
     ctx: dict = {'url': url, 'chrome': chrome, 'width': args.width, 'height': args.height,
-                 'cell': args.cell, 'verbose': args.verbose}
+                 'cell': args.cell, 'verbose': args.verbose, 'shots': args.shots}
     c = Chrome(chrome, args.width, args.height)
     try:
         c.emulate('windows', args.width, args.height, 'dark')

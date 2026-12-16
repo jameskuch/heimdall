@@ -94,6 +94,18 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.168.0 — 2026-12-16
+
+### A dropdown in a toolbar's ⋯ menu takes a pick again
+
+- **On Windows and Linux Chrome and Edge, picking from a dropdown that a toolbar had folded into its ⋯ menu did nothing, and closed the menu.** The Network tab's *Names* is the first to go into the menu, at 1,440 px wide and less. Since 2.90.0 the in-page dropdown list draws its rows in the page's body, outside the menu, so the menu took a press on a row for a press outside it and closed. The dropdown went with it, and the pick was lost. Now a press on the list's rows keeps the menu open, and Escape on an open list closes only the list, as the browser's own list does (`toolrow.js`). On a Mac, where the browser's own list is the default, nothing changed.
+- `tools/check_dropdowns.py` failed 5 checks on 2.165.0, and passes again. Its *More menu* section, skipped since 2.56.0 because that menu holds no dropdown, now checks the Network's ⋯ menu: a click on a row, press-drag-release, a click on the list's padding and Escape each leave the menu open. The other four failures were in the check itself:
+  - It reaches a dropdown in a ⋯ menu or in a folded drawer as a person would, by opening the menu or the drawer.
+  - It checks Find's *Label* filter (empty until a search) and the Analyses tab's *Cell* box (disabled with no cell loaded) as dropdowns with nothing to open.
+  - Its query for the open dropdown asks for a select, not anything with `aria-expanded`.
+  - It waits out Chrome's one-second type-ahead before the open-list keys.
+  - It points at the dropdown before the "closed" screenshot, and ignores differences of 12 levels or less.
+
 ## 2.167.0 — 2026-12-16
 
 ### A look to all or to the selected cells, with its render or without

@@ -71,6 +71,14 @@ const rankOf = (el) => {
   return Number.isFinite(n) ? n : null;
 };
 
+/**
+ * Whether a press on `target` outside the ⋯ menu leaves it open: one on the in-page list of a
+ * select in the menu (selectpicker.js draws it in the page's body, not in the menu).
+ */
+export function pressKeepsMenu(target) {
+  return !!target?.closest?.('.sel-pop');
+}
+
 export class ToolRow {
   /**
    * @param {HTMLElement} row  the toolbar
@@ -113,11 +121,16 @@ export class ToolRow {
       const button = event.target.closest('button');
       if (button && !button.closest('label')) this.setMenu(false);
     });
+    // The in-page list of a select in the menu (selectpicker.js) is drawn in the page's
+    // body, outside the menu: a press on its rows is inside the menu for this purpose, or
+    // the menu closed under the press, the select went with it and the pick was lost.  An
+    // Escape the list took (cancelled) closes only the list, as the browser's own does.
     this.outside = (event) => {
+      if (pressKeepsMenu(event.target)) return;
       if (!this.menu.contains(event.target) && !this.more.contains(event.target)) this.setMenu(false);
     };
     this.escape = (event) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       this.setMenu(false);
       this.more.focus({ preventScroll: true });
     };
