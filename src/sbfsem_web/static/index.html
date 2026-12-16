@@ -43,9 +43,13 @@
 <span id="open-link" data-open="__SBFSEM_OPEN__" hidden></span>
 <main class="layout">
   <!-- With the cell list hidden, a strip down the window's left edge brings it back
-       (2.90.0, the user's design: ◀ on the list, ▶ on the edge). -->
-  <button id="cells-show" class="cells-edge" type="button" aria-controls="sidebar" aria-expanded="true"
-          title="Expand cells panel" aria-label="Expand cells panel"><span aria-hidden="true">&#9654;&#xFE0E;</span></button>
+       (2.90.0, the user's design: ◀ on the list, ▶ on the edge).  Over the view (Overlay,
+       2.106.0), the strip is a rail: ▶ at its top, then a chip per loaded cell (celllist.js). -->
+  <div id="cells-edge" class="cells-edge">
+    <button id="cells-show" class="cells-show" type="button" aria-controls="sidebar" aria-expanded="true"
+            title="Expand cells panel" aria-label="Expand cells panel"><span aria-hidden="true">&#9654;&#xFE0E;</span></button>
+    <ul id="cells-rail" class="cells-rail" aria-label="Loaded cells" hidden></ul>
+  </div>
   <aside id="sidebar" class="sidebar" aria-label="Neurons">
     <!-- The volume, loading and the cell list scroll together. -->
     <div id="sidebar-top" class="sidebar-top">
@@ -53,18 +57,27 @@
       <label class="field" for="volume">Volume
         <select id="volume"></select>
       </label>
+      <!-- Pinned: beside the view; unpinned: over it, folding to a rail (2.106.0). -->
+      <button id="cells-pin" class="cells-toggle cells-pin" type="button" aria-pressed="true"
+              title="Unpin cells panel" aria-label="Unpin cells panel"><svg viewBox="0 0 16 16" width="12" height="12"
+              aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+              stroke-linejoin="round"><path d="M10.5 1.8 14.2 5.5 11.6 6.6 9.4 8.8 9.4 12 4 6.6H7.2L9.4 4.4z"/><path d="M6.7 9.3 2 14"/></svg></button>
       <button id="cells-hide" class="cells-toggle" type="button" aria-controls="sidebar" aria-expanded="true"
               title="Hide cells panel" aria-label="Hide cells panel"><span aria-hidden="true">&#9664;&#xFE0E;</span></button>
     </section>
 
-    <section class="panel">
-      <h2>Load a neuron</h2>
-      <form id="load-form" class="row">
+    <!-- Load is one line; ▸ opens Find and Files under it (2.106.0, the layout audit's R3),
+         open at the Spacious size tier, as a person left it otherwise. -->
+    <section class="panel load-panel">
+      <form id="load-form" class="row load-row">
         <input id="neuron-id" type="text"
-               placeholder="ID, range or label" autocomplete="off"
+               placeholder="Load: ID, range or label" autocomplete="off" aria-label="Cells to load"
                title="IDs, ranges, and labels, separated by commas or semicolons: 1178   or   5-10, 12   or   CBb4w; 180-476. A label loads every cell whose label contains it." required>
         <button type="submit" class="primary">Load</button>
+        <button id="load-more" class="load-more" type="button" aria-controls="load-extra" aria-expanded="false"
+                title="Find and files" aria-label="Find and files"><span aria-hidden="true">&#9656;&#xFE0E;</span></button>
       </form>
+      <div id="load-extra" class="load-extra">
       <form id="search-form" class="row">
         <input id="search-label" type="search" placeholder="Search by label…"
                title="Empty the box, or press Esc in it, to close the results">
@@ -113,6 +126,7 @@
           <button id="save-store" type="button" title="Save the current cells and their settings on the server">Save…</button>
         </div>
       </fieldset>
+      </div>
     </section>
 
     <section class="panel grow">

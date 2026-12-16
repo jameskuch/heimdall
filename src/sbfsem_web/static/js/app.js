@@ -104,6 +104,7 @@ import { Drawer, Fold, foldCard, retierDrawers, setAllIn } from './drawer.js';
 import { TabStrip } from './tabstrip.js';
 import { ToolRow } from './toolrow.js';
 import { watchTier, sizeText as windowSizeText, tierText, TIER_LABELS } from './layout.js';
+import { CellList, railChips } from './celllist.js';
 import { StatusBar } from './statusbar.js';
 import { PanelWindows } from './popout.js';
 import { installColorPicker } from './colorpicker.js';
@@ -271,10 +272,12 @@ const layoutTier = watchTier({
   onChange: (tier) => {
     if (!tierReady) return;
     retierDrawers(tier);
+    cellsPanel?.setTier(tier);
     showTier();
     tabStrip?.fit();
   },
 });
+let cellsPanel = null;   // the cell list's modes: docked or over the view (celllist.js)
 let compare;
 let display;
 let viewCube;   // the view cube in the viewport's corner (viewcube.js)
@@ -962,6 +965,7 @@ async function boot() {
     // The account the server stamped the page with (no longer shown in a title bar).
     account: { user: stampedUser() },
     layout: layoutTier,
+    cellList: () => cellsPanel,
     panels: panelWindows,
   });
 
@@ -1449,6 +1453,8 @@ async function restoreSession(saved, { workspace = false, automatic = false } = 
   } finally {
     restoring = false;
   }
+  // Over the view, the list folds to its rail once the cells are back: they are what to see.
+  cellsPanel?.restored(state.neurons.size);
   persist();
 }
 
@@ -2344,6 +2350,7 @@ function refreshOpenView() {
 let focusSeen = null;
 
 function onStateChange(event) {
+  if (event === 'neurons' || event === 'selection' || event === 'style') drawCellRail();
   const focusMoved = state.selected !== focusSeen;
   focusSeen = state.selected;
   if (event === 'neurons' || event === 'selection') {
@@ -6004,29 +6011,59 @@ function showTier() {
     + `${windowSizeText(now.width, now.height, now.ratio)}. Click for Settings → Layout`);
 }
 
-const CELL_LIST_KEY = 'sbfsem:cell-list';
-
 /**
- * The cell list's ◀ (beside the Volume box) hides it; the ▶ strip down the window's left
- * edge brings it back (2.90.0, the user's design; the tab row's ≡ Cells from 2.86.0 to 2.89.0).
- * Kept in this browser.  Focus goes to the other button, so the keyboard is not lost.
+ * The cell list (celllist.js): beside the view (docked) or over it, folding to a rail of the
+ * cells (Overlay, 2.106.0, the layout audit's R3; Auto: over the view at Compact).  ◀ beside
+ * the Volume box hides or folds it, ▶ brings it back (2.90.0, the user's design), and the pin
+ * between them chooses the mode.  Load is one line, ▸ opening Find and Files.
  */
 function initCellList() {
-  const hide = $('cells-hide');
-  const expand = $('cells-show');
-  if (!hide || !expand) return;
-  const show = (shown, { keep = true } = {}) => {
-    document.body.classList.toggle('cells-hidden', !shown);
-    for (const button of [hide, expand]) button.setAttribute('aria-expanded', String(shown));
-    if (keep) {
-      try { localStorage.setItem(CELL_LIST_KEY, shown ? 'shown' : 'hidden'); } catch { /* not kept: fine */ }
-    }
-  };
-  let kept = null;
-  try { kept = localStorage.getItem(CELL_LIST_KEY); } catch { /* storage refused */ }
-  show(kept !== 'hidden', { keep: false });
-  hide.addEventListener('click', () => { show(false); expand.focus({ preventScroll: true }); });
-  expand.addEventListener('click', () => { show(true); hide.focus({ preventScroll: true }); });
+  // A phone-wide window keeps the list above the view under Auto (celllist.js `modeFor`).
+  const phone = window.matchMedia('(max-width: 480px)');
+  cellsPanel = new CellList({
+    tier: layoutTier.tier,
+    phone: phone.matches,
+    eyeIcon,
+    onChip: (key) => {
+      // A chip opens its cell's panel in the list, as a click on its row does.
+      expandedCells.clear();
+      expandedCells.add(key);
+      selectNeuron(key);
+      renderNeuronList();
+      requestAnimationFrame(() => $('neuron-list').querySelector(`.neuron-item[data-key="${CSS.escape(key)}"]`)
+        ?.scrollIntoView({ block: 'nearest' }));
+    },
+    onEye: (key) => {
+      const record = state.neurons.get(key);
+      if (!record) return;
+      setVisible(key, !record.visible);
+      renderNeuronListWhenIdle();
+    },
+    onMenu: (key, event) => contextMenuFor({ key, clientX: event.clientX, clientY: event.clientY }),
+    onChange: () => {
+      tabStrip?.fit();
+      settings?.drawCellList();
+    },
+  });
+  phone.addEventListener('change', (event) => cellsPanel.setPhone(event.matches));
+  drawCellRail();
+  // The list over the view starts under the tab row, whatever its height.
+  const tabs = document.querySelector('.tabs');
+  if (tabs && 'ResizeObserver' in window) {
+    new ResizeObserver(() => document.documentElement.style.setProperty('--tabrow-h', `${tabs.offsetHeight}px`))
+      .observe(tabs);
+  }
+  const more = $('load-more');
+  new Fold(more.closest('.load-panel'), { name: 'load-more', button: more, open: 'spacious' });
+}
+
+/** The rail's chips, from the loaded cells (drawn only while the list is over the view). */
+function drawCellRail() {
+  cellsPanel?.setChips(railChips(state.neurons.values(), {
+    selected: state.selected,
+    colorOf: (r) => (graphOn ? graphColorsOf(r).annotation : r.color),
+    volumeOf: (r) => volumeLongName(r.source),
+  }));
 }
 
 /**

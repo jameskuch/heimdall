@@ -405,12 +405,25 @@ export function speedTierMatch(options, kind = null) {
 }
 
 /**
- * The options Apply builds one cell with: when the panel is set to a render speed (for any
- * kind), that speed for the cell's own kind, the panel's view options kept; else the panel's.
+ * The options Apply builds one cell with: the panel's, and when they set a render speed (for
+ * any kind), that speed's own options for the cell's kind in place of the panel's kind's.
+ * Every option neither speed sets stays as the panel has it: built from the app's defaults
+ * and the speed alone (2.97.0 to 2.105.0), a change to any other option was dropped, and
+ * Apply said the cells already used those settings.  What the panel's speed sets and the
+ * cell's does not goes back to the app's default.
  */
 export function speedTierForCell(options, summary, focusKind = null) {
   const match = speedTierMatch(options, focusKind);
-  return match ? speedTierRender(match.id, options, speedKindOf(summary)) : options;
+  if (!match) return options;
+  const from = speedSet(match.id, match.kind);
+  const to = speedSet(match.id, speedKindOf(summary));
+  const kept = { ...options };
+  for (const key of Object.keys(from)) {
+    if (key in to) continue;
+    if (key in DEFAULT_RENDER) kept[key] = DEFAULT_RENDER[key];
+    else delete kept[key];
+  }
+  return normalizeRender({ ...kept, ...to });
 }
 
 /**

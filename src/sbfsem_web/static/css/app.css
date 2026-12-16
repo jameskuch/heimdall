@@ -1135,28 +1135,92 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .context-menu button:hover { background: var(--accent); color: var(--accent-ink); }
 tr.ctx-target { outline: 1px solid var(--accent); outline-offset: -1px; }
 
-/* -- the cell list hidden ------------------------------------------------------
+/* -- the cell list hidden, docked or over the view --------------------------------
    body.cells-hidden: ◀ beside the Volume box hid the list (2.90.0, the user's design; the
    tab row's ≡ Cells in 2.86.0, full screen only before).  The list and its handle leave
    the flow and a strip down the window's left edge takes their place, ▶ at its top: a
-   click anywhere on it brings the list back.  Two columns, the strip and the content. */
+   click anywhere on it brings the list back.  Two columns, the strip and the content.
+   body.cells-overlay (2.106.0, the layout audit's R3): the list floats over the content,
+   see-through, under the tab row, and folds (cells-hidden) to a rail: the strip made
+   wider, ▶ at its top and a chip per loaded cell under it (celllist.js). */
+:root { --cells-edge-w: 16px; --cells-rail-w: 74px; --tabrow-h: 40px; }
 .cells-edge { display: none; }
 body.cells-hidden .layout { grid-template-columns: var(--cells-edge-w) 1fr; }
 body.cells-hidden .sidebar,
 body.cells-hidden .sidebar-resizer { display: none; }
-:root { --cells-edge-w: 16px; }
-body.cells-hidden .cells-edge {
-  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
-  width: var(--cells-edge-w); min-width: 0; height: 100%; padding: 15px 0 0; margin: 0;
-  border: none; border-right: 1px solid var(--line); border-radius: 0;
-  background: var(--panel); color: var(--muted); font-size: 11px; line-height: 1; cursor: pointer;
+body.cells-hidden .cells-edge, body.cells-overlay .cells-edge {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%;
+  border-right: 1px solid var(--line); background: var(--panel); cursor: pointer;
 }
-body.cells-hidden .cells-edge:hover { background: var(--hover); color: var(--accent); }
-.cells-edge:focus-visible, .cells-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cells-show {
+  flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+  width: 100%; min-width: 0; padding: 15px 0 0; margin: 0; border: none; border-radius: 0;
+  background: transparent; color: var(--muted); font-size: 11px; line-height: 1; cursor: pointer;
+}
+.cells-edge:hover > .cells-show, .cells-show:hover { background: var(--hover); color: var(--accent); }
+.cells-show:focus-visible, .cells-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cells-toggle {
   flex: none; padding: 4px 7px; font-size: 10px; line-height: 1; color: var(--muted);
 }
 .cells-toggle:hover { color: var(--accent); }
+.cells-pin { display: inline-flex; align-items: center; padding: 3px 6px; }
+.cells-pin[aria-pressed="true"] { color: var(--accent); }
+
+/* Over the view: two columns, the rail and the content; the list is out of the grid. */
+body.cells-overlay .layout { position: relative; grid-template-columns: var(--cells-rail-w) 1fr; grid-template-rows: 1fr; }
+body.cells-overlay .cells-edge { grid-column: 1; grid-row: 1; }
+body.cells-overlay .content { grid-column: 2; grid-row: 1; }
+body.cells-overlay .cells-show {
+  flex: none; flex-direction: row; justify-content: center; align-items: center;
+  height: var(--tabrow-h); padding: 0; border-bottom: 1px solid var(--line); font-size: 12px;
+}
+.cells-rail {
+  list-style: none; margin: 0; padding: 4px 3px; flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.cells-rail[hidden] { display: none; }
+.rail-chip {
+  display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: 5px;
+  border-left: 2px solid transparent; cursor: default;
+}
+.rail-chip.primary { border-left-color: var(--accent); background: var(--hover); }
+.rail-chip button {
+  border: none; background: none; padding: 3px 2px; margin: 0; border-radius: 4px; line-height: 1;
+}
+.rail-chip .rail-name { padding-left: 1px; padding-right: 1px; }
+.rail-chip button:hover { background: var(--hover); }
+.rail-eye { flex: none; display: inline-flex; }
+.rail-chip.off .rail-eye { opacity: 0.45; }
+.rail-name {
+  flex: 1 1 auto; min-width: 0; text-align: left; font-size: 10.5px; font-variant-numeric: tabular-nums;
+  color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rail-chip.off .rail-name { color: var(--muted); }
+body.cells-overlay .sidebar {
+  position: absolute; z-index: 30; left: 0; top: var(--tabrow-h); bottom: 0;
+  width: min(var(--sidebar-w, 300px), calc(100% - var(--cells-rail-w) - 24px));
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  -webkit-backdrop-filter: blur(10px) saturate(1.1); backdrop-filter: blur(10px) saturate(1.1);
+  border-right: 1px solid var(--line); border-top: 1px solid var(--line);
+  box-shadow: 4px 0 18px rgb(0 0 0 / 0.28);
+}
+/* Its right edge drags its width, as the docked list's handle does. */
+body.cells-overlay .sidebar-resizer {
+  position: absolute; z-index: 31; top: var(--tabrow-h); bottom: 0; width: 6px;
+  left: calc(min(var(--sidebar-w, 300px), calc(100% - var(--cells-rail-w) - 24px)) - 3px);
+}
+body.cells-overlay.cells-hidden .layout { grid-template-columns: var(--cells-rail-w) 1fr; }
+
+/* -- the Load row: one line, ▸ for Find and Files (2.106.0) -------------------- */
+.load-row { align-items: center; margin-bottom: 0; }
+.load-more {
+  flex: none; padding: 4px 8px; color: var(--muted); font-size: 11px; line-height: 1;
+}
+.load-more > span { display: inline-block; transition: transform .12s ease; }
+.load-panel.open .load-more > span { transform: rotate(90deg); }
+.load-more:hover { color: var(--accent); }
+.load-panel:not(.open) > .load-extra { display: none; }
+.load-extra { margin-top: 8px; }
 
 /* -- narrow viewports ------------------------------------------------------ */
 
@@ -1177,6 +1241,8 @@ body.cells-hidden .cells-edge:hover { background: var(--hover); color: var(--acc
   .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   /* Without the cell list, the edge strip and the content share the one row. */
   body.cells-hidden .layout { grid-template-rows: 1fr; }
+  /* Over the view, the list keeps the whole height and leaves a margin of the view showing. */
+  body.cells-overlay .sidebar { max-height: none; border-bottom: none; }
   .sidebar {
     border-right: none;
     border-bottom: 1px solid var(--line);

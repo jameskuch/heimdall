@@ -37,6 +37,7 @@ import { FIELD_BY_KEY, DEFAULT_RENDER, knobSummary, normalizeRender } from './re
 import { techniqueWords } from './renderpanel.js';
 import { Drawer, makeDrawer } from './drawer.js';
 import { TIERS, TIER_LABELS, sizeText, tierText } from './layout.js';
+import { MODE_LABELS as CELL_LIST_LABELS } from './celllist.js';
 import { keptPlacement, normalizePlacement, placementText, samePlacement } from './placement.js';
 
 /**
@@ -83,15 +84,15 @@ export const STORAGE_GROUPS = [
   },
   {
     id: 'layout', label: 'Layout',
-    help: "The size tier, whether the cell list is shown and how wide, the render options' level, whether "
+    help: "The size tier, the cell list's mode, whether it is shown and how wide, the render options' level, whether "
       + 'they are open or in a window, and where that window was, which panels are folded, and where '
       + 'panels in windows of their own were',
     // render-dock-height: the docked options' height, 2.56.0 to 2.60.0, cleared with the rest.
     // render-window-alive: when the options' window last said it holds them;
     // render-window-here (this tab's session): the options are in this tab's window (2.69.0).
-    // layout-tier, cell-list and the panels' windows: 2.86.0.
+    // layout-tier, cell-list and the panels' windows: 2.86.0; cell-list-mode: 2.106.0.
     keys: ['sbfsem:sidebar-width', 'sbfsem:fullscreen-sidebar', 'sbfsem:render-panel', 'sbfsem:layout-tier',
-      'sbfsem:cell-list',
+      'sbfsem:cell-list', 'sbfsem:cell-list-mode',
       'sbfsem:render-window', 'sbfsem:render-window-alive', 'sbfsem:render-window-here',
       'sbfsem:render-dock-height', 'sbfsem:render-level'],
     // drawer.js (2.85.0): each folding panel's open or folded, `sbfsem:drawer:<name>`; since 2.90.0
@@ -518,6 +519,13 @@ export function restoreWords(mode) {
   return { off: 'restores as saved', own: 'restores with defaults', all: 'restores with defaults for every cell' }[mode]
     || 'restores as saved';
 }
+
+/** The cell list's modes' hover help (2.106.0, the layout audit's R3). */
+export const CELL_LIST_HELP = 'Where the cell list goes. Beside the view (docked) takes its own column; ◀ hides it '
+  + 'to a strip down the left edge. Over the view, it floats see-through over the left of the page, and ◀, a '
+  + 'click in the view or on a tab, or Esc folds it to a rail: a chip per cell, its eye and its number (a click '
+  + 'on the number opens that cell\'s panel). Auto, the default, puts it over the view at the Compact size and '
+  + 'beside it otherwise. The pin beside ◀ chooses too.';
 
 /** The size tier's hover help. */
 export const TIER_HELP = 'How the page is laid out for the room it has. Auto, the default, follows the window\'s '
@@ -1597,8 +1605,10 @@ export class SettingsPanel {
     root, api, assets, beforeReload = () => {}, stopSaving = () => {}, annotations = null, onRatioChange = null,
     onExpertChange = null, onIplMethodChange = null, volumes = () => [], iplThickness = null,
     onVolumesChange = null, account = null, layout = null, panels = null, placementOf = null,
-    renderOptions = null, onSpeedsChange = null,
+    renderOptions = null, onSpeedsChange = null, cellList = () => null,
   }) {
+    // The cell list's modes (`() => CellList`, celllist.js), for Layout's Cell list choice.
+    this.cellList = cellList;
     // The 3D render panel's options (`() => options`), which Render speeds' "Use the render
     // panel's" takes; and what to do when the speeds changed (`(table) => ...`).
     this.renderOptions = renderOptions;
@@ -1867,11 +1877,16 @@ export class SettingsPanel {
       ...TIERS.map((t) => el('option', { value: t, text: TIER_LABELS[t] })),
     ]);
     this.tierText = el('p', { class: 'settings-text muted', id: 'layout-size' });
+    this.cellModeSelect = el('select', { id: 'cell-list-mode', onchange: () => this._cellModeChanged() },
+      Object.entries(CELL_LIST_LABELS).map(([value, text]) => el('option', { value, text })));
+    this.cellModeText = el('p', { class: 'settings-text muted', id: 'cell-list-mode-now' });
     window.addEventListener('resize', () => { if (this.shown) this._drawLayout(); });
     return [
       el('h4', { text: 'Layout' }),
       el('label', { class: 'settings-field', 'data-help': TIER_HELP }, ['Size ', this.tierSelect]),
       this.tierText,
+      el('label', { class: 'settings-field', 'data-help': CELL_LIST_HELP }, ['Cell list ', this.cellModeSelect]),
+      this.cellModeText,
     ];
   }
 
@@ -1880,7 +1895,26 @@ export class SettingsPanel {
     const now = this.layout.info();
     this.tierSelect.value = now.choice;
     this.tierText.textContent = `${sizeText(now.width, now.height, now.ratio)} · ${tierText(now.choice, now.tier)}`;
+    this.drawCellList();
     this._summaries();
+  }
+
+  /** The Cell list choice and what is in effect (the cell list calls this when it changes). */
+  drawCellList() {
+    const list = this.cellList?.();
+    if (!this.cellModeSelect || !list) return;
+    this.cellModeSelect.value = list.choice;
+    this.cellModeText.textContent = list.mode === 'overlay'
+      ? 'Now over the view: ◀, a click in the view or Esc folds it to a rail of the cells'
+      : 'Now beside the view: ◀ hides it';
+  }
+
+  _cellModeChanged() {
+    const kept = this.cellList?.()?.choose(this.cellModeSelect.value);
+    this.drawCellList();
+    if (kept === false) {
+      this.cellModeText.textContent += '. This browser will not keep it: it holds until the page is reloaded.';
+    }
   }
 
   _tierChanged() {

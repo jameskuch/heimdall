@@ -27,12 +27,32 @@ Spacious; one you open or fold stays as you left it, at every size. The chip's h
 the size measured; a click opens *Settings → Your settings → Layout*, where the tier can be
 chosen by hand (Auto follows the window, and is the default).
 
-**◀**, right of the Volume box at the top of the cell list, hides the cell list (*Hide cells
-panel*); the render, the charts and the tables take its room. A strip 16 px wide stays down
-the window's left edge, **▶** at its top: a click anywhere on it brings the list back
-(*Expand cells panel*). The choice is kept in this browser, at every size. (Since 2.90.0; in
-2.86.0 to 2.89.0 it was **≡ Cells** at the start of the tab row, and before that only full
-screen hid the list.)
+**The cell list beside the view, over it, or hidden** (since 2.106.0). The list has two
+modes:
+
+- **Beside the view** (*docked*), at Regular and Spacious: a column at the left of the
+  window, as it always was. **◀**, right of the Volume box at its top, hides it (*Hide cells
+  panel*); the render, the charts and the tables take its room. A strip 16 px wide stays down
+  the window's left edge, **▶** at its top: a click anywhere on it brings the list back
+  (*Expand cells panel*). Hidden or shown is kept in this browser. (Since 2.90.0; in 2.86.0 to
+  2.89.0 it was **≡ Cells** at the start of the tab row, and before that only full screen hid
+  the list.)
+- **Over the view** (*overlay*), at Compact: the list floats over the left of the tab, under
+  the tab row, see-through (the panel's color with a blur behind it), and the tab keeps the
+  whole width. A press anywhere in the tab (the view, a toolbar, another tab), Esc in the list,
+  ◀, or the rail's own ◀ folds it to a **rail** 74 px wide down the window's left edge: a
+  chip per loaded cell, its eye in the cell's color and its number (hover for its volume and
+  label). The selected cell's chip is marked. A click on a chip's number opens the list with
+  that cell's panel open; its eye hides or shows the cell without opening anything; a right
+  click gives the cell's menu, as on its row. **▶** at the rail's top, or a click on the rail
+  below the chips, opens the list. It starts open on a fresh page, and folded when a session is
+  restored or the window shrinks to Compact, so the cells are in view.
+
+The **pin** left of ◀ chooses for good: pressed (*Unpin cells panel*), the list is beside the
+view; released (*Pin cells panel*), over it, at every size. *Settings → Your settings → Layout
+→ Cell list* says which is in use and why, and its **Auto** (the default) goes back to
+following the window: over the view at Compact, beside it otherwise. A window 480 px wide or
+less keeps the list above the view under Auto, as before (a rail would take a sixth of it).
 
 **Toolbars are one row** (since 2.90.0). Where a toolbar is wider than its window (the 3D
 render's, Render compare's, the Network's, Stratification's and the Connectivity matrix's),
@@ -62,6 +82,10 @@ The Analyses and Settings tabs have **Fold all** and **Open all** above their ca
 **The account** (who is signed in, and Sign out) is in *Settings → Your settings*.
 
 ## Loading neurons
+
+**The Load row** (since 2.106.0 one line under the Volume box): the box (*Load: ID, range or
+label*), **Load**, and **▸**, which opens **Find** and **Files** under it. They start folded
+below Spacious and open at Spacious; a click on ▸ opens or folds them, and that is kept.
 
 **Structure ID** takes a Viking ID and loads it into the selected volume.
 Synapses are always imported with the cell, but their markers start hidden —
@@ -327,7 +351,7 @@ curve, each with its own default).
 
 ### Where the controls live
 
-**Volume** sits at the top of the left column, above Load a neuron. The left
+**Volume** sits at the top of the left column, above the Load row. The left
 column is otherwise entirely about cells: loading them and the settings of each
 one. The **render options** open just right of it, over the view, from the
 toolbar (since 2.61.0; docked under the cell list from 2.56.0 to 2.60.0; see

@@ -67,6 +67,28 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.106.0 — 2026-12-16
+
+### The cell list over the view at Compact, folding to a rail of cells, and the Load row on one line
+
+The fourth stage of the window-size audit (`docs/context/ui-audit-2026-12-15.md`).
+
+- **At Compact (narrower than 1,280 px or shorter than 760), the cell list floats over the view** instead of taking a column beside it: under the tab row, see-through (the panel's color with a blur behind it), and the tab keeps the whole width. A press anywhere in the tab (the view, a toolbar, another tab), Esc in the list, or ◀ folds it to a **rail** 74 px wide down the window's left edge: a chip per loaded cell, its eye in the cell's color and its number (hover for its volume and label), the selected cell's marked. A click on a chip's number opens the list with that cell's panel open; its eye hides or shows the cell and leaves the rail as it is; a right click gives the cell's menu. **▶** at the rail's top opens the list (it is ◀ while the list is open, and folds it). The list starts open on a fresh page and folded once a session is restored or the window shrinks to Compact. At 1190 × 620 the 3D view is 1,116 px wide with the list over it (884 with it beside the view), and the tab row keeps every tab.
+- **The pin**, left of ◀, chooses for good: pressed, the list is beside the view; released, over it, at every size. *Settings → Your settings → Layout → Cell list* says which is in use and why, and **Auto** (the default) gives the choice back to the window. A window 480 px wide or less keeps the list above the view under Auto, as before.
+- **Regular and Spacious are as before**: the list beside the view, ◀ and ▶ as in 2.90.0.
+- **The Load panel is one row**: the box (*Load: ID, range or label*), **Load** and **▸**, which opens **Find** and **Files** under it. They start folded below Spacious; a click on ▸ is kept.
+- Tests: `celllist.js` (`test_celllist.mjs`, 13: the mode by tier and choice, the phone width, folding by a press, Esc and ◀, the rail's chips and their eyes, kept and not kept). `tools/check_app.py --only layout` (66) measures the list over the view, its rail and chips, folding by a click in the view, Esc, a tab and ▶, a chip and its eye, the pin, the Settings choice and the list docked again at 1440 × 900; `find` opens Find from ▸; `settings` measures its one column at 760 px (1000 px now has two beside the rail).
+
+### Apply builds every option changed while a render speed is set
+
+- **From 2.97.0 to 2.105.0, Apply dropped any change to an option a render speed does not set, and said "Those cells already use these settings".** With the panel at Fast, Recommended or Best (Closed curve, its Outline detail, Outline blur and Join gaps), a change to anything else (Smooth surface µm, Curve links, Smooth outlines…) still read as that speed, and each cell was built from the app's defaults and the speed alone (`renderpanel.js` `speedTierForCell`, which gives each cell its own kind's speed). Now a cell is built as the panel says, with only the speed's own options swapped for those of the cell's kind; what the panel's kind's speed sets and the cell's does not goes back to its default. Checked on Inferior Monkey c943: Recommended applied, Smooth surface µm 0.5 then rebuilt it at 0.5, where it had said the cell already used the settings.
+- Tests: `test_renderpanel.mjs`, one more (fails on 2.105.0: 0 where the panel said 0.5).
+
+### Two browser checks read the correction log's words of 2.94.0
+
+- `tools/check_app.py --only correctionlog` looked for the card's words before 2.94.0 (*no longer runs a curve fit*, *has a curve-fit correction*) and stopped; it reads *stopped running its curve fit* and *was corrected with the curve fit* now (10 of 10).
+- `--only pivot` fails at its setup on `main` as on this release (the wheel over empty space leaves the pivot 0.7 µm behind the process, where the check wants 5): not changed here.
+
 ## 2.105.0 — 2026-12-16
 
 ### A webKnossos cell's render estimate counts the detail its tracing resolves
@@ -82,6 +104,7 @@
   - c5163688 at 0.2 µm: 1,167 MB, priced 3,200.
 
   This is safe: the queue only waits longer than it needs to. The one cost is that c5163688 at 0.1 µm (10,262 MB) is over the 9,000 MB builds get, so it runs alone. The estimate's own memory model, 450 MB and 290 bytes a triangle, was 8 to 23 % over those four peaks.
+
 
 ## 2.104.1 — 2026-12-15
 

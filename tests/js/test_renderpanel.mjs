@@ -15,7 +15,7 @@ const jsDir = process.env.SBFSEM_JS_DIR
   || path.join(here, '..', '..', 'src', 'sbfsem_web', 'static', 'js');
 const load = (name) => import(pathToFileURL(path.join(jsDir, name)).href);
 const rp = await load('renderpanel.js');
-const { DEFAULT_RENDER, RENDER_FIELDS, RENDER_PRESETS } = await load('renderoptions.js');
+const { DEFAULT_RENDER, RENDER_FIELDS, RENDER_PRESETS, normalizeRender } = await load('renderoptions.js');
 
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
@@ -334,6 +334,34 @@ test('A cell\'s kind is read from its own annotations: discs only, both, outline
   assert.equal(rp.commonSpeedKind([{ n_curve_annotations: 2 }, { n_disc_annotations: 5 }]), null);
   assert.equal(rp.commonSpeedKind([]), null);
   assert.equal(rp.speedKindLabel('mixed'), 'Discs and outlines');
+});
+
+test('Apply under a speed keeps every option the speed does not set, as the panel has it', () => {
+  // 2.97.0 to 2.105.0: a panel at Recommended (Closed curve 0.1 µm, Outline blur box, Join gaps
+  // 5 µm) with any other option changed still matched Recommended, and each cell was built from
+  // the app's defaults and the speed alone: the change was dropped and Apply said "Those cells
+  // already use these settings".
+  const panel = { ...rp.speedTierRender('recommended', {}, 'mixed'), surface_smooth_um: 0.5, curve_links_um: 20 };
+  const mixedCell = { n_disc_annotations: 3, n_curve_annotations: 4 };
+  assert.deepEqual(rp.speedTierMatch(panel, 'mixed'), { id: 'recommended', kind: 'mixed' });
+  const own = rp.speedTierForCell(panel, mixedCell, 'mixed');
+  assert.equal(own.surface_smooth_um, 0.5);
+  assert.equal(own.curve_links_um, 20);
+  assert.deepEqual(own, normalizeRender(panel), 'a cell of the panel\'s kind is built as the panel says');
+  // A cell of another kind takes its kind's speed, and the panel's other options still.
+  const swap = { method: 'poisson', pathway: 'original', poisson_weight: 32 };
+  try {
+    rp.setSpeedTable({ traced: { recommended: swap } });
+    const traced = rp.speedTierForCell(panel, { n_curve_annotations: 4 }, 'mixed');
+    assert.equal(traced.method, 'poisson');
+    assert.equal(traced.poisson_weight, 32);
+    assert.equal(traced.surface_smooth_um, 0.5);
+    // What the panel's speed set and the cell's does not goes back to the app's default.
+    assert.equal(traced.curve_tie_um, DEFAULT_RENDER.curve_tie_um);
+    assert.equal(traced.pixel_size_um, DEFAULT_RENDER.pixel_size_um);
+  } finally {
+    rp.setSpeedTable(null);
+  }
 });
 
 test('A speed a site admin set for one kind is that kind\'s alone, and Apply gives each cell its own', () => {

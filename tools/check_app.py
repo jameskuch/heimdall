@@ -793,6 +793,9 @@ LAYOUT = """(() => {
     return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, width: b.width, height: b.height }; };
   const svg = document.querySelector('#strata-chart svg');
   return {
+    overlay: document.body.classList.contains('cells-overlay'),
+    rail: box(document.getElementById('cells-edge')),
+    content: box(document.querySelector('.content')),
     tabs: box(document.querySelector('.tabs')),
     tabTops: [...document.querySelectorAll('.tabs .tab, .tabs .tab-more')].filter((t) => t.getClientRects().length)
       .map((t) => Math.round(t.getBoundingClientRect().top)),
@@ -837,10 +840,105 @@ def real_click(c: Chrome, expr: str) -> None:
         time.sleep(0.03)
 
 
+def cell_list_overlay(c: Chrome, r: Report, ctx, docked: dict) -> None:
+    """The cell list over the view (2.106.0, the layout audit's R3), at 1190 x 620 with two cells loaded and the
+    list pinned beside the view: unpinned it floats; a click in the view, Esc and a tab fold it to the rail; a
+    chip opens its cell's panel, its eye hides the cell; Settings' Cell list; docked again at Regular."""
+    real_click(c, "document.getElementById('cells-pin')")
+    c.settle(3)
+    m = js(c, LAYOUT)
+    look = js(c, """(() => { const s = getComputedStyle(document.getElementById('sidebar'));
+        return { filter: s.backdropFilter, background: s.backgroundColor }; })()""")
+    side, rail = m['sidebar'], m['rail']
+    r.check('unpinned, the list floats over the view under the tab row, see-through, and the view takes the room',
+            m['overlay'] and side is not None and rail is not None and side['left'] == 0
+            and abs(side['top'] - m['tabs']['bottom']) <= 1 and 280 <= side['width'] <= 320
+            and 70 <= rail['width'] <= 78 and abs(m['content']['left'] - rail['right']) <= 1
+            and m['viewport']['width'] > docked['viewport']['width'] + 200
+            and 'blur' in look['filter'] and '/ 0.8' in look['background']
+            and js(c, "localStorage.getItem('sbfsem:cell-list-mode')") == 'overlay',
+            {'sidebar': side, 'rail': rail, 'content': m['content'], 'viewport': m['viewport'], 'look': look})
+    view = m['viewport']
+    x, y = view['left'] + view['width'] * 0.75, view['top'] + view['height'] * 0.5
+    c.click(x, y)
+    c.settle(2)
+    m = js(c, LAYOUT)
+    chips = js(c, """[...document.querySelectorAll('#cells-rail .rail-chip')].map((li) => {
+        const name = li.querySelector('.rail-name'); const eye = li.querySelector('.rail-eye');
+        const record = window.sbfsem.state.neurons.get(li.dataset.key);
+        return { label: name.textContent, whole: name.scrollWidth <= name.clientWidth,
+                 color: getComputedStyle(eye).color, cell: record.color, key: li.dataset.key }; })""")
+    def hex_rgb(h: str) -> str:
+        return 'rgb({}, {}, {})'.format(*(int(h.lstrip('#')[i:i + 2], 16) for i in (0, 2, 4)))
+    r.check('a click in the view folds it to the rail: a chip per cell, its number whole, its eye in its color, '
+            'not kept', m['sidebar'] is None and m['rail'] is not None and len(chips) == 2
+            and {ch['label'] for ch in chips} == {f'c{ctx.cell}', f'c{ctx.second}'}
+            and all(ch['whole'] and ch['color'] == hex_rgb(ch['cell']) for ch in chips)
+            and js(c, "localStorage.getItem('sbfsem:cell-list')") == 'shown', chips)
+    real_click(c, "document.getElementById('cells-show')")
+    c.settle(1)
+    js(c, "document.getElementById('cells-hide').focus()")
+    c.key('Escape')
+    c.settle(1)
+    r.check('▶ opens it; Esc in it folds it again, the keyboard on ▶',
+            js(c, "document.body.classList.contains('cells-hidden')") is True
+            and js(c, "document.activeElement?.id") == 'cells-show')
+    real_click(c, "document.getElementById('cells-show')")
+    c.settle(1)
+    real_click(c, "document.querySelector('.tab[data-view=\"network\"]')")
+    c.settle(2)
+    folded_by_tab = js(c, "document.body.classList.contains('cells-hidden')")
+    js(c, "document.querySelector('.tab[data-view=\"render\"]').click()")
+    c.settle(2)
+    real_click(c, "document.getElementById('cells-show')")
+    c.settle(1)
+    real_click(c, "document.getElementById('cells-show')")
+    c.settle(1)
+    r.check('a tab folds it, and so does ▶ while it is open', folded_by_tab is True
+            and js(c, "document.body.classList.contains('cells-hidden')") is True)
+    second = chips[1]['key']
+    real_click(c, "document.querySelectorAll('#cells-rail .rail-name')[1]")
+    c.settle(2)
+    opened = js(c, """({ folded: document.body.classList.contains('cells-hidden'),
+        expanded: [...document.querySelectorAll('.neuron-item.expanded')].map((e) => e.dataset.key),
+        selected: window.sbfsem.state.selected })""")
+    r.check('a chip\'s number opens the list with that cell\'s panel open', opened == {
+        'folded': False, 'expanded': [second], 'selected': second}, opened)
+    c.click(x, y)
+    c.settle(1)
+    real_click(c, "document.querySelectorAll('#cells-rail .rail-eye')[1]")
+    c.settle(1)
+    hidden = js(c, """((key) => ({ visible: window.sbfsem.state.neurons.get(key).visible,
+        chip: document.querySelectorAll('#cells-rail .rail-chip')[1].className,
+        row: document.querySelector(`.neuron-item[data-key="${CSS.escape(key)}"] .vis`).getAttribute('aria-pressed'),
+        folded: document.body.classList.contains('cells-hidden') }))(%s)""" % json.dumps(second))
+    real_click(c, "document.querySelectorAll('#cells-rail .rail-eye')[1]")
+    c.settle(1)
+    r.check('its eye hides the cell, the list\'s row says so too, and the rail stays folded; again shows it',
+            hidden == {'visible': False, 'chip': 'rail-chip primary off', 'row': 'false', 'folded': True}
+            and js(c, 'window.sbfsem.state.neurons.get(%s).visible' % json.dumps(second)) is True, hidden)
+    # Settings → Layout: the Cell list choice reads the pin's, and Auto gives the choice back to the tier.
+    js(c, "document.querySelector('.tab[data-view=\"settings\"]').click()")
+    c.settle(2)
+    chosen = js(c, "document.getElementById('cell-list-mode').value")
+    js(c, """(() => { const s = document.getElementById('cell-list-mode'); s.value = 'auto';
+        s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+    c.settle(1)
+    r.check('Settings → Layout → Cell list says Over the view, and Auto forgets the choice (over the view at Compact)',
+            chosen == 'overlay' and js(c, "localStorage.getItem('sbfsem:cell-list-mode')") is None
+            and js(c, "document.body.classList.contains('cells-overlay')") is True,
+            [chosen, js(c, "document.getElementById('cell-list-mode-now').textContent")])
+    c.emulate('mac', 1440, 900, scheme='dark')
+    c.settle(3)
+    m = js(c, LAYOUT)
+    r.check('at 1440 x 900 (Regular) Auto docks it beside the view, as ◀ left it',
+            not m['overlay'] and m['sidebar'] is not None and m['rail'] is None, {k: m[k] for k in ('overlay', 'sidebar')})
+
+
 def layout(c: Chrome, r: Report, ctx):
     r.start('layout: the tab row on one line, the Stratification chart in view, the folding panels (2.85.0), '
             'the bar along the bottom and the size tiers (2.86.0), one-row toolbars, more folding panels and the '
-            'cell list\'s ◀ and ▶ (2.90.0)')
+            'cell list\'s ◀ and ▶ (2.90.0), the cell list over the view at Compact (2.106.0)')
     boot(c, ctx.url)
     js(c, '__hold()')
     load(c, ctx.cell, mesh=False)
@@ -887,9 +985,25 @@ def layout(c: Chrome, r: Report, ctx):
     c.emulate('mac', 1190, 620, scheme='dark')
     c.settle(4)
     m = js(c, LAYOUT)
-    # ≡ Cells left the row in 2.90.0 (◀ on the list now): at 1190 px with the list shown, Settings alone folds.
-    r.check('at 1190 px the row folds Settings into the » menu, and only it',
-            m['more'] and m['folded'] == ['settings'], m['folded'])
+    # 2.106.0: at Compact the cell list is over the view, so the tab row has the room: nothing folds.
+    r.check('at 1190 x 620 (Compact) the cell list is over the view and the tab row keeps every tab',
+            m['overlay'] and m['folded'] == [] and not m['more'] and m['rail'] is not None,
+            {k: m[k] for k in ('overlay', 'folded', 'more', 'rail')})
+    # Into Compact by a resize, it is folded to its rail; ▶ opens it.  The pin docks it, kept; then (2.90.0)
+    # at 1190 px with the list shown, Settings alone folds.
+    folded_at_resize = js(c, "document.body.classList.contains('cells-hidden')")
+    real_click(c, "document.getElementById('cells-show')")
+    c.settle(2)
+    r.check('come to Compact by a resize, it was folded to its rail; ▶ opens it over the view',
+            folded_at_resize is True and js(c, "document.body.classList.contains('cells-hidden')") is False)
+    real_click(c, "document.getElementById('cells-pin')")
+    c.settle(3)
+    m = js(c, LAYOUT)
+    r.check('the pin docks it beside the view, kept, and the row folds Settings into the » menu, and only it',
+            not m['overlay'] and m['sidebar'] is not None and m['more'] and m['folded'] == ['settings']
+            and js(c, "localStorage.getItem('sbfsem:cell-list-mode')") == 'docked'
+            and js(c, "document.getElementById('cells-pin').getAttribute('aria-pressed')") == 'true',
+            {k: m[k] for k in ('overlay', 'folded', 'sidebar')})
     js(c, "document.querySelector('.tab-more').click()")
     c.settle(2)
     items = js(c, "[...document.querySelectorAll('.tab-menu button')].map((b) => b.textContent.trim())")
@@ -999,6 +1113,7 @@ def layout(c: Chrome, r: Report, ctx):
             back['sidebar'] is not None and back['cellsShow'] is None
             and js(c, "document.activeElement?.id") == 'cells-hide'
             and js(c, "localStorage.getItem('sbfsem:cell-list')") == 'shown')
+    docked = back   # the pinned list's measures, for the overlay at the section's end
 
     # 2.90.0: the 3D render's ⋯ holds what does not fit; it opens upward, a button in it acts and closes it.
     real_click(c, "document.querySelector('#render-tools .tool-more')")
@@ -1054,6 +1169,9 @@ def layout(c: Chrome, r: Report, ctx):
     # Full screen is the browser's alone: the cell list stays as it was, the bar along the bottom stays,
     # and the notice it gives is taken back when it ends.
     # The page takes a window as large as its screen for full screen (fullscreen.js); a resize tells it.
+    # The Analyses cards opened above ask the server for a while (more of them since 2.91.0): their
+    # "working…" would write over the notice, so they are let finish first.
+    c.wait_for("!document.getElementById('status').classList.contains('busy')", 120)
     c.emulate('mac', 1180, 600, scheme='dark')
     c.settle(2)
     c.send('Emulation.setDeviceMetricsOverride', width=1190, height=620, deviceScaleFactor=1, mobile=False,
@@ -1102,6 +1220,11 @@ def layout(c: Chrome, r: Report, ctx):
     r.check('the tier\'s chip opens Settings at Layout',
             js(c, "document.querySelector('.tab.active').dataset.view") == 'settings'
             and js(c, "document.activeElement?.id") == 'layout-tier')
+    # Last, as its eyes ask for surfaces the held builds never give (a busy status line after).
+    js(c, "document.querySelector('.tab[data-view=\"render\"]').click()")
+    c.emulate('mac', 1190, 620, scheme='dark')
+    c.settle(3)
+    cell_list_overlay(c, r, ctx, docked)
     c.emulate('mac', 1440, 900)
     js(c, '__release()')
 
@@ -4639,7 +4762,9 @@ def settings(c: Chrome, r: Report, ctx):
             'the volumes and the other sections in the left column; nothing in Activity wider than it',
             wide['right'] and abs(wide['top']) <= 1 and wide['left'] and wide['activity'] and wide['fits']
             and wide['panel'], wide)
-    c.emulate('mac', 1000, 800)
+    # 2.106.0: at 1000 px the cell list is over the view (Compact), so the tab has 926 px and two columns;
+    # 760 px leaves it 686, less than 1000 px gave it with the list beside the view.
+    c.emulate('mac', 760, 800)
     c.settle(2)
     narrow = js(c, place)
     c.emulate('mac', 1440, 900)
@@ -4792,7 +4917,7 @@ def correctionlog(c: Chrome, r: Report, ctx):
     js(c, "document.querySelector('[data-view=settings]').click()")
     log = "document.querySelector('[data-drawer=\"settings-correction-log\"]')"
     js(c, f"if (!{log}.classList.contains('open')) {log}.querySelector('.drawer-head').click()")
-    said = c.wait_for("/no cell loaded on this server has a curve-fit correction/i.test("
+    said = c.wait_for("/no cell loaded on this server was corrected with the curve fit/i.test("   # 2.94.0's words
                       "document.querySelector('#correction-log p[role=status]')?.textContent || '')", 60)
     card = js(c, """(() => { const card = document.getElementById('correction-log');
         const line = [...card.querySelectorAll('.settings-log-line')].find((l) => l.textContent.includes('c1178'));
@@ -4804,7 +4929,8 @@ def correctionlog(c: Chrome, r: Report, ctx):
                  summary: card.querySelector('.drawer-summary').textContent,
                  scroll: getComputedStyle(card.querySelector('.settings-log-scroll')).overflowY }; })()""")
     r.check('the card says first that Viking no longer runs a curve fit, once, and the status that nothing is listed',
-            bool(said) and 'no longer runs a curve fit' in card['intro'] and 'no longer runs a curve fit' not in card['status']
+            bool(said) and 'stopped running its curve fit' in card['intro']   # 2.94.0's words (settings.js NO_FIT_NOW)
+            and 'stopped running its curve fit' not in card['status']
             and card['rows'] == 0, card)
     r.check('c1178 has a line of its own: its time (UTC on hover), volume, correction and the reason on hover',
             'Inferior Monkey c1178' in card['line'] and 'Residual field' in card['line']
@@ -5522,6 +5648,13 @@ def find(c: Chrome, r: Report, ctx):
         v.dispatchEvent(new Event('change', { bubbles: true })); })()""")
     c.settle(3)
     BOX = "document.getElementById('search-label')"
+    # 2.106.0: Find and Files are under the Load row's ▸, open at Spacious only: it opens them.
+    folded = js(c, "!document.querySelector('.load-panel').classList.contains('open')")
+    real_click(c, "document.getElementById('load-more')")
+    c.settle(1)
+    r.check('Find is under the Load row\'s ▸ (folded at Regular), and ▸ opens it',
+            folded is True and js(c, f"{BOX}.getClientRects().length > 0") is True
+            and js(c, "document.getElementById('load-more').getAttribute('aria-expanded')") == 'true')
 
     def search(term: str, want: str = 'found') -> dict:
         type_into(c, BOX, term, gap=0.02)
