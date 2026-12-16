@@ -1,6 +1,6 @@
 """Scripted browser check of the render window's right-click menu.
 
-    .venv/bin/python tools/check_contextmenu.py                         # the dev server on :8765
+    .venv/bin/python tools/check_contextmenu.py                         # the dev server on :8765, c1178 and c21768
     .venv/bin/python tools/check_contextmenu.py --url http://127.0.0.1:8812 -v
     .venv/bin/python tools/check_contextmenu.py --only thin,candidates
 
@@ -837,7 +837,9 @@ def cells(c: Chrome, r: Report, ctx):
           const keys = new Set(r._hitsAt(p[0], p[1]).map((h) => { for (let n = h.object; n; n = n.parent) if (n.name) return n.name; }));
           if (keys.size === 2) { out.push(p); if (out.length >= 3) break; } }
         return out; })()""" % (json.dumps(a), json.dumps(b)))
-    r.check('the two cells cross on screen', len(crossing) >= 1, crossing)
+    r.check('the two cells cross on screen', len(crossing) >= 1,
+            crossing or f'c{ctx.cell} and c{ctx.second} never overlap here: this section needs two cells whose '
+                        f'surfaces meet (the defaults, c1178 and c21768); run without --cell')
     if not crossing:
         return
     x, y = crossing[0]
@@ -1420,7 +1422,8 @@ def zslice(c: Chrome, r: Report, ctx):
                  b: b.filter((n) => n.z_section === s).map((n) => n.id) }; })()"""
                 % (json.dumps(key), json.dumps(second), json.dumps(key)), wait=True)
     if not shared:
-        r.check(f'c{ctx.cell} and c{ctx.second} share a section (else every loaded cell is not tested)', False)
+        r.check(f'c{ctx.cell} and c{ctx.second} share a section (else every loaded cell is not tested)', False,
+                'run with the defaults, c1178 and c21768, which do')
         return
     js(c, """(() => { const r = window.sbfsem.renderer; const n = r.discs.get(%s).userData.rings.find((q) => q.id === %d);
         r.select({ kind: 'annotation', key: %s, locationId: n.id, section: n.z_section, zUm: n.xyz_um[2],
@@ -1599,8 +1602,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--url', default='http://127.0.0.1:8765', help='the dev server')
     parser.add_argument('--chrome', help="Chrome for Testing, if not in Playwright's cache")
-    parser.add_argument('--cell', type=int, default=1178, help='a cell with thin processes, annotations and a skeleton')
-    parser.add_argument('--second', type=int, default=21768, help='another cell of the same volume')
+    # Not check_app's --cell 943: every section is written around c1178 (its thin processes, rings,
+    # skeleton and sections) and c21768, whose surface crosses it on screen and shares its sections.
+    # Run with --cell 943, five sections fail for want of what c1178 has (2026-12-16).
+    parser.add_argument('--cell', type=int, default=1178,
+                        help='a cell with thin processes, annotations and a skeleton (default and tested: c1178 of '
+                             'Inferior Monkey; not check_app\'s 943)')
+    parser.add_argument('--second', type=int, default=21768,
+                        help='another cell of the same volume, whose surface crosses --cell\'s on screen and '
+                             'which shares sections with it (default and tested: c21768, with c1178)')
     parser.add_argument('--only', help='comma list of: ' + ', '.join(SECTIONS))
     parser.add_argument('-v', '--verbose', action='store_true')
     args = parser.parse_args()

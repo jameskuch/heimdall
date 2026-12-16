@@ -5928,8 +5928,8 @@ function neuronRow(record) {
   select.type = 'checkbox';
   select.className = 'sel';
   select.checked = isSelected(record.key);
-  select.title = 'Select for Apply actions';
-  select.setAttribute('aria-label', `Select c${record.id}`);
+  select.title = 'Enabled: Apply and the other many-cell actions act on it';
+  select.setAttribute('aria-label', `Enable c${record.id}`);
   select.addEventListener('click', (event) => {
     event.stopPropagation();
     if (event.shiftKey && selectionAnchor && selectionAnchor !== record.key) {
@@ -6102,8 +6102,8 @@ function updateSelectionUi() {
   if (count) {
     // One centered line under the buttons; a second only when Viking moved on.
     const lines = [total === 0 ? 'No cells loaded'
-      : n === 0 ? `${total} loaded, none selected`
-      : `${n} of ${total} selected`];
+      : n === 0 ? `${total} loaded, none enabled`
+      : `${n} of ${total} enabled`];
     if (stale) lines.push(`${stale} edited in Viking`);
     count.replaceChildren(...lines.flatMap((line, i) => (
       i ? [document.createElement('br'), document.createTextNode(line)]
@@ -6930,7 +6930,7 @@ function drawCellRail() {
 
 /**
  * The list's quick picks (2.166.0, cellpick.js): folded under More in the list's heading.
- * Each pick changes either the eyes (Shown) or the boxes (Selected), as the switch beside
+ * Each pick changes either the eyes (Shown) or the boxes (Enabled), as the switch beside
  * them says, and never both; Isolate is also each cell's right-click menu (`isolateCell`).
  */
 let cellPick = null;
@@ -7014,7 +7014,7 @@ function drawCellPick() {
     return option;
   }));
   if (volumes.some((v) => v.source === was)) select.value = was;
-  const verb = target === 'shown' ? 'Show' : 'Select';
+  const verb = target === 'shown' ? 'Show' : 'Enable';
   const focus = selectedRecord();
   const say = (id, text, title) => {
     const b = $(id);
@@ -7023,10 +7023,10 @@ function drawCellPick() {
     b.disabled = none;
   };
   say('pick-all', 'All', `${verb} every cell`);
-  say('pick-none', 'None', target === 'shown' ? 'Hide every cell' : 'Select no cell');
+  say('pick-none', 'None', target === 'shown' ? 'Hide every cell' : 'Enable no cell');
   say('pick-invert', 'Invert', target === 'shown'
     ? 'Show the hidden cells and hide the shown ones'
-    : 'Select the cells not selected, and not the ones that are');
+    : 'Enable the cells not enabled, and not the ones that are');
   say('pick-isolate', focus ? `Isolate c${focus.id}` : 'Isolate',
     focus ? `${verb} only c${focus.id} (${volumeLongName(focus.source)}), the cell open in the list; `
       + `every other cell not. Also in each cell's right-click menu` : 'Open a cell in the list first');
@@ -7783,11 +7783,11 @@ function contextMenuFor({
 
   item('Update', () => updateCell(record));
   item('Remove', () => unloadCell(record));
-  // Only this cell shown, or only this cell selected (2.166.0): two things, never tied.
+  // Only this cell shown, or only this cell enabled (2.166.0; 'Enabled' since 2.170.0): two things, never tied.
   if (!pane && state.neurons.size > 1) {
     submenu('Isolate', [
       [`Show only c${record.id}`, () => isolateCell(record.key, 'shown')],
-      [`Select only c${record.id}`, () => isolateCell(record.key, 'selected')],
+      [`Enable only c${record.id}`, () => isolateCell(record.key, 'selected')],
     ]);
   }
   item('Change Color', () => {

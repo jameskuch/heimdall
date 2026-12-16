@@ -127,9 +127,9 @@ test('many cells: 240 inverted, picked and isolated', () => {
 
 test('the words', () => {
   assert.equal(pickText('shown', 12, 145), '12 of 145 shown');
-  assert.equal(pickText('selected', 3, 145), '3 of 145 selected');
+  assert.equal(pickText('selected', 3, 145), '3 of 145 enabled');
   assert.match(pickTitle('of RC1', 'only', 'shown'), /^Only the cells of RC1 shown in the render/);
-  assert.match(pickTitle('labeled CBb3', 'remove', 'selected'), /no longer selected for Apply/);
+  assert.match(pickTitle('labeled CBb3', 'remove', 'selected'), /no longer enabled for Apply/);
 });
 
 console.log(`# ${passed} passed`);

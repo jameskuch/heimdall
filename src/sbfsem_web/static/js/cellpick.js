@@ -1,10 +1,11 @@
-// Quick picks for the cell list (2.166.0): many cells shown or hidden, selected or not, at once.
+// Quick picks for the cell list (2.166.0): many cells shown or hidden, enabled or not, at once.
 //
 // The list has two states per cell, and the picks never tie them together:
 //   Shown      the row's eye: drawn in the render (`record.visible`).
-//   Selected   the row's box: the cells Apply and the other many-cell actions act on
-//              (`state.selection`).
-// A pick acts on the one the person chose with the Shown | Selected switch beside the
+//   Enabled    the row's box: the cells Apply and the other many-cell actions act on
+//              (`state.selection`; the target's code name stays 'selected').  Shown to the
+//              person as "Enabled" since 2.170.0, the user's word, not "Selected".
+// A pick acts on the one the person chose with the Shown | Enabled switch beside the
 // picks (kept in `sbfsem:cell-pick`), and the right-click menu offers Isolate for each.
 //
 // The picks:
@@ -22,7 +23,7 @@
 
 export const PICK_KEY = 'sbfsem:cell-pick';
 export const TARGETS = Object.freeze(['shown', 'selected']);
-export const TARGET_LABELS = Object.freeze({ shown: 'Shown', selected: 'Selected' });
+export const TARGET_LABELS = Object.freeze({ shown: 'Shown', selected: 'Enabled' });
 export const HOWS = Object.freeze(['only', 'add', 'remove']);
 
 /** What this browser keeps: `{ open, target }`; closed and Shown by default. */
@@ -120,14 +121,14 @@ export function changes(allKeys, before, after) {
   return [...allKeys].filter((k) => before.has(k) !== after.has(k));
 }
 
-/** The line the picks leave on the status line: "12 of 145 shown" or "3 of 145 selected". */
+/** The line the picks leave on the status line: "12 of 145 shown" or "3 of 145 enabled". */
 export function pickText(target, on, total) {
-  return `${on} of ${total} ${target === 'shown' ? 'shown' : 'selected'}`;
+  return `${on} of ${total} ${target === 'shown' ? 'shown' : 'enabled'}`;
 }
 
 /** What a pick button's hover says, for the target in effect. */
 export function pickTitle(what, how, target) {
-  const state = target === 'shown' ? 'shown in the render' : 'selected for Apply';
+  const state = target === 'shown' ? 'shown in the render' : 'enabled for Apply';
   if (how === 'only') return `Only the cells ${what} ${state}; every other cell not`;
   if (how === 'add') return `The cells ${what} ${state} too; the others as they are`;
   return `The cells ${what} no longer ${state}; the others as they are`;

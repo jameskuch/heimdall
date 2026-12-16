@@ -27,7 +27,7 @@ through it but on its buttons. While the page has nothing to say (*ready*) it is
 - Pointed at (or with its history open), the line shows the **size tier** the page is laid
   out for and **Full screen** just under its right end, without moving anything on it.
 
-The count of selected cells (*2 of 2 selected*) stays at the foot of the cell list.
+The count of enabled cells (*2 of 2 enabled*) stays at the foot of the cell list.
 
 **Panels in windows of their own** (2.109.0). Every panel that folds to a bar can move into a
 window of its own: its **⧉**, at the right of its bar. That is Render
@@ -264,7 +264,7 @@ tab in the background asks nothing, and asks at once when shown again if a minut
 has passed. A check that fails says nothing and is tried again a minute later.
 
 **Check Viking**, after the count under the list
-(`9 loaded, none selected · Check Viking`), asks again now (since 2.153.0): the
+(`9 loaded, none enabled · Check Viking`), asks again now (since 2.153.0): the
 same one request per volume, with nothing fetched again or rebuilt. Edited cells
 are marked as above and named on the status line ("2 of 9 cells edited in
 Viking since loaded: c943, c1178 (asked Viking at 11:02 AM); ↻ on a row fetches
@@ -1128,8 +1128,8 @@ adds a second line with the volume spelled out, the technique the cell is
 rendered with, and its label. The accent rail follows the tree: it runs
 beside the open row's header, steps in beside the section heads, and steps
 in again beside an open section's controls. Beside the **Loaded** heading
-(or just under it, in a narrow sidebar): **Select all**, **Select none**,
-**More ▸** (the quick picks, under *Selecting cells*), the ↻ button (**Refresh all cached renders** — re-fetch every loaded cell from
+(or just under it, in a narrow sidebar): **Enable all**, **Enable none**,
+**More ▸** (the quick picks, under *Showing and enabling cells*), the ↻ button (**Refresh all cached renders** — re-fetch every loaded cell from
 Viking and rebuild it), and **Clear all cells** (unload everything; Undo
 brings them back). The heading and these controls stay at the top of the
 sidebar while a long list scrolls under them. The selection count sits
@@ -2530,24 +2530,27 @@ load. Two hundred cells per request is the cap. Built
 meshes are kept on the server's disk, so loading the same cells again, or
 restoring a session after a redeploy, skips the build entirely.
 
-### Selecting cells
+### Showing and enabling cells
 
 Each row carries two controls, at opposite ends so they are never confused:
 
-- the **eye** on the left toggles visibility in the render, and nothing else;
-- the **sel** box on the right chooses which cells an Apply action affects.
-  Shift-click extends from the last one you ticked; **Select all** and **None**
-  sit under the list. Newly loaded cells arrive selected.
+- the **eye** on the left (the **show** column) toggles visibility in the render, and nothing else;
+- the box on the right (the **on** column) **enables** the cell: Apply and the other
+  many-cell actions act on the enabled cells. Shift-click extends from the last one you
+  ticked; **Enable all** and **Enable none** sit over the list. Newly loaded cells arrive
+  enabled. (Until 2.170.0 the list said *select*: *sel*, *Select all*, *2 of 2 selected*.
+  The render panel's and other tabs' buttons that act on these cells still say
+  *selected*, as in **Apply to selected**.)
 
-**Quick picks for many cells** (since 2.166.0). **More ▸** beside **Select all**
+**Quick picks for many cells** (since 2.166.0). **More ▸** beside **Enable all**
 opens them; they stay folded until then, and the browser keeps whether they are
-open. **Change: Shown | Selected** says which of the two controls above they set:
+open. **Change: Shown | Enabled** says which of the two controls above they set:
 the eyes or the boxes. A pick sets only that one, so hiding every cell never
-changes what an Apply acts on, and selecting a volume never hides anything.
+changes what an Apply acts on, and enabling a volume never hides anything.
 
 - **All**, **None** and **Invert** (every cell on goes off, every cell off goes on).
 - **Isolate c…**: only the cell open in the list. Each cell's right-click menu (its
-  row, its rail chip, its surface) has **Isolate ▸ Show only c…** and **Select only c…**.
+  row, its rail chip, its surface) has **Isolate ▸ Show only c…** and **Enable only c…**.
 - **Volume**: one of the volumes of the loaded cells. A cell is its volume and its
   ID, so c476 of RC1 and c476 of RC2 are never mixed up.
 - **Label**: a term found anywhere in a cell's label, ignoring case, as Find and
@@ -2557,13 +2560,13 @@ changes what an Apply acts on, and selecting a volume never hides anything.
 - Volume and Label each have **Only** (those cells, and no other), **+** (those
   cells too) and **−** (not those cells).
 
-The status line says how many cells are now shown or selected, and Undo takes a
+The status line says how many cells are now shown or enabled, and Undo takes a
 pick back. With the list over the view (Compact), the picks are in the open
 list, and the rail's chips follow.
 
-**Clicking the row itself only opens or closes it** — it never changes the
-selection. That separation is the point: to copy cell B's settings onto A and
-C, tick A and C, then open B and press Apply. Opening B leaves your selection
+**Clicking the row itself only opens or closes it** — it never changes which
+cells are enabled. That separation is the point: to copy cell B's settings onto A and
+C, tick A and C, then open B and press Apply. Opening B leaves the enabled cells
 alone. One cell is open at a time; opening another closes the previous one,
 since the panels are tall.
 

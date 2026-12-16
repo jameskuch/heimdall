@@ -1429,7 +1429,7 @@ PICK_STATE = """(() => { const s = window.sbfsem.state; const v = [...s.neurons.
 
 
 def cellpick(c: Chrome, r: Report, ctx):
-    r.start('cellpick: the cell list\'s quick picks on Shown and on Selected, with 60 cells or more (2.166.0)')
+    r.start('cellpick: the cell list\'s quick picks on Shown and on Enabled, with 60 cells or more (2.166.0; Enabled 2.170.0)')
     c.emulate('mac', 1440, 900)
     boot(c, ctx.url)
     # The picks are the list's, not the render's: every cell after the first is drawn with the first's
@@ -1466,6 +1466,11 @@ def cellpick(c: Chrome, r: Report, ctx):
             js(c, "document.getElementById('cell-pick').hidden && document.getElementById('cell-pick-toggle').getAttribute('aria-expanded') === 'false'"))
     real_click(c, "document.getElementById('cell-pick-toggle')")
     opened = c.wait_for("!document.getElementById('cell-pick').hidden", 5)
+    words = js(c, """[...document.querySelectorAll('.cell-pick-target button')].map((b) => b.textContent)
+        .concat([document.getElementById('select-all').textContent, document.getElementById('select-none').textContent,
+                 document.querySelector('.list-header .hdr-sel').textContent])""")
+    r.check('the box is called enabled: Shown | Enabled, Enable all, Enable none, and "on" over the boxes',
+            words == ['Shown', 'Enabled', 'Enable all', 'Enable none', 'on'], words)
     r.check('More opens them, and they change Shown to begin with', opened and js(
         c, "document.querySelector('.cell-pick-target [data-target=shown]').getAttribute('aria-pressed')") == 'true')
 
@@ -1478,13 +1483,13 @@ def cellpick(c: Chrome, r: Report, ctx):
     eyes_off = js(c, "document.querySelectorAll('#neuron-list .vis.off').length")
     r.check('the rows\' eyes say so', eyes_off == n, eyes_off)
 
-    # Selected: invert, by volume.
+    # Enabled (code name 'selected'): invert, by volume.
     real_click(c, "document.querySelector('.cell-pick-target [data-target=selected]')")
     c.settle(1)
     real_click(c, "document.getElementById('pick-invert')")
     c.settle(2)
     st = js(c, PICK_STATE)
-    r.check('Invert on Selected clears every box, and no cell is shown again', st['selected'] == [] and st['shown'] == [],
+    r.check('Invert on Enabled clears every box, and no cell is shown again', st['selected'] == [] and st['shown'] == [],
             {'shown': len(st['shown']), 'selected': len(st['selected'])})
     options = js(c, "[...document.getElementById('pick-volume').options].map((o) => o.value)")
     r.check('the Volume list holds the two volumes of the loaded cells', sorted(options) == sorted({ctx.source, ctx.pick_source}), options)
@@ -1502,7 +1507,7 @@ def cellpick(c: Chrome, r: Report, ctx):
     st = js(c, PICK_STATE)
     r.check(f'Volume {ctx.pick_source}, +, selects its cells too', st['selected'] == all_keys, len(st['selected']))
     selection_count = js(c, "document.getElementById('selection-count').textContent")
-    r.check('the count under the list follows', selection_count.startswith(f'{n} of {n} selected'), selection_count)
+    r.check('the count under the list follows', selection_count.startswith(f'{n} of {n} enabled'), selection_count)
 
     # Shown, by label: a term matched anywhere, ignoring case; − takes them away.
     real_click(c, "document.querySelector('.cell-pick-target [data-target=shown]')")
@@ -1534,13 +1539,16 @@ def cellpick(c: Chrome, r: Report, ctx):
     if menu and js(c, f'!!{parent}'):
         real_hover(c, parent)
         cid = target.split('/')[-1]
+        names = js(c, f"[...{parent}.querySelectorAll('.ctx-item')].map((e) => e.textContent)")
+        r.check('the Isolate submenu names both, in the list\'s words: Show only and Enable only',
+                names == [f'Show only c{cid}', f'Enable only c{cid}'], names)
         real_click(c, f"[...{parent}.querySelectorAll('.ctx-item')].find((e) => e.textContent === 'Show only c{cid}')")
         c.settle(2)
         st = js(c, PICK_STATE)
         r.check(f'Isolate → Show only c{cid}: that cell alone is shown, every box as it was',
                 st['shown'] == [target] and st['selected'] == all_keys,
                 {'shown': st['shown'][:3], 'selected': len(st['selected'])})
-    # Isolate from the picks: the cell open in the list, on Selected.
+    # Isolate from the picks: the cell open in the list, on Enabled.
     real_click(c, "document.querySelector('.cell-pick-target [data-target=selected]')")
     js(c, f"{row(other, '.neuron-head')}.click()")
     c.settle(1)

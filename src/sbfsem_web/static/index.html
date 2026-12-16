@@ -166,18 +166,19 @@
         <div class="loaded-title">
           <h2>Loaded <span id="loaded-count" class="pill">0</span></h2>
           <div class="list-actions">
-            <button id="select-all" class="linkish" type="button">Select all</button>
-            <button id="select-none" class="linkish" type="button">Select none</button>
+            <button id="select-all" class="linkish" type="button"
+                    title="Enable every cell: Apply and the other many-cell actions act on the enabled cells">Enable all</button>
+            <button id="select-none" class="linkish" type="button" title="Enable no cell">Enable none</button>
             <button id="refresh-all" class="icon-btn refresh-all" type="button"
                     title="Refresh all cached renders" aria-label="Refresh all cached renders">&#8635;</button>
             <button id="cell-pick-toggle" class="linkish cell-pick-toggle" type="button" aria-controls="cell-pick"
-                    aria-expanded="false" title="More ways to show or select many cells: invert, by volume, by label, isolate">More&nbsp;&#9656;&#xFE0E;</button>
+                    aria-expanded="false" title="More ways to show or enable many cells: invert, by volume, by label, isolate">More&nbsp;&#9656;&#xFE0E;</button>
             <button id="clear-all" class="linkish clear-all" type="button"
                     title="Unload every loaded cell (Undo brings them back)">Clear all cells</button>
           </div>
         </div>
         <!-- Quick picks (2.166.0, cellpick.js): folded until More opens them.  Each changes
-             either the eyes (Shown) or the boxes (Selected), as the switch says, never both. -->
+             either the eyes (Shown) or the boxes (Enabled), as the switch says, never both. -->
         <div id="cell-pick" class="cell-pick" hidden>
           <div class="cell-pick-row" role="group" aria-label="What the picks change">
             <span class="cell-pick-label">Change</span>
@@ -185,7 +186,7 @@
               <button type="button" data-target="shown" aria-pressed="true"
                       title="The picks show and hide cells in the render (the eyes)">Shown</button>
               <button type="button" data-target="selected" aria-pressed="false"
-                      title="The picks select cells for Apply and the other many-cell actions (the boxes)">Selected</button>
+                      title="The picks enable cells for Apply and the other many-cell actions (the boxes)">Enabled</button>
             </span>
           </div>
           <div class="cell-pick-row">
@@ -213,7 +214,7 @@
           </div>
         </div>
         <div class="list-header" aria-hidden="true">
-          <span class="hdr-vis">show</span><span class="hdr-sel">sel</span>
+          <span class="hdr-vis">show</span><span class="hdr-sel">on</span>
         </div>
       </div>
       <ul id="neuron-list" class="neuron-list"></ul>
