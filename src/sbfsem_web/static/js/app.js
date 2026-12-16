@@ -5571,12 +5571,19 @@ function initHintToggle() {
   if (!toggle || !hint) return;
   // Since 2.90.0 the "?" shows at every width and the hint starts folded into it below the
   // Spacious size tier (the layout audit's D3); opened or folded, it stays so.
-  new Fold(hint, { name: 'nav-hint', button: toggle, open: 'spacious' });
+  const fold = new Fold(hint, { name: 'nav-hint', button: toggle, open: 'spacious' });
   toggle.addEventListener('click', (e) => {
     // The keys the hint lists are the canvas's: a mouse click on the "?" must
     // not leave them dead until the next click on the render.  A keyboard
-    // activation (detail 0) keeps its place in the tab order.
+    // activation (detail 0) moves on to the ✕ that replaces the "?" (2.159.0).
     if (e.detail > 0) renderer.webgl.domElement.focus();
+    else if (fold.isOpen) $('hint-close')?.focus();
+  });
+  // 2.159.0: the "?" shows only while the hint is folded (CSS); the open hint folds with its ✕.
+  $('hint-close')?.addEventListener('click', (e) => {
+    fold.set(false);
+    if (e.detail > 0) renderer.webgl.domElement.focus();
+    else toggle.focus();
   });
 }
 

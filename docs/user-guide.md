@@ -3055,7 +3055,9 @@ The line at the top right of the render lists these drags and keys. When the
 render is too narrow for it to sit beside the pick readout (under about 785 px
 of render width: a window of about 1090 px with the cell list at its default
 width), the line folds into a **?** at the top right; click it to open the
-list under the readout, and again to close it. Folded, the pick readout keeps
+list under the readout, and its **✕** to fold it again. The **?** shows only
+while the line is folded, at every width; the open line folds with its own
+**✕** (2.159.0), so no **?** sits beside it. Folded, the pick readout keeps
 to the width left beside the **?** and the view cube: a field too long for it
 goes onto two lines (the cell, then its µm; the Location ID, then its volume),
 the marker table scrolls sideways inside its own box, and the move panel's
@@ -3326,7 +3328,14 @@ volume. It is drawn at full strength as you choose it (a tube inside a glow thre
 times as wide) and settles within about a second and a half to a calmer one: the
 tube four fifths as thick, the glow two thirds as wide and as bright. A ring that
 is only redrawn (you zoomed) or previewed from a menu row is drawn settled, and
-so is every ring when your system asks for reduced motion. Anything within six pixels of the pointer counts, so a one-pixel
+so is every ring when your system asks for reduced motion. **Over an opaque surface**
+(the cell's surface shown at opacity 1, as a cell loads) an annotation's yellow, red or blue
+ring is drawn solid, with its glow, only where it is in front of the surface, and **dashed**,
+thinner and with no glow, where the surface is in front of it (since 2.160.0): turning the
+view, the near side and the far side no longer look alike. A ring that lies a little under its
+own surface on the near side (by up to half its radius, at most 1 µm) still counts as in front.
+Under opacity 1, or with the surface hidden, the ring is drawn whole over everything, as
+before. A skeleton branch and the Skeleton check's rings stay drawn over everything. Anything within six pixels of the pointer counts, so a one-pixel
 skeleton line or a ring seen edge-on is easy to hit. The surface itself is never
 selected: it is what everything else is drawn on. **A triple click on a cell's
 surface or wireframe selects the annotation the readout names there** (the one

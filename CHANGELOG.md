@@ -94,6 +94,34 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.160.0 — 2026-12-16
+
+### A chosen ring over an opaque surface: solid in front, dashed behind
+
+Asked for on 2026-12-16, with a recording of a soma at opacity 1 and its yellow, red and blue rings: "When the opacity of a surface is 1.0, only show the back side of annotations (even selected ones) as dashed lines to show their position."
+
+- **The yellow, red and blue rings** (a chosen annotation, the ones above and below it, and the rest of a z-slice) were drawn over everything, so over an opaque surface the far half of a ring was as bright as the near half. Turning the view, the two halves could not be told apart.
+- **Now, over its cell's surface shown at opacity 1**, a ring is drawn solid with its glow only where it is in front of what is drawn there, and **dashed**, thinner and with no glow, where the surface is in front of it. This includes another cell, or an overhang of its own cell.
+- **The near side still counts as in front** where the ring lies a little under its own surface: each ring is moved toward the viewer by half its radius (at least twice the tube's radius, at most 1 µm) before the comparison. From the side, a ring then stays solid to a little past each edge of the cell.
+- **The dashes** are at least 16 px long, dash and gap together, and four times the tube's width: on c943's widest ring, 0.85 µm across, a period of 12 px read as a row of beads.
+- **Under opacity 1, or with the surface hidden**, a ring is drawn whole over everything, as before. The check is made every frame, so changing the opacity or hiding the surface needs nothing else.
+- **A skeleton branch and the Skeleton check's rings** stay drawn over everything: a branch lies inside its cell and would be dashed from end to end.
+- **The annotation layer itself is unchanged.** With *Through the surface* off (the default) the rings behind the surface are hidden. With it on they are drawn whole.
+- `highlight.js` `splitsAtSurface`, `sideLiftUm`, `dashCount`, `ringRadius` (node: `tests/js/test_highlight.mjs`, 9); `render3d.js` `sidePatch` and `Renderer3D._syncHighlightSides`. New browser check: `check_app.py --only ringsides` (7). It measures the dashed part at 60 % of the same tube undashed, the solid ring covering less at 1 than at 0.9, and the ring drawn over everything again with the surface hidden.
+
+## 2.159.0 — 2026-12-16
+
+### The hint's "?" shows only while the hint is folded; the open hint folds with its own ✕
+
+- **The user's report: a "?" centered at the top of the 3D view.** It is the button that folds the mouse and
+  keyboard hint ("drag orbit · p pivot here · …"). Since 2.131.1 it sat 12 px before the hint, so with the hint
+  open in a wide window it stood near the middle of the top edge. Now it shows only while the hint is folded, at
+  the overlay's right edge, and the open hint folds with a ✕ at its own right end. Opened or folded, it stays so
+  after a reload, as before (`sbfsem:drawer:nav-hint`).
+- A keyboard press on the "?" moves on to the ✕, and the ✕ back to the "?", so the place in the tab order is kept.
+- Checked by `tools/check_app.py --only hintfold` (real clicks at 1600 and 600 px, and a reload) and
+  `--only narrow,layout`.
+
 ## 2.158.0 — 2026-12-16
 
 ### A shown tab asks Viking every minute whether its cells were edited

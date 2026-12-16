@@ -6631,6 +6631,99 @@ def vikingpoll(c: Chrome, r: Report, ctx):
     js(c, "Object.assign(window.sbfsem.vikingPoll, { intervalMs: 60000, tickMs: 10000 }); window.fetch = window.__real")
 
 
+#: The pixels a renderer's chosen rings add to its picture, with only the tubes `keep(tube)` allows
+#: drawn (render3d.js `_drawHighlight`; a tube's `userData.side` is 'solid' or 'behind' when it splits
+#: at an opaque surface), against the picture with no chosen ring.
+RING_SIDE_PIXELS = r"""((r, keep) => {
+  const gl = r.webgl.getContext(); const W = gl.drawingBufferWidth; const H = gl.drawingBufferHeight;
+  const grab = () => { r.webgl.render(r.scene, r.camera); const px = new Uint8Array(W * H * 4);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+  r.controls.update();
+  r.highlightGroup.visible = false; const bare = grab(); r.highlightGroup.visible = true;
+  const tubes = r.highlightGroup.children.flatMap((o) => o.children);
+  const was = tubes.map((t) => t.visible);
+  tubes.forEach((t) => { t.visible = t.visible && keep(t); });
+  const shown = grab();
+  tubes.forEach((t, i) => { t.visible = was[i]; });
+  let pixels = 0;
+  for (let k = 0; k < W * H * 4; k += 4) {
+    if (Math.abs(shown[k] - bare[k]) + Math.abs(shown[k + 1] - bare[k + 1]) + Math.abs(shown[k + 2] - bare[k + 2]) > 30) pixels += 1;
+  }
+  return pixels; })"""
+
+
+def ringsides(c: Chrome, r: Report, ctx):
+    """A chosen ring over an opaque surface (2.160.0, the user's ask of 2026-12-16): at opacity 1 the
+    part in front of the surface solid with its glow and the part behind it dashed; under 1, or with
+    the surface hidden, drawn over everything as before.  On c943's widest ring, from 25 degrees above
+    its section, with the surface alone shown (as in the user's recording)."""
+    r.start('ringsides: a chosen ring over an opaque surface, solid in front and dashed behind')
+    boot(c, ctx.url)
+    key = load(c, ctx.cell, source=ctx.source)
+    k = json.dumps(key)
+    c.key('4')
+    c.wait_for(f"window.sbfsem.renderer.discs.has({k})", 60)
+    c.settle(2)
+    ring = js(c, """(() => { const d = window.sbfsem.renderer.discs.get(%s);
+        const n = [...d.userData.rings].sort((a, b) => b.radius_um - a.radius_um)[0];
+        return { id: n.id, r: n.radius_um, at: n.xyz_um, z: n.z_section }; })()""" % k)
+    c.key('5')
+    c.settle(2)
+    js(c, """(async () => { const r = window.sbfsem.renderer; const n = %s;
+        r.select({ kind: 'annotation', key: %s, locationId: n.id, section: n.z, zUm: n.at[2],
+                   point: [...n.at], radiusUm: n.r, px: 0, depth: 0, through: true });
+        const e = 25 * Math.PI / 180;
+        await r.turnTo([0, -Math.cos(e), Math.sin(e)], [0, 0, 1], { duration: 1 });
+        r.flyTo(r.toWorld(n.at, %s), { duration: 10, distance: Math.max(8 * n.r, 4) }); })()"""
+       % (json.dumps(ring), k, json.dumps(ctx.source)), wait=True)
+    js(c, "new Promise((ok) => setTimeout(ok, 1200))", wait=True)
+    state = """(() => { const r = window.sbfsem.renderer; const o = r.highlightGroup.children[0];
+        const s = o?.userData.split; return s ? { opaque: s.opaque, lift: s.lift.hlLift.value, liftUm: s.liftUm,
+          behind: s.behind.map((m) => m.visible), solid: s.solid.map((m) => m.material.depthTest),
+          dashes: s.behind.map((m) => m.material.userData.dashes?.value) } : null; })()"""
+    pixels = lambda keep: js(c, f"({RING_SIDE_PIXELS})(window.sbfsem.renderer, {keep})")  # noqa: E731
+    behind = "(t) => t.userData.side === 'behind'"
+    core = "(t) => t.userData.side === 'solid' && t.renderOrder === 21"
+
+    js(c, f"window.sbfsem.renderer.setStyle({k}, {{ opacity: 1 }})")
+    c.settle(2)
+    one = js(c, state)
+    r.check('at opacity 1 the ring splits: its tubes tested against depth, lifted toward the viewer, '
+            'the dashed part shown', bool(one) and one['opaque'] and all(one['solid']) and all(one['behind'])
+            and abs(one['lift'] - min(1, max(0.5 * ring['r'], 0))) < 0.05 and all(d >= 4 for d in one['dashes']),
+            [one, ring])
+    at_one = {'all': pixels("() => true"), 'core': pixels(core), 'behind': pixels(behind)}
+    solid_dashes = js(c, """(() => { const r = window.sbfsem.renderer;
+        const tubes = r.highlightGroup.children[0].userData.split.behind;
+        tubes.forEach((t) => { t.material.userData.dashes.value = 0; }); return true; })()""")
+    undashed = pixels(behind)
+    js(c, """(() => { const r = window.sbfsem.renderer; const s = r.highlightGroup.children[0].userData.split;
+        s.behind.forEach((t, i) => { t.material.userData.dashes.value = %s[i]; }); })()""" % json.dumps(one['dashes']))
+    share = at_one['behind'] / undashed if undashed else 0
+    r.check('the part behind the surface is drawn, dashed: about 60 % of the same tube undashed',
+            solid_dashes and at_one['behind'] > 50 and 0.4 < share < 0.8, [at_one, undashed, round(share, 3)])
+
+    js(c, f"window.sbfsem.renderer.setStyle({k}, {{ opacity: 0.9 }})")
+    c.settle(2)
+    under = js(c, state)
+    at_under = {'all': pixels("() => true"), 'core': pixels(core)}
+    r.check('at 0.9 it is drawn over everything, as before: no depth test, no lift, no dashed part',
+            bool(under) and not under['opaque'] and not any(under['solid']) and not any(under['behind'])
+            and under['lift'] == 0, under)
+    r.check('so at 1 the solid ring covers less (only the part in front), and the ring as a whole too',
+            0 < at_one['core'] < 0.85 * at_under['core'] and at_one['all'] < at_under['all'], [at_one, at_under])
+
+    js(c, f"window.sbfsem.renderer.setStyle({k}, {{ opacity: 1 }}); window.sbfsem.renderer.setSurface({k}, false)")
+    c.settle(2)
+    bare = js(c, state)
+    r.check('with the surface hidden, nothing to be behind: over everything again', bool(bare) and not bare['opaque']
+            and not any(bare['behind']), bare)
+    js(c, f"window.sbfsem.renderer.setSurface({k}, true)")
+    c.settle(2)
+    back = js(c, state)
+    r.check('shown again at 1, it splits again', bool(back) and back['opaque'] and all(back['behind']), back)
+
+
 def hiddensurface(c: Chrome, r: Report, ctx):
     """A surface neither shown nor drawn as a wireframe is not built (the render audit's §2c,
     2.149.0): Apply with key 1 on sets the cell and asks the server nothing; 3 builds it with
@@ -7408,7 +7501,9 @@ def narrow(c: Chrome, r: Report, ctx):
             chosen and wide['page'] <= 0 and not wide['folded'] and wide['hint']['left'] > wide['readouts']['right']
             and one_line and wide['table'] and wide['table']['sw'] <= wide['table']['cw'], wide)
     # 2.23.0 and before: 106 px at 480 (124 at 768), the readout column held open by the marker table's
-    # whole width and the readout's unbreakable fields.
+    # whole width and the readout's unbreakable fields.  Measured with the hint folded, its "?" beside the
+    # readout: since 2.159.0 the open hint leaves no "?" there, and the readout has the "?"'s width more.
+    js(c, "document.getElementById('nav-hint').classList.contains('open') && document.getElementById('hint-close').click()")
     for scheme in ('light', 'dark'):
         for width in (480, 768):
             c.emulate('mac', width, 900, scheme=scheme)
@@ -7434,6 +7529,60 @@ def narrow(c: Chrome, r: Report, ctx):
             opened and m['page'] <= 0 and m['move'] is not None and m['move']['sw'] <= m['move']['cw'] + 1
             and m['move']['right'] <= m['readouts']['right'] + 0.5, m)
     js(c, "document.querySelector('#move-panel .mv-close').click(); true")
+
+
+#: The hint's "?" and ✕ (2.159.0): where each is, whether it shows, and the overlay around them.
+HINT = """(() => {
+  const box = (e) => { const b = e.getBoundingClientRect(); return b.width ? { left: b.left, right: b.right, top: b.top } : null; };
+  const toggle = document.getElementById('hint-toggle'), hint = document.getElementById('nav-hint');
+  return { open: hint.classList.contains('open'), expanded: toggle.getAttribute('aria-expanded'),
+           q: box(toggle), hint: box(hint), x: box(document.getElementById('hint-close')),
+           overlay: box(document.querySelector('#view-render .viewport-overlay')),
+           readouts: box(document.querySelector('#view-render .readouts')) }; })()"""
+
+
+def hintfold(c: Chrome, r: Report, ctx):
+    """The 3D view's mouse and keyboard hint (2.159.0, the user's request): its "?" shows only while
+    the hint is folded, at the overlay's right edge; the open hint folds with its own ✕."""
+    r.start('hintfold: the hint\'s "?" only while folded, at the right edge; the open hint folds with its ✕')
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    for width in (1600, 600):
+        c.emulate('mac', width, 900)
+        c.settle(3)
+        js(c, "document.getElementById('nav-hint').classList.contains('open') && document.getElementById('hint-close').click()")
+        c.settle(2)
+        folded = js(c, HINT)
+        r.check(f'{width} px, folded: the "?" shows at the overlay\'s right edge, the hint and its ✕ do not',
+                not folded['open'] and folded['q'] is not None and folded['hint'] is None and folded['x'] is None
+                and abs(folded['q']['right'] - folded['overlay']['right']) < 2, folded)
+        real_click(c, "document.getElementById('hint-toggle')")
+        c.settle(2)
+        opened = js(c, HINT)
+        r.check(f'{width} px, a click on "?" opens the hint, and the "?" goes: only the ✕ is left to fold it',
+                opened['open'] and opened['expanded'] == 'true' and opened['q'] is None
+                and opened['hint'] is not None and opened['x'] is not None
+                and opened['x']['right'] <= opened['hint']['right'] + 1 and opened['x']['left'] >= opened['hint']['left'], opened)
+        if width == 1600:
+            r.check('1600 px, open: the hint sits beside the readout at the right edge, nothing mid-screen',
+                    opened['hint']['left'] > opened['readouts']['right']
+                    and abs(opened['hint']['right'] - opened['overlay']['right']) < 2, opened)
+        real_click(c, "document.getElementById('hint-close')")
+        c.settle(2)
+        again = js(c, HINT)
+        r.check(f'{width} px, the ✕ folds it: the "?" is back at the right edge',
+                not again['open'] and again['expanded'] == 'false' and again['q'] is not None and again['hint'] is None
+                and abs(again['q']['right'] - again['overlay']['right']) < 2, again)
+    # Kept across a reload, as a fold is (drawer.js `sbfsem:drawer:nav-hint`).
+    real_click(c, "document.getElementById('hint-toggle')")
+    c.settle(1)
+    boot(c, ctx.url, keep=True)
+    _dismiss_offer(c)
+    c.settle(3)
+    kept = js(c, HINT)
+    r.check('opened, it stays open after a reload, with no "?"', kept['open'] and kept['q'] is None, kept)
+    js(c, "document.getElementById('hint-close').click()")
+    c.emulate('mac', 1440, 900)
 
 
 # -- registrations ---------------------------------------------------------------------
@@ -9580,6 +9729,14 @@ def alignmentcolors(c: Chrome, r: Report, ctx):
                        " && document.querySelectorAll('.align-cell.drawn').length >= %d" % min(2, len(with_cells)), 900)
     r.check('they are built and drawn', drawn,
             js(c, "[...document.querySelectorAll('.align-cell')].map((e) => e.className + ' ' + e.title)"))
+    # A volume whose cells all failed (a read Viking answered 502, a busy machine) has nothing drawn to choose,
+    # click or measure: the steps below use the volumes that drew (2.155.0's long run: NeitzNasalMonkey, the
+    # second volume, had no axes to read).  What failed, and why, is said on the output.
+    failed = js(c, "[...document.querySelectorAll('.align-cell.failed')].map((e) => e.title || e.textContent)")
+    if failed:
+        print(f'  note: {len(failed)} default cell(s) did not draw: {failed}', flush=True)
+    drew = js(c, "[...new Set([...document.querySelectorAll('.align-cell.drawn')].map((e) => e.dataset.source))]")
+    with_cells = [s for s in with_cells if s in drew] or with_cells
 
     # -- one color per volume, by its place in the list -------------------------------------------------
     colors = js(c, """(() => { const p = window.sbfsem.alignment;
@@ -9605,6 +9762,10 @@ def alignmentcolors(c: Chrome, r: Report, ctx):
 
     target = with_cells[1] if len(with_cells) > 1 else with_cells[0]
     pick_volume(target)
+    # Its own axes drawn the stronger once it is in the boxes, not a frame before.
+    c.wait_for("window.sbfsem.alignment.source === %s"
+               " && window.sbfsem.alignment.view.renderer.lines.get(%s)?.material.opacity === 1"
+               % (json.dumps(target), json.dumps(f'{target}/own-axes')), 10)
     c.settle(2)
     state = """(() => { const p = window.sbfsem.alignment, v = p.view;
         return { source: p.source, chosen: [...document.querySelectorAll('#align-volume button.chosen')].map((b) => b.dataset.source),
@@ -10517,6 +10678,7 @@ SECTIONS = {
     'compareconflicts': compareconflicts,
     'hiddensurface': hiddensurface,
     'vikingpoll': vikingpoll,
+    'ringsides': ringsides,
     'outlinechoice': outlinechoice,
     'vikingcheck': vikingcheck,
     'compare': compare, 'comparekeys': comparekeys, 'comparestate': comparestate, 'comparememory': comparememory,
@@ -10550,6 +10712,7 @@ SECTIONS = {
     'skelthrough': skelthrough,
     'auditbugs': auditbugs,
     'narrow': narrow,
+    'hintfold': hintfold,
     'find': find,
     'registrations': registrations,
     'viewcube': viewcube,

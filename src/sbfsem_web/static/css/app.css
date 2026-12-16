@@ -573,6 +573,18 @@ fieldset.groupbox legend {
 .hint-toggle:hover { background: rgba(0,0,0,0.6); color: #fff; }
 .hint-toggle:focus-visible { outline: 1px solid var(--accent); }
 .hint-toggle[aria-expanded="true"] { background: rgba(0,0,0,0.6); color: #fff; }
+/* 2.159.0 (the user's request): the "?" shows only while the hint is folded, at the overlay's
+   right edge; the open hint folds with its own ✕, so no "?" sits mid-screen beside a long hint.
+   By id, so it outweighs the narrow overlay's `.hint-toggle { display: block }` below. */
+#hint-toggle[aria-expanded="true"] { display: none; }
+.hint { margin-left: auto; }
+.hint-close {
+  float: right; margin: 0 0 0 8px; padding: 0 4px; pointer-events: auto;
+  font: inherit; font-size: 11px; line-height: inherit; color: inherit; opacity: 0.7;
+  background: none; border: none; border-radius: 4px; cursor: pointer;
+}
+.hint-close:hover { opacity: 1; background: rgba(255,255,255,0.12); color: #fff; }
+.hint-close:focus-visible { outline: 1px solid var(--accent); opacity: 1; }
 @container viewport-overlay (max-width: 760px) {
   .hint-toggle { display: block; }
   .hint {

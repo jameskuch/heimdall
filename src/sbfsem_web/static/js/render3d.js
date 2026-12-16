@@ -10,7 +10,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { DEFAULT_COLORMAP, depthColors, resolveColormap } from './colormaps.js';
-import { highlightLook, pulses, settleProgress } from './highlight.js';
+import {
+  BEHIND_RADIUS, DASH_ON, dashCount, highlightLook, pulses, ringRadius, settleProgress, sideLiftUm, splitsAtSurface,
+} from './highlight.js';
 import { nudgedSkeleton } from './manualmoves.js';
 import {
   CHOSEN_LEAST_PX, CHOSEN_SLACK_PX, chosenUnder, inSlice, sameAnnotation,
@@ -290,6 +292,52 @@ function ringLift(material, half, stroke) {
   return lift;
 }
 
+/**
+ * A chosen ring over an opaque surface (`splitsAtSurface`, `Renderer3D._syncHighlightSides`):
+ * every tube is moved `hlLift` (view units) toward the viewer before its depth is tested, along
+ * the ray in perspective so it stays where it is on the screen, and a tube with `hlDashes` above
+ * 0 is cut into that many dashes along its length (TubeGeometry's u).  The clipping planes still
+ * see where the tube is (`mvPosition` is not moved).
+ */
+const SIDE_VERTEX_HEAD = `
+uniform float hlLift;
+varying float hlAlong;`;
+const SIDE_PROJECT = `
+vec4 mvPosition = modelViewMatrix * vec4( transformed, 1.0 );
+vec4 hlNear = mvPosition;
+if ( isPerspectiveMatrix( projectionMatrix ) ) {
+  float hlFar = length( hlNear.xyz );
+  hlNear.xyz *= max( hlFar - hlLift, 0.5 * hlFar ) / max( hlFar, 1e-20 );
+} else {
+  hlNear.z += hlLift;
+}
+gl_Position = projectionMatrix * hlNear;
+hlAlong = uv.x;`;
+const SIDE_FRAGMENT_HEAD = `
+uniform float hlDashes;
+varying float hlAlong;`;
+const SIDE_DASH = `
+if ( hlDashes > 0.0 && fract( hlAlong * hlDashes ) > ${DASH_ON.toFixed(3)} ) discard;`;
+
+/** Patch a chosen ring's tube material for `SIDE_PROJECT`; `lift` is shared by the ring's tubes. */
+function sidePatch(material, lift, dashes) {
+  const own = { hlDashes: { value: dashes } };
+  material.userData.dashes = own.hlDashes;     // a check turns them off to compare
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, lift, own);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${SIDE_VERTEX_HEAD}`)
+      .replace('#include <project_vertex>', SIDE_PROJECT);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${SIDE_FRAGMENT_HEAD}`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${SIDE_DASH}`);
+  };
+  material.customProgramCacheKey = () => 'sbfsem-highlight-sides';
+}
+
+/** How strong the dashed part of a chosen ring behind an opaque surface is drawn. */
+const BEHIND_ALPHA = 0.9;
+
 /** How near the pointer, in screen pixels, an item must pass to be selectable. */
 const SELECT_PX = 6;
 
@@ -514,7 +562,10 @@ export class Renderer3D {
     // A stencil buffer: a layer drawn through the surface goes through its own cell's only
     // (`_syncOwnDepth`, before every draw of the scene, however it is asked for).
     this.webgl = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, stencil: true });
-    this.scene.onBeforeRender = () => this._syncOwnDepth();
+    this.scene.onBeforeRender = () => {
+      this._syncOwnDepth();
+      this._syncHighlightSides();
+    };
     this.webgl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     // Axis limits are global clipping planes; a cell's own Z range (setZHide)
     // is a pair of planes on that cell's materials, which needs this on.
@@ -4949,24 +5000,46 @@ export class Renderer3D {
       // A ring just chosen starts at full strength and settles; the rest are drawn settled.
       const settling = pulse && pulses(item.kind) && !prefersReducedMotion();
       const start = highlightLook(settling ? 0 : 1, item.kind);
+      // An annotation's ring over an opaque surface: solid and glowing in front of it, dashed
+      // behind it (`_syncHighlightSides` decides each frame which applies).
+      const split = splitsAtSurface(item.kind) ? {
+        lift: { hlLift: { value: 0 } },
+        liftUm: sideLiftUm(Math.max(0, ...paths.map((p) => (p.closed ? ringRadius(p.points) : 0))), core),
+        solid: [], behind: [], opaque: false,
+      } : null;
       const parts = [];
       for (const { points, closed } of paths) {
         if (points.length < 2) continue;
         const curve = new THREE.CatmullRomCurve3(points, closed, 'centripetal');
         const steps = Math.min(Math.max(points.length * 2, 16), 2000);
-        for (const [role, radius, material, order] of [
-          ['core', core * start.core, flat(1), 21],
+        const layers = [
+          ['core', core * start.core, flat(1), 21, 'solid'],
           // Dozens of rings side by side add up: a fainter sleeve each.
-          ['glow', core * start.glow, flat(start.alpha, { blending: THREE.AdditiveBlending }), 20],
-        ]) {
+          ['glow', core * start.glow, flat(start.alpha, { blending: THREE.AdditiveBlending }), 20, 'solid'],
+        ];
+        if (split) {
+          // Only where the surface is in front: a greater depth than it wrote.
+          layers.push(['core', core * start.core * BEHIND_RADIUS,
+            flat(BEHIND_ALPHA, { depthTest: true, depthFunc: THREE.GreaterDepth }), 19, 'behind']);
+        }
+        for (const [role, radius, material, order, side] of layers) {
+          if (split) {
+            sidePatch(material, split.lift, side === 'behind' ? dashCount(curve.getLength(), umpp, (2 * radius) / umpp) : 0);
+          }
           const geometry = new THREE.TubeGeometry(curve, steps, radius, 8, closed);
           const tube = new THREE.Mesh(geometry, material);
           tube.renderOrder = order;
           tube.raycast = () => {};
+          if (split) {
+            split[side].push(tube);
+            tube.userData.side = side;
+            if (side === 'behind') tube.visible = false;
+          }
           object.add(tube);
           if (settling) parts.push({ role, mesh: tube, ...tubeAnchors(geometry, curve, steps, 8, closed) });
         }
       }
+      if (split) object.userData.split = split;
       if (parts.length) {
         object.userData.settle = { t0: performance.now(), kind: item.kind, from: start, parts };
       }
@@ -5093,6 +5166,30 @@ export class Renderer3D {
         if (part.role === 'glow') part.mesh.material.opacity = look.alpha;
       }
       if (progress >= 1) delete object.userData.settle;
+    }
+  }
+
+  /**
+   * Each chosen ring's two sides (`userData.split`, `splitsAtSurface`; 2.160.0): over its cell's
+   * surface shown at opacity 1, solid where it is in front of what is drawn (the tubes moved
+   * `sideLiftUm` toward the viewer first) and dashed where it is behind; else drawn over
+   * everything, as before.  Every frame, so a change of the cell's opacity or its surface shown,
+   * hidden or built after the ring needs nothing else.
+   */
+  _syncHighlightSides() {
+    for (const object of this.highlightGroup.children) {
+      const split = object.userData.split;
+      if (!split) continue;
+      const surface = this._meshPart(object.userData.key, 'surface');
+      const material = surface?.material;
+      const opaque = !!material && !Array.isArray(material) && shown(surface)
+        && material.opacity >= 1 && !material.transparent && material.depthWrite !== false;
+      if (opaque !== split.opaque) {
+        split.opaque = opaque;
+        for (const mesh of split.solid) mesh.material.depthTest = opaque;
+        for (const mesh of split.behind) mesh.visible = opaque;
+      }
+      split.lift.hlLift.value = opaque ? split.liftUm * object.matrixWorld.getMaxScaleOnAxis() : 0;
     }
   }
 
