@@ -106,6 +106,18 @@ def test_redeploy_runs_the_checks_ground_rule_4_names():
     assert re.search(r"if \[\[ ! -x \$VENV/python \]\]; then\n.*\n\s*exit 1", preflight)
 
 
+def test_redeploy_runs_one_at_a_time():
+    """Two deploys at once from two worktrees put an older tree over a newer release (2026-12-16)."""
+    script = (DEPLOY / "redeploy.sh").read_text(encoding="utf-8")
+    lock = script.index('DEPLOY_LOCK="$(git')
+    # taken before the tests and the upload, in the git directory every worktree shares
+    assert lock < script.index("# --- 1. preflight") < script.index('deploy/sync.sh" "$HOST"')
+    assert "--git-common-dir" in script[lock:lock + 200]
+    # a live holder stops the second deploy; a gone one is taken over; the lock goes at exit
+    assert 'kill -0 "${holder%% *}"' in script and "exit 4" in script
+    assert 'trap \'rm -rf "$STATE_DIR" "$DEPLOY_LOCK"\' EXIT' in script
+
+
 def test_redeploy_will_not_put_an_older_release_over_a_newer_one():
     """2026-12-16: a deploy whose tests began before 2.132.0 shipped put 2.131.1 over it."""
     spec = importlib.util.spec_from_file_location("release_guard", DEPLOY / "release_guard.py")

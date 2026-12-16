@@ -266,6 +266,14 @@ test('a cell new to the list is opaque, its annotations on in a turn of its hue,
 });
 
 // -- run -------------------------------------------------------------------------
+test('a cell wants its surface built while its surface or its wireframe shows', () => {
+  assert.equal(S.wantsSurface(undefined), true);                          // a new cell's display shows it
+  assert.equal(S.wantsSurface({ showSurface: true, showWireframe: false }), true);
+  assert.equal(S.wantsSurface({ showSurface: false, showWireframe: true }), true);
+  assert.equal(S.wantsSurface({ showSurface: false, showWireframe: false }), false);
+  assert.equal(S.wantsSurface({ showSurface: false, showWireframe: false, showSkeleton: true, showDiscs: true }), false);
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

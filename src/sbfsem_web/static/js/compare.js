@@ -44,6 +44,7 @@
 //     second mismatch is an error rather than a wrong picture.
 
 import { api } from './api.js';
+import { renderRequires, savedMatch } from './namedrenders.js';
 import { Renderer3D } from './render3d.js';
 import { ViewCube } from './viewcube.js';
 import { isIdentity, normalizePlacement, readPlacement } from './placement.js';
@@ -283,9 +284,13 @@ export class CompareView {
   constructor(grid, {
     onStatus, summary, onRunningChange, shiftHost, caps, cell, mainSettings, sendToMain, panel,
     errorToggle, onContextMenu, volumeInfo, estimates, fitPixel, onPivotOff, level, look, cells,
+    savedRenders,
   } = {}) {
     this.grid = grid;
     this.cells = cells || (() => []);
+    // A cell's renders saved under names and the one Remember keeps (namedrenders.js
+    // savedForLayer): `(record) => [{ id, label, title, options }]`, offered to its layers.
+    this.savedRenders = savedRenders || (() => []);
     // source -> its placement in the world frame (placement.js), drawn in every pane.
     this._placements = new Map();
     this.volumeInfo = volumeInfo || (() => null);
@@ -635,6 +640,7 @@ export class CompareView {
       legendRefs: null,       // the error legend's boxes, kept so a repaint edits them in place
       legend,
       chip: null,             // { el, dot, name, state } once the pane's chips are built
+      saved: null,            // the saved render its options draw as (_matchSaved), which names it
       // Its annotations overlay, when its box is ticked: the cell load and copy the rings on
       // screen were drawn for (a token), and that copy's tag (null: the tab's).
       annotationsDrawn: null,
@@ -660,7 +666,8 @@ export class CompareView {
   _layerTitle(layer) {
     if (layer.config.tech === 'diff') return 'Difference';
     const reg = layer.config.registration;
-    return techniqueName(layer.config.options) + (reg ? `, ${this._regLabel(reg)}` : '');
+    const saved = layer.saved ? `${layer.saved.id === 'remembered' ? 'Remembered' : `"${layer.saved.label}"`} · ` : '';
+    return saved + techniqueName(layer.config.options) + (reg ? `, ${this._regLabel(reg)}` : '');
   }
 
   /** A registration in words ("Current transforms + Residual field"), for the compared cell's volume. */
@@ -733,6 +740,78 @@ export class CompareView {
   /** The page loaded or let go of a cell: each pane's Cell list follows. */
   cellsChanged() {
     for (const pane of this.panes) if (pane.cellSelect) this._fillCells(pane.cellSelect, this._editingLayer(pane));
+    this.savedRendersChanged();
+  }
+
+  // -- renders saved for a cell (the render audit's §2b, 2.148.0) ---------------------
+
+  /**
+   * A cell's saved renders changed (saved, renamed or deleted, or the server's copy came),
+   * or the cells did: each layer's name and each editor's Saved group follow.
+   */
+  savedRendersChanged() {
+    for (const pane of this.panes) {
+      for (const layer of pane.layers) {
+        this._matchSaved(layer);
+        this._renderChip(layer);
+      }
+      if (pane.techSelect && pane.layers.length) this._syncEditor(pane);
+    }
+  }
+
+  /** The renders saved for the cell a layer shows (the Render list beside its Look); none for a Difference. */
+  _savedFor(layer) {
+    if (!layer || layer.config.tech === 'diff') return [];
+    const record = this._layerRecord(layer);
+    if (!record) return [];
+    try {
+      return this.savedRenders(record) || [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Which saved render the layer's options draw the same as (`layer.saved`), kept for its chip. */
+  _matchSaved(layer) {
+    layer.saved = layer.config.tech === 'diff' ? null : savedMatch(this._savedFor(layer), layer.config.options);
+    return layer.saved;
+  }
+
+  /** What a layer's technique select shows: the saved render it draws as, else its technique. */
+  _techValue(layer) {
+    return layer.saved && layer.config.tech !== 'diff' ? `saved:${layer.saved.id}` : layer.config.tech;
+  }
+
+  /** A select's "Saved for c943" group, made again for the layer's cell, before Custom…. */
+  _fillSaved(select, layer) {
+    select.querySelector('optgroup.saved-renders')?.remove();
+    const saved = this._savedFor(layer);
+    if (!saved.length) return;
+    const group = document.createElement('optgroup');
+    group.className = 'saved-renders';
+    group.label = `Saved for c${this._layerRecord(layer).id}`;
+    for (const entry of saved) {
+      const option = new Option(entry.label, `saved:${entry.id}`);
+      option.title = entry.title || '';
+      group.append(option);
+    }
+    const custom = [...select.children].find((node) => node.value === 'custom') ?? null;
+    select.insertBefore(group, custom);
+  }
+
+  /** A saved render was picked for a layer: its options, Voxel size and all, as a bridge sets them. */
+  _savedPicked(layer, value) {
+    const entry = this._savedFor(layer).find((e) => `saved:${e.id}` === value);
+    const { pane } = layer;
+    if (!entry) {
+      if (pane.techSelect) pane.techSelect.value = this._techValue(layer);
+      return;
+    }
+    const record = this._layerRecord(layer);
+    const what = entry.id === 'remembered' ? `the render remembered for c${record.id}`
+      : `"${entry.label}", saved for c${record.id}`;
+    this._setLayerOptions(layer, entry.options, `${this._where(layer)} now uses ${what} (${techniqueName(entry.options)}).`);
+    this._syncEditor(pane);
   }
 
   /** The options of a layer's Cell select: the compared cell, then every other cell the page has. */
@@ -1209,9 +1288,12 @@ export class CompareView {
     const tech = document.createElement('select');
     help(tech, 'This layer’s technique. Picking one fills the layer’s render options with that '
       + 'technique at your saved defaults for it; the name always follows the options, so '
-      + 'a combination no technique names reads Custom…. A Difference is a pane of its own: it '
+      + 'a combination no technique names reads Custom…. Under Saved for the cell, the renders '
+      + 'saved for the layer’s cell under names in its Render list, and the one Remember keeps: '
+      + 'picking one gives the layer its options, Voxel size and all, and the layer is called by '
+      + 'its name while its options stay the same. A Difference is a pane of its own: it '
       + 'needs a pane with one layer.');
-    this._fillTechniques(tech, config.tech, layer);
+    this._fillTechniques(tech, this._techValue(layer), layer);
     tech.addEventListener('change', () => this._techniquePicked(layer, tech.value));
     pane.techSelect = tech;
     row('', tech);
@@ -1372,7 +1454,13 @@ export class CompareView {
       pane.editorTitle.textContent = pane.layers.length > 1
         ? `Layer ${n + 1} · ${this._layerTitle(layer)}` : this._layerTitle(layer);
     }
-    if (pane.techSelect && pane.techSelect.value !== config.tech) pane.techSelect.value = config.tech;
+    if (pane.techSelect) {
+      // The layer's cell, or what is saved for it, may have changed since the list was made.
+      this._fillSaved(pane.techSelect, layer);
+      this._gateTechniques(pane.techSelect, layer);
+      const value = this._techValue(layer);
+      if (pane.techSelect.value !== value) pane.techSelect.value = value;
+    }
     if (pane.colorInput && pane.colorInput.value !== config.color) pane.colorInput.value = config.color;
     if (pane.cellSelect) this._fillCells(pane.cellSelect, layer);
     if (pane.registrationSelect) {
@@ -1457,7 +1545,8 @@ export class CompareView {
     // several registrations, that is what tells them apart when the chip is cut short.
     const reg = diff ? null : config.registration;
     const name = diff ? 'Difference'
-      : (reg ? `${this._regLabel(reg, { compact: true })} · ` : '') + shortName(techniqueName(config.options));
+      : (reg ? `${this._regLabel(reg, { compact: true })} · ` : '')
+        + (layer.saved ? layer.saved.label : shortName(techniqueName(config.options)));
     const full = this._layerTitle(layer);
     const k = this._layerIndex(layer) + 1;
     const state = layer.state;
@@ -1719,6 +1808,7 @@ export class CompareView {
     }
     select.append(new Option('Custom…', 'custom'));
     select.append(new Option('Difference', 'diff'));
+    if (layer) this._fillSaved(select, layer);
     this._gateTechniques(select, layer);
     select.value = value;
   }
@@ -1727,12 +1817,16 @@ export class CompareView {
     const caps = this.caps() || {};
     // A Difference is a pane of its own: not an option for a pane with several layers.
     const crowded = !!layer && layer.pane.layers.length > 1;
+    const saved = layer ? this._savedFor(layer) : [];
     for (const option of select.options) {
       const preset = presetById(option.value);
-      const off = !!preset?.requires && !!caps[`${preset.requires}Off`];
+      const entry = option.value.startsWith('saved:') ? saved.find((e) => `saved:${e.id}` === option.value) : null;
+      const needs = entry ? renderRequires(entry.options) : preset?.requires;
+      const off = !!needs && !!caps[`${needs}Off`];
       const noDiff = option.value === 'diff' && crowded;
       option.disabled = off || noDiff;
-      option.title = off ? RENDER_REQUIRES[preset.requires]
+      option.title = off ? RENDER_REQUIRES[needs]
+        : entry ? entry.title || ''
         : noDiff ? 'A Difference is a pane of its own: remove this pane’s other layers first.' : '';
     }
   }
@@ -1757,8 +1851,9 @@ export class CompareView {
   _deriveTech(layer) {
     const match = matchPreset(layer.config.options);
     layer.config.tech = match ? match.id : 'custom';
+    this._matchSaved(layer);
     const { pane } = layer;
-    if (pane.techSelect && this._editingLayer(pane) === layer) pane.techSelect.value = layer.config.tech;
+    if (pane.techSelect && this._editingLayer(pane) === layer) pane.techSelect.value = this._techValue(layer);
     this._renderChip(layer);
   }
 
@@ -1820,10 +1915,14 @@ export class CompareView {
     const { pane, config } = layer;
     const wasDiff = config.tech === 'diff';
     this._focusPane(pane);
+    if (value.startsWith('saved:')) {
+      this._savedPicked(layer, value);
+      return;
+    }
     if (value === 'custom') {
       // Not a technique to switch to (the name follows the options): it takes
       // you to the options, which is where a combination no preset names is made.
-      if (pane.techSelect) pane.techSelect.value = config.tech;
+      if (pane.techSelect) pane.techSelect.value = this._techValue(layer);
       if (config.tech !== 'diff') {
         this._closePop();
         this._toggleOptions(pane, { open: true, from: layer.chip?.el ?? pane.head, back: layer.chip?.name ?? null });
@@ -1831,11 +1930,11 @@ export class CompareView {
       return;
     }
     if (value === 'diff') {
-      if (pane.layers.length > 1) { if (pane.techSelect) pane.techSelect.value = config.tech; return; }
+      if (pane.layers.length > 1) { if (pane.techSelect) pane.techSelect.value = this._techValue(layer); return; }
       config.tech = 'diff';
     } else {
       const preset = presetById(value);
-      if (!preset) { if (pane.techSelect) pane.techSelect.value = config.tech; return; }
+      if (!preset) { if (pane.techSelect) pane.techSelect.value = this._techValue(layer); return; }
       config.options = paneOptions(presetOptions(preset));
       config.seededPixel = null;
       config.pixelChosen = false;

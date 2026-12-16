@@ -4040,6 +4040,114 @@ def _beside_from(c: Chrome, narrow: int = 1440, wide: int = 2400) -> int:
     return wide
 
 
+def comparenamed(c: Chrome, r: Report, ctx):
+    """A cell's saved renders offered to a Render compare layer (the render audit's §2b, 2.148.0):
+    the layer editor's technique list has the cell's Saved group, picking one gives the layer its
+    options and its name, an edit takes the name away, a rename in the cell's Render list follows,
+    a Difference lists none, a saved Screened Poisson is greyed out where MeshLab is not, and
+    Compare builds what was saved."""
+    r.start('comparenamed: the renders saved for a cell, offered to its Render compare layers')
+    boot(c, ctx.url)
+    js(c, RESET_PERSONAL, wait=True)
+    key = load(c, ctx.cell, source=ctx.source, mesh=False)
+    rec = f'{STATE}.neurons.get({json.dumps(key)})'
+    sel = "document.querySelector('.neuron-item.expanded .render-select')"
+    js(c, """(() => { const li = [...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s);
+        if (!li.classList.contains('expanded')) li.querySelector('.neuron-head').click(); })()""" % json.dumps(key))
+    c.settle(2)
+
+    def pick_row(value: str) -> None:
+        js(c, """(() => { const s = %s; s.value = %s; s.dispatchEvent(new Event('change', { bubbles: true })); })()"""
+           % (sel, json.dumps(value)))
+
+    _compare_tab(c, 2)
+    editor = f"""(() => {{ const v = {COMPARE}; const p = v.panes[%d]; p.editing = 0; v._fillEditor(p, {{ keepOpen: true }});
+        const s = p.techSelect, l = p.layers[0];
+        return {{ value: s.value, groups: [...s.querySelectorAll('optgroup')].map((g) => g.label),
+                 saved: [...s.querySelectorAll('optgroup.saved-renders option')].map((o) => [o.textContent, o.value, o.disabled]),
+                 chip: l.chip?.name?.textContent ?? null, title: p.editorTitle?.textContent ?? null,
+                 voxel: l.config.options.voxel2_um, tech: l.config.tech }}; }})()"""
+    first = js(c, editor % 0)
+    r.check('with nothing saved for the cell, a layer lists its techniques only',
+            bool(first) and not first['saved'] and not any(g.startswith('Saved for') for g in first['groups']), first)
+
+    # Saved from the cell's own Render list, as a person does: drawn with Detail 0.2, Save this render as….
+    js(c, f"{rec}.render = {{ ...{rec}.render, voxel2_um: 0.2 }}")
+    js(c, "window.prompt = () => 'fine soma'; window.confirm = () => true")
+    pick_row('@save')
+    c.settle(2)
+    now = js(c, editor % 0)
+    r.check(f'saved in the Render list, it is offered at once under Saved for c{ctx.cell}, before Custom…',
+            bool(now) and now['saved'] == [['fine soma', 'saved:named:fine soma', False]]
+            and f'Saved for c{ctx.cell}' in now['groups'] and now['value'] == first['value'], now)
+    order = js(c, f"[...{COMPARE}.panes[0].techSelect.children].map((n) => n.label || n.value)")
+    r.check('the Saved group comes after the techniques, before Custom… and Difference',
+            bool(order) and order[-3:] == [f'Saved for c{ctx.cell}', 'Custom…', 'Difference'], order)
+
+    # Picked: the layer has its options, its name, and the status says so.
+    js(c, """(() => { const s = %s.panes[0].techSelect; s.value = 'saved:named:fine soma';
+        s.dispatchEvent(new Event('change', { bubbles: true })); })()""" % COMPARE)
+    c.settle(2)
+    picked = js(c, editor % 0)
+    status = js(c, "document.getElementById('compare-status').textContent")
+    r.check('picking it gives the layer its options, Detail 0.2 µm',
+            bool(picked) and picked['voxel'] == 0.2 and picked['value'] == 'saved:named:fine soma', picked)
+    r.check('and the layer is called by its name, chip and editor',
+            bool(picked) and picked['chip'] == 'fine soma' and '"fine soma" · Voxel remesh' in (picked['title'] or ''),
+            picked)
+    r.check('the status line says what it uses', '"fine soma", saved for c' in (status or ''), status)
+
+    # An edit takes the name away; the same options again bring it back.
+    js(c, """(() => { const v = %s; const l = v.panes[0].layers[0];
+        l.config.options = { ...l.config.options, voxel2_um: 0.3 }; v._deriveTech(l); v._syncEditor(v.panes[0]); })()""" % COMPARE)
+    edited = js(c, editor % 0)
+    r.check('changed in the layer, it is its technique again', bool(edited) and edited['chip'] != 'fine soma'
+            and not edited['value'].startswith('saved:'), edited)
+    js(c, """(() => { const v = %s; const l = v.panes[0].layers[0];
+        l.config.options = { ...l.config.options, voxel2_um: 0.2 }; v._deriveTech(l); })()""" % COMPARE)
+    r.check('and set back, its name again', (js(c, editor % 0) or {}).get('chip') == 'fine soma', js(c, editor % 0))
+
+    # Renamed in the cell's Render list: the layer and its list follow.
+    c.settle(1)
+    js(c, "window.prompt = () => 'export'")
+    pick_row('@rename')
+    c.settle(2)
+    renamed = js(c, editor % 0)
+    r.check('renamed in the Render list, the layer and its list follow',
+            bool(renamed) and renamed['chip'] == 'export' and renamed['saved'] == [['export', 'saved:named:export', False]],
+            renamed)
+
+    # A Difference pane lists none.
+    js(c, """(() => { const v = %s; const p = v.panes[1]; p.editing = 0; v._fillEditor(p, { keepOpen: true });
+        p.techSelect.value = 'diff'; p.techSelect.dispatchEvent(new Event('change', { bubbles: true })); })()""" % COMPARE)
+    c.settle(1)
+    diff = js(c, editor % 1)
+    r.check('a Difference lists no saved render', bool(diff) and diff['tech'] == 'diff' and not diff['saved'], diff)
+    js(c, f'{COMPARE}._closePop()')
+
+    # A saved Screened Poisson, greyed out with the reason on a server without MeshLab.
+    js(c, """(async () => { const nr = await import('/static/js/namedrenders.js');
+        const ro = await import('/static/js/renderoptions.js');
+        const r = %s; window.sbfsem.serverCopy.change('named-renders', (store) => nr.saveNamed(store, r.source, r.id,
+          'poisson fit', ro.normalizeRender({ ...ro.DEFAULT_RENDER, method: 'poisson', pathway: 'original' })));
+        const v = %s; v.savedRendersChanged(); const caps = v.caps; window.__caps = caps;
+        v.caps = () => ({ ...caps(), meshlabOff: true });
+        v.refreshCaps(); })()""" % (rec, COMPARE), wait=True)
+    gated = js(c, editor % 0)
+    reason = js(c, f"[...{COMPARE}.panes[0].techSelect.options].find((o) => o.value === 'saved:named:poisson fit')?.title")
+    r.check('a saved Screened Poisson is greyed out where the server has no MeshLab, saying why',
+            bool(gated) and ['poisson fit', 'saved:named:poisson fit', True] in gated['saved'] and bool(reason), [gated, reason])
+    js(c, f"(() => {{ const v = {COMPARE}; v.caps = window.__caps; v.refreshCaps(); v._closePop(); }})()")
+
+    # Compare builds what was saved.
+    js(c, f"(() => {{ const v = {COMPARE}; v.panes[1].techSelect.value = 'voxel2'; v._techniquePicked(v.panes[1].layers[0], 'voxel2'); }})()")
+    js(c, "document.getElementById('compare-build').click()")
+    built = c.wait_for(f"(() => {{ const l = {COMPARE}.panes[0].layers[0]; return l.state === 'ready' && !!l.mesh; }})()", 240)
+    got = js(c, f"(() => {{ const l = {COMPARE}.panes[0].layers[0]; return [l.state, l.builtRequest?.voxel2_um, l.chip?.name?.textContent]; }})()")
+    r.check('Compare builds the layer with the saved render, Detail 0.2 µm, and it keeps its name',
+            bool(built) and got[1] == 0.2 and got[2] == 'export', got)
+
+
 def comparememory(c: Chrome, r: Report, ctx):
     r.start('compare: every setting comes back after a reload, for the signed-in user')
     boot(c, ctx.url)
@@ -6690,6 +6798,83 @@ def twotabs(c: Chrome, r: Report, ctx):
     kept = js(c, "fetch('/api/personal').then((r) => r.json()).then((d) => d.items['named-renders'].value)", wait=True)
     r.check('and deleted there, it leaves the list here and the server', bool(gone) and kept == {}, [js(c, labels), kept])
     js(c, "document.getElementById('other-tab')?.remove()")
+
+def hiddensurface(c: Chrome, r: Report, ctx):
+    """A surface neither shown nor drawn as a wireframe is not built (the render audit's §2c,
+    2.149.0): Apply with key 1 on sets the cell and asks the server nothing; 3 builds it with
+    those settings, and so does the wireframe alone; a reload with the surface hidden asks for
+    no surface."""
+    r.start('hiddensurface: a hidden surface is not built until it or its wireframe shows')
+    boot(c, ctx.url)
+    key = load(c, ctx.cell, source=ctx.source)
+    k = json.dumps(key)
+    rec = f'{STATE}.neurons.get({k})'
+    asked = "performance.getEntriesByType('resource').filter((e) => /\\/mesh-job(\\?|$)/.test(e.name))"
+    count = f"{asked}.length"
+    now = """(() => { const R = window.sbfsem.renderer, x = %s;
+        return { mesh: R.meshes.has(%s), deferred: !!x.surfaceDeferred, voxel: x.render.voxel2_um,
+                 skeleton: R.skeletons.has(%s), surface: x.display.showSurface, wire: x.display.showWireframe,
+                 status: document.getElementById('status').textContent }; })()""" % (rec, k, k)
+
+    def press(name: str) -> dict:
+        js(c, 'document.activeElement?.blur?.()')
+        c.key(name)
+        c.settle(2)
+        return js(c, now)
+
+    def apply(voxel: str) -> None:
+        set_control(c, 'voxel2-um', voxel)
+        js(c, "document.getElementById('apply-all').click()")
+
+    one = press('1')
+    r.check('1 hides the surface, still drawn from before', one['mesh'] and not one['surface'] and one['skeleton'], one)
+    before = js(c, count)
+    apply('0.2')
+    c.wait_for(f"!!{rec}.surfaceDeferred", 30)
+    c.settle(2)
+    held = js(c, now)
+    r.check('Apply with the surface hidden sets the cell and asks the server for no surface',
+            held['deferred'] and held['voxel'] == 0.2 and js(c, count) == before, [held, before, js(c, count)])
+    r.check('and takes the surface of the old settings away, so it never shows in its place', not held['mesh'], held)
+    r.check('the status line says it is built when shown', 'surface hidden, built when' in held['status'], held['status'])
+    r.check('the skeleton is still shown', held['skeleton'], held)
+
+    three = press('3')
+    built = c.wait_for(f"window.sbfsem.renderer.meshes.has({k}) && !{rec}.surfaceDeferred", 240)
+    last = js(c, f"{asked}.map((e) => e.name).filter((n) => /voxel2_um=0\\.2(&|$)/.test(n)).length")
+    r.check('3 shows the surface, and it is built then, with the settings Apply set',
+            bool(built) and three['surface'] and js(c, count) > before and last >= 1,
+            [js(c, now), js(c, count), last])
+
+    # The wireframe alone wants the surface too.
+    press('1')
+    apply('0.3')
+    c.wait_for(f"!!{rec}.surfaceDeferred", 30)
+    before = js(c, count)
+    js(c, "import('/static/js/state.js').then((S) => S.setDisplay(%s, { showWireframe: true }))" % k, wait=True)
+    wired = c.wait_for(f"window.sbfsem.renderer.meshes.has({k}) && !{rec}.surfaceDeferred", 240)
+    r.check('the wireframe shown alone builds it too', bool(wired) and js(c, count) > before, [js(c, now), before])
+    js(c, "import('/static/js/state.js').then((S) => S.setDisplay(%s, { showWireframe: false }))" % k, wait=True)
+    c.settle(2)
+
+    # A reload with the surface hidden: the cell comes back with its skeleton and no surface asked for.
+    one = press('1')
+    js(c, 'window.sbfsem.persistNow?.()')
+    c.settle(2)
+    boot(c, ctx.url, keep=True)
+    c.wait_for("!document.getElementById('restore-banner').hidden", 30)
+    js(c, "document.getElementById('restore-yes').click()")
+    back = c.wait_for(f"!!{rec} && !!{rec}.surfaceDeferred", 120)
+    c.settle(3)
+    after = js(c, now)
+    r.check('restored with the surface hidden, it asks the server for no surface',
+            bool(back) and not after['mesh'] and js(c, count) == 0, [after, js(c, count)])
+    r.check('and shows what it showed: the skeleton',
+            bool(c.wait_for(f"window.sbfsem.renderer.skeletons.has({k})", 60)), js(c, now))
+    press('5')
+    r.check('5 builds it', bool(c.wait_for(f"window.sbfsem.renderer.meshes.has({k})", 240)) and js(c, count) >= 1,
+            [js(c, now), js(c, count)])
+
 
 def showpresets(c: Chrome, r: Report, ctx):
     """Show presets (2.126.0): keys 1 to 5 switch what every cell shows of its surface,
@@ -10344,7 +10529,9 @@ SECTIONS = {
     'fine': fine,
     'conflicts': conflicts,
     'compareconflicts': compareconflicts,
+    'hiddensurface': hiddensurface,
     'compare': compare, 'comparekeys': comparekeys, 'comparestate': comparestate, 'comparememory': comparememory,
+    'comparenamed': comparenamed,
     'compareoptions': compareoptions,
     'errorthreshold': errorthreshold,
     'worstspots': worstspots,

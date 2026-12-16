@@ -10,7 +10,7 @@ import {
   setDisplay, normalizeRender, normalizeDisplay, effectiveSignature, keyOf,
   DEFAULT_SYNAPSE_SIZE, typeSettings, hasTypeOverride, withTypeOverride,
   DEFAULT_RENDER, PALETTE, dataKey, annotationsMark, savedFallback,
-  DEFAULT_DISC_HUE, discColorOf, firstLoadDisplay, turnHue,
+  DEFAULT_DISC_HUE, discColorOf, firstLoadDisplay, turnHue, wantsSurface,
 } from './state.js';
 import { parseStructureSpec } from './ids.js';
 import {
@@ -133,7 +133,7 @@ import { MoveController } from './movecontrol.js';
 import { movesBody } from './manualmoves.js';
 import { applied as visualizationLook, lookPlacement, normalizeScene } from './visualizations.js';
 import { dismissApplyAll, visualizationItems, visualizationSelect } from './vismenu.js';
-import { deleteNamed, namedRenders, renameNamed, renderChoices, saveNamed } from './namedrenders.js';
+import { deleteNamed, namedRenders, renameNamed, renderChoices, saveNamed, savedForLayer } from './namedrenders.js';
 import { ServerCopy, isCopyKey } from './personalsync.js';
 import { renderItems, renderSelect } from './rendermenu.js';
 import { SHOW_PRESETS, presetChanges, presetForKey, presetShown, presetStatus } from './showpresets.js';
@@ -990,6 +990,8 @@ async function boot() {
     level: { get: () => panelLevel, set: (n) => setPanelLevel(n) },
     // Every loaded cell, any volume: a layer may show another than the compared one (2.89.0).
     cells: () => [...state.neurons.values()],
+    // What its Render list keeps for a cell, offered to the layers that show it (2.148.0).
+    savedRenders: (record) => savedForLayer(cellRenderChoices(state.neurons.get(record.key) ?? record).choices),
   });
   compare.setPaneCount(4);
   keepCompareSettings();
@@ -2601,6 +2603,11 @@ function onStateChange(event) {
       renderer.setSurface(record.key, d.showSurface);
       renderer.setWireframe(record.key, d.showWireframe);
       renderer.setZHide(record.key, zHideOf(record, d));
+      // A surface left unbuilt while hidden is built now that it, or its wireframe, shows.
+      if (record.surfaceDeferred && wantsSurface(d)) {
+        record.surfaceDeferred = false;
+        addToScene(record, { frame: false }).catch(fail);
+      }
       for (const entry of record.synapseCounts) {
         const t = typeSettings(record.display, entry.local_name);
         renderer.setSynapseStyle(record.key, {
@@ -3544,6 +3551,7 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
   }
   statusEl.textContent = `Rebuilding ${changed.length} cell(s)…`;
   const failed = [];
+  const hidden = [];
   // One after another, the rest listed in the render queue as waiting.
   const run = changed.length > 1
     ? loadStrip().begin(changed.length, { verb: 'Rebuilding', first: 'asking the server', waiting: waitingTasks(changed) })
@@ -3553,6 +3561,7 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
       renderer.removeMesh(record.key);
       const result = run ? await drawAsTask(run, record, { frame: false }) : await addToScene(record, { frame: false });
       if (result === 'failed') failed.push(record);
+      if (result === 'hidden') hidden.push(record);
     }
   } finally {
     run?.end();
@@ -3567,7 +3576,11 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
     statusEl.className = 'status error';
     return;
   }
-  statusEl.textContent = `Rebuilt ${changed.length} cell(s)`;
+  // A cell whose surface and wireframe are hidden is set, not built (the render audit's §2c).
+  const later = hidden.length
+    ? `${describeCells(hidden)}: surface hidden, built when it or its wireframe is shown (keys 3 to 5, or Display)` : '';
+  statusEl.textContent = hidden.length === changed.length ? `Set ${later}`
+    : `Rebuilt ${changed.length - hidden.length} cell(s)${later ? `; ${later}` : ''}`;
 }
 
 /**
@@ -3937,6 +3950,37 @@ async function drawToScene(record, {
   };
 
   /**
+   * The surface left unbuilt while hidden (obtain's `deferred`): what the cell shows is
+   * drawn as with a surface, and the surface is built once it or its wireframe shows
+   * (onStateChange).  A surface of other settings or another load is taken off, so it
+   * never shows in its place.  Answers 'hidden'.
+   */
+  const deferSurface = async () => {
+    record.surfaceDeferred = true;
+    renderer.removeMesh(record.key);
+    renderer.removePoints(waitingKey(record));
+    // An error said about the settings before does not hold for these, which are not built.
+    clearRenderError(record);
+    record.renderFailure = null;
+    await refreshExtras(record, { early });
+    if (!current()) return 'skipped';
+    fetchLayersAhead(record);
+    renderer.setStyle(record.key, { visible: record.visible });
+    // Framed as a build that drew no surface is, on what it left shown.
+    if (record.visible && !restoring && !display?.holdLimits && renderer.seesAnything() === false
+        && renderer.showsCell(record.key)) {
+      renderer.resetView();
+      if (framing) {
+        framing.done = true;
+        framing.camera = renderer.cameraState();
+      }
+    }
+    persist();
+    debounced('graph-sync', () => syncGraph().catch(() => {}), 800);
+    return 'hidden';
+  };
+
+  /**
    * The surface for `asked` (this tab's cache, else the server) as
    * `{ mesh, options, fetched }`, or null once this draw is retired.  Throws
    * what the build threw.  `options` are what was built: an outline raster too
@@ -3952,6 +3996,10 @@ async function drawToScene(record, {
     const grid = flat ? gridTokenOf(record.source) : '';
     let cacheKey = meshCacheKey(record, effectiveSignature(withIplMethod(opts, depthMethod, flat, grid)));
     let mesh = meshCache.get(cacheKey);
+    // Neither the surface nor its wireframe shows (keys 1 and 2, or Display): it is not
+    // estimated, built or downloaded until one does (the render audit's §2c).  One this
+    // tab holds costs nothing, and is drawn hidden as before.
+    if (!mesh && !wantsSurface((state.neurons.get(record.key) ?? record).display)) return { deferred: true, options: opts };
     if (!mesh && !verbatim && CURVE_METHODS.has(opts.method)) {
       // Held to the server's estimate before anything is built: a Voxel size too
       // fine for this cell is built at the finest that fits it, and a notice says so.
@@ -3992,6 +4040,8 @@ async function drawToScene(record, {
     try {
       got = await obtain(options);
       if (!got) return 'skipped';
+      if (got.deferred) return await deferSurface();
+      record.surfaceDeferred = false;
       if (!got.mesh.n_faces) failure = failureOf({ empty: true });
     } catch (error) {
       if (error?.aborted) return 'skipped';
@@ -5985,7 +6035,10 @@ function debounced(key, fn, ms = SETTLE_MS) {
  */
 const serverCopy = new ServerCopy({
   storage: browserStore('localStorage'),
-  onChange: () => renderNeuronListWhenIdle(),
+  onChange: () => {
+    renderNeuronListWhenIdle();
+    compare?.savedRendersChanged?.();
+  },
   onError: (text) => flareStatus(text),
 });
 
@@ -6055,7 +6108,10 @@ function renderMenuContext() {
     where: () => serverCopy.where(),
     status: (text) => { statusEl.textContent = text; statusEl.className = 'status'; },
     flare: (text) => flareStatus(text),
-    changed: () => renderNeuronList(),
+    changed: () => {
+      renderNeuronList();
+      compare?.savedRendersChanged?.();
+    },
   };
 }
 
@@ -6419,7 +6475,7 @@ function readingFrom(source, cell, strip) {
 function stopLoad(started) {
   for (const key of started) {
     const record = state.neurons.get(key);
-    if (record && !renderer.meshes.has(key)) discardCell(record);
+    if (record && !renderer.meshes.has(key) && !record.surfaceDeferred) discardCell(record);
   }
   renderNeuronList();
   persist();

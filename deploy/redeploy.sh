@@ -71,7 +71,27 @@ APP_URL=http://127.0.0.1:8765
 PUBLIC_URL=${SBFSEM_URL:-https://sbfsem-tools.com}
 SSH=(ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=15 "$HOST")
 STATE_DIR=$(mktemp -d)
-trap 'rm -rf "$STATE_DIR"' EXIT
+
+# One deploy at a time from this machine, whichever checkout or worktree runs
+# it: the lock lives in the repository's shared git directory.  Two at once
+# tested trees that did not hold each other's release, and the second upload
+# took the first one's off production (2026-12-16).  The lock is held from the
+# tests to the end, so a second deploy waits for nothing: it stops and says who
+# holds it.  A lock whose process has gone is taken over.
+DEPLOY_LOCK="$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$REPO_ROOT/.git")/sbfsem-deploy.lock"
+if ! mkdir "$DEPLOY_LOCK" 2>/dev/null; then
+    holder=$(cat "$DEPLOY_LOCK/owner" 2>/dev/null || true)
+    if [[ -n $holder ]] && kill -0 "${holder%% *}" 2>/dev/null; then
+        echo "Another deploy is running: $holder" >&2
+        echo "Wait for it to finish (and for its release to be on origin/main), then rebase and deploy." >&2
+        rm -rf "$STATE_DIR"
+        exit 4
+    fi
+    echo "    taking over a deploy lock left by a process that has gone: ${holder:-unknown}"
+    rm -rf "$DEPLOY_LOCK" && mkdir "$DEPLOY_LOCK"
+fi
+echo "$$ $REPO_ROOT $(sed -n 's/^version = "\(.*\)"$/\1/p' "$REPO_ROOT/pyproject.toml" | head -1) $(date -u +%H:%MZ)" > "$DEPLOY_LOCK/owner"
+trap 'rm -rf "$STATE_DIR" "$DEPLOY_LOCK"' EXIT
 
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 warn() { printf '    ! %s\n' "$*" >&2; }

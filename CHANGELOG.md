@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### One deploy at a time (2026-12-16)
+
+- `deploy/redeploy.sh` takes a lock in the repository's shared git directory before its tests and keeps it to the end, so a second deploy from any checkout or worktree of this machine stops at once and says which worktree and version hold it. A lock whose process has gone is taken over. Two deploys at once had tested trees that did not hold each other's release, and the second upload took the first's off production. With the check of the server's version before the upload (above), it is the second of two guards; neither tells two different trees with the same version apart, so release numbers are still handed out one at a time.
+
 ### A test no longer fails when two suites run at once (2026-12-16)
 
 - `tests/unit/test_build_stop.py::test_a_stopped_build_leaves_nothing_cached` compared every `sbfsem-stop-*` file in the system's temporary directory before and after a stopped build. That directory is shared, so a stop file written by a second suite running beside it failed the test: the gate of 2.136.0 had 2,641 passed and this one failed, and the file passed alone. It now records the stop files its own builds are given (`facade._stop_file`) and checks that those are gone, and that a build in a process got one. No change to the program.
@@ -89,6 +93,29 @@
 - **The project has a public home, <https://github.com/jameskuch/wired-em>, under the name Wired** ("visual tools for connectomics"). Each release is published there from the private repository by `tools/publish_public.py`. It leaves out the development notes, the AI-session files, colleagues' account names on the site and a paper we may not redistribute (`.public-exclude`), and replaces the server's address (`.public-scrub`). It refuses to publish when anything private or shaped like a credential is left, when a file is over 50 MB, or when a link points at a file it left out. Only committed work is published. The site, the library (`sbfsem`), its commands and the domain keep their names for now.
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
+
+## 2.149.0 — 2026-12-16
+
+### A hidden surface is not built until it is shown
+
+The render audit's §2c, its last piece that needed no decision. Keys 1 and 2 show a cell's skeleton and annotations without its surface, and Display can hide the surface and its wireframe, but the surface was built on the server and downloaded all the same: on a load, a restore, an Apply, Update from Viking.
+
+- **A cell whose surface and wireframe are both hidden is set, not built.** Its skeleton, annotations and the rest are drawn as before; the server is asked for no surface. A surface this tab already holds is drawn hidden as before, since it costs nothing.
+- **Shown, it is built**: key 3, 4 or 5, Show surface or Show wireframe in its panel, or an Undo that shows it. It is built with the settings the cell has then, and shows in the render queue like any build.
+- **Apply says so**: `Set c943: surface hidden, built when it or its wireframe is shown (keys 3 to 5, or Display)`, or `Rebuilt N cell(s); …` when some were built. A surface of the settings before is taken off, so it never shows in place of the new one.
+- A reload or Restore with the surfaces hidden asks for none; a load's Stop keeps a cell whose surface waits, as it keeps one with a surface on screen.
+- New: `state.js` `wantsSurface` (`tests/js/test_state.mjs`, 1 new, 21 in all); `app.js` `drawToScene` defers the build and draws the rest (`deferSurface`), the display change builds it. `tools/check_app.py --only hiddensurface` (new) 11 of 11 on c943: Apply under key 1 asks for no surface, 3 builds it with the new settings, the wireframe alone builds it, a restore with key 1 asks for none and 5 builds it. `showpresets`, `draws`, `waiting` and `undo` 32 of 32.
+
+## 2.148.0 — 2026-12-16
+
+### A Render compare layer can be set to a render saved for its cell
+
+The render audit's last open piece of §2b. The renders a person saves for a cell under names (the Render list beside Look, 2.114.0) were for the 3D render only: putting "fine soma" beside "export" in Render compare meant setting each layer's options by hand.
+
+- **A layer's technique list has a Saved for c943 group**, after the techniques and before Custom… and Difference. It lists the cell's renders saved under names and its Remembered render when that is not the default, for the cell the layer shows (the compared cell, or another loaded cell a layer was given, by volume and ID). Picking one gives the layer that render's options, Voxel size and all, as the panel's bridges do; Compare builds it.
+- **The layer is called by its name** while its options are the same: its chip says *fine soma*, its editor `"fine soma" · Voxel remesh`, and the status line `Pane 1 now uses "fine soma", saved for c943 (Voxel remesh).` An edit in the layer makes it its technique again, and setting it back brings the name back. A render renamed or deleted in the Render list is renamed or gone in the layers at once, and the lists follow when the server's copy of the person's renders arrives, a cell is loaded or let go of, or the tab is shown again.
+- A saved render that needs MeshLab (Screened Poisson, or a MeshLab Finish) is greyed out with the reason where the server has none, as its technique is. A Difference lists none. Nothing new is saved: a layer keeps its options, as before, and its name is read from them.
+- New in `namedrenders.js`: `savedForLayer`, `savedMatch`, `renderRequires` (`tests/js/test_namedrenders.mjs`, 3 new, 12 in all). `compare.js` takes a `savedRenders` hook (`app.js`). `tools/check_app.py --only comparenamed` (new) 13 of 13 on c943; `compare`, `compareoptions`, `comparestate`, `comparesave`, `namedrenders`, `comparekeys` and `comparetoolbar` 74 of 74.
 
 ## 2.147.0 — 2026-12-16
 

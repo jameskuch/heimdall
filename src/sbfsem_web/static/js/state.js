@@ -292,6 +292,17 @@ export function shiftChanged(a, b) {
   return SHIFT_KEYS.some((k) => a[k] !== b[k]);
 }
 
+/**
+ * Whether a cell's display shows its surface at all: the surface or its wireframe (the
+ * render audit's §2c, 2.149.0).  A surface neither shows is not built (app.js
+ * `drawToScene`): keys 1 and 2 show the skeleton and annotations alone, and a cell drawn
+ * so was built on the server and downloaded for nothing.  It is built once one shows.
+ */
+export function wantsSurface(display) {
+  const d = normalizeDisplay(display);
+  return !!(d.showSurface || d.showWireframe);
+}
+
 export function displayNeedsRefetch(before, after) {
   const a = normalizeDisplay(before);
   const b = normalizeDisplay(after);

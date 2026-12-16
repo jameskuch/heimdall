@@ -609,6 +609,16 @@ workspace or a saved session (those keep the render each cell is drawn with). Ch
 cell loads as before, with its Remembered render if it has one. To load it with a
 named render, choose it, then **Remember**.
 
+**A saved render in Render compare** (2.148.0). A layer's technique list, in the
+editor its chip opens, has a **Saved for c943** group under the techniques: the
+renders saved for the layer's cell under names, and its Remembered render when that is
+not the default. Picking one gives the layer that render's options, Voxel size and
+all, and **Compare** builds it. While its options stay the same the layer is called
+by the render's name, on its chip and in its editor; change one of them and it is
+called by its technique again. Rename or delete a render in the cell's Render list and
+the layers follow. A saved Screened Poisson is greyed out where the server has no
+MeshLab.
+
 A reload, a Restore and an opened workspace bring each cell back with the render it
 was saved with. Before 2.77.0 they seeded Voxel remesh, Original and Tube again on
 a cell with traced outlines, so one chosen on such a cell came back as Hybrid or
@@ -3090,6 +3100,13 @@ for in the background, one cell at a time, and kept. On Inferior Monkey c1178 th
 skeleton took 0.7 s to arrive the first time it was shown before; drawing it from
 what is in hand takes 13 ms. The annotation wireframe and the synapse markers are not
 fetched ahead (the presets do not show them); once shown, each is kept.
+
+Since 2.149.0 a surface that neither shows nor is drawn as a wireframe is not built.
+Load, restore or Apply with `1` or `2` on (or Show surface and Show wireframe both off)
+and the server is asked for the skeleton and the annotations only; Apply says
+*surface hidden, built when it or its wireframe is shown*. Press `3`, `4` or `5`, or
+show the surface or the wireframe in the cell's panel, and it is built then, with the
+settings the cell has. A surface this tab already holds is kept and shows at once.
 
 ### Where a turn pivots, and choosing the point
 

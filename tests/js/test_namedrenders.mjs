@@ -140,6 +140,38 @@ test('a render matches on what it draws, not on options its technique does not u
   assert.ok(!nr.drawnWith(a, voxel(0.2)));
 });
 
+test('Render compare offers a layer the remembered and named renders, not the default', () => {
+  const base = voxel(0);
+  const named = [{ name: 'fine soma', options: voxel(0.1), saved: '2026-12-16T07:00:00.000Z' },
+    { name: 'export', options: poisson, saved: null }];
+  const { choices } = nr.renderChoices({ render: base, base, remembered: voxel(0.3), named });
+  const saved = nr.savedForLayer(choices);
+  assert.deepEqual(saved.map((s) => s.id), ['remembered', 'named:fine soma', 'named:export']);
+  assert.deepEqual(saved.map((s) => s.label), ['Remembered', 'fine soma', 'export']);
+  assert.equal(saved[1].title, 'Saved 2026-12-16');
+  assert.equal(saved[2].options.method, 'poisson');
+  // No remembered render that differs, nothing named: nothing to offer.
+  assert.deepEqual(nr.savedForLayer(nr.renderChoices({ render: base, base, named: [] }).choices), []);
+  assert.deepEqual(nr.savedForLayer(null), []);
+});
+
+test('a layer is named after the first saved render it draws the same as', () => {
+  const saved = [{ id: 'named:a', label: 'a', options: voxel(0.1) }, { id: 'named:b', label: 'b', options: poisson }];
+  // A pane's options carry its view fields too; they do not count.
+  assert.equal(nr.savedMatch(saved, { ...voxel(0.1), flat_shading: true })?.id, 'named:a');
+  assert.equal(nr.savedMatch(saved, normalizeRender({ ...poisson, voxel_smooth_um: 1.5 }))?.id, 'named:b');
+  assert.equal(nr.savedMatch(saved, voxel(0.2)), null);
+  assert.equal(nr.savedMatch([], voxel(0.1)), null);
+  assert.equal(nr.savedMatch(saved, null), null);
+});
+
+test('a render needs MeshLab under Screened Poisson or a MeshLab Finish', () => {
+  assert.equal(nr.renderRequires(poisson), 'meshlab');
+  assert.equal(nr.renderRequires(normalizeRender({ ...voxel(0.1), meshlab: 'qem' })), 'meshlab');
+  assert.equal(nr.renderRequires(voxel(0.1)), null);
+  assert.equal(nr.renderRequires(null), null);
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

@@ -161,3 +161,29 @@ export function renderChoices({ render, base, remembered = null, named = [], def
     unsaved: hit ? null : customRender(render, base).changes,
   };
 }
+
+/**
+ * What Render compare offers a layer from its cell's Render list (2.148.0): the render
+ * Remember keeps when it is not the cell's default, then the renders saved under names, as
+ * `[{ id, label, title, options }]` (ids 'remembered' and `named:<name>`).  The default is
+ * left out: a layer's techniques are where it starts from.
+ */
+export function savedForLayer(choices) {
+  return (choices ?? []).filter((c) => c.id === 'remembered' || c.group === 'named').map((c) => ({
+    id: c.group === 'named' ? `named:${c.name}` : 'remembered',
+    label: c.label,
+    title: c.title || '',
+    options: c.options,
+  }));
+}
+
+/** The first of `saved` that `options` draw the same as (every option either uses), or null. */
+export function savedMatch(saved, options) {
+  if (!options) return null;
+  return (saved ?? []).find((s) => drawnWith(options, s.options)) ?? null;
+}
+
+/** The server feature a render needs ('meshlab': Screened Poisson or a MeshLab Finish), or null. */
+export function renderRequires(options) {
+  return options?.method === 'poisson' || (options?.meshlab && options.meshlab !== 'none') ? 'meshlab' : null;
+}
