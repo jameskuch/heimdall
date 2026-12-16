@@ -27,6 +27,7 @@ import tempfile
 import threading
 import time
 import uuid
+import weakref
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
@@ -126,6 +127,7 @@ from ..geometry.poisson import (
     plan_detail,
     poisson_raw_budget,
     reconstruct,
+    surface_area,
 )
 from ..geometry.primitives import synapse_ellipsoids, synapse_spheres
 from ..geometry.segmentation import dendrite_segmentation
@@ -870,17 +872,16 @@ def _hybrid_token(method: str, options: dict, neuron: Neuron | None) -> str | No
 
 
 def _poisson_plan_token(method: str, options: dict) -> str | None:
-    """``poisson-plan:depth`` for a Screened Poisson build with Tube depth on.
-    Until 2.64.0 its plan counted Tube depth's slices in the surface it priced
-    (:func:`~sbfsem.geometry.poisson.plan_detail`) and solved at a coarser
-    detail; that surface may be on disk under the same options.  A build with
-    Tube depth off plans as it did and keeps its key (CLAUDE.md ground rule 12,
-    as :func:`_budget_token`)."""
+    """``poisson-plan:area`` for every Screened Poisson build (CLAUDE.md ground
+    rule 12, as :func:`_budget_token`).  Its plan prices the surface with
+    :func:`~sbfsem.geometry.poisson.surface_area` since 2.137.0, 0.4 to 0.9 times
+    the summed perimeters before (1.26 on RPC1 c2628, which skips sections).  A cell whose detail the raw budget
+    set is solved finer, and a surface on disk under the same options may be the
+    old one.  ``poisson-plan:depth`` (2.64.0 to 2.131.x) was Tube depth's: its
+    slices are still left out of the plan, so that key is not needed again."""
     if str(method).lower() != "poisson":
         return None
-    if float(options.get("tube_depth_um") or 0.0) <= 0.0:
-        return None
-    return "poisson-plan:depth"
+    return "poisson-plan:area"
 
 
 def curve_averaging(method: str, options: Mapping[str, Any]) -> bool:
@@ -1355,6 +1356,13 @@ class SbfsemService:
         # answers the next.  Each graph has its own lock so a slow Viking
         # fetch does not hold up unrelated requests.
         self._link_graphs: dict[str, tuple[LinkGraph, threading.Lock]] = {}
+        # The surface a Screened Poisson build of a cell would draw, by the
+        # outline settings it was read with: up to 2 s on a large cell (RPC1
+        # c2628), which the build gate's price would otherwise pay at every
+        # request.  A reload or a move makes a new Neuron, and its entry goes
+        # with the old one.
+        self._poisson_areas: weakref.WeakKeyDictionary[Neuron, dict[tuple, float]] = (
+            weakref.WeakKeyDictionary())
         # What a Closed curve or Hybrid render would cost, answered before it is
         # built (sbfsem.service.estimate), and the raster counts builds leave it.
         self._estimator = CostEstimator(
@@ -2615,14 +2623,20 @@ class SbfsemService:
         budget = poisson_raw_budget(faces)
         raw = budget
         try:
+            outline = (float(options.get("curve_bridge_um", BRIDGE_UM)),
+                       float(options.get("curve_link_bridge_um", LINK_BRIDGE_UM)),
+                       float(options.get("tube_depth_um", 0.0) or 0.0))
             annotations, _how = _curve_outlines(
-                neuron, discs=True,
-                bridge_um=float(options.get("curve_bridge_um", BRIDGE_UM)),
-                link_bridge_um=float(options.get("curve_link_bridge_um", LINK_BRIDGE_UM)),
-                depth_um=float(options.get("tube_depth_um", 0.0) or 0.0))
+                neuron, discs=True, bridge_um=outline[0], link_bridge_um=outline[1],
+                depth_um=outline[2])
             if annotations:
-                plan = plan_detail(annotations, float(neuron.volume_scale[2]) / 1e3,
-                                   float(options.get("poisson_um", 0.0) or 0.0), raw_budget=budget)
+                dz = float(neuron.volume_scale[2]) / 1e3
+                areas = self._poisson_areas.setdefault(neuron, {})
+                key = (positions_token(neuron), len(annotations), *outline)
+                if key not in areas:
+                    areas[key] = surface_area(annotations, dz)
+                plan = plan_detail(annotations, dz, float(options.get("poisson_um", 0.0) or 0.0),
+                                   raw_budget=budget, area_um2=areas[key])
                 raw = min(plan.raw_faces, budget)
         except (KeyError, ValueError, TypeError):
             raw = budget

@@ -199,14 +199,10 @@ def _section_of(z_um: float, dz: float) -> int:
     return int(round(float(z_um) / dz))
 
 
-def section_rings(rings_by_annotation: Sequence[Sequence[np.ndarray]]) -> list[tuple[np.ndarray, bool]]:
-    """The boundary of one section's region: the union of its annotations'
-    outlines, each given as its rings (the outline, then its cut-outs), as
-    ``(ring, is_hole)`` pairs.  Overlapping outlines (a disc's circle inside the
-    run of its link, two touching processes, a soma traced twice) would
-    otherwise put points inside the cell facing out, and the solver closes a
-    shell around each such sheet: Inferior c1178 came out in 397 pieces
-    without the union."""
+def section_region(rings_by_annotation: Sequence[Sequence[np.ndarray]]):
+    """One section's region as a shapely geometry: the union of its annotations'
+    outlines, each given as its rings (the outline, then its cut-outs); ``None``
+    when none has three points."""
     polygons = []
     for rings in rings_by_annotation:
         rings = [np.asarray(r, dtype=float).reshape(-1, 2) for r in rings]
@@ -216,8 +212,21 @@ def section_rings(rings_by_annotation: Sequence[Sequence[np.ndarray]]) -> list[t
         shape = shapely.make_valid(Polygon(rings[0], [r for r in rings[1:] if len(r) >= 3]))
         polygons.append(shape)
     if not polygons:
+        return None
+    return shapely.union_all(polygons) if len(polygons) > 1 else polygons[0]
+
+
+def section_rings(rings_by_annotation: Sequence[Sequence[np.ndarray]]) -> list[tuple[np.ndarray, bool]]:
+    """The boundary of one section's region: the union of its annotations'
+    outlines, each given as its rings (the outline, then its cut-outs), as
+    ``(ring, is_hole)`` pairs.  Overlapping outlines (a disc's circle inside the
+    run of its link, two touching processes, a soma traced twice) would
+    otherwise put points inside the cell facing out, and the solver closes a
+    shell around each such sheet: Inferior c1178 came out in 397 pieces
+    without the union."""
+    union = section_region(rings_by_annotation)
+    if union is None:
         return []
-    union = shapely.union_all(polygons) if len(polygons) > 1 else polygons[0]
     out: list[tuple[np.ndarray, bool]] = []
     for part in shapely.get_parts(union):
         if not isinstance(part, Polygon) or part.is_empty:
@@ -372,13 +381,62 @@ class PoissonPlan:
     raw_faces: int
 
 
+def surface_area(annotations, dz_um: float, *, reach_um: float = REACH_UM,
+                 spline_points: int = 20) -> float:
+    """About the area, in square microns, of the surface the solver draws over
+    ``annotations``.  Each section's region is the union of its outlines
+    (:func:`section_region`, as the samples are read).  Between a section and the
+    next one with outlines, at most ``reach_um`` away (the bridge
+    :func:`lateral_points` reads slopes across), the surface is a slope:
+    √(wall² + step²), the wall being the two regions' mean perimeter times the
+    distance between them and the step the area of their symmetric difference.
+    That is a frustum's side exactly, and a cylinder's when the step is 0.  A
+    section with no such neighbor on a side is closed there by its region, a lid.
+
+    2.64.0 summed every outline's perimeter times the section thickness, times
+    1.25.  Overlapping outlines (a disc's circle inside its link's run) were
+    counted each time, skipped sections were left out, and the slopes between
+    sections were a fixed share: 0.84 to 2.36 times what was drawn on ten cells
+    solved on production with no Face cap (2026-12-16).  This is 0.89 to 1.08
+    times on nine of them and 1.34 on the smallest (Inferior c943, 107 um2).  Tube depth's slices
+    (``depth_slice``) are left out, as in :func:`plan_detail`."""
+    dz = float(dz_um)
+    rings: dict[int, list] = {}
+    for a in annotations:
+        if getattr(a, "depth_slice", False):
+            continue
+        rings.setdefault(_section_of(a.z_um, dz), []).append(a.rings(spline_points))
+    regions = {}
+    for k, section in rings.items():
+        region = section_region(section)
+        if region is not None and region.area > 0:
+            regions[k] = region
+    sections = sorted(regions)
+    reach = max(1, int(round(float(reach_um) / dz)))
+    area = 0.0
+    for i, k in enumerate(sections):
+        here = regions[k]
+        if i == 0 or k - sections[i - 1] > reach:
+            area += here.area
+        if i + 1 == len(sections) or sections[i + 1] - k > reach:
+            area += here.area
+            continue
+        above = sections[i + 1]
+        there = regions[above]
+        wall = 0.5 * (here.length + there.length) * (above - k) * dz
+        step = shapely.symmetric_difference(here, there).area
+        area += math.hypot(wall, step)
+    return float(area)
+
+
 def plan_detail(annotations, dz_um: float, asked_um: float = 0.0, *,
-                raw_budget: int = MAX_RAW_FACES, spline_points: int = 20) -> PoissonPlan:
+                raw_budget: int = MAX_RAW_FACES, spline_points: int = 20,
+                area_um2: float | None = None) -> PoissonPlan:
     """The octree detail for ``annotations``: ``asked_um`` when it is set and
     the triangles it would draw fit ``raw_budget``, else the automatic detail
     (half the radius of the thinnest 2 % of processes, at most
     ``MAX_AUTO_DETAIL_UM``) coarsened until they do.  The surface's area is
-    estimated from the outlines' perimeters times the section thickness.
+    :func:`surface_area`'s, or ``area_um2`` when a caller has it already.
 
     Tube depth's slices (``depth_slice``) are left out of both.  They lie over
     the outlines of the sections a link reaches, so adding their perimeters
@@ -390,23 +448,15 @@ def plan_detail(annotations, dz_um: float, asked_um: float = 0.0, *,
     detail is read from (c943: 0.066 to 0.076 µm).  Without them the plan is
     the one the same cell gets with Tube depth off; the area drawn with it on
     was 5 % less to 14 % more on c262, c1178, c4555, c8232 and c943."""
-    dz = float(dz_um)
-    perimeter = 0.0
     radii = []
     for a in annotations:
         if getattr(a, "depth_slice", False):
             continue
-        ring = np.asarray(a.rings(spline_points)[0], dtype=float)
-        if len(ring) >= 3:
-            closed = np.vstack([ring, ring[:1]])
-            perimeter += float(np.hypot(*np.diff(closed, axis=0).T).sum())
         r = a.equivalent_radius()
         if r > 0:
             radii.append(r)
-    # The sides, plus about as much again for the lids and the slopes between
-    # sections a cell's outlines leave out (c262: 1,529 um2 drawn, 1,251 um2
-    # of sides).
-    area = 1.25 * perimeter * dz
+    area = (float(area_um2) if area_um2 is not None
+            else surface_area(annotations, dz_um, spline_points=spline_points))
     if float(asked_um) > 0:
         detail, reason = float(asked_um), "asked"
     else:

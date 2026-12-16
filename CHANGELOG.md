@@ -86,6 +86,33 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.137.0 — 2026-12-16
+
+### Screened Poisson prices its surface from each section's union and the slopes between
+
+The render audit's last open estimate: Screened Poisson's plan sizes its detail from the area it expects to draw, and on a large cell that area decides the default detail. 2.64.0 took it as every outline's perimeter times the section thickness, times 1.25. Overlapping outlines (a disc's circle inside its link's run) were counted each time, and the slopes between sections were a fixed share.
+
+- **Measured on production, no Face cap, at each cell's planned detail** (2026-12-16): the old area was 0.84 to 2.36 times the area drawn on ten cells. The triangles per area were steady, 2.57 to 2.93 per (detail µm)⁻² against the plan's 2.9, so the area alone was off. Most cells the budget limited drew 1.25 to 2.36 million raw triangles where the budget allowed 3 million; RPC1 c2628, whose area was underestimated, drew 3.56 million, past it.
+- **The area now** (`poisson.surface_area`) is each section's region (the union of its outlines, as the solver's points are read) and, between a section and the next one with outlines at most 1 µm away (the bridge the slopes are read across, `REACH_UM`), a slope: √(wall² + step²), the wall the two regions' mean perimeter times the distance between them and the step their symmetric difference. That is a cone's side exactly. A section with no neighbor in reach is closed by a lid.
+
+  | Cell | Drawn µm² | Old estimate | New estimate |
+  |---|---|---|---|
+  | Inferior Monkey c943 | 107 | 1.95 × | 1.34 × |
+  | RPC2 c774 | 549 | 1.57 × | 0.96 × |
+  | RPC1 c262 | 1,520 | 1.23 × | 1.08 × |
+  | Inferior Monkey c1178 | 3,887 | 1.20 × | 1.06 × |
+  | Inferior Monkey c8232 | 2,166 | 1.54 × | 0.89 × |
+  | Inferior Monkey c4555 | 2,404 | 1.67 × | 0.91 × |
+  | RC1 c476 | 2,234 | 1.42 × | 0.89 × |
+  | Inferior Monkey c5035 | 2,564 | 1.94 × | 0.94 × |
+  | Inferior Monkey c18269 | 2,573 | 2.36 × | 0.96 × |
+  | RPC1 c2628 | 4,233 | 0.84 × | 1.06 × |
+
+- **What changes in a default build:** a cell the old area held coarser now gets the automatic detail, or the 3 million raw triangles the Face cap's budget always meant. Inferior Monkey c8232 0.057 → 0.051 µm, c4555 0.062 → 0.053, c5035 0.069 → 0.052, c18269 0.077 → 0.049, RC1 c476 0.055 → 0.049, RPC1 c262 0.042 → 0.040; c943, c1178 and RPC2 c774 are unchanged. RPC1 c2628, which skips 2 to 5 sections 65 times, is planned coarser, 0.059 → 0.066 µm: its skipped sections were left out of the old sum, and the solver draws across them, so at 0.059 it drew 3.56 million raw triangles where the budget meant 3. A build at the full budget took 106 s on production (RPC1 c262, 2.36 million raw), and the build gate's price for one is what it was (2,900 MB).
+- Every Screened Poisson surface gets a new key (`poisson-plan:area`, CLAUDE.md ground rule 12) and is built again when next asked for; no other technique's is.
+- The area takes up to 2 s on a large cell (RPC1 c2628: 0.8 s uniting the sections, 0.9 s their differences). The build gate's price reads it once per cell and outline setting (`SbfsemService._poisson_areas`).
+- Tests: `tests/unit/test_poisson.py`, a cylinder's and a cone's area, overlapping outlines counted once, skipped sections bridged within reach and closed beyond it, and the price reading a cell's area once.
+
 ## 2.136.0 — 2026-12-16
 
 ### Completeness, the Synapse check, NEURON's .hoc and a data snapshot to cite

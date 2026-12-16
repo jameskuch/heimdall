@@ -138,16 +138,51 @@ def test_tube_depth_slices_are_left_out_of_the_plan():
     want = poisson.plan_detail(plain, DZ, raw_budget=budget)
     got = poisson.plan_detail(deep, DZ, raw_budget=budget)
     assert got == want
-    # Counted, the slices would have moved it.
+    # Counted, the slices would have moved it (1.39 times the area since the
+    # sections' union, 2.137.0's area rule, which merges those over outlines).
     counted = [replace(a, depth_slice=False) for a in deep]
-    assert poisson.plan_detail(counted, DZ, raw_budget=budget).area_um2 > 1.5 * want.area_um2
+    assert poisson.plan_detail(counted, DZ, raw_budget=budget).area_um2 > 1.25 * want.area_um2
 
 
-def test_only_a_poisson_build_with_tube_depth_gets_a_new_key():
-    assert _poisson_plan_token("poisson", {"tube_depth_um": 0.66}) == "poisson-plan:depth"
-    assert _poisson_plan_token("poisson", {"tube_depth_um": 0.0}) is None
-    assert _poisson_plan_token("poisson", {}) is None
+def test_the_area_of_a_cylinder_and_a_cone_is_their_surface():
+    # 41 sections of a 1 um circle: the side over 40 steps and two lids.
+    r, n = 1.0, 41
+    want = 2 * np.pi * r * (n - 1) * DZ + 2 * np.pi * r * r
+    assert poisson.surface_area(stack([r] * n), DZ) == pytest.approx(want, rel=0.01)
+    # A cone from 2 um to 0.5 um: a frustum's side, slope and all, and its lids.
+    radii = np.linspace(2.0, 0.5, n)
+    slant = np.hypot((n - 1) * DZ, 2.0 - 0.5)
+    want = np.pi * (2.0 + 0.5) * slant + np.pi * (2.0 ** 2 + 0.5 ** 2)
+    assert poisson.surface_area(stack(radii), DZ) == pytest.approx(want, rel=0.01)
+
+
+def test_the_area_counts_overlapping_outlines_once():
+    # A disc's circle inside its link's run, on every section: the union is the run.
+    run = stack([1.0] * 20)
+    inner = stack([0.4] * 20, center=(0.3, 0.0))
+    assert poisson.surface_area(run + inner, DZ) == pytest.approx(
+        poisson.surface_area(run, DZ), rel=1e-9)
+
+
+def test_the_area_bridges_skipped_sections_within_reach():
+    # Every third section traced (RPC1 c2628 skips 2 to 5): one side, two lids.
+    traced = [a for a in stack([1.0] * 31) if (a.z_section - 100) % 3 == 0]
+    whole = poisson.surface_area(stack([1.0] * 31), DZ)
+    assert poisson.surface_area(traced, DZ) == pytest.approx(whole, rel=0.01)
+    # Two stacks farther apart than the reach are closed at both ends each.
+    far = stack([1.0] * 5) + stack([1.0] * 5, first=100 + 5 + int(poisson.REACH_UM / DZ) + 2)
+    lids = 4 * np.pi
+    sides = 2 * 2 * np.pi * 4 * DZ
+    assert poisson.surface_area(far, DZ) == pytest.approx(lids + sides, rel=0.01)
+
+
+def test_every_poisson_build_and_no_other_gets_the_area_key():
+    # The area rule can move any Screened Poisson plan the raw budget limits.
+    assert _poisson_plan_token("poisson", {"tube_depth_um": 0.66}) == "poisson-plan:area"
+    assert _poisson_plan_token("poisson", {"tube_depth_um": 0.0}) == "poisson-plan:area"
+    assert _poisson_plan_token("poisson", {}) == "poisson-plan:area"
     assert _poisson_plan_token("closedcurve", {"tube_depth_um": 0.66}) is None
+    assert _poisson_plan_token("voxel2", {}) is None
     assert _poisson_plan_token("hybrid", {"tube_depth_um": 0.66}) is None
 
 
@@ -223,6 +258,37 @@ def test_the_build_gate_prices_the_solver_by_its_raw_triangles(c943):
         assert floor < peak() < floor + 750 * poisson.MAX_RAW_FACES / 1e6
         coarse = peak(poisson_um=0.2)
         assert floor < coarse < peak()
+    finally:
+        svc.close()
+
+
+def test_the_price_reads_a_cells_area_once_per_outline_setting(c943, monkeypatch):
+    """The area takes up to 2 s on a large cell, and the gate prices every request:
+    it is kept per cell and outline setting, and a reloaded cell reads it again."""
+    from sbfsem.service import facade
+
+    calls = []
+
+    def counted(annotations, dz_um, **kw):
+        calls.append(dz_um)
+        return poisson.surface_area(annotations, dz_um, **kw)
+
+    monkeypatch.setattr(facade, "surface_area", counted)
+    svc = facade.SbfsemService(offline=True)
+    try:
+        svc.add_neuron(c943)
+
+        def peak(**kw):
+            return svc.estimate_peak_mb(943, "i", method="poisson", curve_options=kw)
+
+        first = peak()
+        assert peak() == first and peak(poisson_um=0.2) < first and len(calls) == 1
+        peak(curve_bridge_um=0.5)
+        assert len(calls) == 2
+        neuron = svc.neuron(943, "i")
+        plan = poisson.plan_detail(facade._curve_outlines(neuron, discs=True)[0],
+                                   float(neuron.volume_scale[2]) / 1e3)
+        assert plan.area_um2 == pytest.approx(next(iter(svc._poisson_areas[neuron].values())))
     finally:
         svc.close()
 
