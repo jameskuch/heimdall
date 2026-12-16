@@ -27,6 +27,8 @@ from sbfsem.network.links import GLIAL, all_linked_neurons, count_linked_neurons
 from sbfsem.network.paths import (
     GLIAL_ADJACENCY,
     LinkGraph,
+    PathQuery,
+    find_paths,
     input_synapses,
     is_chemical,
     neuron_edges_from_structure_links,
@@ -156,11 +158,14 @@ def test_connectivity_tab_draws_one_glial_edge_from_neuron_to_glia():
     edges = {(e.source, e.target, e.synapse_type): e for e in neuron_edges_from_structure_links(LINKS)}
     assert (100, 300, "RibbonPre") in edges
     glial = edges[(100, 900, GLIAL_ADJACENCY)]
-    assert glial.n_synapses == 4 and not glial.bidirectional
+    assert glial.n_synapses == 4 and not glial.bidirectional and not glial.glial_reverse
     # Annotated the other way round, it still runs from the neuron to the glia.
     assert edges[(400, 900, GLIAL_ADJACENCY)].n_synapses == 1
     assert not any(t == 900 and kind != GLIAL_ADJACENCY for _, t, kind in edges)
-    assert not any(s == 900 for s, _, _ in edges)
+    # From the glia only its reverse, which "any type" never follows (2.164.0).
+    assert {(t, kind) for s, t, kind in edges if s == 900} == {(100, GLIAL_ADJACENCY), (400, GLIAL_ADJACENCY)}
+    assert all(e.glial_reverse for e in edges.values() if e.source == 900)
+    assert edges[(900, 100, GLIAL_ADJACENCY)].n_synapses == 4
     graph = LinkGraph()
     graph.add_edges(edges.values())
     graph.mark_expanded([100, 900])
@@ -182,3 +187,29 @@ def test_completeness_counts_no_glial_partner(tmp_path):
     assert partners[1000] == {300} and partners[1001] == set() and partners[1003] == set()
     muller = all_linked_neurons(_neuron(900, MULLER), _client(LINKS, tmp_path), resolve_labels=False)
     assert K._partners(muller)[9004] == {400}
+
+
+def test_a_query_from_the_glial_cell_finds_its_neurons_only_by_type():
+    """Becca, 2026-12-16: GlialAdjacency from Müller cell c9025, downstream, found nothing:
+    the edge ran only from the neuron.  Now it finds the neurons; "any type" still does not
+    walk out of the glia, so a default two-hop query is not flooded through Müller cells."""
+    graph = LinkGraph()
+    graph.add_edges(neuron_edges_from_structure_links(LINKS))
+    graph.mark_expanded([100, 300, 400, 900])
+
+    def ends(**kw):
+        search = find_paths(graph, PathQuery(**kw))
+        return sorted({p[-1] if kw.get("direction", "downstream") == "downstream" else p[0]
+                       for p in search.paths})
+
+    assert ends(hops=1, start_ids=[900], edge_patterns=[GLIAL_ADJACENCY]) == [100, 400]
+    assert ends(hops=1, start_ids=[900]) == []
+    assert ends(hops=1, start_ids=[900], edge_patterns=[GLIAL_ADJACENCY],
+                direction="upstream") == [100, 400]
+    # From the neuron, unchanged: one glial step to the Müller cell, under its type or any.
+    assert 900 in ends(hops=1, start_ids=[100], edge_patterns=[GLIAL_ADJACENCY])
+    assert 900 in ends(hops=1, start_ids=[100])
+    # Two hops of any type from the bipolar cell reach no neuron through the glia.
+    two = find_paths(graph, PathQuery(hops=2, start_ids=[100]))
+    assert not any(p[2] == 900 for p in two.paths if len(p) == 5)
+

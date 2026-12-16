@@ -94,6 +94,14 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.164.0 — 2026-12-16
+
+### A Connectivity query can start at a glial cell
+
+- **`GlialAdjacency` from Müller cell c9025 found nothing.** Becca Pfeiffer, after 2.163.0: the glial contact ran only from the neuron to the glial cell, so a query starting at the glial cell and going downstream had no edge to follow (upstream found the 67 cells). A glial contact now also runs from the glial cell to the neuron, and a hop whose edge pattern is typed, such as `GlialAdjacency`, follows it either way: one hop from c9025 finds its 67 neurons, downstream or upstream.
+- A hop of any type (an empty box) never steps from a glial cell to a neuron, so a default two-hop query from a neuron is not routed through a Müller cell's dozens of contacts. Queries from a neuron, its chemical outputs, input shares and every other count are unchanged.
+- `tests/unit/test_glial_adjacency.py`: a query from the glial cell by type, both ways, and none by any type (9 tests).
+
 ## 2.163.0 — 2026-12-16
 
 ### A Glial Adjacency is a glial contact, not a synapse

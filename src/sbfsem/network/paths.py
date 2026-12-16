@@ -102,6 +102,9 @@ class NeuronEdge:
     synapse_type: str
     links: list[tuple[int, int]] = field(default_factory=list)
     bidirectional: bool = False
+    #: A glial contact read from the glial cell to the neuron (2.164.0): followed only by a
+    #: hop whose edge pattern is typed, such as ``GlialAdjacency``, never by "any type".
+    glial_reverse: bool = False
 
     @property
     def key(self) -> tuple[int, int, str]:
@@ -182,18 +185,23 @@ def neuron_edges_from_structure_links(rows: Iterable[dict[str, Any]]) -> list[Ne
 
     A link with a Glial Adjacency at either end is a glial contact (2.163.0):
     one edge of type ``GlialAdjacency`` from the neuron to the glial cell,
-    whichever end Viking made the source, and no chemical synapse
+    whichever end Viking made the source, and its reverse from the glial cell to
+    the neuron (``glial_reverse``, 2.164.0), which a search follows only through a
+    hop whose edge pattern is typed, so a query can start at a Müller cell while
+    "any type" never walks out of glia; and no chemical synapse
     (:func:`is_chemical`), so a neuron's outputs and a hop's input share leave it
     out.  Before, the edge took the synapse's type and counted as one: 55 of the
     89 output synapses of RC1's CBb3 c1637 went to Müller cells.
     """
     edges: dict[tuple[int, int, str], NeuronEdge] = {}
 
-    def add(source: int, target: int, kind: str, pair: tuple[int, int], bidir: bool) -> None:
+    def add(source: int, target: int, kind: str, pair: tuple[int, int], bidir: bool,
+            glial_reverse: bool = False) -> None:
         key = (source, target, kind)
         edge = edges.get(key)
         if edge is None:
-            edge = edges[key] = NeuronEdge(source, target, kind, bidirectional=bidir)
+            edge = edges[key] = NeuronEdge(source, target, kind, bidirectional=bidir,
+                                           glial_reverse=glial_reverse)
         if pair not in edge.links:
             edge.links.append(pair)
 
@@ -213,6 +221,10 @@ def neuron_edges_from_structure_links(rows: Iterable[dict[str, Any]]) -> list[Ne
             if _glial_end(src) and not _glial_end(tgt):
                 s_parent, t_parent, pair = t_parent, s_parent, (pair[1], pair[0])
             add(s_parent, t_parent, GLIAL_ADJACENCY, pair, False)
+            # And from the glial cell to the neuron, so a query can start at the glial
+            # cell (Becca, 2.164.0: GlialAdjacency from Müller cell c9025 found nothing).
+            if s_parent != t_parent:
+                add(t_parent, s_parent, GLIAL_ADJACENCY, (pair[1], pair[0]), False, True)
             continue
         s_type = synapse_type_name(src.get("TypeID"), src.get("Tags"))
         bidir = bool(row.get("Bidirectional")) or _undirected(s_type)
@@ -269,7 +281,8 @@ class LinkGraph:
             if index is None:
                 index = len(self.edges)
                 self.edges.append(NeuronEdge(edge.source, edge.target, edge.synapse_type,
-                                             list(edge.links), edge.bidirectional))
+                                             list(edge.links), edge.bidirectional,
+                                             edge.glial_reverse))
                 self._index[edge.key] = index
                 self.out_edges.setdefault(edge.source, []).append(index)
                 self.in_edges.setdefault(edge.target, []).append(index)
@@ -448,6 +461,8 @@ def find_paths(
             for index in indices:
                 edge = graph.edges[index]
                 if not query.edge_matches(hop, edge.synapse_type):
+                    continue
+                if edge.glial_reverse and query.edge_patterns[hop] == ANY:
                     continue
                 nxt = edge.target if downstream else edge.source
                 if query.simple and nxt in path[0::2]:

@@ -4731,7 +4731,11 @@ Glial Adjacency (Viking type 267, RC1 and RPC1) at either end is one hop from
 the neuron to the glial cell lying against its synapse, whichever end Viking
 made the source. It is no chemical synapse, so a neuron's outputs and a hop's
 input share leave it out; `GlialAdjacency` in a hop box, or `MC.*` as the end,
-finds the glial cells. Before, the hop took the synapse's type: 55 of the 89
+finds the glial cells. Since 2.164.0 a query can also start at a glial cell:
+with `GlialAdjacency` in the hop box, a Müller cell finds the neurons it lies
+against, downstream or upstream (RC1's c9025: 67 cells). A hop of any type
+never steps out of a glial cell, so a default query is not routed through
+Müller cells. Before, the hop took the synapse's type: 55 of the 89
 output synapses of RC1's CBb3 c1637 went to Müller cells.
 Paths never visit a neuron twice unless asked (see *Allow repeats*
 below); Graffinity's own search allowed it, and a gap junction walked out
