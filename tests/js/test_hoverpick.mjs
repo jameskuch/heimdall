@@ -16,7 +16,7 @@ const jsDir = process.env.SBFSEM_JS_DIR
     'src', 'sbfsem_web', 'static', 'js');
 const {
   HOVER_REACH_UM, HOVER_REACH_Z_UM, discEntry, discGap, nearestAnnotation,
-  ON_RING_PX, HIDDEN_BEHIND_UM, behindSurface, ringUnder,
+  ON_RING_PX, HIDDEN_BEHIND_UM, behindSurface, ringUnder, Least,
 } = await import(pathToFileURL(path.join(jsDir, 'hoverpick.js')).href);
 
 const cases = [];
@@ -272,6 +272,49 @@ test('a ring drawn through the surface goes through its own cell\'s surface only
   behindSurface({ ...back, through: false }, 10, mine);
   behindSurface(back, null, mine);
   assert.deepEqual(asked, []);
+});
+
+// -- ties decided by rounding (2.132.0) -----------------------------------------
+
+test('two discs the ray passes equally near: the nearer the camera wins, whatever the rounding', () => {
+  // c1178's Locations 42756 (section 1069) and 42757 (1068), a ray through both: their gaps came
+  // out 2.8e-14 and 0 um, or 0 and 2.8e-14, and the last bit named one or the other.
+  const node = (id) => ({ id });
+  for (const [g56, g57] of [[2.842170943040401e-14, 0], [0, 2.842170943040401e-14]]) {
+    for (const order of [[56, 57], [57, 56]]) {
+      const least = new Least(() => true);
+      const offers = {
+        56: () => least.offer(521.9771659232783, 0.26, g56, null, node(42756)),
+        57: () => least.offer(521.9935522837078, 0.26, g57, null, node(42757)),
+      };
+      order.forEach((k) => offers[k]());
+      assert.equal(least.best().node.id, 42756, `gaps ${g56}, ${g57}, offered ${order}`);
+    }
+  }
+});
+
+test('two discs tied in gap and depth: the lower Location ID, in either order', () => {
+  for (const ids of [[7, 9], [9, 7]]) {
+    const least = new Least(() => true);
+    for (const id of ids) least.offer(100, 0.1, 0, null, { id });
+    assert.equal(least.best().node.id, 7);
+  }
+});
+
+test('a gap that is plainly smaller still wins over a nearer disc', () => {
+  const least = new Least(() => true);
+  least.offer(10, 0.5, 0.2, null, { id: 1 });
+  least.offer(10.1, 0.5, 0, null, { id: 2 });
+  assert.equal(least.best().node.id, 2);
+});
+
+test('a ray down through two stacked discs names the upper one, in either order of the list', () => {
+  // Identical discs a section apart, the ray from above passing through both near their middle.
+  const rows = [[0, 0, 0, 0.65, 11], [0, 0, 0.07, 0.65, 12]];
+  for (const list of [rows, [...rows].reverse()]) {
+    const found = nearestAnnotation([cell('a', list, [0.1, 0.2, 10], [0.001, 0.002, -1])], ortho());
+    assert.equal(named(found), 12);
+  }
 });
 
 let failed = 0;

@@ -138,12 +138,23 @@ export function discGap(cx, cy, cz, dx, dy, dz, radius, t) {
 }
 
 /**
+ * Two measures that differ by rounding alone (relative 1e-9): a ray through two discs
+ * passes each at a gap of 0 that comes out 0 or 2.8e-14 µm by the order of the sums
+ * (`discGap`), and that last bit decided between c1178's Locations 42756 and 42757, on
+ * sections 1068 and 1069, from one call to the next (2.132.0).
+ */
+function same(a, b) {
+  return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+}
+
+/**
  * The least of several by one measure with a tie: those within their `tie` of the
  * least `first` are held, and the least `second` among them wins (then the least
- * `first`).  Fed one at a time; `accept` is asked only of a candidate that could
- * still win.
+ * `first`, then the least Location ID, so the answer never hangs on rounding or on
+ * the order they came in).  Fed one at a time; `accept` is asked only of a candidate
+ * that could still win.
  */
-class Least {
+export class Least {
   constructor(accept) {
     this.accept = accept;
     this.first = Infinity;
@@ -163,10 +174,17 @@ class Least {
     let out = null;
     for (const h of this.held) {
       if (h.first > this.first + h.tie) continue;
-      if (!out || h.second < out.second || (h.second === out.second && h.first < out.first)) out = h;
+      if (!out || before(h, out)) out = h;
     }
     return out;
   }
+}
+
+/** Whether held candidate `h` wins over `out` (Least.best's order). */
+function before(h, out) {
+  if (!same(h.second, out.second)) return h.second < out.second;
+  if (!same(h.first, out.first)) return h.first < out.first;
+  return (h.node?.id ?? 0) < (out.node?.id ?? 0);
 }
 
 /**

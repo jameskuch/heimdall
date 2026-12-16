@@ -206,6 +206,35 @@ def set_show(c: Chrome, label: str, on: bool, seconds: float = 1.0) -> bool:
     return done == 'ok'
 
 
+def hide_rings(c: Chrome, keys) -> None:
+    """Turn off the annotations of the cells `keys`, each in its own panel, leaving the list as it was.
+
+    A cell's first load shows its annotations since 2.103.0, in the turn of its hue opposite its
+    surface's: a check that tells the cells apart by hue, or wants a surface alone under the
+    pointer, was written when they started hidden."""
+    row = "document.querySelector(`.neuron-item[data-key=\"${%s}\"]`)"
+    for key in keys:
+        here = row % json.dumps(key)
+        opened = js(c, f"(() => {{ const li = {here}; if (li.classList.contains('expanded')) return false; "
+                       "li.querySelector('.neuron-head').click(); return true; })()")
+        c.settle(2)
+        # Its sections start folded, and a folded section's boxes are not built (open_panel).
+        js(c, f"""[...{here}.querySelectorAll('.cell-section .section-head')].forEach((h) => {{
+            if (h.getAttribute('aria-expanded') !== 'true') h.click(); }}); true""")
+        c.wait_for(f"""[...{here}.querySelectorAll('.cell-panel label.check')]
+            .some((l) => l.textContent.trim() === 'Show annotations')""", 10)
+        js(c, f"""(() => {{ const box = [...{here}.querySelectorAll('.cell-panel label.check')]
+            .find((l) => l.textContent.trim() === 'Show annotations')?.querySelector('input');
+            if (box?.checked) box.click(); return true; }})()""")
+        c.settle(2)
+        if opened:
+            js(c, f"{here}.querySelector('.neuron-head').click(); true")
+            c.settle(2)
+    hidden = js(c, "[%s].every((k) => !window.sbfsem.renderer.discs.get(k)?.visible)" % ', '.join(json.dumps(k) for k in keys))
+    if not hidden:
+        raise RuntimeError(f'the annotations of {list(keys)} are still shown')
+
+
 def show_rings(c: Chrome, seconds: float = 3.0) -> None:
     """Show the cell's annotations drawn through the surface, as these checks were written for:
     Through the surface starts off since 2.87.0, and an opaque surface then hides the rings it
@@ -519,7 +548,11 @@ def candidates(c: Chrome, r: Report, ctx):
         return true; })()""")
     prepare(c)
     # One thing under the pointer: the menu as it was, with the title of what it is about --
-    # the annotation the readout names there, its rings hidden (2.44.0).
+    # the annotation the readout names there, its rings hidden (2.44.0).  A cell's first load
+    # shows its annotations since 2.103.0, and the rings that come out of the surface within a
+    # few pixels of the pointer are then rightly listed (c1178: five, 2 µm in front of the
+    # surface point): they are turned off here, and on again, through the surface, below.
+    set_show(c, 'Show annotations', False, 2)
     pixels = drawn(c)
     x, y, _ = sample(pixels, 1)[0]
     c.move(x, y)
@@ -589,9 +622,12 @@ def candidates(c: Chrome, r: Report, ctx):
             m['ticked'][0] and sum(m['ticked']) == 1 and m['title'].startswith(f'{cell} · annotation '), (m['title'], m['ticked']))
     r.check('and the cell is listed once among the rows (the surface)',
             sum(1 for t in m['rows'] if t.lstrip('✓ ').startswith('Surface of')) == 1, m['rows'])
+    # By each item's own words: a submenu's text comes with it, and *Show, every cell* ticks what is
+    # shown, which the rings shown since changed (2.126.0).
+    def labels(menu_):
+        return {t.split('▸')[0].strip() for t in menu_['items'] + menu_['parents']}
     r.check('every item of the menu without a list is still there, Open in Viking included',
-            all(item in m['items'] or item in m['parents'] for item in plain['items'] + plain['parents']),
-            [i for i in plain['items'] + plain['parents'] if i not in m['items'] + m['parents']])
+            labels(plain) <= labels(m), sorted(labels(plain) - labels(m)))
     r.check('the list is on top, above the first item',
             js(c, """(() => { const m = document.getElementById('ctx-menu');
                 return m.children[1].className === 'ctx-heading' && m.children[2].className === 'ctx-candidates'
@@ -752,6 +788,7 @@ def cells(c: Chrome, r: Report, ctx):
     boot(c, ctx.url)
     a = load(c, ctx.cell)
     b = load(c, ctx.second)
+    hide_rings(c, (a, b))
     prepare(c)
     both = [f'c{ctx.cell}', f'c{ctx.second}']
     # A cell is 0.92 opaque by default, and translucent surfaces are drawn in the order of their
@@ -845,6 +882,7 @@ def lines(c: Chrome, r: Report, ctx, by=BY_MENU):
     boot(c, ctx.url)
     a = load(c, ctx.cell)
     b = load(c, ctx.second)
+    hide_rings(c, (a, b))
     for key in (a, b):
         js(c, "window.sbfsem.renderer.setStyle(%s, { opacity: 1 }); true" % json.dumps(key))
     js(c, """(() => { document.querySelector('.neuron-item .neuron-head').click(); return true; })()""")

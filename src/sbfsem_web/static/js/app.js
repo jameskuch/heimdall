@@ -7448,14 +7448,18 @@ function underThePointer(rows, context, onPick, { light = true } = {}) {
 
 function placeContextMenu(menu, clientX, clientY) {
   document.body.append(menu);
-  // The list of what is under the pointer gives way before the menu's own items
-  // do: on a short window it shrinks (and scrolls) to what is left, down to one
-  // row (it stopped at four, 96 px, and the menu's own items then ran 6 px past
-  // the bottom of a 620 px window once they had Rotate about this point, 2.34.0;
-  // at two, 48 px, 35 px past it once they had the Copy items, 2.44.0).
+  // A menu taller than the window: its rows close up first (`.ctx-menu.tight`, 6 px
+  // less each), then the list of what is under the pointer gives way: it shrinks (and
+  // scrolls) to what is left, down to one row.  The menu's own items never do.  The
+  // list stopped at four rows, 96 px, and the items then ran 6 px past the bottom of a
+  // 620 px window once they had Rotate about this point (2.34.0); at two, 48 px, 35 px
+  // past it once they had the Copy items (2.44.0); at one, 16 px past it once they had
+  // Renders (2.114.0), with Choose Viking client… on Windows: Export wireframe was cut off.
+  const room = window.innerHeight - 16;
+  if (menu.getBoundingClientRect().height > room) menu.classList.add('tight');
   const list = menu.querySelector('.ctx-candidates');
   if (list) {
-    const over = menu.getBoundingClientRect().height - (window.innerHeight - 16);
+    const over = menu.getBoundingClientRect().height - room;
     if (over > 0) list.style.maxHeight = `${Math.max(28, list.getBoundingClientRect().height - over)}px`;
   }
   // Keep the menu on screen -- a tall one starts at the top, where its first

@@ -2686,6 +2686,9 @@ table.files-table tr.empty:hover { background: none; }
   cursor: pointer;
   position: relative;
 }
+/* A menu taller than the window closes its rows up before its list gives way (app.js placeContextMenu). */
+.ctx-menu.tight .ctx-item { padding-top: 3px; padding-bottom: 3px; }
+.ctx-menu.tight .ctx-title { padding-top: 3px; padding-bottom: 4px; }
 .ctx-item:hover { background: var(--hover); }
 .ctx-item:disabled { opacity: 0.45; cursor: default; }
 .ctx-item:disabled:hover { background: none; }
