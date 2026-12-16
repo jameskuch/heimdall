@@ -632,7 +632,7 @@ The query body:
  "start_ids": [1178], "start_pattern": null,
  "node_patterns": ["", "", ""], "edge_patterns": ["", ""],
  "max_paths": 20000, "max_frontier": 300, "allow_repeats": false,
- "refresh": false}
+ "input_shares": true, "refresh": false}
 ```
 
 `start_ids` or `start_pattern` names the anchors — the starts of a
@@ -650,7 +650,19 @@ child structure IDs of each synapse), `matrix` (rows, cols and the path
 indices per cell), `node_table` (one row per intermediate neuron with path
 indices per `"length:position"` column), and the search's bookkeeping:
 `n_paths`, `truncated`, `frontier_capped`, `expanded`, `unexpanded`,
-`seconds`, and the size of the link graph the query fetched. Every query
+`seconds`, and the size of the link graph the query fetched.
+
+Since 2.112.0 (the analysis plan's B5) each edge has `chemical` (a `…Pre` type,
+so the hop is a synapse onto its target) and each node `inputs`: the chemical
+synapses it receives from linked partners, or `null` when its links were not
+fetched. With `input_shares` (default true) the query fetches the links of every
+cell a path arrives at, the ends of a downstream query included, up to
+`max_frontier` more; `inputs_unknown` counts those left without, and
+`input_shares` says whether it was asked. A hop's input share is its edge's
+`n_synapses` over its target's `inputs`, and a path's strength the product of
+its edges' `n_synapses` (Tsukamoto and Omi 2016, PubMed 27833534); the page
+computes both from these fields, and `sbfsem.network.paths` has `path_strength`,
+`input_shares` and the `strength` cell metric. Every query
 starts its own graph and asks Viking for all of it: a link made or a cell
 labeled in Viking is in the next query. Until 2026-11-20 a volume's graph was
 kept from query to query and only `refresh` started it again. `refresh` is
@@ -725,6 +737,47 @@ table, `table` `pairs` (default), `connections` (at the threshold), `shared`,
 `.xlsx` holds them all with an About sheet, as
 `{source}-type-connectivity-{threshold}.xlsx`. Each table starts with a
 `Volume` column. The library is `sbfsem.network.type_connectivity`.
+
+## Gap-junction coupling
+
+| Method | Path |
+|---|---|
+| POST | `/api/connectivity/coupling` |
+| POST | `/api/connectivity/coupling.{xlsx,net}` |
+
+2.112.0 (the analysis plan's B6): the gap-junction partners of the loaded cells
+of one volume, and the undirected coupling graph they make.
+
+```json
+{"source": "r", "cells": [{"id": 476}, {"id": 514}], "group_by": "class",
+ "label_map": {"GAC Aii": "AII"}}
+```
+
+`cells` (1 to 200), `group_by` and `label_map` are as for Connectivity by type.
+A gap junction is one `GapJunction` link between a structure of each cell,
+counted once though both list it. The answer holds `columns` (each table's
+columns, in order) and four tables of rows under those names:
+
+- `cells`: `CellID`, `Label`, `Group`, `Annotated` (the cell's gap junctions),
+  `Linked`, `Partners`, `GapJunctions` (with them), `SameGroupPartners`,
+  `SameGroupGapJunctions`, `Self` (linked to the cell itself) and `Cluster`;
+- `pairs`: one per coupled pair, a loaded cell first: `CellA`, `LabelA`,
+  `GroupA`, `LoadedA`, the same for `B`, `GapJunctions`, `SameGroup` (one
+  identified group) and `Structures` (the child structure IDs);
+- `groups`: one per loaded group and partner group: `Cells`, `CoupledCells`,
+  `Partners_mean`/`_sd`, `GapJunctions_mean`/`_sd`, `PerPair_mean`/`_sd`/`_max`,
+  and `PairsTested`, `PairsCoupled` and `CouplingProbability` between loaded
+  cells (`null` when no pair of loaded cells can be tested);
+- `clusters`: the connected components of the coupling graph that hold a loaded
+  cell: `Cluster`, `Cells`, `Loaded`, `GapJunctions`, `LoadedIDs` and `Groups`;
+
+with `missing` (cells that could not be read, each with its `error`), `asked_at`,
+`answered_from` and `labels_missing`. `.xlsx` holds the four tables, each
+starting with a `Volume` column, and an About sheet, as
+`{source}-coupling-{n}-cells.xlsx`; `.net` is the coupling graph in Pajek's
+format, one undirected `*Edges` line per pair weighted by its gap junctions.
+Another format is a 400. The library is `sbfsem.network.coupling`
+(`coupling`, `coupling_graph`, `coupling_to_xlsx`, `pajek_text`).
 
 ## Network and export
 

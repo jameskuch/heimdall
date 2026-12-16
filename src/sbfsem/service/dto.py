@@ -1930,6 +1930,28 @@ class TypeConnectivityDTO(BaseModel):
     labels_missing: bool = False
 
 
+class CouplingDTO(BaseModel):
+    """Gap-junction coupling among a volume's loaded cells and their partners
+    (2.112.0, :mod:`~sbfsem.network.coupling`): each table's rows keyed by the
+    library's column names (``columns``), NaN as ``None``."""
+
+    source: str
+    group_by: str = "class"
+    #: The synapse types counted as coupling.
+    types: list[str] = Field(default_factory=list)
+    #: Each table's columns, in order: ``cells``, ``pairs``, ``groups``, ``clusters``.
+    columns: dict[str, list[str]] = Field(default_factory=dict)
+    cells: list[dict[str, Any]] = Field(default_factory=list)
+    pairs: list[dict[str, Any]] = Field(default_factory=list)
+    groups: list[dict[str, Any]] = Field(default_factory=list)
+    clusters: list[dict[str, Any]] = Field(default_factory=list)
+    #: The cells asked for that could not be read: ``neuron_id``, ``copy_tag``, ``error``.
+    missing: list[dict[str, Any]] = Field(default_factory=list)
+    asked_at: datetime | None = None
+    answered_from: datetime | None = None
+    labels_missing: bool = False
+
+
 # -- synapse distances ------------------------------------------------------
 class SynapseDistanceReferenceDTO(BaseModel):
     """A point distances are measured from (:class:`~sbfsem.analysis.synapse_distance.Reference`)."""
@@ -2209,6 +2231,9 @@ class ConnectivityNodeDTO(BaseModel):
     type_id: int | None = None
     #: Whether this neuron's own links are known (a leaf of the search is not).
     expanded: bool = False
+    #: The chemical synapses it receives from linked partners, which a hop's
+    #: input share divides by; ``None`` while its own links are not known.
+    inputs: int | None = None
 
 
 class ConnectivityEdgeDTO(BaseModel):
@@ -2219,6 +2244,9 @@ class ConnectivityEdgeDTO(BaseModel):
     #: ``[source child structure ID, target child structure ID]`` per synapse.
     links: list[list[int]] = Field(default_factory=list)
     bidirectional: bool = False
+    #: A chemical synapse from ``source`` onto ``target`` (a ``...Pre`` type):
+    #: a hop that has an input share.
+    chemical: bool = False
 
 
 class ConnectivityMatrixDTO(BaseModel):
@@ -2262,6 +2290,10 @@ class ConnectivityDTO(BaseModel):
     direction: str = "downstream"
     #: Whether a neuron may appear twice in a path (Graffinity's behavior).
     allow_repeats: bool = False
+    #: Whether every cell a hop arrives at had its links fetched for its input.
+    input_shares: bool = False
+    #: Cells a hop arrives at whose input was not fetched: past the per-hop cap.
+    inputs_unknown: int = 0
     anchors: list[int]
     n_paths: int
     truncated: bool = False

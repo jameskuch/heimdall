@@ -26,6 +26,15 @@ node IDs at even positions, indices into the edge list at odd positions.
 The graph itself is expanded lazily, one hop at a time, through an ``expand``
 callback that fetches the next frontier's links from Viking, so a query never
 needs the whole volume's network up front.
+
+**A path's strength** (2.112.0; the analysis plan's B5) is the product of the
+synapse counts of its hops, and a set of paths has the sum of its paths'
+strengths: for paths from ``g`` through ``i`` to ``j`` that is Tsukamoto and
+Omi's (2016) cone sampling strength ``p_gj = Σ_i w_gi · v_ij``, raw counts with
+nothing divided.  Beside it, **each hop's input share**: the hop's synapses over
+every chemical synapse the hop's target receives from a linked partner
+(:func:`input_synapses`), the normalization large connectomes use.  It needs
+the target's own links, so a target that was never expanded has none.
 """
 
 from __future__ import annotations
@@ -52,6 +61,10 @@ __all__ = [
     "connectivity_matrix",
     "intermediate_node_table",
     "cell_metric",
+    "is_chemical",
+    "path_strength",
+    "input_synapses",
+    "input_shares",
 ]
 
 #: The pattern that matches every label or synapse type.
@@ -116,6 +129,21 @@ def synapse_type_name(type_id: Any, tags: str | None = None) -> str:
             return VikingStructureTypes(int(type_id)).name
         except ValueError:
             return f"Type{int(type_id)}"
+
+
+def is_chemical(synapse_type: str) -> bool:
+    """Whether an edge of this type is a chemical synapse, from its presynaptic
+    cell to its postsynaptic one: an edge takes its source child's type, so a
+    ``...Pre`` type (``ConvPre``, ``RibbonPre``, ``BipConvPre``, ...).  Gap
+    junctions, touches, desmosomes and the reverse edges of a bidirectional link
+    are not."""
+    name = str(synapse_type or "")
+    if name.endswith("Pre"):
+        return True
+    try:
+        return StructureTypes.from_str(name).is_pre
+    except ValueError:
+        return False
 
 
 def _undirected(name: str) -> bool:
@@ -498,13 +526,48 @@ def intermediate_node_table(paths: list[list[int]]) -> IntermediateNodeTable:
     return IntermediateNodeTable(ordered, rows)
 
 
+def path_strength(path: list[int], graph: LinkGraph) -> int:
+    """The product of the synapse counts of the path's hops (T16's ``w · v``)."""
+    strength = 1
+    for index in path_edges(path):
+        strength *= graph.edges[index].n_synapses
+    return strength
+
+
+def input_synapses(graph: LinkGraph, neuron_id: int) -> int | None:
+    """The chemical synapses ``neuron_id`` receives from linked partners (itself
+    included): the synapse counts of its edges in of a :func:`is_chemical` type.
+    ``None`` while its own links have not been fetched (not expanded), since its
+    edges in are then only those its partners' links named.  A postsynapse
+    linked to no partner is not in the graph, so it is not counted."""
+    if neuron_id not in graph.expanded:
+        return None
+    return sum(graph.edges[i].n_synapses for i in graph.in_edges.get(neuron_id, ())
+               if is_chemical(graph.edges[i].synapse_type))
+
+
+def input_shares(path: list[int], graph: LinkGraph) -> list[float | None]:
+    """Each hop's synapses over its target's :func:`input_synapses`; ``None``
+    for a hop that is not a chemical synapse or whose target's input is not
+    known (or is none)."""
+    shares: list[float | None] = []
+    nodes = path_nodes(path)
+    for hop, index in enumerate(path_edges(path)):
+        edge = graph.edges[index]
+        total = input_synapses(graph, nodes[hop + 1]) if is_chemical(edge.synapse_type) else None
+        shares.append(edge.n_synapses / total if total else None)
+    return shares
+
+
 def cell_metric(paths: list[list[int]], indices: Iterable[int], graph: LinkGraph,
                 metric: str = "paths") -> float:
     """A summary of one connectivity set.
 
     ``paths`` counts them; ``min_length`` is the shortest one; ``synapses``
     sums the synapse counts of the distinct neuron-level edges the set uses,
-    so a pair joined by three ribbon synapses scores 3 on a one-hop query.
+    so a pair joined by three ribbon synapses scores 3 on a one-hop query;
+    ``strength`` sums the paths' :func:`path_strength` (T16's
+    ``p_gj = Σ_i w_gi · v_ij`` for a start ``g`` and an end ``j``).
     """
     chosen = [paths[i] for i in indices]
     if not chosen:
@@ -516,4 +579,6 @@ def cell_metric(paths: list[list[int]], indices: Iterable[int], graph: LinkGraph
     if metric == "synapses":
         used = {index for p in chosen for index in path_edges(p)}
         return float(sum(graph.edges[i].n_synapses for i in used))
+    if metric == "strength":
+        return float(sum(path_strength(p, graph) for p in chosen))
     raise ValueError(f"unknown metric {metric!r}")

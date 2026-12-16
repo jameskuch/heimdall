@@ -11,6 +11,13 @@
 // is selected, grouped by cell sequence as Graffinity listed them. Nothing
 // here is a port of the Graffinity source (AngularJS 1.5 and D3 3); the
 // definitions come from the paper.
+//
+// A path's strength (2.112.0; the analysis plan's B5) is the product of its
+// hops' synapse counts, and a set of paths has their sum: Tsukamoto & Omi's
+// (2016) p_gj = Σ_i w_gi · v_ij. Beside it, each hop's input share: its
+// synapses over every chemical synapse its target receives from a linked
+// partner (the answer's node `inputs`, known when the target's links were
+// fetched).
 
 import { SYNAPSE_COLORS } from './network.js';
 import { chooseSource } from './appcore.js';
@@ -21,6 +28,7 @@ const EDGE_TYPE_SUGGESTIONS = [
 ];
 const METRIC_TITLES = {
   paths: 'Number of paths', min_length: 'Shortest path (hops)', synapses: 'Number of synapses',
+  strength: 'Path strength (Σ w·v)',
 };
 const PATH_LIST_LIMIT = 500;
 const MAX_DRAWN_CELLS = 40000;
@@ -142,6 +150,47 @@ export function legendSteps(scale, capped = false) {
 export function appendAll(target, items) {
   for (const item of items) target.push(item);
   return target;
+}
+
+/** A path's strength: the product of its hops' synapse counts (T16's w · v). */
+export function pathStrength(result, path) {
+  let strength = 1;
+  for (let k = 1; k < path.length; k += 2) strength *= result.edges[path[k]].n_synapses;
+  return strength;
+}
+
+/**
+ * Each hop's input share along one cell sequence `nodes`: the chemical
+ * synapses of the hop's edges (`hopEdges[k]`, the edge indices the paths use
+ * there) over the target's input from linked partners. `null` for a hop with
+ * no chemical synapse or a target whose input is not known.
+ */
+export function stepShares(result, nodes, hopEdges) {
+  return hopEdges.map((edges, k) => {
+    const total = result.nodes[String(nodes[k + 1])]?.inputs;
+    let synapses = 0;
+    for (const e of new Set(edges)) {
+      const edge = result.edges[e];
+      if (edge.chemical) synapses += edge.n_synapses;
+    }
+    return synapses && total ? synapses / total : null;
+  });
+}
+
+/** An input share as text: whole percents from 10 %, one decimal from 1 %, two below. */
+export function shareText(share) {
+  if (share == null || Number.isNaN(share)) return '—';
+  const pct = 100 * share;
+  return `${pct >= 10 ? pct.toFixed(0) : pct >= 1 ? pct.toFixed(1) : pct.toFixed(2)} %`;
+}
+
+/** What a hop's share is of, or why it has none, for a hover. */
+export function shareTitle(result, edgeIndices, target) {
+  const node = result.nodes[String(target)];
+  if (!edgeIndices.some((e) => result.edges[e].chemical)) return 'Not a chemical synapse: no input share';
+  if (node?.inputs == null) return `c${target}'s input was not fetched (Input shares off, or past Neurons per hop)`;
+  if (!node.inputs) return `c${target} has no chemical input from a linked partner`;
+  return `Of the ${node.inputs} chemical synapse${node.inputs === 1 ? '' : 's'} c${target} receives from linked partners`;
 }
 
 /** The most hops of any path (at least 1).  `Math.max(...paths.map(...))` throws from about 125,000 paths. */
@@ -363,6 +412,7 @@ export class ConnectivityView {
       max_paths: Number($('cx-max-paths').value) || 20000,
       max_frontier: Number($('cx-max-frontier').value) || 300,
       allow_repeats: $('cx-repeats').checked,
+      input_shares: $('cx-shares').checked,
     };
     if ($('cx-anchor-mode').value === 'loaded') {
       body.start_ids = this.anchorRecords().map((r) => r.id);
@@ -380,7 +430,7 @@ export class ConnectivityView {
         ...saved,
         hops: this.hops(), direction: this.$('cx-direction').value,
         mode: this.$('cx-anchor-mode').value, shorter: this.$('cx-shorter').checked,
-        repeats: this.$('cx-repeats').checked, nodes, edges,
+        repeats: this.$('cx-repeats').checked, shares: this.$('cx-shares').checked, nodes, edges,
       }));
     } catch { /* storage unavailable */ }
   }
@@ -405,6 +455,7 @@ export class ConnectivityView {
     if (saved.mode) $('cx-anchor-mode').value = saved.mode;
     $('cx-shorter').checked = Boolean(saved.shorter);
     $('cx-repeats').checked = Boolean(saved.repeats);
+    if (saved.shares != null) $('cx-shares').checked = Boolean(saved.shares);
     if (saved.bins) $('cx-bins').value = saved.bins;
     if (saved.max) $('cx-max').value = saved.max;
     if (saved.list) $('cx-list').value = saved.list;
@@ -469,6 +520,7 @@ export class ConnectivityView {
     const warnings = [];
     if (result.truncated) warnings.push(`cut at ${result.paths.length} paths — raise the limit or narrow the patterns`);
     if (result.frontier_capped) warnings.push(`${result.unexpanded} neurons left unexpanded at a hop — raise "neurons per hop" or narrow the patterns`);
+    if (result.inputs_unknown) warnings.push(`${result.inputs_unknown} end cell${result.inputs_unknown === 1 ? '' : 's'}' input not fetched, so no share — raise "neurons per hop"`);
     status.textContent = parts.join(' · ') + (warnings.length ? ` — ${warnings.join('; ')}` : '');
     status.className = warnings.length ? 'muted error' : 'muted';
   }
@@ -478,6 +530,7 @@ export class ConnectivityView {
     const r = this.result;
     this.nodes = r.nodes;
     this.pathLength = r.paths.map((p) => (p.length - 1) / 2);
+    this.pathStrengths = r.paths.map((p) => pathStrength(r, p));
     this.cellPaths = new Map();
     this.rowPaths = new Map();
     this.colPaths = new Map();
@@ -506,6 +559,11 @@ export class ConnectivityView {
       let shortest = Infinity;
       for (const i of indices) shortest = Math.min(shortest, this.pathLength[i]);
       return shortest;
+    }
+    if (name === 'strength') {
+      let total = 0;
+      for (const i of indices) total += this.pathStrengths[i];
+      return total;
     }
     const used = new Set();
     for (const i of indices) {
@@ -748,8 +806,10 @@ export class ConnectivityView {
     const paths = this.metric(indices, 'paths');
     const synapses = this.metric(indices, 'synapses');
     const shortest = this.metric(indices, 'min_length');
+    const strength = this.metric(indices, 'strength');
     return `${this.groupName(row)} → ${this.groupName(col)}: ${paths} path${paths === 1 ? '' : 's'}, `
-      + `${synapses} synapse${synapses === 1 ? '' : 's'}, shortest ${shortest} hop${shortest === 1 ? '' : 's'}`;
+      + `${synapses} synapse${synapses === 1 ? '' : 's'}, shortest ${shortest} hop${shortest === 1 ? '' : 's'}, `
+      + `strength ${strength}`;
   }
 
   // -- the intermediate node table -------------------------------------------
@@ -925,7 +985,12 @@ export class ConnectivityView {
     const table = el('table', 'cx-pathlist');
     const thead = el('thead');
     const head = el('tr');
-    head.append(el('th', ''), el('th', 'text', 'Paths'), el('th', '', 'Hops'), el('th', '', 'Freq'));
+    const strengthHead = el('th', '', 'Strength');
+    strengthHead.title = 'The products of the synapse counts along each path, summed (Σ w·v, Tsukamoto & Omi 2016)';
+    const shareHead = el('th', 'text', 'Input share');
+    shareHead.title = 'At each hop: its chemical synapses over all those its target receives from linked partners';
+    head.append(el('th', ''), el('th', 'text', 'Paths'), el('th', '', 'Hops'), el('th', '', 'Freq'),
+      strengthHead, shareHead);
     thead.append(head);
     table.append(thead);
     const tbody = el('tbody');
@@ -945,13 +1010,24 @@ export class ConnectivityView {
         box.append(el('span', 'cx-box-label', this.labelOf(id) || '—'));
         cells.append(box);
       });
-      tr.append(toggleCell, cells, el('td', '', String(group.hops)), el('td', 'cx-freq', String(group.paths.length)));
+      const strength = this.metric(group.paths, 'strength');
+      const hopEdges = Array.from({ length: group.hops },
+        (_, k) => group.paths.map((i) => r.paths[i][2 * k + 1]));
+      const shares = el('td', 'text cx-shares');
+      stepShares(r, group.nodes, hopEdges).forEach((share, k) => {
+        if (k > 0) shares.append(el('span', 'muted', ' → '));
+        const part = el('span', share == null ? 'muted' : '', shareText(share));
+        part.title = shareTitle(r, hopEdges[k], group.nodes[k + 1]);
+        shares.append(part);
+      });
+      tr.append(toggleCell, cells, el('td', '', String(group.hops)), el('td', 'cx-freq', String(group.paths.length)),
+        el('td', 'cx-strength', String(strength)), shares);
       tbody.append(tr);
 
       const detail = el('tr', 'cx-group-detail');
       detail.hidden = !open;
       const cell = el('td');
-      cell.colSpan = 4;
+      cell.colSpan = 6;
       cell.append(this.edgeTable(group));
       detail.append(cell);
       tbody.append(detail);
@@ -975,6 +1051,7 @@ export class ConnectivityView {
     const head = el('tr');
     head.append(el('th', ''));
     for (let k = 1; k <= group.hops; k += 1) head.append(el('th', 'text', `Edge ${k}`));
+    head.append(el('th', '', 'Strength'));
     thead.append(head);
     table.append(thead);
     const tbody = el('tbody');
@@ -988,13 +1065,18 @@ export class ConnectivityView {
       const toggleCell = el('td');
       toggleCell.append(toggle);
       tr.append(toggleCell);
-      for (const edge of edges) {
+      const edgeIndices = path.filter((_, k) => k % 2 === 1);
+      const shares = stepShares(r, group.nodes, edgeIndices.map((e) => [e]));
+      edges.forEach((edge, k) => {
         const td = el('td', 'text');
         const name = el('span', 'cx-edge-name', edge.type + (edge.n_synapses > 1 ? ` ×${edge.n_synapses}` : ''));
         name.style.color = SYNAPSE_COLORS[edge.type] || '#7f8c99';
-        td.append(name);
+        const share = el('span', 'muted cx-edge-share', ` ${shareText(shares[k])}`);
+        share.title = shareTitle(r, [edgeIndices[k]], group.nodes[k + 1]);
+        td.append(name, share);
         tr.append(td);
-      }
+      });
+      tr.append(el('td', 'cx-strength', String(pathStrength(r, path))));
       tbody.append(tr);
       const links = el('tr', 'cx-links-row');
       links.hidden = true;
@@ -1005,6 +1087,7 @@ export class ConnectivityView {
         for (const [a, b] of edge.links) td.append(el('div', '', `${a} → ${b}`));
         links.append(td);
       }
+      links.append(el('td'));
       tbody.append(links);
       toggle.addEventListener('click', () => {
         links.hidden = !links.hidden;
@@ -1073,6 +1156,9 @@ export class ConnectivityView {
           line.append(arrow);
         }
       }
+      const strength = el('span', 'muted cx-path-strength', `strength ${this.pathStrengths[index]}`);
+      strength.title = 'The product of the synapse counts along the path (w·v, Tsukamoto & Omi 2016)';
+      line.append(strength);
       holder.append(line);
     }
   }
@@ -1092,21 +1178,31 @@ export class ConnectivityView {
     const header = ['Volume'];
     for (let p = 0; p <= hops; p += 1) {
       header.push(`Node${p}`, `Label${p}`);
-      if (p < hops) header.push(`Synapse${p + 1}`, `Count${p + 1}`, `Structures${p + 1}`);
+      if (p < hops) {
+        header.push(`Synapse${p + 1}`, `Count${p + 1}`, `Structures${p + 1}`, `TargetInput${p + 1}`,
+          `InputShare${p + 1}`);
+      }
     }
+    header.push('Strength');
     const lines = [header.map(csvCell).join(',')];
     for (const index of chosen) {
       const path = r.paths[index];
+      const nodes = path.filter((_, k) => k % 2 === 0);
+      const shares = stepShares(r, nodes, path.filter((_, k) => k % 2 === 1).map((e) => [e]));
       const row = [r.source];
       for (let k = 0; k < path.length; k += 1) {
         if (k % 2 === 0) {
           row.push(path[k], this.labelOf(path[k]));
         } else {
           const edge = r.edges[path[k]];
-          row.push(edge.type, edge.n_synapses, edge.links.map(([a, b]) => `${a}->${b}`).join(';'));
+          const inputs = r.nodes[String(path[k + 1])]?.inputs;
+          const share = shares[(k - 1) / 2];
+          row.push(edge.type, edge.n_synapses, edge.links.map(([a, b]) => `${a}->${b}`).join(';'),
+            inputs ?? '', share == null ? '' : Number(share.toPrecision(6)));
         }
       }
-      while (row.length < header.length) row.push('');
+      while (row.length < header.length - 1) row.push('');
+      row.push(this.pathStrengths[index]);
       lines.push(row.map(csvCell).join(','));
     }
     downloadText(`paths-${r.source}.csv`, lines.join('\n') + '\n');

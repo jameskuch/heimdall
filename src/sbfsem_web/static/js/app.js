@@ -91,6 +91,7 @@ import { fillDensityCard } from './density.js';
 import { fillCompareGroups, readCellGroups, setCellGroup } from './comparegroups.js';
 import { fillNetworkNumbersCard, fillReciprocalCard } from './connections.js';
 import { fillTypeConnectivityCard } from './typeconnectivity.js';
+import { fillCouplingCard } from './coupling.js';
 import { ANALYSES, fillAnalysesHead, groupHeadings, indexEntries } from './analysesindex.js';
 import {
   cellsToLoad, csvFilename, labelOptions, matchesCsv, nextSort, sortMatches, typeText, withLabel,
@@ -10292,6 +10293,24 @@ async function buildNetwork() {
   } catch (error) { fail(error); }
 }
 
+/**
+ * The coupling graph on the Network tab (2.112.0, the Gap-junction coupling card's
+ * Draw in Network): `source`'s loaded cells with every link type but the gap
+ * junctions left out of the legend, which a person can tick back in.
+ */
+async function showCouplingNetwork(source) {
+  activateView('network');
+  fillNetworkSources();
+  $('net-source').value = source;
+  await buildNetwork();
+  const types = network.types().map((t) => t.type);
+  if (!types.length) return;
+  networkHidden.clear();
+  for (const type of types) if (type !== 'GapJunction') networkHidden.add(type);
+  renderNetworkLegend();
+  drawNetwork();
+}
+
 /** Redraw the kept answer with the current names, weight and hidden types. */
 function drawNetwork() {
   if (!network.elements.length) return;
@@ -10836,10 +10855,12 @@ async function renderAnalyses() {
     { name: 'an-network', open: 'spacious' })));
   const byType = queued(wide(card(`Connectivity by type — ${volumeName(record.source)}`,
     { name: 'an-types', open: 'spacious' })));
+  const couplingCard = queued(wide(card(`Gap-junction coupling — ${volumeName(record.source)}`,
+    { name: 'an-coupling', open: 'spacious' })));
   container.append(
     groupHeading(headings.cell, 'cell'), summaryCard(record), exportCard(record), morphology, diameter,
     branchCard, links, distances, densityCard, composition, reciprocal,
-    groupHeading(headings.loaded, 'loaded'), ...(all ? [all] : []), network, byType,
+    groupHeading(headings.loaded, 'loaded'), ...(all ? [all] : []), network, byType, couplingCard,
   );
   adoptPoppedCards();
 
@@ -10994,6 +11015,16 @@ async function renderAnalyses() {
     if (wanted(byType)) {
       start(byType);
       await fillTypeConnectivityCard(byType, record, { api, volumeName, loadedCells, pick: pickStructure });
+    }
+    if (superseded()) return;
+
+    // Gap-junction coupling among the loaded cells, by type, and the coupled
+    // clusters (2.112.0; the analysis plan's B6).
+    if (wanted(couplingCard)) {
+      start(couplingCard);
+      await fillCouplingCard(couplingCard, record, {
+        api, volumeName, loadedCells, pick: pickStructure, showNetwork: showCouplingNetwork,
+      });
     }
   }
 }

@@ -76,6 +76,41 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.112.0 — 2026-12-16
+
+### Path strength on the Connectivity tab, and a Gap-junction coupling card
+
+The analysis plan's B5 and B6 (`docs/context/analysis-gaps-plan-2026-12-15.md`).
+
+- **A path's strength:** the product of the synapse counts at its hops. A pair's strength is the sum over its paths, Σ w·v. This is the cone sampling strength of Tsukamoto and Omi (2016), *Front. Neuroanat.* 10:104 (PubMed 27833534, doi 10.3389/fnana.2016.00104), in raw counts, nothing normalized.
+  - The path list has a **Strength** column.
+  - The matrix's Metric has **Path strength**.
+  - Paths .csv ends with `Strength`.
+- **Each hop's input share:** its synapses over every chemical synapse its target receives from a linked partner.
+  - The list shows the shares along each path, `50 % → 1.5 %`, and each edge's share in its detail.
+  - Paths .csv has `TargetInput{k}` and `InputShare{k}` after each hop's structures.
+  - A gap junction, touch or desmosome has no share. Unlinked synapses are not in Viking's links, so a share is of the linked input.
+- **What the shares cost.** **Input shares**, on the query and ticked by default, fetches the links of every cell a path arrives at, the ends of a downstream query included. RC1 c476's two-hop query (inhibitory, then ribbon) found 42 paths and fetched 44 cells in 4.6 s. When the neuron cap leaves some unfetched, the status line says how many lack a share. Untick it for the query as before.
+- **A Gap-junction coupling card** in the Analyses tab's *Loaded cells* group, after Connectivity by type, with a button in the index:
+  - **Grouping.** The loaded cells' gap-junction partners by class or label (the same label map), and the undirected coupling graph they make.
+  - **Counting.** A gap junction is counted once, though both cells list it.
+  - **Tables:**
+    - each loaded cell's gap junctions, partners and own-group partners, and its cluster;
+    - partners by group, with the coupling probability between loaded cells;
+    - every coupled pair;
+    - the coupled clusters.
+  - **Example.** RC1's AII cells c476 and c514 have 113 and 151 gap junctions, 39 coupled pairs (the two are coupled by 20), and one cluster of 32 cells: 13 amacrine and 19 bipolar cells.
+- **Draw in Network** opens the Network tab with every link type but the gap junctions hidden. The downloads are Cells, Pairs, Groups and Clusters .csv (the volume first), All .xlsx and Pajek .net.
+- **RC1's cone bipolar labels now have a class.** Labels such as CBa2, CBb4w and CBb5 are read as *BC*, OFF and ON cone bipolar cells. They were *(unclassified)* on every card that groups by class: Synapse distance, Input composition, Connectivity by type and the new card. Grouping by label is unchanged.
+- **The routes:**
+  - `POST /api/connectivity/coupling` and `coupling.{xlsx,net}`.
+  - The query's `input_shares`, `inputs_unknown`, each node's `inputs` and each edge's `chemical`.
+  - The library: `sbfsem.network.coupling`, and `path_strength` and `input_shares` in `sbfsem.network.paths`.
+- **The checks:**
+  - `tests/unit/test_coupling.py` (7) and `tests/unit/test_paths.py` (3 more).
+  - `tests/js/test_coupling.mjs` (4) and `test_connectivity.mjs` (3 more).
+  - `tools/check_app.py --only coupling` (11 checks), run in the browser on RC1 c476 and c514.
+
 ## 2.111.0 — 2026-12-16
 
 ### The server's surfaces in memory and Viking's answers on disk are held to a size

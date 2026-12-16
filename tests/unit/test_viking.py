@@ -1337,6 +1337,11 @@ VOLUME_IN_BODY = {
         "type_tables_report", lambda src: {"source": src, "cells": [{"neuron_id": 1178}], "connections": []}),
     ("POST", "/api/connectivity/types/tables.{fmt}"): (
         "type_tables_file", lambda src: {"source": src, "cells": [{"neuron_id": 1178}], "connections": []}),
+    # Gap-junction coupling (2.112.0): the loaded cells, and the same as a file.
+    ("POST", "/api/connectivity/coupling"): (
+        "coupling_report", lambda src: {"source": src, "cells": [{"id": 1178}]}),
+    ("POST", "/api/connectivity/coupling.{fmt}"): (
+        "coupling_file", lambda src: {"source": src, "cells": [{"id": 1178}]}),
     ("POST", "/api/neurons"): (
         "load_neuron", lambda src: {"id": 1178, "source": src}),
 }

@@ -4520,9 +4520,9 @@ loosen.
 
 **The connectivity matrix.** One row per start cell, one column per end
 cell, and in each cell a **metric** of the paths connecting the pair: their
-count, the shortest one's length, or the number of synapses on the distinct
+count, the shortest one's length, the number of synapses on the distinct
 connections they use (a pair joined by three ribbon synapses scores 3 on a
-one-hop query). Colors are stepped, as Graffinity's were: **Bins** sets how
+one-hop query), or their **path strength** (below). Colors are stepped, as Graffinity's were: **Bins** sets how
 many steps run from 1 to the top of the scale, **Max** sets that top (blank
 follows the data; a lower value puts every larger cell in the darkest step
 and the legend says `112+`), and **Scale** makes the steps equal in size or
@@ -4534,6 +4534,22 @@ into one row (the union of its cells' paths, as in the paper's
 aggregation); the ▸ beside a group opens it to show its members beneath.
 **Order** keeps the query's order, sorts by label, or by row and column
 totals.
+
+**Path strength and input shares** (since 2.112.0). A path's **strength** is the
+product of the synapse counts at each of its hops; a pair's is the sum over its
+paths, Σ w·v. This is the cone sampling strength of Tsukamoto and Omi (2016),
+*Front. Neuroanat.* 10:104 (PubMed 27833534, doi 10.3389/fnana.2016.00104),
+from cones through ON bipolar cells to midget ganglion cells. It uses raw counts
+and is not normalized. A path from a loaded cell through a bipolar cell it
+gives 3 synapses to, which gives 5 to the end, has strength 15. **Input shares**,
+ticked by default, also fetches the links of every cell a hop arrives at, so
+each hop shows its share of that cell's input: the hop's synapses over every
+chemical synapse the cell receives from a linked partner (unlinked synapses are
+not in Viking's links and are left out). A gap junction, touch or desmosome has
+no share. For the ends of a downstream query this is one more fetch: RC1 c476's
+two-hop query (inhibitory, then ribbon) fetched 44 cells in 4.6 s. When the
+neuron cap leaves some ends unfetched, the status line says how many lack a
+share. Untick it for the query as before.
 
 **The intermediate node table.** One row per neuron the paths pass through,
 one column per (path length, position) pair, and a count in each: the hubs
@@ -4548,7 +4564,8 @@ second click on the same cell, **Clear selection** or Escape unpins.
 
 **The path list** is laid out as Graffinity's: one row per sequence of
 cells, with **Hops** and **Freq** (how many distinct synapse-type
-combinations join those cells in that order), the most frequent first. The
+combinations join those cells in that order), **Strength** and **Input share**
+(each hop's, `50 % → 1.5 %`), the most frequent first. The
 ▸ opens the row to the combinations, one per line under `Edge 1 … Edge n`,
 and each of those opens to the structure IDs of every synapse behind every
 hop, so any link can be checked in Viking. **List: Every path** shows the
@@ -4557,7 +4574,8 @@ Every cell ID is a button that puts it, with its volume, in the Structure
 ID box. **Matrix .csv** downloads the matrix as drawn, each row and column
 named as on screen (`c1178 GC ON`; `DB4 BC (12)` for a group) and a 0 where a
 pair has no path; **Paths .csv** the listed paths, one per row, with their
-structure IDs. A query may return up to 200,000 paths; nothing in the tab
+structure IDs, each hop's `TargetInput` and `InputShare`, and the path's
+`Strength` last. A query may return up to 200,000 paths; nothing in the tab
 breaks on a list that long.
 
 Paths never visit a cell twice unless **Allow repeats** (under Limits) is
@@ -5134,7 +5152,8 @@ soma every synapse is past it.
   asked of Viking every time, as for Linked neurons. The class is read from
   the label's words: *GC* for a word ending in GC or for parasol, smooth,
   ganglion; *AC* for a word ending in AC or for amacrine, AII, A17; *BC* for a
-  word ending in BC, DB1 to DB6 or bipolar; *HC* for H1, H2, horizontal; *PR*
+  word ending in BC, DB1 to DB6, RC1's CBa… and CBb… (since 2.112.0) or bipolar;
+  *HC* for H1, H2, horizontal; *PR*
   for cone, rod. A label naming none, or more than one, is *(unclassified)*,
   a partner with no label is *(no label)* when grouped by label, and a
   synapse with no partner is *(not linked)*; these groups come last.
@@ -5478,6 +5497,44 @@ partners either has.
 The downloads are **Type pairs .csv**, **Connections .csv**, **Shared .csv**,
 **Jaccard .csv** and **All .xlsx** (every table, the cells, and what each column
 is), each at the threshold shown.
+
+### Gap-junction coupling
+
+The cells each loaded cell of the selected cell's volume is coupled to by gap
+junctions, by class or label, and the coupled clusters they make (2.112.0). The
+coupling graph is undirected. **Group by** is **class** or **label**, as on
+Connectivity by type, with the same label map.
+
+A **gap junction** is one link between a structure of each cell, counted once
+though both cells list it. A partner that is not loaded is known only through its
+gap junctions with the loaded cells. The line at the top counts the gap junctions
+the loaded cells annotate, how many are linked to another cell, the coupled pairs
+(and how many are between loaded cells), and the clusters.
+
+- **The cells table**: each loaded cell's gap junctions, linked ones, partners and
+  the gap junctions with them, how many of those partners are of its own group,
+  and its cluster. A gap junction linked to the cell itself is counted apart.
+- **Partners by group**: for each loaded group and partner group, the cells, how
+  many are coupled to that group, the partners and gap junctions per cell
+  (mean ± SD), gap junctions per pair, and, between two loaded cells, the share
+  of pairs that are coupled. Only between loaded cells can one tell that two
+  cells are not coupled.
+- **Coupled pairs**: every pair, loaded cells first, with its gap junctions.
+- **Coupled clusters**: cells joined by gap junctions, directly or through others,
+  each with its cells, how many are loaded, its gap junctions and its groups.
+  Partners not loaded are known only through the loaded cells, so a cluster is
+  the least it can be.
+
+RC1's AII amacrine cells c476 and c514 have 113 and 151 gap junctions, 39 coupled
+pairs between them and their partners (the two are coupled by 20), and one
+cluster of 32 cells: 13 AII amacrine cells and 19 ON cone bipolar cells
+(RC1's CBb labels, read as *BC* since 2.112.0).
+
+**Draw in Network** opens the Network tab on the volume with every link type but
+the gap junctions left out. The downloads are **Cells .csv**, **Pairs .csv**,
+**Groups .csv**, **Clusters .csv** (the volume first, as every ID travels with it),
+**All .xlsx** (the four tables and what each column is) and **Pajek .net**, the
+coupling graph for Pajek, Gephi or NetworkX.
 
 ## Settings
 

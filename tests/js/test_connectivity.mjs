@@ -212,6 +212,46 @@ test('the folded query says one hop, shorter paths, upstream, and leaves out wha
   assert.equal(C.querySummary({ direction: 'downstream', hops: 3, shorter: true }), 'Downstream · 3 or fewer hops');
 });
 
+// c1 -> c10 (3 ConvPre) -> c20 (4 RibbonPre); c1 -> c11 (2) -> c20 (5); c10 <-> c11 gap junction.
+const ANSWER = {
+  nodes: { 1: { inputs: 0 }, 10: { inputs: 6 }, 11: { inputs: 4 }, 20: { inputs: 18 }, 30: { inputs: null } },
+  edges: [
+    { type: 'ConvPre', n_synapses: 3, chemical: true },
+    { type: 'ConvPre', n_synapses: 2, chemical: true },
+    { type: 'RibbonPre', n_synapses: 4, chemical: true },
+    { type: 'RibbonPre', n_synapses: 5, chemical: true },
+    { type: 'GapJunction', n_synapses: 1, chemical: false },
+    { type: 'ConvPre', n_synapses: 7, chemical: true },
+  ],
+};
+
+test('a path\'s strength is the product of its counts (T16\'s w · v)', () => {
+  assert.equal(C.pathStrength(ANSWER, [1, 0, 10, 2, 20]), 12);
+  assert.equal(C.pathStrength(ANSWER, [1, 1, 11, 3, 20]), 10);
+  assert.equal(C.pathStrength(ANSWER, [1, 0, 10]), 3);
+  assert.equal(C.pathStrength(ANSWER, [1]), 1);
+});
+
+test('each hop\'s share divides its chemical synapses by the target\'s input', () => {
+  assert.deepEqual(C.stepShares(ANSWER, [1, 10, 20], [[0], [2]]), [0.5, 4 / 18]);
+  // Two edges of one hop (two synapse types) add up; an edge given twice counts once.
+  assert.deepEqual(C.stepShares(ANSWER, [1, 10, 20], [[0], [2, 3, 2]]), [0.5, 9 / 18]);
+  // A gap junction has no share, nor a target whose input was not fetched.
+  assert.deepEqual(C.stepShares(ANSWER, [10, 11], [[4]]), [null]);
+  assert.deepEqual(C.stepShares(ANSWER, [20, 30], [[5]]), [null]);
+  assert.match(C.shareTitle(ANSWER, [4], 11), /Not a chemical synapse/);
+  assert.match(C.shareTitle(ANSWER, [5], 30), /not fetched/);
+  assert.match(C.shareTitle(ANSWER, [0], 10), /Of the 6 chemical synapses c10 receives/);
+});
+
+test('shares read as percents to the digits that matter', () => {
+  assert.equal(C.shareText(0.5), '50 %');
+  assert.equal(C.shareText(4 / 18), '22 %');
+  assert.equal(C.shareText(0.0345), '3.5 %');
+  assert.equal(C.shareText(0.00123), '0.12 %');
+  assert.equal(C.shareText(null), '—');
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

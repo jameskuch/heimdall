@@ -865,6 +865,94 @@ def analysesindex(c: Chrome, r: Report, ctx):
     js(c, '__release()')
 
 
+def coupling(c: Chrome, r: Report, ctx):
+    r.start('coupling: Gap-junction coupling on the Analyses tab and path strength on Connectivity (2.112.0)')
+    boot(c, ctx.url)
+    js(c, '__hold()')
+    first, second = ctx.coupled
+    load(c, first, source=ctx.coupled_source, mesh=False)
+    load(c, second, mesh=False)
+    js(c, "document.querySelector('.tab[data-view=\"stats\"]').click()")
+    c.wait_for("!!document.querySelector('#analyses-index button[data-card=\"an-coupling\"]')", 60)
+    js(c, "document.querySelector('#analyses-index button[data-card=\"an-coupling\"]').click()")
+    card = "document.querySelector('#analysis-cards > .card[data-card=\"an-coupling\"]')"
+    filled = c.wait_for(f"!{card}.classList.contains('queued') && {card}.querySelectorAll('table').length >= 1"
+                        f" && !{card}.textContent.includes('Asking Viking')", 240)
+    got = js(c, f"""(() => {{ const n = {card};
+        const rows = [...n.querySelector('table tbody').rows].map((tr) => [...tr.cells].map((td) => td.textContent));
+        const pairs = [...n.querySelectorAll('h4')].find((h) => h.textContent === 'Coupled pairs')
+            ?.nextElementSibling?.querySelector('table');
+        const pairRows = pairs ? [...pairs.tBodies[0].rows].map((tr) => [...tr.cells].map((td) => td.textContent)) : [];
+        return {{ open: n.classList.contains('open'), summary: n.querySelector('p.muted')?.textContent || '',
+                  rows, pairRows, links: [...n.querySelectorAll('.actions a')].map((a) => a.textContent),
+                  clusters: n.querySelectorAll('.coupling-clusters li').length }}; }})()""")
+    r.check('the index opens Gap-junction coupling and it fills: a row per loaded cell',
+            filled and got['open'] and sorted(int(x[0][1:]) for x in got['rows']) == sorted(ctx.coupled),
+            {k: got[k] for k in ('open', 'summary', 'rows')})
+    between = [x for x in got['pairRows'] if {x[0].split()[0], x[2].split()[0]} == {f'c{first}', f'c{second}'}]
+    r.check(f'c{first} and c{second} are one coupled pair, both loaded, of one group, with gap junctions',
+            len(between) == 1 and 'loaded' in between[0][2] and int(between[0][5]) > 0
+            and between[0][1] == between[0][4], between)
+    r.check('the summary counts the pairs and clusters, and the clusters are listed',
+            'coupled pair' in got['summary'] and 'coupled cluster' in got['summary'] and got['clusters'] >= 1,
+            got['summary'])
+    r.check('its files: four tables as .csv, the workbook and the Pajek graph',
+            got['links'] == ['Cells .csv', 'Pairs .csv', 'Groups .csv', 'Clusters .csv', 'All .xlsx', 'Pajek .net'],
+            got['links'])
+    # Pairs .csv is written in the page from the rows it was sent: the volume first, the library's columns.
+    js(c, "window.__blobs = []; URL.createObjectURL = (b) => { window.__blobs.push(b); return 'blob:check'; }")
+    js(c, f"[...{card}.querySelectorAll('.actions a')].find((a) => a.textContent === 'Pairs .csv').click()")
+    text = js(c, "window.__blobs.at(-1)?.text()", wait=True) or ''
+    r.check('Pairs .csv starts with the volume and the pair\'s columns',
+            text.startswith('Volume,CellA,LabelA,GroupA,LoadedA,CellB') and f'\nRC1,{min(first, second)},' in text,
+            text[:200])
+
+    # Draw in Network: the Network tab with the gap junctions only.
+    js(c, f"[...{card}.querySelectorAll('button')].find((b) => b.textContent === 'Draw in Network').click()")
+    drawn = c.wait_for("document.getElementById('view-network').classList.contains('active') && "
+                       "document.querySelectorAll('#net-legend .net-type').length > 1", 120)
+    legend = js(c, """[...document.querySelectorAll('#net-legend .net-type')].map((l) =>
+        [l.querySelector('span:not(.swatch):not(.muted)').textContent, l.querySelector('input').checked])""")
+    ticked = [t for t, on in legend if on]
+    r.check('Draw in Network shows the Network tab with every link type but the gap junctions left out',
+            drawn and ticked == ['GapJunction'] and len(legend) > 1, legend)
+    # Put the legend back as a person would find it.
+    js(c, """[...document.querySelectorAll('#net-legend .net-type input')].forEach((b) => {
+        if (!b.checked) { b.checked = true; b.dispatchEvent(new Event('change', { bubbles: true })); } })""")
+
+    # B5: a one-hop query from the loaded cells, with each hop's input share and the path strength.
+    js(c, "document.querySelector('.tab[data-view=\"connectivity\"]').click()")
+    c.settle(2)
+    js(c, """(() => { const s = document.getElementById('cx-source'); s.value = %s;
+        s.dispatchEvent(new Event('change', { bubbles: true }));
+        const h = document.getElementById('cx-hops'); h.value = '1'; h.dispatchEvent(new Event('change', { bubbles: true }));
+        const m = document.getElementById('cx-anchor-mode'); m.value = 'loaded';
+        m.dispatchEvent(new Event('change', { bubbles: true }));
+        document.getElementById('cx-shares').checked = true; })()""" % json.dumps(ctx.coupled_source))
+    js(c, "document.getElementById('cx-run').click()")
+    ran = c.wait_for("document.querySelectorAll('#cx-matrix td.cx-cell').length > 0", 180)
+    status = js(c, "document.getElementById('cx-status').textContent")
+    r.check('the query answers, every end\'s input fetched', ran and 'not fetched' not in status, status)
+    js(c, "document.querySelector('[data-drawer=\"cx-paths\"]:not(.open) .drawer-head')?.click()")
+    c.settle(2)
+    head = js(c, "[...document.querySelectorAll('#cx-paths table.cx-pathlist > thead > tr > th')].map((t) => t.textContent)")
+    shares = js(c, "[...document.querySelectorAll('#cx-paths .cx-shares')].map((t) => t.textContent)")
+    r.check('the path list has Strength and Input share, the shares in percents',
+            head[-2:] == ['Strength', 'Input share'] and shares and any('%' in t for t in shares), [head, shares[:5]])
+    js(c, """(() => { const s = document.getElementById('cx-metric'); s.value = 'strength';
+        s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+    c.settle(2)
+    title = js(c, "document.querySelector('#cx-matrix td.cx-cell[title]')?.title || ''")
+    r.check('the matrix shows Path strength, and a cell\'s hover gives it', 'strength' in title, title)
+    js(c, "document.getElementById('cx-paths-csv').click()")
+    text = js(c, "window.__blobs.at(-1)?.text()", wait=True) or ''
+    r.check('Paths .csv has each hop\'s target input and share, and the strength last',
+            text.split('\n')[0].endswith('Structures1,TargetInput1,InputShare1,Node1,Label1,Strength'), text[:160])
+    js(c, """(() => { const s = document.getElementById('cx-metric'); s.value = 'paths';
+        s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+    js(c, '__release()')
+
+
 def strata(c: Chrome, r: Report, ctx):
     r.start('strata: the Stratification tab and its statistics')
     boot(c, ctx.url)
@@ -8120,7 +8208,7 @@ def blur(c: Chrome, r: Report, ctx):
 
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
-    'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'strata': strata, 'strataexport': strataexport,
+    'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'strata': strata, 'strataexport': strataexport,
     'layout': layout, 'twod': twod, 'sheets': sheets, 'volume': volume,
     'hold': hold,
     'graphapp': graphapp,
@@ -8184,6 +8272,9 @@ def main() -> int:
     parser.add_argument('--source', default='NeitzInferiorMonkey')
     parser.add_argument('--other', type=int, default=410, help='a cell of --other-source')
     parser.add_argument('--other-source', default='RC1')
+    parser.add_argument('--coupled', default='476,514',
+                        help='two cells of --coupled-source with gap junctions between them (RC1 AII cells)')
+    parser.add_argument('--coupled-source', default='RC1')
     parser.add_argument('--traced', type=int, default=774,
                         help='a small cell of --traced-source with discs and traced outlines')
     parser.add_argument('--traced-source', default='RPC2')
@@ -8199,6 +8290,7 @@ def main() -> int:
                              'program answers, and nothing is started')
     parser.add_argument('-v', '--verbose', action='store_true')
     args = parser.parse_args()
+    args.coupled = [int(x) for x in str(args.coupled).split(',')][:2]
     wanted = [s for s in SECTIONS if s in set((args.only or ','.join(SECTIONS)).split(','))]
     report = Report(args.verbose)
     chrome = find_chrome(args.chrome)

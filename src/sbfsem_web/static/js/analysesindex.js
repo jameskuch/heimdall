@@ -49,6 +49,8 @@ export const ANALYSES = [
     help: 'The loaded cells\' network in numbers: degrees, synapses each way, and its files' },
   { name: 'an-types', label: 'Connectivity by type', group: 'loaded',
     help: 'Which types connect to which and how strongly, convergence and divergence, and the partners the loaded cells share' },
+  { name: 'an-coupling', label: 'Gap-junction coupling', short: 'Coupling', group: 'loaded',
+    help: 'The cells each loaded cell is coupled to by gap junctions, by type, and the coupled clusters' },
 ];
 
 /** The index's two groups, in order, and what each is called there. */

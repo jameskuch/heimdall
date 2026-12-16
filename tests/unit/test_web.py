@@ -1652,6 +1652,35 @@ def test_type_connectivity_endpoints(client, faked_viking):
     assert by_label["cells"][0]["group"] == "ON mBC"
 
 
+def test_coupling_endpoints(client, faked_viking):
+    """Gap-junction coupling (2.112.0): every table keyed by its columns, a cell
+    that cannot be read listed with why, and the workbook and Pajek files."""
+    from sbfsem.network.coupling import CELL_COLUMNS, CLUSTER_COLUMNS, GROUP_COLUMNS, PAIR_COLUMNS
+
+    body = client.post("/api/connectivity/coupling", json={
+        "source": "i", "cells": [{"id": 943}, {"id": 99999999}]}).json()
+    assert body["source"] == "NeitzInferiorMonkey" and body["types"] == ["GapJunction"]
+    assert body["columns"] == {"cells": CELL_COLUMNS, "pairs": PAIR_COLUMNS, "groups": GROUP_COLUMNS,
+                               "clusters": CLUSTER_COLUMNS}
+    # c943 has ribbon inputs and no gap junction: one cell, coupled to nothing.
+    assert [c["CellID"] for c in body["cells"]] == [943]
+    assert body["cells"][0]["Annotated"] == 0 and body["cells"][0]["Group"] == "BC"
+    assert body["pairs"] == [] and body["clusters"] == []
+    assert body["missing"][0]["neuron_id"] == 99999999 and "not loaded" in body["missing"][0]["error"]
+    held = {"source": "i", "cells": [{"id": 943}], "group_by": "label"}
+    by_label = client.post("/api/connectivity/coupling", json=held).json()
+    assert by_label["group_by"] == "label" and by_label["cells"][0]["Group"] == "ON mBC"
+    book = client.post("/api/connectivity/coupling.xlsx", json=held)
+    assert book.status_code == 200 and book.content[:2] == b"PK"
+    assert "NeitzInferiorMonkey-coupling-1-cells.xlsx" in book.headers["content-disposition"]
+    net = client.post("/api/connectivity/coupling.net", json=held)
+    assert net.status_code == 200 and net.text.startswith('*Vertices 1\n1 "c943 ON mBC"\n*Edges')
+    assert client.post("/api/connectivity/coupling.pdf", json=held).status_code == 400
+    assert client.post("/api/connectivity/coupling", json={
+        "source": "i", "cells": [{"id": 99999999}]}).status_code == 400
+    assert client.post("/api/connectivity/coupling", json={**held, "group_by": "partner"}).status_code == 422
+
+
 def test_reciprocal_synapses_endpoint(client, faked_viking):
     body = client.get("/api/neurons/i/943/reciprocal-synapses").json()
     assert body["neuron_id"] == 943 and body["source"] == "NeitzInferiorMonkey"
@@ -1860,15 +1889,20 @@ def test_connectivity_query_endpoint(client, faked_viking):
     assert body["node_table"]["rows"][0]["id"] == 555
     assert body["nodes"]["555"]["label"] == "ON parasol"
     assert [e["type"] for e in body["edges"]] == ["ConvPre", "RibbonPre"]
-    assert body["expanded"] == 2 and faked_viking.calls == [[943], [555]]
+    # The end's links are fetched too (2.112.0), for each hop's input share.
+    assert body["expanded"] == 3 and faked_viking.calls == [[943], [555], [777]]
     assert body["graph_nodes"] == 3 and body["graph_synapses"] == 2
+    assert body["input_shares"] is True and body["inputs_unknown"] == 0
+    assert all(e["chemical"] for e in body["edges"])
+    assert {n: body["nodes"][n]["inputs"] for n in ("943", "555", "777")} == {"943": 0, "555": 1, "777": 1}
 
     # Every query asks Viking for all it needs (2026-11-20): a link made since
     # is in the next one.  The graph was kept from query to query until then.
     again = client.post("/api/connectivity/query", json={
-        "source": "i", "hops": 2, "start_ids": [943]}).json()
-    assert again["expanded"] == 2 and again["n_paths"] == 1
-    assert faked_viking.calls == [[943], [555], [943], [555]]
+        "source": "i", "hops": 2, "start_ids": [943], "input_shares": False}).json()
+    assert again["expanded"] == 2 and again["n_paths"] == 1 and again["input_shares"] is False
+    assert again["nodes"]["777"]["inputs"] is None and again["nodes"]["555"]["inputs"] == 1
+    assert faked_viking.calls == [[943], [555], [777], [943], [555]]
     size = client.get("/api/connectivity/i/graph").json()
     assert size == {"nodes": 3, "edges": 2, "expanded": 2, "synapses": 2}
 
@@ -1880,7 +1914,7 @@ def test_connectivity_query_endpoint(client, faked_viking):
     # Refresh, as an older page sends it, changes nothing: every query is one.
     fresh = client.post("/api/connectivity/query", json={
         "source": "i", "hops": 1, "start_ids": [943], "refresh": True}).json()
-    assert fresh["expanded"] == 1
+    assert fresh["expanded"] == 2  # c943, and c555 for its input
     assert fresh["allow_repeats"] is False
     loop = client.post("/api/connectivity/query", json={
         "source": "i", "hops": 2, "start_ids": [943], "allow_repeats": True}).json()

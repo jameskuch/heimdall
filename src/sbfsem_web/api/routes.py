@@ -50,6 +50,7 @@ from sbfsem.service.dto import (
     ConnectivityDTO,
     CorrectionLogDTO,
     CorrectionPullsDTO,
+    CouplingDTO,
     DamagedSectionsDTO,
     DendriteDiameterDTO,
     DensityDTO,
@@ -2773,6 +2774,65 @@ def connectivity_type_tables_file(request: Request, fmt: str, body: TypeTablesBo
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+# -- gap-junction coupling (2.112.0) -------------------------------------------
+_COUPLING_FILES = {
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "net": "text/plain; charset=utf-8",
+}
+
+
+class CouplingBody(BaseModel):
+    """A volume's loaded cells and how to group them."""
+
+    source: str = Field(min_length=1, max_length=120)
+    cells: list[TypeCellRef] = Field(min_length=1, max_length=_MAX_TYPE_CELLS)
+    group_by: str = Field("class", pattern="^(class|label)$")
+    label_map: dict[str, str] = Field(default_factory=dict)
+
+    def checked_source(self, request: Request) -> str:
+        src = _source(self.source)
+        _require_volume(request, src)
+        return src
+
+    def options(self) -> dict:
+        return {"group_by": self.group_by, "label_map": _checked_label_map(self.label_map)}
+
+
+@router.post("/connectivity/coupling", response_model=CouplingDTO)
+def connectivity_coupling(request: Request, body: CouplingBody):
+    """Gap-junction coupling among a volume's loaded cells and their partners
+    (:mod:`sbfsem.network.coupling`): each cell's gap junctions and partners, the
+    coupled pairs, partners by group with the coupling probability between loaded
+    cells, and the coupled clusters.  The links and labels are Viking's now; a
+    cell not loaded, or that Viking could not answer for, is listed with why."""
+    src = body.checked_source(request)
+    try:
+        return service(request).coupling_report([(c.id, c.copy_tag) for c in body.cells], src,
+                                                **body.options())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ODataError as exc:
+        raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
+
+
+@router.post("/connectivity/coupling.{fmt}")
+def connectivity_coupling_file(request: Request, fmt: str, body: CouplingBody):
+    """The coupling as ``xlsx`` (every table, and what each column is) or ``net``
+    (the undirected coupling graph, for Pajek)."""
+    src = body.checked_source(request)
+    try:
+        # The service refuses any format but xlsx and net.
+        content = service(request).coupling_file([(c.id, c.copy_tag) for c in body.cells], src, fmt,
+                                                 **body.options())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ODataError as exc:
+        raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
+    name = f"{src}-coupling-{len(body.cells)}-cells.{fmt}"
+    return Response(content=content, media_type=_COUPLING_FILES[fmt],
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 # -- groups compared (2.104.0) -------------------------------------------------
 _MAX_COMPARE_VALUES = 10_000
 _COMPARE_FILES = {
@@ -2979,6 +3039,9 @@ class ConnectivityQueryBody(BaseModel):
     #: Let a neuron repeat within a path, as Graffinity's search did.
     allow_repeats: bool = False
     refresh: bool = False
+    #: Fetch the links of every cell a hop arrives at, for each hop's share of
+    #: its target's input (2.112.0).
+    input_shares: bool = True
 
 
 @router.post("/connectivity/query", response_model=ConnectivityDTO)
@@ -2998,7 +3061,7 @@ def connectivity_query(request: Request, body: ConnectivityQueryBody):
             start_pattern=body.start_pattern, node_patterns=body.node_patterns,
             edge_patterns=body.edge_patterns, max_paths=body.max_paths,
             max_frontier=body.max_frontier, direction=body.direction,
-            allow_repeats=body.allow_repeats, refresh=body.refresh,
+            allow_repeats=body.allow_repeats, refresh=body.refresh, input_shares=body.input_shares,
         )
     except re.error as exc:
         raise HTTPException(status_code=400, detail=f"bad pattern: {exc}") from exc

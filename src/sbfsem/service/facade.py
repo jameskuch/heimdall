@@ -131,6 +131,7 @@ from ..io.corrections import CorrectionsError, CorrectionsProvider, choose_set, 
 from ..io.loader import NeuronLoader
 from ..io.odata import ODataClient, ODataError, odata_utc
 from ..io.registration import RegistrationError, RegistrationProvider
+from ..network import coupling as coupling_analysis
 from ..network import type_connectivity as type_conn
 from ..network.graph import cytoscape_elements, degree_table, network_from_links
 from ..network.links import all_linked_neurons, count_linked_neurons, link_report
@@ -141,7 +142,9 @@ from ..network.paths import (
     PathQuery,
     connectivity_matrix,
     find_paths,
+    input_synapses,
     intermediate_node_table,
+    is_chemical,
     neuron_edges_from_structure_links,
     path_edges,
     path_nodes,
@@ -174,6 +177,7 @@ from .dto import (
     CorrectionOutlineMoveDTO,
     CorrectionPullDTO,
     CorrectionPullsDTO,
+    CouplingDTO,
     DamagedMarkDTO,
     DamagedSectionDTO,
     DamagedSectionsDTO,
@@ -519,6 +523,26 @@ TYPE_CONNECTION_FIELDS = {
     "synapses": "Synapses", "counted_on": "CountedOn", "types": "Types", "post_inputs": "PostInputs",
     "input_fraction": "InputFraction",
 }
+
+
+def _json_rows(frame: pd.DataFrame) -> list[dict[str, Any]]:
+    """A table's rows for JSON: NumPy numbers as Python's, NaN as ``None``."""
+    rows = []
+    for record in frame.to_dict("records"):
+        row: dict[str, Any] = {}
+        for column, value in record.items():
+            if isinstance(value, (bool, np.bool_)):
+                row[str(column)] = bool(value)
+            elif isinstance(value, (int, np.integer)):
+                row[str(column)] = int(value)
+            elif isinstance(value, (float, np.floating)):
+                row[str(column)] = _finite(value)
+            elif value is None or value is pd.NA:
+                row[str(column)] = None
+            else:
+                row[str(column)] = str(value)
+        rows.append(row)
+    return rows
 
 
 def _snake(column: str) -> str:
@@ -6387,7 +6411,7 @@ class SbfsemService:
         start_ids: list[int] | None = None, start_pattern: str | None = None,
         node_patterns: list[str] | None = None, edge_patterns: list[str] | None = None,
         max_paths: int = 20_000, max_frontier: int = 300, direction: str = "downstream",
-        allow_repeats: bool = False, refresh: bool = False,
+        allow_repeats: bool = False, refresh: bool = False, input_shares: bool = True,
     ) -> ConnectivityDTO:
         """Answer a Graffinity query against Viking, fetching links as needed.
 
@@ -6406,6 +6430,12 @@ class SbfsemService:
         for good) until 2026-11-20, and only a "Re-fetch links" box, unticked
         after each run, started it again -- from the same disk answers.
         ``refresh`` is kept for callers that send it; every query is one.
+
+        With ``input_shares`` (2.112.0) every cell a hop arrives at has its own
+        links fetched, if the search did not already (the ends of a downstream
+        query), up to ``max_frontier`` of them: each node then carries its
+        chemical input from linked partners (:func:`~sbfsem.network.paths.input_synapses`),
+        which a hop's input share divides by.
         """
         del refresh
         volume = Volumes.from_str(source)
@@ -6462,6 +6492,22 @@ class SbfsemService:
                 query.start_ids = [int(r["ID"]) for r in cells if r.get("ID") is not None]
             search = find_paths(graph, query, expand)
 
+            # The cells the hops arrive at, for their input: the links of each
+            # one not yet expanded, without asking for the labels of the
+            # partners they name (none of them is in a path).
+            inputs_unknown = 0
+            if input_shares:
+                targets = dict.fromkeys(n for path in search.paths for n in path_nodes(path)[1:])
+                need = [n for n in targets if n not in graph.expanded]
+                if len(need) > max_frontier:
+                    inputs_unknown = len(need) - max_frontier
+                    need = need[:max_frontier]
+                if need:
+                    graph.add_edges(neuron_edges_from_structure_links(
+                        client.fetch_links_by_parent_structures(need)))
+                    graph.mark_expanded(need)
+                    search.expanded += len(need)
+
             used_nodes: set[int] = set(search.anchors)
             used_edges: set[int] = set()
             for path in search.paths:
@@ -6477,14 +6523,14 @@ class SbfsemService:
                 ConnectivityEdgeDTO(
                     source=e.source, target=e.target, type=e.synapse_type,
                     n_synapses=e.n_synapses, links=[list(pair) for pair in e.links],
-                    bidirectional=e.bidirectional,
+                    bidirectional=e.bidirectional, chemical=is_chemical(e.synapse_type),
                 )
                 for e in (graph.edges[i] for i in edge_order)
             ]
             nodes = {
                 n: ConnectivityNodeDTO(
                     id=n, label=graph.label(n), type_id=graph.nodes[n].type_id,
-                    expanded=n in graph.expanded,
+                    expanded=n in graph.expanded, inputs=input_synapses(graph, n),
                 )
                 for n in sorted(used_nodes)
             }
@@ -6503,12 +6549,56 @@ class SbfsemService:
                 rows=[NodeTableRowDTO(id=n, cells=table.rows[n]) for n in table.ordered()],
             ),
             direction=direction, allow_repeats=allow_repeats,
+            input_shares=input_shares, inputs_unknown=inputs_unknown,
             anchors=search.anchors, n_paths=search.n_paths,
             truncated=search.truncated, frontier_capped=search.frontier_capped,
             expanded=search.expanded, unexpanded=search.unexpanded,
             seconds=round(time.perf_counter() - started, 3),
             graph_nodes=size["nodes"], graph_edges=size["edges"], graph_synapses=size["synapses"],
         )
+
+    # -- gap-junction coupling (2.112.0) -----------------------------------
+    def coupling(self, cells, source, *, group_by: str = "class", label_map=None,
+                 ) -> tuple[coupling_analysis.Coupling, list, list, bool]:
+        """Gap-junction coupling among the loaded ``cells`` of ``source`` and
+        their partners (:mod:`~sbfsem.network.coupling`); what was read of each
+        cell; the answers Viking could not give now; whether labels are missing."""
+        loaded, read, old, labels_missing = self._loaded_cells(cells, source)
+        result = coupling_analysis.coupling(loaded, group_by=group_by, label_map=label_map,
+                                            volume=str(source))
+        return result, read, old, labels_missing
+
+    def coupling_report(self, cells, source, *, group_by: str = "class", label_map=None) -> CouplingDTO:
+        """:meth:`coupling` for the page: every table, its rows keyed by column."""
+        asked_at = datetime.now(UTC)
+        result, read, old, labels_missing = self.coupling(cells, source, group_by=group_by,
+                                                          label_map=label_map)
+        stamps = [a.stored_at for a in old if getattr(a, "stored_at", None) is not None]
+        answered_from = (datetime.fromtimestamp(min(stamps), UTC) if stamps
+                         else (asked_at if old else None))
+        tables = {"cells": result.cells, "pairs": result.pairs,
+                  "groups": coupling_analysis.group_pairs(result),
+                  "clusters": coupling_analysis.clusters(result)}
+        return CouplingDTO(
+            source=str(source), group_by=group_by, types=list(result.types),
+            columns={name: [str(c) for c in frame.columns] for name, frame in tables.items()},
+            **{name: _json_rows(frame) for name, frame in tables.items()},
+            missing=[{"neuron_id": neuron_id, "copy_tag": copy, "error": error}
+                     for neuron_id, copy, error in read if error],
+            asked_at=asked_at, answered_from=answered_from, labels_missing=labels_missing)
+
+    def coupling_file(self, cells, source, fmt: str, *, group_by: str = "class", label_map=None) -> bytes:
+        """The coupling as ``xlsx`` (every table, and what each column is) or
+        ``net`` (the undirected coupling graph for Pajek)."""
+        from .. import __version__
+
+        if fmt not in ("xlsx", "net"):
+            raise ValueError("format must be xlsx or net")
+        result, _read, _old, _missing = self.coupling(cells, source, group_by=group_by, label_map=label_map)
+        if fmt == "net":
+            return coupling_analysis.pajek_text(result).encode("utf-8")
+        made = [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")), ("SBFSEM-tools", __version__)]
+        return coupling_analysis.coupling_to_xlsx(result, made=made)
 
     def network(self, neuron_ids, source) -> NetworkDTO:
         """Connectivity among the given neurons and their partners."""
@@ -6603,15 +6693,15 @@ class SbfsemService:
         return network_from_links(table), labels
 
     # -- connectivity by type (2.107.0) ------------------------------------
-    def type_connectivity(self, cells, source, *, group_by: str = "class", label_map=None,
-                          ) -> tuple[type_conn.TypeConnectivity, list[TypeCellDTO], list, bool]:
-        """Every connection that touches one of the loaded ``cells`` of ``source``
-        (each ``id`` or ``(id, copy)``), grouped by ``group_by``
-        (:mod:`~sbfsem.network.type_connectivity`); each cell's counts or why it is
-        left out; the answers Viking could not give now; whether labels are missing.
-        The links and labels are Viking's now (:meth:`links`)."""
+    def _loaded_cells(self, cells, source) -> tuple[list[type_conn.LoadedCell], list[tuple[int, str | None, str | None]],
+                                                    list, bool]:
+        """Each of the loaded ``cells`` of ``source`` (an ``id`` or ``(id, copy)``)
+        once, with its links as Viking has them now (:meth:`links`); what was read
+        of each, in order (its ID, copy and why it could not be, or ``None``); the
+        answers Viking could not give now; whether labels are missing.  Raises
+        ``ValueError`` when no cell could be read."""
         loaded: list[type_conn.LoadedCell] = []
-        info: list[TypeCellDTO] = []
+        read: list[tuple[int, str | None, str | None]] = []
         old: list = []
         labels_missing = False
         seen: set[int] = set()
@@ -6626,15 +6716,27 @@ class SbfsemService:
                     links = self.links(int(neuron_id), source)
             except (NeuronNotLoadedError, ODataError, ValueError) as exc:
                 why = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
-                info.append(TypeCellDTO(neuron_id=int(neuron_id), copy_tag=copy, error=why))
+                read.append((int(neuron_id), copy, why))
                 continue
             old.extend(links.attrs.get("old_answers", ()))
             labels_missing = labels_missing or bool(links.attrs.get("labels_missing"))
             loaded.append(type_conn.LoadedCell(int(neuron.id), str(neuron.label or ""), links))
-            info.append(TypeCellDTO(neuron_id=int(neuron.id), copy_tag=copy))
+            read.append((int(neuron.id), copy, None))
         if not loaded:
             raise ValueError("no loaded cell could be read: " + "; ".join(
-                f"c{c.neuron_id}: {c.error}" for c in info))
+                f"c{neuron_id}: {error}" for neuron_id, _copy, error in read))
+        return loaded, read, old, labels_missing
+
+    def type_connectivity(self, cells, source, *, group_by: str = "class", label_map=None,
+                          ) -> tuple[type_conn.TypeConnectivity, list[TypeCellDTO], list, bool]:
+        """Every connection that touches one of the loaded ``cells`` of ``source``
+        (each ``id`` or ``(id, copy)``), grouped by ``group_by``
+        (:mod:`~sbfsem.network.type_connectivity`); each cell's counts or why it is
+        left out; the answers Viking could not give now; whether labels are missing.
+        The links and labels are Viking's now (:meth:`links`)."""
+        loaded, read, old, labels_missing = self._loaded_cells(cells, source)
+        info = [TypeCellDTO(neuron_id=neuron_id, copy_tag=copy, error=error or "")
+                for neuron_id, copy, error in read]
         tc = type_conn.type_connectivity(loaded, group_by=group_by, label_map=label_map, volume=str(source))
         counted = {int(r["CellID"]): r for r in tc.cells.to_dict("records")}
         for k, cell in enumerate(info):

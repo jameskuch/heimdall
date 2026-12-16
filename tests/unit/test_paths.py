@@ -14,8 +14,12 @@ from sbfsem.network.paths import (
     cell_metric,
     connectivity_matrix,
     find_paths,
+    input_shares,
+    input_synapses,
     intermediate_node_table,
+    is_chemical,
     neuron_edges_from_structure_links,
+    path_strength,
     synapse_type_name,
 )
 
@@ -286,6 +290,56 @@ def test_matrix_and_node_table():
     assert table.columns == ["2:1"]
     assert table.ordered()[0] == 200
     assert len(table.rows[200]["2:1"]) == 4  # both starts, both ends via c200
+
+
+# -- path strength and input shares (2.112.0, B5) ---------------------------
+def test_chemical_edges_are_the_presynaptic_types():
+    assert is_chemical("ConvPre") and is_chemical("RibbonPre") and is_chemical("GABAPre")
+    assert is_chemical("BipConvPre")
+    assert not is_chemical("GapJunction") and not is_chemical("ConvPost")
+    assert not is_chemical("Desmosome") and not is_chemical("Unknown") and not is_chemical("")
+
+
+def test_path_strength_is_tsukamoto_and_omis_sum_of_products():
+    """T16: p_gj = Σ_i w_gi · v_ij, the products of the counts along each path, summed."""
+    graph = LinkGraph()
+    # g = c1 onto two bipolars c10 (3 synapses) and c11 (2); they onto cone c20 (4 and 5).
+    links = []
+    sid = 100
+    for source, target, n in ((1, 10, 3), (1, 11, 2), (10, 20, 4), (11, 20, 5)):
+        for _ in range(n):
+            links.append(_link(sid, source, sid + 1, target))
+            sid += 2
+    graph.add_edges(neuron_edges_from_structure_links(links))
+    graph.mark_expanded([1, 10, 11, 20])
+    result = find_paths(graph, PathQuery(hops=2, start_ids=[1]))
+    matrix = connectivity_matrix(result.paths)
+    strengths = sorted(path_strength(p, graph) for p in result.paths)
+    assert strengths == [10, 12]
+    assert cell_metric(result.paths, matrix.cell(1, 20), graph, "strength") == 3 * 4 + 2 * 5
+    # The synapse count sums each edge once; the strength multiplies along each path.
+    assert cell_metric(result.paths, matrix.cell(1, 20), graph, "synapses") == 3 + 2 + 4 + 5
+    assert path_strength([1], graph) == 1
+
+
+def test_input_shares_divide_by_the_targets_chemical_input():
+    graph = _graph()
+    expand = _expander(graph)
+    result = find_paths(graph, PathQuery(hops=2, start_ids=[100]), expand)
+    assert {tuple(p[0::2]) for p in result.paths} == {(100, 200, 300), (100, 200, 201)}
+    # c201 is only ever an end, so it was never expanded: its input is not known.
+    # (c300 was: the direct ribbon hop made it a node to go on from.)
+    assert input_synapses(graph, 201) is None
+    expand([201])
+    # c200 receives ConvPre from c100 and from c101: 2; its gap junction is not input.
+    assert input_synapses(graph, 200) == 2
+    # c300: ConvPre from c200, RibbonPre x2 from c100.
+    assert input_synapses(graph, 300) == 3
+    assert input_synapses(graph, 201) == 0
+    by_end = {p[-1]: p for p in result.paths}
+    assert input_shares(by_end[300], graph) == [0.5, 1 / 3]
+    # The gap junction hop is no chemical input: no share.
+    assert input_shares(by_end[201], graph) == [0.5, None]
 
 
 def test_empty_results_make_empty_overviews():

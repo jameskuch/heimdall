@@ -151,6 +151,8 @@ def test_one_row_per_partner_and_partner_classes():
     ("wf AC", "AC"), ("SAC (SSP)", "AC"), ("wfAC- sk", "AC"), ("AC-SK", "AC"),
     ("AC (merge 87453?); wavy multistratified narrow field?", "AC"), ("Semilunar, wf AC", "AC"),
     ("DB5 BC BJG", "BC"), ("DB4 BC", "BC"), ("DB5 MAS", "BC"), ("BC  =C27974?", "BC"),
+    ("CBb4w", "BC"), ("CBb5", "BC"), ("CBa2", "BC"), ("CBb", "BC"), ("CBb3n", "BC"), ("RodBC", "BC"),
+    ("GAC Aii", "AC"), ("CBX", ""),
     ("SK", ""), ("(NGS/jmo)", ""), ("", ""), ("ON midget", ""), ("AC or GC?", ""),
 ])
 def test_partner_class_from_label_words(label, klass):

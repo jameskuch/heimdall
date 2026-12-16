@@ -158,6 +158,11 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:type-connectivity'],
   },
   {
+    id: 'coupling', label: 'Gap-junction coupling',
+    help: 'The Gap-junction coupling card\'s choice: group the partners by class or by label',
+    keys: ['sbfsem:coupling'],
+  },
+  {
     id: 'axon-starts', label: 'Axon starts and Branches settings',
     help: 'Where you said each cell\'s axon starts (per volume and cell), left out of the Branches card and the Morphology card\'s field, and the Branches card\'s Sholl choices',
     keys: ['sbfsem:axon-starts', 'sbfsem:branches'],

@@ -207,8 +207,8 @@ def partner_class(label: str | None) -> str:
     A convenience for grouping, never a type of record: Viking's labels are
     free text.  A word ending in ``GC`` (GC, RGC, wfGC, btRGC), or *parasol*,
     *smooth*, *ganglion*, makes GC; a word ending in ``AC`` (AC, SAC, wfAC),
-    *amacrine*, AII or A17 makes AC; a word ending in ``BC``, DB1 to DB6, or
-    *bipolar* makes BC; H1, H2 or *horizontal* makes HC; *cone* or *rod* makes
+    *amacrine*, AII or A17 makes AC; a word ending in ``BC``, DB1 to DB6, RC1's
+    cone bipolar names (CBa… OFF, CBb… ON: CBa2, CBb4w), or *bipolar* makes BC; H1, H2 or *horizontal* makes HC; *cone* or *rod* makes
     PR.  A label naming none, or more than one, is unclassified (``""``).
     Question marks are ignored: "GC??" is GC.  *midget* alone names no class
     (midget bipolar or midget ganglion cell).
@@ -220,7 +220,8 @@ def partner_class(label: str | None) -> str:
             found.add("GC")
         elif word.endswith("AC") or lower in ("amacrine", "aii", "a17"):
             found.add("AC")
-        elif word.endswith("BC") or re.fullmatch(r"DB[1-6][ab]?", word) or lower == "bipolar":
+        elif (word.endswith("BC") or re.fullmatch(r"DB[1-6][ab]?", word)
+              or re.fullmatch(r"CB[ab]\d*[a-z]*", word) or lower == "bipolar"):
             found.add("BC")
         elif word in ("H1", "H2") or lower == "horizontal":
             found.add("HC")

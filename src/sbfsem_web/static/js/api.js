@@ -1231,6 +1231,17 @@ export const api = {
   typeConnectivity: (source, ids, body) => postJSON('/api/connectivity/types', {
     ...body, source, cells: ids.map((id) => ({ id, copy: copies.get(cellKey(source, id)) || undefined })),
   }, 'connectivity by type…'),
+  /**
+   * Gap-junction coupling among a volume's loaded cells `ids` (coupling.js, 2.112.0): each
+   * cell's gap junctions and partners, the pairs, partners by group and the clusters.
+   */
+  coupling: (source, ids, body) => postJSON('/api/connectivity/coupling', {
+    ...body, source, cells: ids.map((id) => ({ id, copy: copies.get(cellKey(source, id)) || undefined })),
+  }, 'gap-junction coupling…'),
+  /** The coupling as `xlsx` or `net` (Pajek), saved as a download. */
+  couplingFile: (source, ids, fmt, body, filename) => postDownload(`/api/connectivity/coupling.${fmt}`, {
+    ...body, source, cells: ids.map((id) => ({ id, copy: copies.get(cellKey(source, id)) || undefined })),
+  }, filename),
   /** The tables again from the cells and connections the page holds: nothing asked of Viking. */
   typeTables: (body) => postJSON('/api/connectivity/types/tables', body, 'tables at the threshold…'),
   typeTablesFile: (fmt, body, filename) => postDownload(`/api/connectivity/types/tables.${fmt}`, body, filename),

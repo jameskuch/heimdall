@@ -756,6 +756,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
               </select>
             </label>
             <label class="check" title="Also keep paths that reach a matching end node in fewer hops"><input type="checkbox" id="cx-shorter"> Include shorter paths</label>
+            <label class="check" title="Fetch the links of every cell a hop arrives at, so each hop shows its share of that cell's input: its synapses over every chemical synapse the cell receives from linked partners. Takes one more step for the ends of a downstream query"><input type="checkbox" id="cx-shares" checked> Input shares</label>
             <label class="field">Anchors
               <select id="cx-anchor-mode">
                 <option value="loaded">Loaded cells</option>
@@ -788,6 +789,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
                   <option value="paths">Path count</option>
                   <option value="min_length">Min length</option>
                   <option value="synapses">Synapse count</option>
+                  <option value="strength" title="The products of the synapse counts along each path, summed: Σ w·v (Tsukamoto &amp; Omi 2016)">Path strength</option>
                 </select>
               </label>
               <label class="field" data-fold="5">Scale
