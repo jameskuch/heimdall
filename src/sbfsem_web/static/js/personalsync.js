@@ -9,8 +9,11 @@
 // - At the start, and again when the tab is looked at after REFRESH_MS, the page asks for
 //   the server's.  The copy is replaced by it, unless this browser holds what the server
 //   does not have yet: the first time it meets this person (what it kept before 2.119.0),
-//   or after a change the server did not take.  Then the two are merged (`mergeNamed`,
-//   `mergeSaved`: a name once) and the merge is sent.
+//   or after a change the server did not take.  Then the two are merged and the merge is sent.
+//   The first time, the merge unites the two (`mergeNamed`, `mergeSaved`: a name once).  After a
+//   change the server did not take (out of reach, signed out), it is three-way (`mergeThree`,
+//   2.131.0): against `base`, the server's document the change was made on, so what this browser
+//   deleted stays deleted and what another computer changed or deleted since stands too.
 // - A change (save, rename, delete, import) is made on the copy at once, so the menus never
 //   wait, and then made again on the server's last document and sent with that document's
 //   revision.  When another page wrote in between, the server answers with what it keeps
@@ -22,15 +25,75 @@
 //   at most READY_MS): on a computer that has never remembered it, a cell loaded at once still
 //   loads with the render remembered on another.
 //
-// `sbfsem:server-copy:<kind>` records whose copy this browser holds and whether a change
-// is waiting to be sent; the Settings tab clears it with the copy.  Pure but the fetch and the
+// `sbfsem:server-copy:<kind>` records whose copy this browser holds, whether a change is waiting
+// to be sent, and from the first such change until the server has them all, `base`: the
+// server's document they were made on.  The Settings tab clears it with the copy.  Pure but the fetch and the
 // storage it is given: node tests it (tests/js/test_personalsync.mjs).
 
-import { NAMED_KEY, mergeNamed } from './namedrenders.js';
+import { MAX_PER_CELL, NAMED_KEY, cleanName, mergeNamed } from './namedrenders.js';
 import { REMEMBER_KEY, mergeRemembered } from './renderpanel.js';
-import { STORE_KEY, mergeSaved } from './visualizations.js';
+import { STORE_KEY, mergeSaved, normalizeSaved } from './visualizations.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const jsonOf = (v) => JSON.stringify(v);
+
+// Each kind as entries for the three-way merge: `[id, entry]` in order, and back.
+const namedEntries = (doc) => Object.entries(isObject(doc) ? doc : {}).flatMap(([cell, list]) =>
+  (Array.isArray(list) ? list : []).filter((e) => isObject(e) && cleanName(e.name))
+    .map((e) => [`${cell}\u0000${cleanName(e.name).toLowerCase()}`, { cell, entry: e }]));
+const namedDoc = (pairs) => {
+  const out = {};
+  for (const [, { cell, entry }] of pairs) {
+    out[cell] ??= [];
+    if (out[cell].length < MAX_PER_CELL) out[cell].push(entry);
+  }
+  return mergeNamed(out, {});
+};
+// A Look's id is made again where two share one (normalizeSaved), so it is not what is compared.
+const lookEntries = (doc) => normalizeSaved(doc).map((v) => [v.name.toLowerCase(), v]);
+const withoutId = ({ id, ...rest }) => rest;
+const ENTRIES = Object.freeze({
+  'named-renders': Object.freeze({
+    entries: namedEntries, doc: namedDoc, key: (v) => jsonOf(v?.entry),
+    // Both changed it: the later save, as mergeNamed.
+    pick: (mine, theirs) => (String(mine.entry.saved ?? '') > String(theirs.entry.saved ?? '') ? mine : theirs),
+  }),
+  looks: Object.freeze({
+    entries: lookEntries, doc: (pairs) => mergeSaved(pairs.map(([, v]) => v), []),
+    key: (v) => (v === undefined ? undefined : jsonOf(withoutId(v))), pick: (mine, theirs) => theirs,
+  }),
+  'cell-renders': Object.freeze({
+    entries: (doc) => Object.entries(isObject(doc) ? doc : {}).filter(([, v]) => isObject(v)),
+    doc: (pairs) => mergeRemembered(Object.fromEntries(pairs), {}), key: jsonOf, pick: (mine, theirs) => theirs,
+  }),
+});
+
+/**
+ * Three-way merge of `kind` (2.131.0): `mine` and `theirs` both made from `base`.  A change or a
+ * delete made on one side only is kept; the same change on both is kept once; changed on one side
+ * and deleted on the other, the change stands; changed differently on both, `theirs` (for named
+ * renders, the later save).  The order is theirs, then what only `mine` has.
+ */
+export function mergeThree(kind, base, mine, theirs) {
+  const { entries, doc, key, pick } = ENTRIES[kind];
+  const b = new Map(entries(base));
+  const m = new Map(entries(mine));
+  const t = new Map(entries(theirs));
+  const out = [];
+  for (const id of [...t.keys(), ...[...m.keys()].filter((k) => !t.has(k))]) {
+    const was = key(b.get(id));
+    const here = m.get(id);
+    const there = t.get(id);
+    let keep;
+    if (key(here) === key(there) || key(there) === was) keep = here;  // the same, or changed here only
+    else if (key(here) === was) keep = there;                          // changed or deleted there only
+    else if (here === undefined) keep = there;                         // deleted here, changed there
+    else if (there === undefined) keep = here;                         // changed here, deleted there
+    else keep = pick(here, there);
+    if (keep !== undefined) out.push([id, keep]);
+  }
+  return doc(out);
+}
 
 /** What is kept per person: the browser's key, the empty document, and the merge. */
 export const KINDS = Object.freeze({
@@ -84,11 +147,18 @@ export function reconcile(kind, { server, local, copy, me }) {
   const who = isObject(copy) ? copy.who : null;
   // Another person's copy (a shared computer): never merged into this person's.
   if (typeof who === 'string' && who && !sameName(who, me)) return { value: theirs, push: false };
+  const mine = ok(local) ? local : empty();
+  // This person's, changed here since the server's `base`: merged three ways.
+  if (sameName(who, me) && rev > 0 && 'base' in copy && ok(copy.base)) {
+    const merged = mergeThree(kind, copy.base, mine, theirs);
+    return { value: merged, push: jsonOf(merged) !== jsonOf(theirs), three: true };
+  }
   // This person's, with nothing waiting: the server's is the one.
   if (sameName(who, me) && !copy.pending && rev > 0) return { value: theirs, push: false };
-  // The first time here, a change the server did not take, or nothing kept there yet.
-  const merged = merge(theirs, ok(local) ? local : empty());
-  return { value: merged, push: JSON.stringify(merged) !== JSON.stringify(theirs) };
+  // The first time here, a change from before 2.131.0 the server did not take, or nothing kept
+  // there (a server that lost them is never taken to have deleted them): united.
+  const merged = merge(theirs, mine);
+  return { value: merged, push: jsonOf(merged) !== jsonOf(theirs) };
 }
 
 /** The server's answer to a write, or a thrown Error with its words. */
@@ -156,8 +226,31 @@ export class ServerCopy {
     try { return JSON.parse(this.storage?.getItem(copyKey(kind)) || 'null'); } catch { return null; }
   }
 
-  _mark(kind, pending) {
-    try { this.storage?.setItem(copyKey(kind), JSON.stringify({ who: this.me, pending })); } catch { /* not kept */ }
+  /** Record whose copy this is and whether a change waits; while one waits, `base` stays. */
+  _mark(kind, pending, base = pending ? this._copy(kind)?.base : undefined) {
+    const record = { who: this.me, pending };
+    if (pending && base !== undefined) record.base = base;
+    try { this.storage?.setItem(copyKey(kind), JSON.stringify(record)); } catch { /* not kept */ }
+  }
+
+  /**
+   * A change was made on `kind`'s copy, whose text was `before`: the first since the copy was the
+   * server's records that as `base`, so the next start merges the change in three ways.  Only for a
+   * person's copy: a browser that never met the server unites at the first start.
+   */
+  _diverge(kind, before) {
+    const copy = this._copy(kind);
+    const who = this.me ?? (isObject(copy) ? copy.who : null);
+    if (typeof who !== 'string' || !who) return;
+    if (isObject(copy) && sameName(copy.who, who) && ('base' in copy || copy.pending)) return;
+    let base;
+    try { base = before ? JSON.parse(before) : null; } catch { base = null; }
+    if (!KINDS[kind].ok(base)) base = KINDS[kind].empty();
+    try { this.storage?.setItem(copyKey(kind), JSON.stringify({ who, pending: true, base })); } catch { /* not kept */ }
+  }
+
+  _text(kind) {
+    try { return this.storage?.getItem(KINDS[kind].key) ?? null; } catch { return null; }
   }
 
   /**
@@ -180,6 +273,8 @@ export class ServerCopy {
     } catch { /* the server is out of reach: this browser's copies serve */ }
     if (!isObject(got) || typeof got.me !== 'string' || !got.me || !isObject(got.items)) {
       this.me = null;
+      // What was changed while the answer was awaited waits for the next start.
+      for (const [kind, , before] of this.held) this._diverge(kind, before);
       this.held = [];
       return false;
     }
@@ -193,16 +288,21 @@ export class ServerCopy {
         rev: Number.isInteger(item.rev) ? item.rev : 0 };
       this.server[kind] = server;
       const local = this._read(kind);
-      const { value, push } = reconcile(kind, { server, local, copy: this._copy(kind), me: this.me });
+      const copy = this._copy(kind);
+      const { value, push, three } = reconcile(kind, { server, local, copy, me: this.me });
       if (this._write(kind, value)) changed = true;
-      this._mark(kind, push);
+      // What is sent is made from the server's document of now: the base until it is kept.
+      this._mark(kind, push, push ? server.value : undefined);
       if (push) {
         const text = JSON.stringify(local);
+        const base = three ? JSON.stringify(copy.base) : null;
         this._send(kind, (store) => {
           const key = KINDS[kind].key;
           let theirs;
           try { theirs = JSON.parse(store.getItem(key) || 'null'); } catch { theirs = null; }
-          store.setItem(key, JSON.stringify(KINDS[kind].merge(theirs, JSON.parse(text))));
+          const mine = JSON.parse(text);
+          store.setItem(key, JSON.stringify(base === null ? KINDS[kind].merge(theirs, mine)
+            : mergeThree(kind, JSON.parse(base), mine, theirs)));
           return true;
         });
       }
@@ -211,7 +311,11 @@ export class ServerCopy {
     const held = this.held;
     this.held = [];
     for (const [kind, fn] of held) {
-      if (succeeded(fn(this.storage))) this._send(kind, fn);
+      const before = this._text(kind);
+      if (succeeded(fn(this.storage))) {
+        this._diverge(kind, before);
+        this._send(kind, fn);
+      }
       changed = true;
     }
     if (changed) this.onChange();
@@ -241,10 +345,15 @@ export class ServerCopy {
    * again on the server's last document and kept there.
    */
   change(kind, fn) {
+    const before = this._text(kind);
     const result = fn(this.storage);
     if (!succeeded(result)) return result;
-    if (this.on) this._send(kind, fn);
-    else if (this.asking) this.held.push([kind, fn]);
+    if (this.on) {
+      this._diverge(kind, before);
+      this._send(kind, fn);
+    } else if (this.asking) this.held.push([kind, fn, before]);
+    // Out of reach or signed out: kept here, and merged in at the next start that reaches it.
+    else this._diverge(kind, before);
     return result;
   }
 
@@ -278,14 +387,28 @@ export class ServerCopy {
     if (this._write(kind, this.server[kind].value)) this.onChange();
   }
 
+  /**
+   * Send a change.  What is sent is everything this browser changed since `base` (its record's),
+   * merged three ways into the server's latest document: a change that an earlier send failed to
+   * keep goes with it, so the copy set to the server's after it has that one too (2.131.0).
+   * Without a base (none recorded), `fn` is made again on the server's document.
+   */
   async _put(kind, fn) {
-    const { key } = KINDS[kind];
-    let base = this.server[kind] ?? { value: KINDS[kind].empty(), rev: 0 };
+    const { key, ok, empty } = KINDS[kind];
+    const record = this._copy(kind);
+    const since = isObject(record) && 'base' in record && ok(record.base) ? record.base : null;
+    let base = this.server[kind] ?? { value: empty(), rev: 0 };
     for (let tries = 0; tries < MAX_TRIES; tries += 1) {
-      const store = memoryStorage(key, JSON.stringify(base.value));
-      if (!succeeded(fn(store))) return;  // Not possible on what is kept now (full, gone): it stands.
       let value;
-      try { value = JSON.parse(store.text); } catch { return; }
+      if (since !== null) {
+        const mine = this._read(kind);
+        value = mergeThree(kind, since, ok(mine) ? mine : empty(), base.value);
+        if (jsonOf(value) === jsonOf(base.value)) return;  // Nothing of this browser's left to keep.
+      } else {
+        const store = memoryStorage(key, JSON.stringify(base.value));
+        if (!succeeded(fn(store))) return;  // Not possible on what is kept now (full, gone): it stands.
+        try { value = JSON.parse(store.text); } catch { return; }
+      }
       let response;
       try {
         response = await this.fetch(`/api/personal/${encodeURIComponent(kind)}`, {

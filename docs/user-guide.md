@@ -592,7 +592,13 @@ named render the cell is drawn with. A cell keeps up to 30 named renders, by vol
 and ID. Since 2.119.0 they are kept on the server under your sign-in, so every
 computer you sign in on has them: a render saved on one is in the list on another
 at its next start, or when you come back to its tab, and a delete or rename on one
-reaches the others. The browser keeps a copy (Settings → this browser's saved items
+reaches the others. A change made while the server cannot be reached, or while your
+sign-in has run out, is kept in this browser (the status line says so) and sent at
+the next start that reaches the server under your sign-in, merged with what your other
+computers changed meanwhile. Since 2.131.0 a render deleted that way stays deleted
+rather than coming back; one changed on another computer meanwhile keeps that change,
+and one deleted there stays deleted unless you changed it here. The same holds for
+Looks and Remembered renders. The browser keeps a copy (Settings → this browser's saved items
 lists it as *Named renders*; cleared, it comes back from the server at the next
 start). The first time a browser meets your sign-in, the renders it kept before
 2.119.0 join those on the server, a name once (the later save when both have it).

@@ -2,7 +2,9 @@
 // (static/js/personalsync.js, 2.119.0): the first start carries what a browser kept
 // before into the server's, later starts take the server's, a change on one computer
 // reaches another, two pages writing at once both keep their change, and a server that
-// does not take a change leaves it in the browser to send again.
+// does not take a change leaves it in the browser to send again.  A change made while the
+// server is out of reach, a delete too, is merged in three ways at the next start that reaches
+// it, against the server's document it was made on (`base`).
 //
 //     node tests/js/test_personalsync.mjs
 //
@@ -248,6 +250,144 @@ test('a cell\'s load waits for the first answer, but never longer than READY_MS'
   release();
   assert.equal(await waiting, true);
   assert.equal(rp.rememberedFor(storage, 'RC2', 1178).voxel2_um, 0.3, 'read after the wait: the server\'s');
+});
+
+// -- a delete made while the server is out of reach (the open item of 2026-12-16) -------------
+const onServer = (srv, cell = ['RC2', 1178]) => names(ps.memoryStorage(nr.NAMED_KEY,
+  JSON.stringify(srv.docs['named-renders'].value)), cell);
+
+test('a render deleted while the server is out of reach stays deleted at the next start', async () => {
+  const srv = server();
+  const a = computer(srv);
+  await a.copy.start();
+  a.copy.change('named-renders', save('keep', 0.1));
+  a.copy.change('named-renders', save('drop', 0.2));
+  await a.copy.settled();
+  srv.down = true;
+  a.copy.change('named-renders', (store) => nr.deleteNamed(store, 'RC2', 1178, 'drop'));
+  await a.copy.settled();
+  assert.deepEqual(names(a.storage), ['keep']);
+  srv.down = false;
+  const again = new ps.ServerCopy({ storage: a.storage, fetch: srv.fetch });
+  await again.start(); await again.settled();
+  assert.deepEqual(names(a.storage), ['keep'], 'the deleted render did not come back here');
+  assert.deepEqual(onServer(srv), ['keep'], 'and is gone from the server');
+});
+
+test('a delete the server did not take is not undone by a later change that it does take', async () => {
+  const srv = server();
+  const a = computer(srv);
+  await a.copy.start();
+  a.copy.change('named-renders', save('drop', 0.2));
+  await a.copy.settled();
+  srv.down = true;
+  a.copy.change('named-renders', (store) => nr.deleteNamed(store, 'RC2', 1178, 'drop'));
+  await a.copy.settled();
+  srv.down = false;
+  a.copy.change('named-renders', save('new', 0.3));
+  await a.copy.settled();
+  assert.deepEqual(names(a.storage), ['new']);
+  assert.deepEqual(onServer(srv), ['new']);
+  assert.equal(JSON.parse(a.storage.getItem(ps.copyKey('named-renders'))).pending, false);
+});
+
+test('a delete made on a page that started with the server out of reach stays deleted', async () => {
+  const srv = server();
+  const a = computer(srv);
+  await a.copy.start();
+  a.copy.change('named-renders', save('keep', 0.1));
+  a.copy.change('named-renders', save('drop', 0.2));
+  await a.copy.settled();
+  // The next page starts while the server is down: it keeps them in this browser.
+  srv.down = true;
+  const offline = new ps.ServerCopy({ storage: a.storage, fetch: srv.fetch });
+  assert.equal(await offline.start(), false);
+  offline.change('named-renders', (store) => nr.deleteNamed(store, 'RC2', 1178, 'drop'));
+  srv.down = false;
+  const again = new ps.ServerCopy({ storage: a.storage, fetch: srv.fetch });
+  await again.start(); await again.settled();
+  assert.deepEqual(names(a.storage), ['keep']);
+  assert.deepEqual(onServer(srv), ['keep']);
+});
+
+test('a delete made while a start that never answers is awaited stays deleted', async () => {
+  const srv = server();
+  const a = computer(srv);
+  await a.copy.start();
+  a.copy.change('named-renders', save('keep', 0.1));
+  a.copy.change('named-renders', save('drop', 0.2));
+  await a.copy.settled();
+  srv.down = true;
+  const page = new ps.ServerCopy({ storage: a.storage, fetch: srv.fetch });
+  const starting = page.start();
+  page.change('named-renders', (store) => nr.deleteNamed(store, 'RC2', 1178, 'drop'));
+  assert.equal(await starting, false);
+  srv.down = false;
+  const again = new ps.ServerCopy({ storage: a.storage, fetch: srv.fetch });
+  await again.start(); await again.settled();
+  assert.deepEqual(names(a.storage), ['keep']);
+  assert.deepEqual(onServer(srv), ['keep']);
+});
+
+test('an offline delete gives way to a change made elsewhere since, and a delete elsewhere stands', async () => {
+  const srv = server();
+  const a = computer(srv);
+  const b = computer(srv);
+  await a.copy.start();
+  a.copy.change('named-renders', save('mine', 0.1));
+  a.copy.change('named-renders', save('theirs', 0.2));
+  a.copy.change('named-renders', save('gone', 0.3));
+  await a.copy.settled();
+  await b.copy.start(); await b.copy.settled();
+  srv.down = true;
+  // a, cut off: deletes "theirs" and saves "fresh".
+  a.copy.change('named-renders', (store) => nr.deleteNamed(store, 'RC2', 1178, 'theirs'));
+  a.copy.change('named-renders', save('fresh', 0.4));
+  await a.copy.settled();
+  srv.down = false;
+  // b, meanwhile: saves "theirs" again with other options, and deletes "gone".
+  b.copy.change('named-renders', save('theirs', 0.25, Date.parse('2026-12-16T12:00:00Z')));
+  b.copy.change('named-renders', (store) => nr.deleteNamed(store, 'RC2', 1178, 'gone'));
+  await b.copy.settled();
+  const again = new ps.ServerCopy({ storage: a.storage, fetch: srv.fetch });
+  await again.start(); await again.settled();
+  assert.deepEqual(onServer(srv), ['mine', 'theirs', 'fresh']);
+  const kept = nr.namedRenders(a.storage, 'RC2', 1178);
+  assert.equal(kept.find((e) => e.name === 'theirs').options.voxel2_um, 0.25, 'b\'s newer "theirs" kept');
+});
+
+test('looks and remembered renders deleted offline stay deleted too', async () => {
+  const srv = server();
+  const a = computer(srv);
+  await a.copy.start();
+  const look = (name) => ({ name, render: {}, display: {}, opacity: 1 });
+  a.copy.change('looks', (store) => vis.storeSaved([look('Dim'), look('Bright')], store));
+  a.copy.change('cell-renders', (store) => rp.remember(store, 'RC2', 1178, voxel(0.2))
+    && rp.remember(store, 'RPC1', 262, voxel(0.1)));
+  await a.copy.settled();
+  srv.down = true;
+  a.copy.change('looks', (store) => vis.storeSaved(vis.withoutNamed(vis.loadSaved(store), ['Bright']), store));
+  a.copy.change('cell-renders', (store) => rp.forget(store, 'RC2', 1178));
+  await a.copy.settled();
+  srv.down = false;
+  const again = new ps.ServerCopy({ storage: a.storage, fetch: srv.fetch });
+  await again.start(); await again.settled();
+  assert.deepEqual(srv.docs.looks.value.map((v) => v.name), ['Dim']);
+  assert.deepEqual(Object.keys(srv.docs['cell-renders'].value), ['RPC1:262']);
+  assert.deepEqual(vis.loadSaved(a.storage).map((v) => v.name), ['Dim']);
+  assert.equal(rp.rememberedFor(a.storage, 'RC2', 1178), null);
+});
+
+test('the three-way merge: a change on either side kept, a delete on either side kept unless the other changed it', () => {
+  const doc = (pairs) => Object.fromEntries(pairs);
+  const out = ps.mergeThree('cell-renders',
+    doc([['a', { v: 1 }], ['b', { v: 1 }], ['c', { v: 1 }], ['d', { v: 1 }], ['e', { v: 1 }]]),   // base
+    doc([['a', { v: 2 }], ['c', { v: 1 }], ['d', { v: 1 }], ['e', { v: 1 }], ['f', { v: 1 }]]),   // here: a changed, b deleted, f added
+    doc([['a', { v: 1 }], ['b', { v: 1 }], ['d', { v: 3 }], ['e', { v: 1 }], ['g', { v: 1 }]]));  // there: c deleted, d changed, g added
+  assert.deepEqual(out, doc([['a', { v: 2 }], ['d', { v: 3 }], ['e', { v: 1 }], ['g', { v: 1 }], ['f', { v: 1 }]]));
+  // Deleted here, changed there: the change stands.  Changed here, deleted there: the change stands.
+  assert.deepEqual(ps.mergeThree('cell-renders', { x: { v: 1 }, y: { v: 1 } }, { y: { v: 2 } }, { x: { v: 5 } }),
+    { x: { v: 5 }, y: { v: 2 } });
 });
 
 test('the merges: a name once, what is not a render or a look left out', () => {

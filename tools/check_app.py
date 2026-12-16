@@ -6299,7 +6299,8 @@ def visualizations(c: Chrome, r: Report, ctx):
 def namedrenders(c: Chrome, r: Report, ctx):
     """Renders kept for one cell under names (2.114.0): the open row's Render dropdown beside
     Look, Save this render as…, drawing the cell with one, the right-click Renders submenu,
-    Rename and Delete."""
+    Rename and Delete; kept on the server (2.119.0), and a Delete made with the server out of
+    reach kept deleted at the next start (the three-way merge)."""
     r.start('namedrenders: several renders kept for one cell under names, drawn with one pick')
     boot(c, ctx.url)
     js(c, RESET_PERSONAL, wait=True)
@@ -6409,16 +6410,29 @@ def namedrenders(c: Chrome, r: Report, ctx):
     pick('named:0')
     r.check('and draws the cell with it', rebuilt(0.2))
     c.settle(2)
+    # Deleted while the server is out of reach: kept deleted here, and at the next start that
+    # reaches it, deleted there too rather than brought back (the three-way merge).
+    js(c, """(() => { const copy = window.sbfsem.serverCopy;
+        window.__fetch = copy.fetch; copy.fetch = () => Promise.reject(new TypeError('Failed to fetch')); })()""")
     js(c, "window.confirm = () => true")
     pick('@delete')
     c.settle(1)
+    js(c, "window.sbfsem.serverCopy.settled()", wait=True)
     left = js(c, "localStorage.getItem('sbfsem:cell-named-renders')")
+    said = js(c, "document.getElementById('status').textContent")
     r.check('Delete forgets it and leaves the cell drawn as it is', left == '{}'
             and (shown() or {}).get('shown') == 'Unsaved render' and js(c, f'{rec}.render.voxel2_um') == 0.2,
             [left, shown()])
-    js(c, "window.sbfsem.serverCopy.settled()", wait=True)
+    still = js(c, """fetch('/api/personal').then((r) => r.json()).then((d) =>
+        Object.values(d.items['named-renders'].value).flat().map((e) => e.name))""", wait=True)
+    r.check('with the server out of reach, it is kept deleted in this browser and the page says so',
+            still == ['export'] and 'Kept in this browser only for now' in (said or ''), [still, said])
+    boot(c, ctx.url, keep=True)
+    js(c, "window.sbfsem.serverCopy.ready().then(() => window.sbfsem.serverCopy.settled())", wait=True)
     gone = js(c, "fetch('/api/personal').then((r) => r.json()).then((d) => d.items['named-renders'].value)", wait=True)
-    r.check('on the server too', gone == {}, gone)
+    here = js(c, "localStorage.getItem('sbfsem:cell-named-renders')")
+    r.check('the next start that reaches the server deletes it there too, and it does not come back',
+            gone == {} and here == '{}', [gone, here])
 
 
 def remembered(c: Chrome, r: Report, ctx):
