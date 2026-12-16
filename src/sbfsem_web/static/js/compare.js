@@ -529,6 +529,12 @@ export class CompareView {
     this.grid.append(pane.el);
 
     pane.renderer = new Renderer3D(viewport);
+    // A click on a numbered pin of a layer's worst spots is its row's click (2.152.0).
+    pane.renderer.onErrorPinClick = (key, index) => {
+      const layer = pane.layers.find((l) => l.key === key);
+      const spot = layer?.pinRows?.[index];
+      if (spot) this.flyToSpot(layer, spot);
+    };
     // Each volume where its placement puts it (2.89.0): a layer's key (L1, A1) names its cell's volume.
     pane.renderer.sourceOfKey = (key) => this._keySource(pane, key);
     for (const [source, placement] of this._placements) pane.renderer.setPlacement(source, placement);
@@ -3006,11 +3012,13 @@ export class CompareView {
 
   _legendHide(layer) {
     layer.legend.hidden = true;
+    this._syncPins(layer);
     this._legendLayout(layer.pane);
   }
 
   _legendShow(layer) {
     layer.legend.hidden = false;
+    this._syncPins(layer);
     this._legendLayout(layer.pane);
   }
 
@@ -3359,7 +3367,8 @@ export class CompareView {
           + 'the tolerance), too small from the annotations\' rims (the stretch of rim and section each '
           + 'rim point stands for, times its distance past it), so a process the render leaves out is '
           + 'listed too. The number is its rank by that excess in µm³; Hide within leaves out the '
-          + 'spots whose worst is nearer than it. Click one to fly there and turn about it.');
+          + 'spots whose worst is nearer than it. Click one to fly there and turn about it. While the list is '
+          + 'open the same spots are numbered pins in this pane; a click on a pin is its row\'s click.');
         hide.spots.addEventListener('click', (e) => {
           e.stopPropagation?.();
           this.setSpotsOpen(layer.pane, !layer.pane.spots);
@@ -3532,6 +3541,7 @@ export class CompareView {
    * again only when the map, the threshold, the open spot or the cell changed.
    */
   _renderSpots(layer) {
+    this._syncPins(layer);
     const hide = layer.legendRefs?.kind === 'error' ? layer.legendRefs.hide : null;
     if (!hide?.list) return;
     const dev = layer.deviation;
@@ -3595,6 +3605,38 @@ export class CompareView {
       hide.list.append(li);
     }
     if (hidden) note(`${hidden} more nearer than ${umText(this.errorThreshold)} µm (Hide within)`);
+  }
+
+  /**
+   * A layer's worst spots as numbered pins in its pane (2.152.0; render3d.js `setErrorPins`): the
+   * rows its Worst spots list shows, each numbered as its row and in its side's color, drawn while
+   * the pane has the list open and the layer shows its error map, and taken away otherwise.  Drawn
+   * again only when the map, the threshold or the colors changed.
+   */
+  _syncPins(layer) {
+    const renderer = layer.pane?.renderer;
+    if (!renderer?.setErrorPins) return;
+    const dev = layer.deviation;
+    const shown = !!layer.pane.spots && layer.legendRefs?.kind === 'error' && !layer.legend?.hidden
+      && Array.isArray(dev?.signed_spots);
+    if (!shown) {
+      if (layer.pinsDrawn) renderer.removeErrorPins(layer.key);
+      layer.pinsDrawn = null;
+      layer.pinRows = null;
+      return;
+    }
+    const look = this.errorDisplay;
+    const was = layer.pinsDrawn;
+    if (was && was.dev === dev && was.threshold === this.errorThreshold
+        && was.big === look.bigColor && was.small === look.smallColor) return;
+    const { rows } = worstSpots(dev.signed_spots, { threshold: this.errorThreshold });
+    layer.pinRows = rows;
+    layer.pinsDrawn = { dev, threshold: this.errorThreshold, big: look.bigColor, small: look.smallColor };
+    renderer.setErrorPins(layer.key, rows.map((r) => ({
+      xyz: r.xyz, text: String(r.rank), color: r.side > 0 ? look.bigColor : look.smallColor,
+    })));
+    // New objects are visible until told otherwise: a hidden layer shows no pins.
+    renderer.setStyle(layer.key, { visible: layer.config.visible });
   }
 
   /**

@@ -2831,6 +2831,7 @@ export class Renderer3D {
     this.removeDamaged(key);
     this.removeErrorRibbon(key);
     this.removeErrorWhiskers(key);
+    this.removeErrorPins(key);
     this._quietCells.delete(key);
     this.removePoints(key);
     this.removeLines(key);

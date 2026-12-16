@@ -4378,7 +4378,11 @@ ring marks the place, and with Sync cameras every pane goes with it, so you see 
 same place in each rendering. Hide within leaves out the spots whose worst is
 nearer than it. The list belongs to its pane (each error layer in it shows its
 own), shows four rows and scrolls, and whether it is open is kept with the
-settings.
+settings. While the list is open its spots are also numbered pins in that pane
+(since 2.152.0): each a disc with its row's number in its side's color, the same
+size at every zoom and drawn over the surface. Click a pin and it does what its
+row does. The pins follow Hide within and the Display panel's colors, and go
+when the list is closed, the layer is hidden or its error map is turned off.
 
 **By section** (since 2.76.0), the button beside Worst spots, opens a strip of the
 render's error section by section, from the first annotated section to the last:

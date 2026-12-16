@@ -4411,6 +4411,11 @@ def worstspots(c: Chrome, r: Report, ctx):
             shown['open'] and 0 < shown['rows'] <= 10 and shown['other'] and shown['label'] == 'Worst spots ▾'
             and shown['first'] and shown['first'].startswith('1. too ') and ' µm³ · to ' in shown['first']
             and shown['inPane'], shown)
+    # 2.152.0: the same spots as numbered pins in that pane only.
+    pins = js(c, f"""{COMPARE}.panes.map((p) => {{ const g = p.renderer.errorPins.get(p.layers[0].key);
+        return g ? g.userData.pins : 0; }})""")
+    r.check('the open list\'s spots are numbered pins in its pane, one a row, and none in the other pane',
+            pins[0] == shown['rows'] and pins[1] == 0, pins)
     # A row flies there: every pane (Sync cameras) ends with its target on the spot and turns about it.
     click(*center(f"{hide}.list.querySelector('button[data-spot]')"))
     flown = c.wait_for(f"""(() => {{ const v = {COMPARE}, s = v.panes[0].layers[0].deviation.signed_spots[0].xyz;
@@ -4422,12 +4427,36 @@ def worstspots(c: Chrome, r: Report, ctx):
             'saying which', flown and status.startswith('Pane 1: worst spot 1, too '), status)
     current = js(c, f"{hide}.list.querySelector('button[aria-current=\"true\"]')?.dataset.spot")
     r.check('the row flown to stays marked', current == '1', current)
+    # A click on a pin in the pane is its row's click: a pin other than the first, where nothing covers it.
+    free = js(c, f"""(() => {{ const p = {COMPARE}.panes[0], R = p.renderer, g = R.errorPins.get(p.layers[0].key);
+        const rect = R.webgl.domElement.getBoundingClientRect(); const out = [];
+        g.updateMatrixWorld(true);
+        g.children.forEach((pt, i) => {{ const v = pt.geometry.getAttribute('position');
+          const w = new pt.position.constructor(v.getX(0), v.getY(0), v.getZ(0)).applyMatrix4(pt.matrixWorld).project(R.camera);
+          const x = rect.left + (w.x + 1) / 2 * rect.width, y = rect.top + (1 - w.y) / 2 * rect.height;
+          if (i > 0 && document.elementFromPoint(x, y) === R.webgl.domElement && R.errorPinAt(x, y)?.index === i)
+            out.push({{ i, x, y, rank: p.layers[0].pinRows[i].rank }}); }});
+        return out; }})()""")
+    by_pin = None
+    if free:
+        click(free[0]['x'], free[0]['y'])
+        c.wait_for(f"{hide}.list.querySelector('button[aria-current=\"true\"]')?.dataset.spot === '{free[0]['rank']}'", 10)
+        # The flight eases in over 1.4 s and says where it went when it gets there.
+        c.wait_for(f"(document.querySelector('#compare-status')?.textContent || '')"
+                   f".startsWith('Pane 1: worst spot {free[0]['rank']},')", 15)
+        by_pin = {'current': js(c, f"{hide}.list.querySelector('button[aria-current=\"true\"]')?.dataset.spot"),
+                  'status': js(c, "document.querySelector('#compare-status')?.textContent || ''"),
+                  'want': str(free[0]['rank'])}
+    r.check('a click on a pin in the pane marks its row and flies there, as the row does',
+            by_pin is not None and by_pin['current'] == by_pin['want']
+            and by_pin['status'].startswith(f"Pane 1: worst spot {by_pin['want']}, too "), {'free': free, 'by_pin': by_pin})
     # Hide within leaves out the spots whose worst is nearer than it.
     js(c, f"{COMPARE}.setErrorThreshold(Math.max(...{COMPARE}.panes[0].layers[0].deviation.signed_spots.map((s) => s.max)) * 0.999)")
     left = js(c, f"""(() => {{ const l = {hide}.list; return {{ rows: l.querySelectorAll('button[data-spot]').length,
         note: l.querySelector('li.note')?.textContent || '' }}; }})()""")
-    r.check('Hide within at the worst spot\'s worst leaves only it, and says how many it left out',
-            left['rows'] == 1 and 'nearer than' in left['note'], left)
+    left['pins'] = js(c, f"{COMPARE}.panes[0].renderer.errorPins.get({COMPARE}.panes[0].layers[0].key)?.userData.pins ?? 0")
+    r.check('Hide within at the worst spot\'s worst leaves only it, row and pin, and says how many it left out',
+            left['rows'] == 1 and left['pins'] == 1 and 'nearer than' in left['note'], left)
     js(c, f'{COMPARE}.setErrorThreshold(0)')
     c.wait_for("""(() => { try { return Object.values(JSON.parse(localStorage.getItem('sbfsem:compare-settings')))
         .some((s) => s.panes?.[0]?.spots === true && s.errorThreshold === 0); } catch (e) { return false; } })()""", 5)
