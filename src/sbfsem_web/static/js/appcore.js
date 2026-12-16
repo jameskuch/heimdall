@@ -620,6 +620,27 @@ export function sameCamera(a, b) {
     && Math.abs(scaleA - scaleB) <= Math.max(Math.abs(scaleA), 1) * 1e-6;
 }
 
+// -- the readout's position field ----------------------------------------------
+
+/**
+ * The readout's position field (2.121.0): its words, what a click copies, and what
+ * a right-click's box asks for.  `xyz` is the place in the volume's own pixels and
+ * sections.  A Viking volume's is Viking's X Y Z with the view's `downsample`, space
+ * separated, as Viking's Goto Location takes it ("1234, 5678, 90" reached its X box
+ * as "1234," and was refused, 2026-09-17).  A cell traced from another source
+ * (`traced`, its name: "webKnossos") is in that source's own coordinates, voxels of
+ * the dataset's finest resolution, written as its Position box shows them and takes
+ * them ("30388, 19040, 1743"), with no downsample: only Viking reads one.
+ */
+export function positionField(xyz, { traced = '', downsample = '1' } = {}) {
+  if (traced) {
+    const copy = xyz.join(', ');
+    return { name: traced, label: `${traced} ${copy}`, copy, placeholder: 'X, Y, Z' };
+  }
+  const copy = `${xyz.join(' ')} ${downsample}`;
+  return { name: 'Viking', label: `Viking ${copy}`, copy, placeholder: 'X Y Z [downsample]' };
+}
+
 // -- a flared status message against the busy tracker --------------------------
 
 /** How long a flared message keeps the status line: the flare's 2.4 s (`.status.flare`, app.css) and a moment to read it. */

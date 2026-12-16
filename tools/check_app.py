@@ -6639,6 +6639,27 @@ def find(c: Chrome, r: Report, ctx):
               button: document.querySelector('#search-form button[type="submit"]').disabled }; })()""")
         r.check('on a webKnossos volume Find is off, empty, and its box says the source has no labels',
                 off['disabled'] and off['button'] and off['value'] == '' and 'has no labels' in off['placeholder'], off)
+        # The readout names webKnossos's place and has no Location ID there (2.121.0).
+        fields = """(() => ({ position: document.getElementById('pick-viking').textContent,
+            location: document.getElementById('pick-location').hidden,
+            sep: document.getElementById('pick-location-sep').hidden,
+            status: document.getElementById('status').textContent }))()"""
+        empty = js(c, fields)
+        r.check('on a webKnossos volume the readout\'s position is named for webKnossos, with no Location ID',
+                empty['position'].startswith('webKnossos') and empty['location'] and empty['sep'], empty)
+        js(c, """(() => { document.getElementById('pick-viking').dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+            const input = document.getElementById('pick-input'); input.value = '30388, 19040, 1743';
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()""")
+        c.wait_for("document.getElementById('pick-viking').textContent === 'webKnossos 30388, 19040, 1743'", 30)
+        typed = js(c, fields)
+        r.check('a webKnossos position typed as X, Y, Z takes the view there and reads back as webKnossos writes it',
+                typed['position'] == 'webKnossos 30388, 19040, 1743' and typed['location']
+                and typed['status'] == 'View moved to webKnossos 30388, 19040, 1743', typed)
+        js(c, "document.getElementById('pick-viking').click()")
+        copied = js(c, fields)['status']
+        r.check('a click copies X, Y, Z for webKnossos\'s Position box, with no downsample',
+                copied.startswith('Copied “30388, 19040, 1743” — in webKnossos, paste it into the Position box'), copied)
 
 
 # -- narrow ------------------------------------------------------------------------

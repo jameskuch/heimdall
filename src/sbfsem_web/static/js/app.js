@@ -26,7 +26,7 @@ import {
   registrationChoiceDiffers, singleFlight, sameOptions, paneCountMessage,
   StatusHold, extrasWanted, startExtras, adoptExtras, sharedRequest, sameCamera,
   extrasWeight, keptRequest, KEPT_EXTRAS_LIMIT, WORKSPACE_VERSION, workspaceProblem,
-  workspacePage, workspacePageField, seedsSavedRender,
+  workspacePage, workspacePageField, seedsSavedRender, positionField,
 } from './appcore.js';
 import { buildRenderForm } from './renderform.js';
 import {
@@ -1044,6 +1044,7 @@ async function boot() {
       .map((v) => new Option(v.display_name, v.name)));
     refreshVolumeNotes();
     syncFind();
+    if (!lastPick) clearPositionField(state.source);
     // The saved session may name a volume this account can no longer open --
     // a grant withdrawn in Viking, or a link from someone with more access.
     // Falling back to the first volume we do have beats a picker showing a
@@ -3585,7 +3586,7 @@ async function setIplFlat(on, { why = '' } = {}) {
   showPickShift(null);
   $('pick-text').textContent = on ? 'Click a flattened cell: its depth from the INL shows here'
     : 'Point at a cell: the nearest annotation shows here';
-  $('pick-viking').textContent = 'Viking —';
+  clearPositionField(state.source);
   $('pick-location').textContent = 'Location ID —';
   display?.syncFlatten(iplFlat);
   if (on) renderer.clearSelection();
@@ -4429,12 +4430,50 @@ function formatDownsample(d) {
   return String(Math.round(d * 10) / 10);
 }
 
+/** The position field for `pick`: Viking's, or that of the source its cell was traced from (positionField). */
+function positionOf(pick) {
+  return positionField(pick.viking, {
+    traced: tracedSourceName(pick.source ?? state.source), downsample: formatDownsample(pick.downsample),
+  });
+}
+
+/** What the position field copies: "X Y Z downsample" for Viking, "X, Y, Z" for webKnossos. */
 function vikingText(pick) {
-  // Space-separated. Viking's Goto Location paste parser (GoToLocationForm.cs)
-  // keeps digit-group separators inside a number, and "," is that separator
-  // in a US locale, so "1234, 5678, 90" reached its X box as "1234," and was
-  // rejected -- Becca deleted the commas by hand (2026-09-17).
-  return `${pick.viking.join(' ')} ${formatDownsample(pick.downsample)}`;
+  return positionOf(pick).copy;
+}
+
+/** Write `pick` into the position field, the Location ID field shown only where Viking numbers one. */
+function writePositionField(pick) {
+  $('pick-viking').textContent = positionOf(pick).label;
+  syncPickFields(pick.source ?? state.source);
+}
+
+/** The position field with no point: "Viking —", or the name of the source a volume was traced from. */
+function clearPositionField(source, note = '') {
+  $('pick-viking').textContent = `${tracedSourceName(source) || 'Viking'} —${note}`;
+  syncPickFields(source);
+}
+
+/**
+ * The readout's two copyable fields follow the volume the point is in (2.121.0, the
+ * user's request of 2026-12-16): for a cell traced from another source (webKnossos)
+ * the position is named for that source and says how to use it there, and there is
+ * no Location ID field, since its outlines' numbers are this server's alone (the
+ * order they were traced in) and no program can look them up.
+ */
+function syncPickFields(source) {
+  const traced = tracedSourceName(source);
+  const position = $('pick-viking');
+  position.dataset.vikingTitle ??= position.title;
+  position.title = traced
+    ? `Where the point is in ${traced}: X, Y and Z in voxels of the dataset's finest resolution, as `
+      + `${traced}'s Position box shows them. Click: copy “X, Y, Z” to paste there. Right-click: type or `
+      + `paste a ${traced} position, Enter takes the view there.`
+    : position.dataset.vikingTitle;
+  const input = $('pick-input');
+  const editing = !input.hidden && input.dataset.kind === 'location';
+  $('pick-location').hidden = Boolean(traced) || editing;
+  $('pick-location-sep').hidden = Boolean(traced);
 }
 
 /**
@@ -4579,7 +4618,7 @@ async function nodesFor(record) {
 function refreshDownsample() {
   if (!lastPick) return;
   lastPick.downsample = downsampleAt(lastPick.point, lastPick.scale, lastPick.source);
-  $('pick-viking').textContent = `Viking ${vikingText(lastPick)}`;
+  writePositionField(lastPick);
 }
 
 /**
@@ -4632,7 +4671,7 @@ async function showPick({ point, key, copied }) {
     writeGroups($('pick-text'), `${volumeLongName(record.source)} c${record.id}`,
       `µm ${point.x.toFixed(2)}, ${point.y.toFixed(2)}`,
       `depth ${point.z.toFixed(2)} µm from the INL${t != null ? ` (GCL at ${t.toFixed(2)})` : ''}`);
-    $('pick-viking').textContent = 'Viking — (the IPL is flattened)';
+    clearPositionField(record.source, ' (the IPL is flattened)');
     $('pick-location').textContent = 'Location ID —';
     if (key) selectNeuron(key);
     return;
@@ -4652,7 +4691,7 @@ async function showPick({ point, key, copied }) {
   const at = `µm ${point.x.toFixed(2)}, ${point.y.toFixed(2)}, ${point.z.toFixed(2)}`;
   if (record) writeGroups($('pick-text'), `${volumeLongName(record.source)} c${record.id}`, at);
   else $('pick-text').textContent = at;
-  $('pick-viking').textContent = `Viking ${vikingText(pick)}`;
+  writePositionField(pick);
   $('pick-location').textContent = 'Location ID …';
   if (copied) copyPickField('viking');   // the c key
   if (key) selectNeuron(key);
@@ -4688,7 +4727,7 @@ async function showPick({ point, key, copied }) {
     // the Viking numbers name Viking's place, so they take the move back.
     if (best.node.shift_um || best.node.manual_shift_um) {
       pick.viking = vikingFromUm(vikingPoint(best.node, point), scale);
-      $('pick-viking').textContent = `Viking ${vikingText(pick)}`;
+      writePositionField(pick);
     }
     writeLocationField(field, best.node.id, owner.source);
     field.title = `Annotation ${best.node.id} of c${owner.id} in ${volumeLongName(owner.source)}, `
@@ -4796,7 +4835,7 @@ function showNearestAnnotation(record, node) {
   lastPick = pick;
   writeGroups($('pick-text'), `${volumeLongName(record.source)} c${record.id}`,
     `µm ${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}`);
-  $('pick-viking').textContent = `Viking ${vikingText(pick)}`;
+  writePositionField(pick);
   const field = $('pick-location');
   writeLocationField(field, node.id, record.source);
   field.title = `The annotation nearest the pointer, ${node.id} of c${record.id} in `
@@ -4808,6 +4847,13 @@ function showNearestAnnotation(record, node) {
 
 /** Put a Viking field on the clipboard and say so. */
 function copyPickField(kind) {
+  const noIds = kind === 'location' ? tracedSourceName(lastPick?.locationSource ?? lastPick?.source) : '';
+  if (noIds) {
+    statusEl.textContent = `${noIds} has no Location IDs: copy the position (click it, or c) and paste it `
+      + `into ${noIds}'s Position box`;
+    statusEl.className = 'status';
+    return;
+  }
   if (kind === 'viking') refreshDownsample();
   const text = kind === 'viking'
     ? (lastPick ? vikingText(lastPick) : '')
@@ -4825,10 +4871,14 @@ function copyPickField(kind) {
   button.classList.add('copied');
   setTimeout(() => button.classList.remove('copied'), 1200);
   // Name the volume: the number means nothing in any other.
-  const where = volumeLongName((kind !== 'viking' && lastPick?.locationSource)
-    || state.neurons.get(lastPick?.key)?.source || state.source);
-  statusEl.textContent = `Copied “${text}” — in Viking, open ${where} and paste ${kind === 'viking'
-    ? 'via Commands → Goto Location' : 'via Annotation → Goto Location ID'}`;
+  const source = (kind !== 'viking' && lastPick?.locationSource)
+    || state.neurons.get(lastPick?.key)?.source || lastPick?.source || state.source;
+  const where = volumeLongName(source);
+  const traced = kind === 'viking' ? tracedSourceName(source) : '';
+  statusEl.textContent = traced
+    ? `Copied “${text}” — in ${traced}, paste it into the Position box of ${where}`
+    : `Copied “${text}” — in Viking, open ${where} and paste ${kind === 'viking'
+      ? 'via Commands → Goto Location' : 'via Annotation → Goto Location ID'}`;
   statusEl.className = 'status';
 }
 
@@ -4844,7 +4894,8 @@ function openPickInput(kind) {
   input.value = kind === 'viking'
     ? (here ? vikingText(here) : '')
     : (here?.locationId ? String(here.locationId) : '');
-  input.placeholder = kind === 'viking' ? 'X Y Z [downsample]' : 'Location ID';
+  input.placeholder = kind === 'viking'
+    ? positionField([], { traced: tracedSourceName(state.source) }).placeholder : 'Location ID';
   button.hidden = true;
   input.hidden = false;
   input.focus();
@@ -4856,19 +4907,25 @@ function closePickInput() {
   const kind = input.dataset.kind;
   input.hidden = true;
   if (kind) $(kind === 'viking' ? 'pick-viking' : 'pick-location').hidden = false;
+  syncPickFields(lastPick?.source ?? state.source);
 }
 
-/** Take the view to a Viking location typed as "X Y Z" or "X Y Z downsample" (commas are fine too). */
+/**
+ * Take the view to a Viking location typed as "X Y Z" or "X Y Z downsample" (commas are fine
+ * too), or in a volume traced from another source to its position "X, Y, Z" (no downsample).
+ */
 async function gotoViking(text) {
+  const traced = tracedSourceName(state.source);
   const parts = text.split(/[\s,;]+/).filter(Boolean).map(Number);
   if (parts.length < 3 || parts.slice(0, 3).some((v) => !Number.isFinite(v))) {
-    throw new Error('Enter a Viking location as X Y Z or X Y Z downsample');
+    throw new Error(traced ? `Enter a ${traced} position as X, Y, Z`
+      : 'Enter a Viking location as X Y Z or X Y Z downsample');
   }
   // The numbers are Viking's for the volume selected now, which is also where the
   // view flies and where the readout puts them; the last pick's cell may be in another.
   const scale = pickScale(null);
   const point = umFromViking(parts, scale);
-  const down = parts.length > 3 && Number.isFinite(parts[3]) && parts[3] > 0 ? parts[3] : null;
+  const down = !traced && parts.length > 3 && Number.isFinite(parts[3]) && parts[3] > 0 ? parts[3] : null;
   const umpp = down ? (down * scale[0]) / 1000 : null;
   const distance = umpp
     ? renderer.distanceForUmPerPixel(umpp)
@@ -4877,7 +4934,7 @@ async function gotoViking(text) {
   if (umpp) renderer.setOrthoUmPerPixel(umpp);
   persist();
   await showPick({ point, key: null });
-  statusEl.textContent = `View moved to Viking ${parts.slice(0, 3).map(Math.round).join(' ')}`
+  statusEl.textContent = `View moved to ${traced || 'Viking'} ${parts.slice(0, 3).map(Math.round).join(traced ? ', ' : ' ')}`
     + (down ? ` at downsample ${formatDownsample(down)}` : '');
   statusEl.className = 'status';
 }
@@ -7013,12 +7070,18 @@ function contextMenuFor({
       });
       row.append(el);
     };
-    copy(`Location ID ${exact.locationId}`, `Copy Location ID ${exact.locationId}`,
-      `Copy ${exact.locationId}, a Location ID of ${where}, for Viking → Annotation → Goto Location ID (also i)`,
-      () => copyForViking(String(exact.locationId), `annotation ${exact.locationId}'s Location ID`, 'location',
-        record.source));
-    copy('X Y Z', 'Copy X Y Z', `Copy annotation ${exact.locationId}'s place in ${where} as Viking's X Y Z and `
-      + 'downsample, for Viking → Commands → Goto Location (also c)', () => copyVikingPlace(record, exact));
+    // A cell traced from webKnossos has no Location ID anyone can look up: its place only.
+    const traced = tracedSourceName(record.source);
+    if (!traced) {
+      copy(`Location ID ${exact.locationId}`, `Copy Location ID ${exact.locationId}`,
+        `Copy ${exact.locationId}, a Location ID of ${where}, for Viking → Annotation → Goto Location ID (also i)`,
+        () => copyForViking(String(exact.locationId), `annotation ${exact.locationId}'s Location ID`, 'location',
+          record.source));
+    }
+    copy(traced ? 'X, Y, Z' : 'X Y Z', traced ? 'Copy X, Y, Z' : 'Copy X Y Z', traced
+      ? `Copy this place in ${where} as ${traced}'s X, Y, Z, for its Position box (also c)`
+      : `Copy annotation ${exact.locationId}'s place in ${where} as Viking's X Y Z and `
+        + 'downsample, for Viking → Commands → Goto Location (also c)', () => copyVikingPlace(record, exact));
     menu.append(row);
   }
   // Only for volumes the identity server knows; the bundled demo is not one.
@@ -7654,11 +7717,19 @@ async function renderMarkerTable() {
     });
     return el;
   };
+  // Every row a cell traced from one other source (webKnossos): its place is headed with that source's name.
+  const tracedNames = new Set(rows.map((row, i) => tracedSourceName(
+    facts[i]?.record?.source ?? state.neurons.get(row.item.key)?.source ?? state.source)));
+  const tracedAll = tracedNames.size === 1 ? [...tracedNames][0] : '';
   const head = document.createElement('tr');
   for (const [label, help] of MARKER_COLUMNS) {
     const th = document.createElement('th');
-    th.textContent = label;
-    th.dataset.help = help;
+    const place = tracedAll && label === 'Viking X Y Z';
+    th.textContent = place ? `${tracedAll} X, Y, Z` : label;
+    th.dataset.help = place
+      ? `Where ${tracedAll} has the annotation: X, Y and Z in voxels of the dataset's finest resolution. `
+        + `Click: copy it for ${tracedAll}'s Position box.`
+      : help;
     head.append(th);
   }
   head.append(document.createElement('th'));
@@ -7710,9 +7781,13 @@ async function renderMarkerTable() {
     tr.append(cell(f?.record ? `c${f.record.id}` : '—', 'mk-cell'));
     tr.title = `${name[0].toUpperCase()}${name.slice(1)}: ${describeCandidate(item)}`;
 
+    const traced = tracedSourceName(source);
     const id = item.locationId ?? f?.node?.id ?? null;
     const idCell = document.createElement('td');
-    if (id != null) {
+    if (traced) {
+      idCell.textContent = '—';
+      idCell.title = `${traced} has no Location IDs: copy the place instead`;
+    } else if (id != null) {
       idCell.append(button(String(id), 'mk-copy', `Copy ${id}, a Location ID of ${where}, for Viking → `
         + 'Annotation → Goto Location ID' + (item.locationId == null ? ' (the annotation nearest the point)' : ''),
       (el) => copyMarkerField(el, String(id), `the ${name} marker's Location ID`, 'location', source)));
@@ -7722,7 +7797,13 @@ async function renderMarkerTable() {
     tr.append(idCell);
 
     const vikingCell = document.createElement('td');
-    if (f?.viking) {
+    if (f?.viking && traced) {
+      const place = positionField(f.viking, { traced });
+      vikingCell.append(button(place.copy, 'mk-copy', `Copy “${place.copy}”, a place in ${where}, for `
+        + `${traced}'s Position box`, (el) => {
+        copyMarkerField(el, place.copy, `the ${name} marker's place`, 'viking', source);
+      }));
+    } else if (f?.viking) {
       vikingCell.append(button(f.viking.join(' '), 'mk-copy', `Copy “${f.viking.join(' ')} downsample”, `
         + `a place in ${where}, for Viking → Commands → Goto Location`, (el) => {
         const at = f.at;
@@ -7787,8 +7868,11 @@ function copyMarkerField(button, text, what, kind, source) {
 function copyForViking(text, what, kind, source) {
   // Clipboard access is denied in some contexts; the text is on screen either way.
   try { navigator.clipboard?.writeText(text).catch(() => {}); } catch { /* shown anyway */ }
-  statusEl.textContent = `Copied “${text}”, ${what} — in Viking, open ${volumeLongName(source)} and paste via `
-    + (kind === 'viking' ? 'Commands → Goto Location' : 'Annotation → Goto Location ID');
+  const traced = tracedSourceName(source);
+  statusEl.textContent = traced
+    ? `Copied “${text}”, ${what} — in ${traced}, paste it into the Position box of ${volumeLongName(source)}`
+    : `Copied “${text}”, ${what} — in Viking, open ${volumeLongName(source)} and paste via `
+      + (kind === 'viking' ? 'Commands → Goto Location' : 'Annotation → Goto Location ID');
   statusEl.className = 'status';
 }
 
@@ -7805,8 +7889,13 @@ function copyVikingPlace(record, item) {
       statusEl.className = 'status error';
       return;
     }
-    const ds = formatDownsample(downsampleAt(facts.at, pickScale(record), record.source));
-    copyForViking(`${facts.viking.join(' ')} ${ds}`, `annotation ${item.locationId}'s place`, 'viking', record.source);
+    const traced = tracedSourceName(record.source);
+    const field = positionField(facts.viking, {
+      traced, downsample: formatDownsample(downsampleAt(facts.at, pickScale(record), record.source)),
+    });
+    // A traced cell's annotation numbers are this server's own: they name nothing there.
+    copyForViking(field.copy, traced ? "the annotation's place" : `annotation ${item.locationId}'s place`,
+      'viking', record.source);
   };
   const nodes = nodesCache.get(record.key);
   if (nodes) copy(placeFacts(record, nodes, item));
@@ -8240,7 +8329,7 @@ async function showAnnotationReadout(item) {
   lastPick.locationId = item.locationId;
   lastPick.locationSource = record.source;
   lastPick.viking = vikingFromUm(vikingPoint(node, { x, y, z }), lastPick.scale);
-  $('pick-viking').textContent = `Viking ${vikingText(lastPick)}`;
+  writePositionField(lastPick);
   showPickShift(node, record);
   const name = SLOT_NAMES[slotOfItem(item)] ?? 'selected';
   const field = $('pick-location');
@@ -12021,6 +12110,7 @@ function switchVolume(source, { quiet = false } = {}) {
   display?.volumeChanged();
   clearFind();
   syncFind();
+  if (!lastPick) clearPositionField(source);
   return true;
 }
 

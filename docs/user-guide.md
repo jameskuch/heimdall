@@ -214,6 +214,16 @@ move mode and the right-click menu's Move… say so. Find's box is off on such a
 Synapses could come from a webKnossos dataset's connectome file, which the server's access
 already reaches; the primate retina dataset has none yet, and the server does not read one yet.
 
+Since 2.121.0 the pick readout gives such a cell's place as webKnossos has it, in voxels of
+the dataset's finest resolution and written as webKnossos's Position box shows them:
+*webKnossos 30388, 19040, 1743*, with no downsample, which only Viking reads. A click (or `c`)
+copies `30388, 19040, 1743`; paste it into the Position box at the top of webKnossos's
+viewer and Enter goes there. A right-click takes a webKnossos position typed or pasted the
+same way. There is no Location ID field: the numbers this server gives the traced outlines
+(1 up, in the order of their sections) name nothing in webKnossos, so the field, the `i` key,
+the marker table's Location ID and the right-click menu's *Copy Location ID* are left out, and
+the marker table heads its place column *webKnossos X, Y, Z*. Viking's cells read as before.
+
 The cost chip counts what such a cell's tracing resolves (2.105.0): a finer size
 shows more of each 40 nm outline, and the chip says so, within about 5 % of the
 triangles built. Once the chip has counted a cell, the server's build queue
@@ -3018,8 +3028,8 @@ The MATLAB `RenderApp` keyboard navigation is preserved alongside it:
 | `[` `]` `PageUp` `PageDown` `Home` `End` | step the Position shift slice, while it is on |
 | `p` | turn about the point under the pointer from now on, or about the middle of the view again (see below; also wherever the focus is) |
 | `f` | full screen on or off (see below) |
-| `c` | copy the picked point as “X Y Z downsample” for Viking's Goto Location |
-| `i` | copy the Location ID the readout names (the annotation under the pointer) for Viking's Goto Location ID |
+| `c` | copy the picked point as “X Y Z downsample” for Viking's Goto Location (on a webKnossos cell, “X, Y, Z” for webKnossos's Position box) |
+| `i` | copy the Location ID the readout names (the annotation under the pointer) for Viking's Goto Location ID (none on a webKnossos cell) |
 
 ### Where a turn pivots, and choosing the point
 

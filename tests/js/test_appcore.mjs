@@ -20,7 +20,7 @@ const {
   helpLayouts, pickHelpLayout, paneCountMessage, StatusHold, FLARE_HOLD_MS,
   extrasWanted, startExtras, adoptExtras, sharedRequest, sameCamera,
   extrasKey, extrasWeight, keptAnswer, keptRequest, KEPT_EXTRAS_LIMIT,
-  WORKSPACE_VERSION, workspaceProblem, workspacePage, workspacePageField, seedsSavedRender,
+  WORKSPACE_VERSION, workspaceProblem, workspacePage, workspacePageField, seedsSavedRender, positionField,
 } = await load('appcore.js');
 
 const cases = [];
@@ -869,6 +869,22 @@ test('an orthographic view is the same at the same scale, whatever its zoom', ()
   const older = { ...put, halfHeightUm: undefined };
   assert.equal(sameCamera(older, { ...older }), true);
   assert.equal(sameCamera(older, { ...put, zoom: 1 }), false);
+});
+
+// -- the readout's position field (2.121.0) ------------------------------------
+
+test('a Viking position is X Y Z and the downsample, space separated, as Viking pastes it', () => {
+  const f = positionField([30388, 19040, 1743], { downsample: '19' });
+  assert.deepEqual(f, { name: 'Viking', label: 'Viking 30388 19040 1743 19', copy: '30388 19040 1743 19',
+    placeholder: 'X Y Z [downsample]' });
+  assert.equal(positionField([1, 2, 3]).copy, '1 2 3 1', 'no downsample known: 1');
+});
+
+test('a webKnossos position is the dataset\'s own X, Y, Z as its Position box takes it, no downsample', () => {
+  const f = positionField([30388, 19040, 1743], { traced: 'webKnossos', downsample: '19' });
+  assert.deepEqual(f, { name: 'webKnossos', label: 'webKnossos 30388, 19040, 1743', copy: '30388, 19040, 1743',
+    placeholder: 'X, Y, Z' });
+  assert.ok(!f.label.includes('Viking') && !f.copy.includes('19 '));
 });
 
 let failed = 0;
