@@ -30,7 +30,7 @@ from sbfsem_web.auth import UserStore
 from sbfsem_web.viking import VIKING_COOKIE
 
 BUILTIN = {"flip_z": False, "default_correction": "neighbor", "default_registration": True, "note": "",
-           "placement": None}
+           "placement": None, "retina": None}
 
 
 # --- the store ---------------------------------------------------------------
@@ -135,7 +135,8 @@ def test_a_placement_is_kept_whole_with_its_matrix_and_the_identity_is_no_change
 
 
 def test_the_parameter_list_names_every_editable_key_and_each_status():
-    assert set(EDITABLE) == {"flip_z", "default_correction", "default_registration", "note", "placement"}
+    assert set(EDITABLE) == {"flip_z", "default_correction", "default_registration", "note", "placement",
+                             "retina"}
     assert {p.status for p in PARAMETERS} == {"editable", "read-only", "candidate"}
     keys = [p.key for p in PARAMETERS]
     assert len(keys) == len(set(keys))
@@ -170,7 +171,7 @@ def test_the_service_s_defaults_follow_the_changes_and_the_library_s_do_not(tmp_
                         volume_settings=store)
     assert svc.builtin_volume_settings("RC2") == {"flip_z": True, "default_correction": "neighbor",
                                                   "default_registration": True, "note": "",
-                                                  "placement": None}
+                                                  "placement": None, "retina": None}
     store.change("RC2", {"flip_z": False, "default_correction": "off", "note": "hi"},
                  builtin=svc.builtin_volume_settings("RC2"), user="a")
     store.change("RPC1", {"default_registration": False},
@@ -294,6 +295,61 @@ def test_a_reviewer_changes_the_volume_they_review_and_no_other(viking):
     # The history shows only volumes this account may open.
     history = viking.get("/api/volumes/settings").json()["history"]
     assert [(e["volume"], e["key"]) for e in history] == [("RC1", "flip_z")]
+
+
+def test_a_reviewer_sets_where_the_volume_sits_in_the_retina_and_every_volume_starts_with_none(viking):
+    """C3 (2.117.0): no volume has a built-in retina position until the lab gives the
+    numbers; a Reviewer sets one for everyone, and null puts the none back."""
+    state = viking.get("/api/volumes/settings").json()
+    assert state["volumes"]["RC1"]["values"]["retina"] is None
+    assert "retina" in state["editable_keys"]
+    rc1 = next(v for v in viking.get("/api/volumes").json() if v["name"] == "RC1")
+    assert rc1["retina"] is None
+    retina = {"eccentricity_mm": 1.25, "quadrant": "Inferior", "eye": "", "source": "  Lab notebook\n p. 4 "}
+    changed = viking.put("/api/volumes/RC1/settings", json={"changes": {"retina": retina}})
+    assert changed.status_code == 200, changed.text
+    kept = {"eccentricity_mm": 1.25, "quadrant": "inferior", "eye": "", "source": "Lab notebook p. 4"}
+    assert changed.json()["values"]["retina"] == kept
+    rc1 = next(v for v in viking.get("/api/volumes").json() if v["name"] == "RC1")
+    assert rc1["retina"] == kept
+    bad = viking.put("/api/volumes/RC1/settings", json={"changes": {"retina": {"eccentricity_mm": -1}}})
+    assert bad.status_code == 400 and "eccentricity_mm" in bad.json()["detail"]
+    # A Reviewer's key, not an admin's: Annotate on RC2 is not enough.
+    assert viking.put("/api/volumes/RC2/settings", json={"changes": {"retina": retina}}).status_code == 403
+    back = viking.put("/api/volumes/RC1/settings", json={"changes": {"retina": None}})
+    assert back.status_code == 200 and back.json()["values"]["retina"] is None
+    assert "retina" not in back.json()["changed"]
+
+
+def test_a_retina_position_is_checked_whole():
+    assert clean_value("retina", {"eccentricity_mm": 2, "quadrant": "superior temporal", "eye": "Right",
+                                  "source": "x"}) == {
+        "eccentricity_mm": 2.0, "quadrant": "superior temporal", "eye": "right", "source": "x"}
+    assert clean_value("retina", {"eccentricity_mm": None, "quadrant": "", "eye": "", "source": " "}) is None
+    for bad, word in (({"eccentricity_mm": 31}, "eccentricity_mm"), ({"eccentricity_mm": True}, "number"),
+                      ({"eccentricity_mm": float("nan")}, "eccentricity_mm"), ({"quadrant": "north"}, "quadrant"),
+                      ({"eye": "both"}, "eye"), ({"source": "s" * 301}, "300"), ({"side": "x"}, "no side"),
+                      ("1 mm", "object")):
+        with pytest.raises(VolumeSettingsError, match=word):
+            clean_value("retina", bad)
+
+
+def test_every_volume_s_retina_position_is_none_until_the_lab_gives_it():
+    """Decision A7: the numbers are the lab's; none is built in."""
+    assert all(v.retina is None for v in Volumes)
+    svc = SbfsemService(offline=True)
+    assert svc.retina_of("RC1") is None and svc.retina_rows(["RC1", "RC2"]) == []
+
+
+def test_the_retina_position_reaches_the_service_and_its_workbook_rows(tmp_path):
+    store = VolumeSettingsStore(tmp_path)
+    svc = SbfsemService(offline=True, volume_settings=store)
+    store.change("RC1", {"retina": {"eccentricity_mm": 1.5, "quadrant": "inferior", "source": "a paper"}},
+                 builtin=svc.builtin_volume_settings("RC1"), user="a")
+    assert svc.volume_info("RC1").retina["eccentricity_mm"] == 1.5
+    assert svc.retina_rows(["RC1"]) == [("Retina position", "1.5 mm eccentricity, inferior (from: a paper)")]
+    assert svc.retina_rows(["RC1", "RC2", "RC1"]) == [
+        ("Retina position, RC1", "1.5 mm eccentricity, inferior (from: a paper)")]
 
 
 def test_a_site_admin_places_a_volume_for_everyone_and_a_reviewer_may_not(viking, monkeypatch):

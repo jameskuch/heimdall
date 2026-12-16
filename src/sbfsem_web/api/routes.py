@@ -2992,6 +2992,80 @@ def compare_groups_file(request: Request, fmt: str, body: CompareGroupsBody,
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+# -- per-type summaries (2.117.0) ------------------------------------------------
+class SummaryMeasureBody(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    label: str = Field("", max_length=200)
+    family: str = Field("", max_length=80)
+
+
+class SummaryCellBody(BaseModel):
+    #: The volume's API name: an ID is numbered per volume.
+    volume: str = Field(min_length=1, max_length=120)
+    id: int = Field(gt=0)
+    label: str = Field("", max_length=_MAX_LABEL_CHARS)
+    group: str = Field("", max_length=200)
+    values: dict[str, float | None] = Field(default_factory=dict, max_length=400)
+
+
+class GroupSummaryBody(BaseModel):
+    """Numbers the page measured, a row per cell, to describe per group."""
+
+    group_by: str = Field("mine", pattern="^(mine|label|volume|class)$")
+    measures: list[SummaryMeasureBody] = Field(min_length=1, max_length=400)
+    cells: list[SummaryCellBody] = Field(min_length=1, max_length=2000)
+
+    def checked(self, request: Request) -> tuple[list, list]:
+        """The cells and measures, each volume checked first (the workbook names each
+        volume's retina position): a body naming one the account may not open reads nothing."""
+        total = sum(len(c.values) for c in self.cells)
+        if total > 200_000:
+            raise HTTPException(status_code=422, detail=f"{total:,} values: at most 200,000 at once")
+        cells = [c.model_dump() for c in self.cells]
+        for cell in cells:
+            cell["volume"] = _source(cell["volume"])
+        for src in dict.fromkeys(c["volume"] for c in cells):
+            _require_volume(request, src)
+        return cells, [m.model_dump() for m in self.measures]
+
+
+@router.post("/stats/summary.{fmt}")
+def group_summary_file(request: Request, fmt: str, body: GroupSummaryBody,
+                       table: str = Query("by_group", pattern="^(by_group|summary|cells)$")):
+    """Every measure per group (:mod:`sbfsem.analysis.groups`): ``csv`` (``?table=by_group``,
+    ``summary`` or ``cells``) or ``xlsx`` (the three, and About).  Numbers the page
+    measured: nothing is asked of Viking."""
+    cells, measures = body.checked(request)
+    try:
+        content = service(request).group_summary_file(cells, measures, fmt, group_by=body.group_by,
+                                                      table=table)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    name = f"summary-by-{body.group_by}-{table}.csv" if fmt == "csv" else f"summary-by-{body.group_by}.xlsx"
+    return Response(content=content, media_type=_COMPARE_FILES.get(fmt, "application/octet-stream"),
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+class LabelClassesBody(BaseModel):
+    """Labels to read as the cards' classes, per volume, with each volume's label map."""
+
+    labels: dict[str, list[Annotated[str, Field(max_length=_MAX_LABEL_CHARS)]]] = Field(max_length=40)
+    label_maps: dict[str, dict[str, str]] = Field(default_factory=dict, max_length=40)
+
+
+@router.post("/labels/classes")
+def label_classes(request: Request, body: LabelClassesBody):
+    """Each label's class, as the cards group by class: the volume's label map for it,
+    else the class its words name.  Nothing is asked of Viking."""
+    if sum(len(v) for v in body.labels.values()) > 5000:
+        raise HTTPException(status_code=422, detail="at most 5,000 labels at once")
+    maps = {volume: _checked_label_map(m) for volume, m in body.label_maps.items()}
+    try:
+        return {"classes": service(request).label_classes(body.labels, maps)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 # -- synapse density and direction -------------------------------------------
 _DENSITY_FILES = {
     "csv": "text/csv; charset=utf-8",
@@ -3361,7 +3435,7 @@ def _export_clip(
 def _flatten_notes(mesh, source) -> dict | None:
     """What an export says of a flattened mesh, in its file where the format has
     room (``notes``): the thickness it was scaled by, and what Z now is."""
-    flat = mesh.meta.get("ipl_flatten") if mesh.meta else None
+    flat = mesh.meta.get("ipl_flatten") if mesh is not None and mesh.meta else None
     if not flat:
         return None
     t = round(float(flat["thickness_um"]), 4)
@@ -3373,9 +3447,22 @@ def _flatten_notes(mesh, source) -> dict | None:
     }
 
 
+def _export_notes(svc: SbfsemService, mesh, source) -> dict | None:
+    """What a mesh export says of itself where the format has room: a flattened
+    mesh's notes (:func:`_flatten_notes`) and, when the volume has one, where it sits
+    in the retina (2.117.0), last, so an STL's 80 bytes keep the flattening first."""
+    from sbfsem.core.retina import retina_text
+
+    notes = _flatten_notes(mesh, source) or {}
+    where = retina_text(svc.retina_of(source))
+    if where:
+        notes["retina"] = where
+    return notes or None
+
+
 def _flat_stem(stem: str, notes: dict | None) -> str:
     """A flattened export's file name says the thickness it was scaled by."""
-    return f"{stem}-ipl-flat-{notes['ipl_flatten_um']:g}um" if notes else stem
+    return f"{stem}-ipl-flat-{notes['ipl_flatten_um']:g}um" if notes and "ipl_flatten_um" in notes else stem
 
 
 #: Formats the wireframe exporter can express edges in.  SWC is the
@@ -3454,7 +3541,7 @@ def export_neuron(request: Request, source: str, neuron_id: int, fmt: str,
             if mesh.is_empty:
                 raise HTTPException(status_code=400,
                                     detail="Neuron produced an empty mesh")
-            notes = _flatten_notes(mesh, src)
+            notes = _export_notes(svc, mesh, src)
             stem = _flat_stem(stem, notes)
             path = Path(tmp) / f"{stem}.{fmt}"
             _write_wireframe(mesh, fmt, path, thickness_um=wireframe_thickness_um,
@@ -3465,18 +3552,19 @@ def export_neuron(request: Request, source: str, neuron_id: int, fmt: str,
             try:
                 write_swc(neuron, path, branch_types=swc_branch_types,
                           relax=swc_relax, relax_bound=swc_relax_bound,
-                          lamellae=swc_lamellae, sampling=swc_sampling, radius=swc_radius)
+                          lamellae=swc_lamellae, sampling=swc_sampling, radius=swc_radius,
+                          retina=svc.retina_of(src) or {})
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         elif fmt == "json":
             from sbfsem.export.json_v2 import write_neuron_json
 
-            write_neuron_json(neuron, path, indent=1)
+            write_neuron_json(neuron, path, indent=1, retina=svc.retina_of(src) or {})
         else:
             mesh = _mesh_object_or_400(svc, neuron_id, src, geometry, clip)
             if mesh.is_empty:
                 raise HTTPException(status_code=400, detail="Neuron produced an empty mesh")
-            notes = _flatten_notes(mesh, src)
+            notes = _export_notes(svc, mesh, src)
             stem = _flat_stem(stem, notes)
             path = Path(tmp) / f"{stem}.{fmt}"
             if fmt == "dae":
@@ -3562,6 +3650,7 @@ def export_annotation_wire(
                             detail="Neuron produced an empty annotation wireframe")
     stem = f"c{neuron_id}-{src}-annotation-wire"
     notes = {"source": src, "neuron_id": neuron_id, "units": "micron", **options}
+    notes.update(_export_notes(svc, None, src) or {})
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / f"{stem}.{fmt}"
         _write_wireframe(segments, fmt, path, thickness_um=wireframe_thickness_um,
@@ -3675,6 +3764,6 @@ def mesh_glb(request: Request, source: str, neuron_id: int,
     if mesh.is_empty:
         raise HTTPException(status_code=400, detail="Neuron produced an empty mesh")
     return Response(
-        content=mesh_to_glb_bytes(mesh, f"c{neuron_id}", notes=_flatten_notes(mesh, src)),
+        content=mesh_to_glb_bytes(mesh, f"c{neuron_id}", notes=_export_notes(svc, mesh, src)),
         media_type="model/gltf-binary",
     )

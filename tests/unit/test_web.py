@@ -1843,6 +1843,73 @@ def test_compare_groups_endpoint_and_files(client):
     assert client.post("/api/stats/compare", json={"measures": big}).status_code == 422
 
 
+def test_group_summary_files_name_each_volume_and_its_retina_position(client, monkeypatch):
+    """C2 (2.117.0): every measure per group, from numbers the page measured."""
+    body = {
+        "group_by": "class",
+        "measures": [{"name": "length", "label": "Dendritic length (µm)", "family": "Morphology"},
+                     {"name": "in_BC", "label": "Inputs from BC (%)", "family": "Composition"}],
+        "cells": [
+            {"volume": "NeitzInferiorMonkey", "id": 943, "label": "ON parasol", "group": "GC",
+             "values": {"length": 410.0, "in_BC": 61.0}},
+            {"volume": "NeitzInferiorMonkey", "id": 944, "label": "ON parasol", "group": "GC",
+             "values": {"length": 455.0, "in_BC": None}},
+            {"volume": "RC1", "id": 476, "label": "AII", "group": "AC", "values": {"length": 80.0}},
+        ],
+    }
+    wide = client.post("/api/stats/summary.csv", json=body)
+    assert wide.status_code == 200, wide.text
+    assert wide.text.splitlines()[0].startswith("Group,Cells,Volumes,Dendritic length (µm) mean")
+    assert 'filename="summary-by-class-by_group.csv"' in wide.headers["content-disposition"]
+    cells = client.post("/api/stats/summary.csv?table=cells", json=body).text.splitlines()
+    assert cells[0] == "Volume,CellID,Label,Group,Dendritic length (µm),Inputs from BC (%)"
+    assert cells[3].startswith("RC1,476,AII,AC,80,")
+    monkeypatch.setattr(client.app.state.service, "retina_of", lambda src: (
+        {"eccentricity_mm": 1.25, "quadrant": "inferior", "eye": "", "source": "notebook"}
+        if src == "NeitzInferiorMonkey" else None))
+    xlsx = client.post("/api/stats/summary.xlsx", json=body)
+    import openpyxl
+    book = openpyxl.load_workbook(io.BytesIO(xlsx.content))
+    assert book.sheetnames == ["By group", "Summary", "Cells", "About"]
+    about = {r[0]: r[1] for r in book["About"].iter_rows(min_row=2, values_only=True)}
+    assert about["Retina position, NeitzInferiorMonkey"] == "1.25 mm eccentricity, inferior (from: notebook)"
+    assert "Retina position, RC1" not in about
+    assert client.post("/api/stats/summary.txt", json=body).status_code == 400
+    assert client.post("/api/stats/summary.csv?table=tests", json=body).status_code == 422
+    assert client.post("/api/stats/summary.csv", json={**body, "group_by": "eye"}).status_code == 422
+    unknown = {**body, "cells": [{**body["cells"][0], "volume": "Nowhere"}]}
+    assert client.post("/api/stats/summary.csv", json=unknown).status_code == 404
+
+
+def test_label_classes_follow_the_label_map_then_the_label_s_words(client):
+    answer = client.post("/api/labels/classes", json={
+        "labels": {"RC1": ["GAC Aii", "CBb5", "ON parasol GC", "", "Mystery"]},
+        "label_maps": {"RC1": {"gac aii": "AII"}}})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["classes"]["RC1"] == {
+        "GAC Aii": "AII", "CBb5": "BC", "ON parasol GC": "GC", "": "(no label)", "Mystery": "(unclassified)"}
+    too_many = {"labels": {"RC1": ["x"] * 5001}}
+    assert client.post("/api/labels/classes", json=too_many).status_code == 422
+
+
+def test_exports_name_the_volume_s_retina_position_when_it_has_one(client, monkeypatch):
+    url = "/api/neurons/NeitzInferiorMonkey/943/export/swc"
+    plain = client.get(url)
+    assert plain.status_code == 200 and "# RETINA" not in plain.text
+    monkeypatch.setattr(client.app.state.service, "retina_of", lambda src: {
+        "eccentricity_mm": 1.5, "quadrant": "inferior", "eye": "", "source": ""})
+    assert "# RETINA 1.5 mm eccentricity, inferior\n" in client.get(url).text
+    as_json = client.get("/api/neurons/NeitzInferiorMonkey/943/export/json").json()
+    assert as_json["retina"]["eccentricity_mm"] == 1.5
+    # A mesh says it where its format has room, and its file name stays the same.
+    obj = client.get("/api/neurons/i/943/export/obj")
+    assert obj.status_code == 200
+    assert "# retina 1.5 mm eccentricity, inferior\n" in obj.text.split("\nv ", 1)[0]
+    assert obj.headers["content-disposition"] == 'attachment; filename="c943-NeitzInferiorMonkey.obj"'
+    wire = client.get("/api/neurons/i/943/export/obj", params={"wireframe": "true"})
+    assert "# retina 1.5 mm eccentricity, inferior" in wire.text[:2000]
+
+
 def test_synapse_distances_downloads(client, faked_viking):
     base = "/api/neurons/i/943/synapse-distances"
     query = "?reference=soma,first_branch&at=first_branch&placement=segment&min_branch_um=1"

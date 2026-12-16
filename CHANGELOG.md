@@ -80,6 +80,38 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.117.0 — 2026-12-16
+
+### Per-type summaries across cells, and where each volume sits in the retina
+
+The analysis plan's C2 and C3 (`docs/context/analysis-gaps-plan-2026-12-15.md`).
+
+- **Group by class** in Compare groups (the Loaded cells card's drawer). Each cell's own label is read through its volume's label map: the one the Input composition card keeps in this browser. A label the map does not name falls back to the class its words name: GC, AC, BC, HC or PR. On RC1, c476 and c514 (*GAC Aii*) are AC, and c471, c518, c422 and c469 are BC. A cell whose label names no class is left out, and the drawer says which (RPC1 c2628). To bring it in, name its label in the label map. The class is read by `POST /api/labels/classes`, which asks Viking nothing.
+- **Rows: each group** in the Loaded cells card. Each group of the drawer's *Group by* gets a row, and each Morphology number gets mean ± SD over the group's cells. Hover a number for n and the CV. On those RC1 cells:
+  - the AII field area is 2932 ± 901 µm² (CV 30.7 %);
+  - the bipolar cells' field area is 223.4 ± 27.7 µm² (CV 12.4 %).
+- **Composition shares**, a choice in the drawer. Each cell's share of identified inputs from each partner class, and of outputs onto each, are added as measures that can be compared and summarized. These are Input composition's numbers, under the same label map, at most 50 cells. Viking is asked for every loaded cell's synapses only when the choice is on and the drawer is open.
+- **Every measure per group: Summary .xlsx and By group .csv**, from the drawer, whether or not two groups can be tested. The workbook has four sheets:
+  - *By group*: mean, SD, CV and n of every measure;
+  - *Summary*: a row per measure and group with n, mean, SD, SEM, CV, median, quartiles, range and the cells;
+  - *Cells*: a row per cell, its volume first;
+  - *About*: the definitions, and each volume's place in the retina.
+  The server writes it (`sbfsem.analysis.groups`, `POST /api/stats/summary.{csv,xlsx}`) from the numbers the page measured.
+- **Where each volume sits in the retina** (C3). It is a new setting per volume: eccentricity in mm, quadrant, eye, and where those numbers come from.
+  - A Reviewer on the volume, or a site admin, sets it for everyone in a new **Retina** column of Settings → Volumes (*Change defaults*, then *Save*). A change is logged like the others.
+  - **No volume has one built in.** The numbers are the lab's to give (the plan's decision A7). Where the papers give a figure, Inferior Monkey's empty cell shows it on hover as a hint, never as a value: about 1 to 1.5 mm inferior. Temporal Monkey's says about 2 mm temporal.
+  - Once set, every export names it:
+    - the SWC header (`# RETINA 1.25 mm eccentricity, inferior (from: …)`, after `# REGION`), one file or the bulk archive;
+    - the cell JSON (`"retina"`);
+    - the mesh and wireframe files' notes (OBJ, PLY, STL, GLB, DAE, HDF5);
+    - the About sheet of every analysis workbook.
+  - A volume without one exports exactly as before.
+  - `GET /api/volumes` has `retina`, and the parameter list (`/api/volumes/parameters`) describes it.
+- Tests:
+  - `tests/unit/test_groups.py` (8), `tests/unit/test_retina.py` (6), and new tests in `test_volume_settings.py`, `test_web.py` and `test_viking.py`;
+  - `tests/js/test_groupsummary.mjs` (7), and the Retina column in `tests/js/test_settings.mjs`;
+  - `tools/check_app.py --only groupsummary`, on RC1 c476, c514 and c518.
+
 ## 2.116.0 — 2026-12-16
 
 ### Through the surface goes through the cell's own surface only

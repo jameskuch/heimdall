@@ -19,6 +19,7 @@ from enum import Enum
 
 from .external import ExternalVolume
 from .external import lookup as lookup_external
+from .retina import RetinaPosition
 
 __all__ = [
     "Volumes",
@@ -93,6 +94,10 @@ class VolumeInfo:
     #: against 44.5), so unflipped those two draw the retina the other way up.
     #: On for RC2, which James Anderson asked for (#ai-requests, 2026-10-30).
     flip_z: bool = False
+    #: Where the volume sits in the retina (:mod:`sbfsem.core.retina`, 2.117.0): none
+    #: until the lab gives the numbers (the analysis plan's decision A7); a Reviewer
+    #: sets them for everyone from Settings → Volumes.
+    retina: RetinaPosition | None = None
 
 
 _INFO: dict[str, VolumeInfo] = {
@@ -325,6 +330,11 @@ class Volumes(Enum):
     def flip_z(self) -> bool:
         """Whether the web viewer starts this volume with Flip Z on."""
         return self.info.flip_z
+
+    @property
+    def retina(self) -> RetinaPosition | None:
+        """Where the volume sits in the retina, as the volume table has it (none yet)."""
+        return self.info.retina
 
     @property
     def n_sections(self) -> int | None:

@@ -86,10 +86,14 @@ import {
 } from './settings.js';
 import { fillLinkedNeuronsCard, sortableHead, sortRows } from './linkedneurons.js';
 import { fillSynapseDistanceCard } from './synapsedistance.js';
-import { fillCompositionCard } from './composition.js';
+import { fillCompositionCard, loadLabelMap } from './composition.js';
 import { axonParam, fillBranchesCard, morphologyNumbers, readAxon } from './branches.js';
 import { fillDensityCard } from './density.js';
-import { fillCompareGroups, readCellGroups, setCellGroup } from './comparegroups.js';
+import {
+  ROWS_BY, SHARE_MEASURE, assignGroups, fillCompareGroups, groupCellText, groupCellTitle, groupTable,
+  readCellGroups, readCompareSettings as readGroupSettings, resolveClasses, setCellGroup,
+  writeCompareSettings as writeGroupSettings,
+} from './comparegroups.js';
 import { fillNetworkNumbersCard, fillReciprocalCard } from './connections.js';
 import { fillTypeConnectivityCard } from './typeconnectivity.js';
 import { fillCouplingCard } from './coupling.js';
@@ -11480,11 +11484,103 @@ async function fillLoadedCellsCard(node) {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
-  tools.append(csvBtn, note);
+  // A row per cell, or a row per group of Compare groups' Group by (2.117.0; the plan's C2).
+  const knownMeasure = (name) => COMPARE_MEASURES.some((m) => m.name === name) || SHARE_MEASURE.test(name);
+  const rowsBy = document.createElement('label');
+  rowsBy.className = 'field';
+  rowsBy.textContent = 'Rows ';
+  const rowsPick = document.createElement('select');
+  for (const [key, label, help] of ROWS_BY) {
+    const option = document.createElement('option');
+    option.value = key;
+    option.textContent = label;
+    option.title = help;
+    rowsPick.append(option);
+  }
+  rowsPick.value = readGroupSettings(store, knownMeasure).rows;
+  rowsPick.addEventListener('change', () => {
+    writeGroupSettings(store, { ...readGroupSettings(store, knownMeasure), rows: rowsPick.value });
+    drawGroups();
+  });
+  rowsBy.title = 'A row per loaded cell, or a row per group of Compare groups\' Group by (below): each '
+    + 'measure\'s mean ± SD over the group\'s cells, n and the CV on hover. Compare groups\' Summary .xlsx '
+    + 'has every number of every group.';
+  rowsBy.append(rowsPick);
+  tools.append(csvBtn, rowsBy, note);
   node.append(tools);
 
   const scroll = document.createElement('div');
   scroll.className = 'report-scroll';
+  const groupsHost = document.createElement('div');
+  groupsHost.className = 'report-scroll loaded-groups';
+  groupsHost.hidden = true;
+  const labelMapFor = (source) => loadLabelMap(store, source);
+  let groupsRun = 0;
+  // The table a row per group: the drawer's grouping, each metric's mean ± SD.
+  const drawGroups = async () => {
+    const mine = ++groupsRun;
+    const settings = readGroupSettings(store, knownMeasure);
+    const byGroups = settings.rows === 'groups';
+    scroll.hidden = byGroups;
+    groupsHost.hidden = !byGroups;
+    if (!byGroups) return;
+    groupsHost.replaceChildren();
+    if (settings.groupBy === 'class') {
+      try {
+        await resolveClasses(rows, { api, labelMapFor });
+      } catch (error) {
+        if (mine !== groupsRun) return;
+        const p = document.createElement('p');
+        p.className = 'error';
+        p.textContent = `The cells' classes could not be read: ${error?.detail || error?.message || String(error)}`;
+        groupsHost.append(p);
+        return;
+      }
+      if (mine !== groupsRun) return;
+    }
+    const assigned = assignGroups(rows, settings.groupBy, readCellGroups(store));
+    const metricColumns = columns.filter((c) => c.numeric && c.key !== 'id');
+    const groupRows = groupTable(assigned, metricColumns);
+    const caption = document.createElement('p');
+    caption.className = 'muted';
+    const by = { mine: 'the Group column', label: 'label', volume: 'volume', class: 'class' }[settings.groupBy];
+    caption.textContent = `${groupRows.length} group${groupRows.length === 1 ? '' : 's'} by ${by} `
+      + '(Compare groups\' Group by, below) · mean ± SD over each group\'s cells; hover a number for n and the CV'
+      + (assigned.left.length ? ` · ${assigned.left.length} cell${assigned.left.length === 1 ? '' : 's'} in no group` : '');
+    groupsHost.append(caption);
+    if (!groupRows.length) return;
+    const grid = document.createElement('table');
+    grid.className = 'report metrics';
+    const head = document.createElement('tr');
+    for (const [label, help] of [['Group'], ['Cells'], ['Volumes'],
+      ...metricColumns.map((c) => [c.label, c.help])]) {
+      const th = document.createElement('th');
+      th.textContent = label;
+      if (help) th.dataset.help = help;
+      head.append(th);
+    }
+    const thead = document.createElement('thead');
+    thead.append(head);
+    const body = document.createElement('tbody');
+    for (const g of groupRows) {
+      const tr = document.createElement('tr');
+      for (const text of [g.name, String(g.cells), g.volumes]) {
+        const td = document.createElement('td');
+        td.className = 'text';
+        td.textContent = text;
+        tr.append(td);
+      }
+      for (const c of metricColumns) {
+        const td = document.createElement('td');
+        td.textContent = groupCellText(g.stats[c.key]);
+        td.title = groupCellTitle(g.stats[c.key], g.cells);
+        tr.append(td);
+      }
+      body.append(tr);
+    }
+    grid.append(thead, body);
+    groupsHost.append(grid);
+  };
   const table = document.createElement('table');
   table.className = 'report metrics';
   const sort = { key: null, dir: 1 };
@@ -11523,6 +11619,7 @@ async function fillLoadedCellsCard(node) {
             setCellGroup(store, m.source, m.id, input.value);
             m.my_group = input.value.trim();
             compare?.redraw();
+            drawGroups();
           });
           td.className = 'text';
           td.append(input);
@@ -11547,7 +11644,8 @@ async function fillLoadedCellsCard(node) {
   table.append(thead, tbody);
   draw();
   scroll.append(table);
-  node.append(scroll);
+  node.append(scroll, groupsHost);
+  drawGroups();
 
   // The loaded cells in groups, each measure tested between them, the cell the unit
   // (2.104.0; the analysis plan's A4).
@@ -11555,12 +11653,14 @@ async function fillLoadedCellsCard(node) {
   drawer.className = 'compare-groups';
   const title = document.createElement('summary');
   title.textContent = 'Compare groups';
-  title.title = 'Put the loaded cells in groups (typed in the Group column, or by label or volume) '
+  title.title = 'Put the loaded cells in groups (typed in the Group column, or by label, volume or class) '
     + 'and test each measure between them: Mann–Whitney U, Welch\'s t, Kolmogorov–Smirnov and '
-    + 'Kruskal–Wallis, with effect sizes, bootstrapped intervals and Holm\'s correction';
+    + 'Kruskal–Wallis, with effect sizes, bootstrapped intervals and Holm\'s correction; or download '
+    + 'every measure per group';
   drawer.append(title);
   node.append(drawer);
-  compare = fillCompareGroups(drawer, rows, { api, measures: COMPARE_MEASURES, storage: store });
+  compare = fillCompareGroups(drawer, rows, { api, measures: COMPARE_MEASURES, storage: store, labelMapFor,
+    onSettings: () => drawGroups() });
   // The index's Compare groups, pressed before this card had made its drawer (2.108.0).
   if (openCompareWhenMade) {
     openCompareWhenMade = false;

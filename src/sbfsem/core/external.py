@@ -111,6 +111,8 @@ class ExternalVolume:
     has_custom_transform = False
     vikingxml_url: str | None = None
     flip_z = False
+    #: Where in the retina: not kept for a volume from outside Viking (2.117.0).
+    retina = None
     n_sections: int | None = None
     custom_transform_columns: tuple[str, str] = ("", "")
 

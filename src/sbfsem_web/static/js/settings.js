@@ -983,6 +983,9 @@ export const VOLUME_COLUMNS = Object.freeze([
     + 'by hand on a volume, this browser keeps what you set for it'],
   ['Cones', 'Whether the volume has traced cone outlines (lmTRACE, sTRACE, uTRACE)'],
   ['Custom XY', 'Whether MATLAB’s Custom transform (stored per-section XY offsets) can be applied'],
+  ['Retina', 'Where the volume sits in the retina: eccentricity (mm from the fovea), quadrant, eye, and where '
+    + 'those numbers come from. Once set, every export names it: the SWC and mesh headers, the cell JSON and the '
+    + 'analyses’ workbooks. A Reviewer on the volume in Viking, or a site admin, sets it for everyone'],
   ['Note', 'A note on the volume for everyone who opens it; a Reviewer on the volume in Viking, or a site '
     + 'admin, may write one'],
   ['Placement', 'Where the volume sits in the world frame volumes share (moved, turned, scaled about an anchor), '
@@ -999,12 +1002,69 @@ export const VOLUME_EDITS = Object.freeze({
   Correction: { key: 'default_correction', kind: 'choice', label: 'Correction',
     choices: Object.freeze([['neighbor', 'Residual field'], ['off', 'None']]) },
   'Flip Z': { key: 'flip_z', kind: 'bool', label: 'Flip Z' },
+  Retina: { key: 'retina', kind: 'retina', label: 'Retina position' },
   Note: { key: 'note', kind: 'text', label: 'Note' },
   // Shown and marked here, set only in Volume alignment, by a site admin (2.113.0).
   Placement: { key: 'placement', kind: 'placement', label: 'Placement', readOnly: true },
 });
 
 const EDIT_BY_KEY = Object.fromEntries(Object.values(VOLUME_EDITS).map((e) => [e.key, e]));
+
+// -- where a volume sits in the retina (2.117.0; the analysis plan's C3) ---------------
+/** The quadrants a volume may be given, as sbfsem/core/retina.py QUADRANTS. */
+export const RETINA_QUADRANTS = Object.freeze([
+  'superior', 'inferior', 'nasal', 'temporal',
+  'superior nasal', 'superior temporal', 'inferior nasal', 'inferior temporal',
+  'fovea', 'visual streak',
+]);
+export const RETINA_EYES = Object.freeze(['left', 'right']);
+export const RETINA_MAX_MM = 30;
+export const RETINA_SOURCE_MAX = 300;
+/**
+ * What the papers say of a volume with no position given: a hint shown beside the empty
+ * cell, never a value (the analysis plan's decision A7: the lab gives the numbers).
+ */
+export const RETINA_HINTS = Object.freeze({
+  NeitzInferiorMonkey: 'about 1 to 1.5 mm inferior',
+  NeitzTemporalMonkey: 'about 2 mm temporal',
+});
+
+/** A retina position in words, as the exports write it; '' when none. */
+export function retinaText(value) {
+  if (!value || typeof value !== 'object') return '';
+  const parts = [];
+  if (value.eccentricity_mm !== null && value.eccentricity_mm !== undefined && Number.isFinite(Number(value.eccentricity_mm))) {
+    parts.push(`${Number(value.eccentricity_mm)} mm eccentricity`);
+  }
+  if (value.quadrant) parts.push(String(value.quadrant));
+  if (value.eye) parts.push(`${value.eye} eye`);
+  if (!parts.length && !value.source) return '';
+  return (parts.join(', ') || 'place not given') + (value.source ? ` (from: ${value.source})` : '');
+}
+
+/**
+ * The editor's fields as the server takes them: a number of mm or null, a quadrant and an
+ * eye from the lists or '', the source as one line; `null` when every field is empty.
+ * Throws an Error naming what is wrong.
+ */
+export function retinaValue({ eccentricity = '', quadrant = '', eye = '', source = '' } = {}) {
+  const text = String(eccentricity ?? '').trim();
+  let mm = null;
+  if (text) {
+    mm = Number(text);
+    if (!Number.isFinite(mm) || mm < 0 || mm > RETINA_MAX_MM) {
+      throw new Error(`Eccentricity is 0 to ${RETINA_MAX_MM} mm, not ${text}`);
+    }
+  }
+  const q = String(quadrant ?? '').trim().toLowerCase();
+  if (q && !RETINA_QUADRANTS.includes(q)) throw new Error(`No quadrant ${q}`);
+  const e = String(eye ?? '').trim().toLowerCase();
+  if (e && !RETINA_EYES.includes(e)) throw new Error(`No eye ${e}`);
+  const from = String(source ?? '').split(/\s+/).filter(Boolean).join(' ');
+  if (from.length > RETINA_SOURCE_MAX) throw new Error(`The source may be ${RETINA_SOURCE_MAX} characters at most`);
+  if (mm === null && !q && !e && !from) return null;
+  return { eccentricity_mm: mm, quadrant: q, eye: e, source: from };
+}
 
 /** A setting's value in words: On, Off, Residual field, None, a note in quotes or (none). */
 export function settingText(key, value) {
@@ -1013,6 +1073,7 @@ export function settingText(key, value) {
   if (edit?.kind === 'choice') return edit.choices.find(([v]) => v === value)?.[1] ?? String(value);
   if (key === 'note') return value ? `“${value}”` : '(none)';
   if (key === 'placement') return value ? placementText(normalizePlacement(value)) : 'its own frame';
+  if (key === 'retina') return retinaText(value) || '(none)';
   return value == null ? '—' : String(value);
 }
 
@@ -1132,6 +1193,18 @@ export function organizationCell(v) {
   return { text, title: 'From this server’s volume table: no Viking volume tree read here has listed this volume yet' };
 }
 
+/** The Retina column's cell: the position given, or a dash and, where the papers say, their hint. */
+export function retinaCell(v) {
+  const text = retinaText(v.retina);
+  if (text) {
+    return { text, class: 'settings-volume-note',
+      title: `Every export of ${v.display_name}'s cells names this: the SWC and mesh headers, the cell JSON and the workbooks` };
+  }
+  const hint = RETINA_HINTS[v.name];
+  return { text: '—', title: `Not given for ${v.display_name}`
+    + (hint ? `. The papers put it ${hint}: a hint, not a value; a Reviewer gives the lab's numbers here` : '') };
+}
+
 export function volumeRows(volumes, { facts = {}, ipl = {}, settings = null } = {}) {
   return (volumes || []).filter((v) => v.is_odata).map((v) => {
     const f = facts[v.name] || null;
@@ -1171,6 +1244,7 @@ export function volumeRows(volumes, { facts = {}, ipl = {}, settings = null } = 
           : { text: '—', title: 'The 3D render starts this volume with Flip Z off, until you set it by hand on the volume' },
         { text: v.has_cones ? 'Yes' : '—' },
         { text: v.has_custom_transform ? 'Yes' : '—' },
+        retinaCell(v),
         v.note ? { text: v.note, class: 'settings-volume-note', title: v.note } : { text: '—' },
         v.placement
           ? { text: placementText(normalizePlacement(v.placement)), class: 'settings-volume-note',
@@ -2090,6 +2164,8 @@ export class SettingsPanel {
       control = el('select', { 'data-setting': edit.key, onchange: (e) => send(e.target.value) },
         edit.choices.map(([value, label]) => el('option', { value, text: label })));
       control.value = edit.value;
+    } else if (edit.kind === 'retina') {
+      control = this._retinaControl(row, edit, send);
     } else {
       control = el('input', { type: 'text', 'data-setting': edit.key, class: 'settings-volume-note-input',
         maxlength: this.volumeSettings?.note_max || 500, placeholder: 'A note for everyone',
@@ -2103,6 +2179,41 @@ export class SettingsPanel {
       : null;
     return el('td', { class: cell.class?.includes('settings-changed') ? 'settings-changed' : null, title: cell.title },
       [control, reset]);
+  }
+
+  /**
+   * The Retina column's editor: eccentricity, quadrant, eye and source, kept together by Save
+   * (an edit of one field alone would redraw the table under the others).
+   */
+  _retinaControl(row, edit, send) {
+    const now = edit.value || {};
+    const hint = RETINA_HINTS[row.name];
+    const mm = el('input', { type: 'number', min: '0', max: String(RETINA_MAX_MM), step: '0.01',
+      class: 'settings-retina-mm', 'data-retina': 'eccentricity', title: 'Eccentricity, mm from the fovea',
+      placeholder: 'mm', 'aria-label': 'Eccentricity in mm' });
+    mm.value = now.eccentricity_mm ?? '';
+    const quadrant = el('select', { 'data-retina': 'quadrant', title: 'Quadrant', 'aria-label': 'Quadrant' },
+      [el('option', { value: '', text: 'quadrant' }), ...RETINA_QUADRANTS.map((q) => el('option', { value: q, text: q }))]);
+    quadrant.value = now.quadrant || '';
+    const eye = el('select', { 'data-retina': 'eye', title: 'Eye', 'aria-label': 'Eye' },
+      [el('option', { value: '', text: 'eye' }), ...RETINA_EYES.map((e) => el('option', { value: e, text: e }))]);
+    eye.value = now.eye || '';
+    const source = el('input', { type: 'text', 'data-retina': 'source', class: 'settings-volume-note-input',
+      maxlength: String(RETINA_SOURCE_MAX), placeholder: 'Where the numbers come from',
+      title: 'A paper, a lab notebook or a person', 'aria-label': 'Source' });
+    source.value = now.source || '';
+    const said = el('span', { class: 'error', hidden: true });
+    const save = el('button', { type: 'button', 'data-setting': edit.key, text: 'Save',
+      title: hint ? `The papers put it ${hint}: a hint, not a value` : 'Keep these for everyone',
+      onclick: () => {
+        try {
+          send(retinaValue({ eccentricity: mm.value, quadrant: quadrant.value, eye: eye.value, source: source.value }));
+        } catch (error) {
+          said.textContent = error.message;
+          said.hidden = false;
+        }
+      } });
+    return el('span', { class: 'settings-retina' }, [mm, quadrant, eye, source, save, said]);
   }
 
   /** Change `source`'s settings for everyone, then show the card and the page with them. */

@@ -4856,11 +4856,22 @@ between them, the **cell** being the unit: n counts cells, never synapses.
   cells that belong together ("ON parasol", "smooth"). It is kept in this
   browser for each cell and its volume, and goes into the .csv.
 - **Group by** is *my groups* (the Group column; a row left blank is left
-  out), *label* (each Viking label as written) or *volume*. Labels written
-  differently for one type ("ON parasol RGC = 49080", "Parasol GC") make
-  separate groups, so typed groups are the default.
+  out), *label* (each Viking label as written), *volume* or *class* (since
+  2.117.0). Labels written differently for one type ("ON parasol RGC = 49080",
+  "Parasol GC") make separate groups, so typed groups are the default. *Class*
+  reads each cell's own label through its volume's label map, the one the Input
+  composition card keeps in this browser. A label the map does not name falls
+  back to the class its words name: GC, AC, BC, HC or PR. Name "ON parasol RGC =
+  49080" *ON parasol* in the map, and every cell with that label joins the group
+  *ON parasol*. A cell whose label names no class is left out, and the drawer
+  lists it.
 - **Measures**: tick the Morphology numbers to compare. A cell without a number
   (no soma found, say) is left out of that measure only.
+- **Composition shares** (since 2.117.0) adds a second line of measures: each
+  cell's share of its identified inputs from each partner class, and of its
+  outputs onto each, in %. These are Input composition's numbers under the same
+  label map. It asks Viking for every loaded cell's synapses, so it is off until
+  ticked, and works for at most 50 cells.
 - **Test**: *Mann–Whitney U* (does one group tend to be larger? It assumes
   nothing about the distribution, so it is the default), *Welch's t* (do the
   means differ? It does not assume equal spread) or *Kolmogorov–Smirnov* (do
@@ -4890,8 +4901,24 @@ by 103 µm. Yet Mann–Whitney's p is 0.095, the least it can be with 5 against 
 and Welch's is 0.097.
 
 **Tests .csv**, **Groups .csv** and **Both .xlsx** download the tables; the
-.xlsx adds an About sheet defining every test. From Python, on the Loaded cells
-.csv:
+.xlsx adds an About sheet defining every test.
+
+**Every measure per group** (since 2.117.0) is there as soon as one group has a
+cell, whether or not two can be tested. **Summary .xlsx** has four sheets:
+
+- *By group*: a row per group, with the mean, SD, CV and n of every measure.
+  This is the table a paper prints.
+- *Summary*: a row per measure and group, with n, mean, SD, SEM, CV, median,
+  quartiles, range and the cells.
+- *Cells*: a row per cell, its volume first.
+- *About*: how each number is made, and where each volume sits in the retina.
+
+**By group .csv** is the first sheet alone. **Rows: each group**, beside the
+Loaded cells card's *Download .csv*, shows the same groups on the page: a row
+per group, each Morphology number as mean ± SD (hover for n and the CV).
+*Each cell* puts the cells back.
+
+From Python, on the Loaded cells .csv:
 
 ```python
 import pandas as pd
@@ -4904,6 +4931,8 @@ result.summary, result.tests, result.warnings
 open("compare.xlsx", "wb").write(cs.comparison_to_xlsx(result))
 ```
 
+`sbfsem.analysis.groups.summarize(cells, measures, group_by=...)` makes the
+per-group summary, and `summary_to_xlsx` writes it.
 `cs.contingency_test(counts)` tests a table of counts.
 `cs.holm`, `cs.cliffs_delta`, `cs.hedges_g` and `cs.bootstrap_ci` are the
 pieces. The API is `POST /api/stats/compare` ([api.md](api.md)).
@@ -5719,6 +5748,15 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   That list is open without a sign-in, for Viking's developers to read.
   The *Placement* column shows where each volume is drawn for everyone; it is set in
   Volume alignment, by a site admin, and is read-only here (since 2.113.0).
+  The **Retina** column (since 2.117.0) says where the volume sits in the retina:
+  eccentricity in mm, quadrant, eye, and where those numbers come from (a paper, a
+  notebook, a person). A Reviewer on the volume, or a site admin, sets it under
+  *Change defaults* and keeps it for everyone with *Save*; ↺ empties it. No volume has
+  one built in: the lab gives the numbers. Where the papers give a figure (Inferior
+  Monkey about 1 to 1.5 mm inferior, Temporal Monkey about 2 mm temporal), an empty
+  cell's hover shows it as a hint, not a value. Once set, every export of the volume's
+  cells names it: the SWC header's `# RETINA` line, the cell JSON's `retina`, the notes
+  of every mesh and wireframe file, and the About sheet of every analysis workbook.
 - **Volume alignment** (since 2.113.0; a site admin's) places each volume for everyone,
   Viking's and webKnossos's alike: what is saved here is where every person starts. On the
   left, a volume's nine degrees of freedom: *Move* (µm), *Turn* (°, about X, then Y, then

@@ -1276,6 +1276,14 @@ export const api = {
   /** The comparison as `csv` (`table`: `tests` or `summary`) or `xlsx`. */
   compareGroupsFile: (fmt, body, table, filename) =>
     postDownload(`/api/stats/compare.${fmt}${fmt === 'csv' ? `?table=${table}` : ''}`, body, filename),
+  /**
+   * Every measure per group (2.117.0): `xlsx` (by group, summary, cells, About) or `csv`
+   * (`table`: `by_group`, `summary` or `cells`).
+   */
+  groupSummaryFile: (fmt, body, table, filename) =>
+    postDownload(`/api/stats/summary.${fmt}${fmt === 'csv' ? `?table=${table}` : ''}`, body, filename),
+  /** Each label's class per volume, through each volume's label map (2.117.0). */
+  labelClasses: (body) => postJSON('/api/labels/classes', body, 'reading the cells\' classes…'),
   /** The cell's outputs onto a partner with an input from it nearby. */
   reciprocal: (source, id, radiusUm) =>
     getJSON(`/api/neurons/${source}/${id}/reciprocal-synapses${q({ search_radius_um: radiusUm })}`,

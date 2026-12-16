@@ -27,6 +27,7 @@ const {
   STALE_RELOAD_KEY, fromBrowserCache, staleStart,
   IPL_METHOD_KEY, IPL_METHOD_CHOICES, IPL_METHOD_DEFAULT, IPL_METHOD_HELP, iplMethod, setIplMethod,
   VOLUME_COLUMNS, volumeRows, organizationCell, damagedCell, iplCell, VOLUME_EDITS, settingText, changedTitle, historyRows,
+  RETINA_QUADRANTS, RETINA_HINTS, retinaText, retinaValue, retinaCell,
   NO_FIT_NOW, RATIO_HELP, SCOPES, whoText, agoText, clockText, activityPeople, activityBuilds, activityRequests,
   agentText, activityVisitors,
   activitySummary, dayRange, dayLabel, historyDays, historyText, dateTimeText, pollPlan,
@@ -659,11 +660,39 @@ test('every changeable column is a column, and a note has its own', () => {
   const names = VOLUME_COLUMNS.map(([n]) => n);
   for (const name of Object.keys(VOLUME_EDITS)) assert.ok(names.includes(name), name);
   assert.deepEqual(Object.values(VOLUME_EDITS).map((e) => e.key).sort(),
-    ['default_correction', 'default_registration', 'flip_z', 'note', 'placement']);
+    ['default_correction', 'default_registration', 'flip_z', 'note', 'placement', 'retina']);
   const col = names.indexOf('Note');
   const [inf, nasal] = volumeRows([{ ...VOLUMES[0], note: 'Cut 2019' }, VOLUMES[1]]);
   assert.deepEqual(inf.cells[col], { text: 'Cut 2019', class: 'settings-volume-note', title: 'Cut 2019' });
   assert.deepEqual(nasal.cells[col], { text: '—' });
+});
+
+test('the Retina column: the position in words, the papers only as a hint, and what the editor sends', () => {
+  const col = VOLUME_COLUMNS.findIndex(([n]) => n === 'Retina');
+  assert.ok(col >= 0 && VOLUME_EDITS.Retina.key === 'retina' && !VOLUME_EDITS.Retina.readOnly);
+  const where = { eccentricity_mm: 1.25, quadrant: 'inferior', eye: '', source: 'Lab notebook' };
+  const [inf, nasal] = volumeRows([{ ...VOLUMES[0], retina: where }, VOLUMES[1]]);
+  assert.equal(inf.cells[col].text, '1.25 mm eccentricity, inferior (from: Lab notebook)');
+  assert.equal(nasal.cells[col].text, '—');
+  // A volume no one has placed is a dash, and where the papers say, their figure in the title only.
+  const bare = retinaCell({ name: 'NeitzInferiorMonkey', display_name: 'Inferior Monkey' });
+  assert.equal(bare.text, '—');
+  assert.match(bare.title, /about 1 to 1\.5 mm inferior: a hint, not a value/);
+  assert.equal(retinaCell({ name: 'RC1', display_name: 'RC1' }).title, 'Not given for RC1');
+  assert.deepEqual(Object.keys(RETINA_HINTS).sort(), ['NeitzInferiorMonkey', 'NeitzTemporalMonkey']);
+  assert.equal(settingText('retina', null), '(none)');
+  assert.equal(settingText('retina', { eccentricity_mm: 2, quadrant: 'temporal', eye: 'left', source: '' }),
+    '2 mm eccentricity, temporal, left eye');
+  assert.equal(retinaText({ eccentricity_mm: null, quadrant: '', eye: '', source: 'a guess' }),
+    'place not given (from: a guess)');
+  assert.deepEqual(retinaValue({ eccentricity: ' 1.5 ', quadrant: 'Inferior Nasal', eye: 'RIGHT', source: ' p.\t4 ' }),
+    { eccentricity_mm: 1.5, quadrant: 'inferior nasal', eye: 'right', source: 'p. 4' });
+  assert.equal(retinaValue({}), null);
+  assert.throws(() => retinaValue({ eccentricity: '31' }), /0 to 30 mm/);
+  assert.throws(() => retinaValue({ eccentricity: 'far' }), /0 to 30 mm/);
+  assert.throws(() => retinaValue({ quadrant: 'north' }), /No quadrant/);
+  assert.throws(() => retinaValue({ source: 'x'.repeat(301) }), /300/);
+  assert.equal(RETINA_QUADRANTS.length, 10);
 });
 
 test('the Placement column says where everyone sees a volume, and its change in words', () => {

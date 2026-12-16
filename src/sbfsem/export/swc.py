@@ -47,10 +47,11 @@ each says in the header what it did:
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import networkx as nx
 import numpy as np
@@ -585,7 +586,8 @@ def provenance_lines(neuron, table: pd.DataFrame, options: dict, relaxed=None,
 
 def write_swc(neuron, path: str | Path, *, relax: float | None = None,
               relax_bound: str = "outline", lamellae: bool = False,
-              sampling: str = "annotations", radius: str = "stored", **kwargs) -> Path:
+              sampling: str = "annotations", radius: str = "stored",
+              retina: Mapping[str, Any] | None = None, **kwargs) -> Path:
     """Write a neuron to an ``.swc`` file and return the path.
 
     Keyword arguments go to :func:`swc_table`.  The header names the volume
@@ -602,16 +604,22 @@ def write_swc(neuron, path: str | Path, *, relax: float | None = None,
     module docstring; each is recorded in the header's ``OPTIONS`` and
     described by a line of its own.  Relaxation and lamella chains do not
     combine (``ValueError``).
+
+    ``retina`` is where the volume sits in the retina (:mod:`sbfsem.core.retina`),
+    written as a ``# RETINA`` line; ``None`` takes the volume table's, and no
+    line is written when there is none (2.117.0).
     """
     return _write_swc(neuron, path, relax=relax, relax_bound=relax_bound, lamellae=lamellae,
-                      sampling=sampling, radius=radius, **kwargs)[0]
+                      sampling=sampling, radius=radius, retina=retina, **kwargs)[0]
 
 
 def _write_swc(neuron, path: str | Path, *, relax: float | None = None,
                relax_bound: str = "outline", lamellae: bool = False,
                sampling: str = "annotations", radius: str = "stored",
+               retina: Mapping[str, Any] | None = None,
                **kwargs) -> tuple[Path, pd.DataFrame]:
     """:func:`write_swc`, also returning the rows written."""
+    from ..core.retina import retina_text
     from ..core.volumes import Volumes
 
     if relax is not None and lamellae:
@@ -641,6 +649,9 @@ def _write_swc(neuron, path: str | Path, *, relax: float | None = None,
         fh.write("# ORIGINAL_SOURCE SBFSEM-pytools\n")
         fh.write(f"# CREATURE {volume.animal}\n")
         fh.write(f"# REGION {region}\n".rstrip() + "\n")
+        where = retina_text(retina if retina is not None else volume.retina)
+        if where:
+            fh.write(f"# RETINA {where}\n")
         fh.write("# FIELD/LAYER\n# TYPE\n# CONTRIBUTOR\n")
         fh.write("# REFERENCE\n# RAW\n# EXTRAS\n")
         fh.write(f"# SOMA_AREA {soma_area:.3f}\n")

@@ -18,9 +18,10 @@ Settings tab's Volumes card (James Kuchenbecker, #ai-requests 1793414193.734589,
 
 Only defaults may be changed (the user's decision, 2026-12-08): Flip Z, the
 section correction and the live registration a load gets when it names none,
-a note, and (2.89.0) the volume's placement in the world frame where volumes
+a note, (2.89.0) the volume's placement in the world frame where volumes
 meet (:mod:`sbfsem.core.placement`: translation, rotation and scale, identity by
-default).  None of them changes the geometry built from a given setting (the
+default), and (2.117.0) where the volume sits in the retina
+(:mod:`sbfsem.core.retina`).  None of them changes the geometry built from a given setting (the
 correction and the registration a cell was loaded with are in its copy tag and
 the mesh key already; a placement is drawn, never built), so no
 ``GEOMETRY_VERSION`` bump is needed.  A change
@@ -44,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from sbfsem.core.placement import PlacementError, clean_placement
+from sbfsem.core.retina import EYES, QUADRANTS, RetinaError, clean_retina
 
 try:  # POSIX; a Windows checkout runs one process and needs no file lock.
     import fcntl
@@ -218,6 +220,13 @@ PARAMETERS: tuple[VolumeParameter, ...] = (
                     "(Settings → Volume alignment, since 2.113.0), for webKnossos volumes too; a site "
                     "admin may also place a volume for themselves, in their browser", "server",
                     "editable", unit="µm, °", api=_VOLUMES),
+    VolumeParameter("retina", "Retina position", "retina",
+                    "Where the volume sits in the retina: eccentricity_mm (mm from the fovea in a primate, "
+                    "or from what the source measures from), quadrant (" + ", ".join(QUADRANTS) + "), eye ("
+                    + " or ".join(EYES) + ") and source (where the numbers come from); null when none is "
+                    "given. Every export names it once set: the SWC and mesh headers, the cell JSON and the "
+                    "analyses' workbooks. A Reviewer on the volume, or a site admin, sets it (since 2.117.0)",
+                    "server", "editable", unit="mm", api=_VOLUMES),
     VolumeParameter("invert", "Light background", "boolean",
                     "The Display panel's Light background; each browser keeps its own today",
                     "browser", "candidate"),
@@ -291,6 +300,11 @@ def clean_value(key: str, value: Any, *, has_transforms: bool = True) -> Any:
             return clean_placement(value)
         except PlacementError as exc:
             raise VolumeSettingsError(f"placement: {exc}") from exc
+    if key == "retina":
+        try:
+            return clean_retina(value)
+        except RetinaError as exc:
+            raise VolumeSettingsError(f"retina: {exc}") from exc
     if key == "default_correction":
         if value not in CORRECTION_CHOICES:
             raise VolumeSettingsError(

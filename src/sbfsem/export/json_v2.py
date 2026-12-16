@@ -20,7 +20,9 @@ only four of the eight supported volumes (F048).
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -57,8 +59,12 @@ def _jsonable(value):
     return value
 
 
-def neuron_to_dict(neuron) -> dict:
-    """Serialize a neuron to the v2 schema."""
+def neuron_to_dict(neuron, *, retina: Mapping[str, Any] | None = None) -> dict:
+    """Serialize a neuron to the v2 schema.
+
+    ``retina`` is where the volume sits in the retina (:mod:`sbfsem.core.retina`),
+    kept under ``"retina"``; ``None`` takes the volume table's, and the key is left
+    out when there is none (2.117.0)."""
     geometries = None
     if getattr(neuron, "geometries", None) is not None and len(neuron.geometries):
         frame = neuron.geometries.copy()
@@ -67,7 +73,7 @@ def neuron_to_dict(neuron) -> dict:
         )
         geometries = _records(frame)
 
-    return {
+    out = {
         "schema": SCHEMA_VERSION,
         "generator": "SBFSEM-pytools",
         "id": int(neuron.id),
@@ -99,11 +105,21 @@ def neuron_to_dict(neuron) -> dict:
         # annotations from their stored positions (LiveDXnm/LiveDYnm).
         "liveRegistration": getattr(neuron, "live_registration", None),
     }
+    if retina is None:
+        try:
+            table = Volumes.from_str(neuron.source).retina
+        except (ValueError, KeyError):
+            table = None
+        retina = table.as_dict() if table is not None else None
+    if retina:
+        out["retina"] = dict(retina)
+    return out
 
 
-def write_neuron_json(neuron, path: str | Path, *, indent: int | None = None) -> Path:
+def write_neuron_json(neuron, path: str | Path, *, indent: int | None = None,
+                      retina: Mapping[str, Any] | None = None) -> Path:
     path = Path(path)
-    path.write_text(json.dumps(neuron_to_dict(neuron), indent=indent), encoding="utf-8")
+    path.write_text(json.dumps(neuron_to_dict(neuron, retina=retina), indent=indent), encoding="utf-8")
     return path
 
 

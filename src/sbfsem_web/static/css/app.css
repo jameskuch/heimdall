@@ -919,6 +919,10 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .settings-volume-table td.settings-changed { color: var(--accent); font-weight: 600; }
 .settings-volume-table td.settings-volume-note { max-width: 24em; overflow: hidden; text-overflow: ellipsis; }
 .settings-volume-table input.settings-volume-note-input { width: 16em; font: inherit; }
+/* The Retina column's editor (2.117.0): mm, quadrant, eye, source and Save on one line. */
+.settings-volume-table .settings-retina { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 25em; }
+.settings-volume-table input.settings-retina-mm { width: 5em; font: inherit; }
+.settings-volume-table .settings-retina input.settings-volume-note-input { width: 12em; }
 .settings-volume-table select { font: inherit; }
 .settings-volume-table button.settings-reset {
   font: inherit; font-size: 11px; padding: 0 4px; margin-left: 4px; line-height: 1.2;
@@ -947,7 +951,9 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .card details.compare-groups { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
 .card details.compare-groups > summary { cursor: pointer; font-weight: 600; }
 .card details.compare-groups[open] > summary { margin-bottom: 6px; }
-.card .compare-measures { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0 6px; font-size: 12px; }
+.card .compare-measures { margin: 4px 0 6px; font-size: 12px; }
+/* The Morphology measures, then the composition shares (2.117.0), each its own line. */
+.card .compare-measure-line { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 2px 0; }
 .card .compare-measures label { white-space: nowrap; cursor: pointer; }
 .card .compare-results .report-scroll { margin-bottom: 8px; }
 /* Holm's p under 0.05: the row in the accent color's weight, not a color alone. */

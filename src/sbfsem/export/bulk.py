@@ -99,6 +99,7 @@ def swc_archive(
     sampling: str = "annotations",
     radius: str = "stored",
     time_budget_s: float | None = None,
+    retina: Any = None,
 ) -> SwcArchive:
     """A zip of one ``.swc`` per structure, plus ``manifest.csv``.
 
@@ -117,7 +118,7 @@ def swc_archive(
     ``bracket``), so a long list ends as a partial archive that names what to
     ask for again, not as a 504 that holds nothing.  The result is a
     :class:`SwcArchive`: the zip's bytes and the counts a caller reports
-    beside it.
+    beside it.  ``retina`` goes in each file's ``# RETINA`` line (:func:`.swc.write_swc`).
     """
     from ..analysis.dendrite import morphometrics
     from .swc import RADII, SAMPLINGS
@@ -158,7 +159,8 @@ def swc_archive(
                     raise ValueError(f"Two structures would both be written as {name}")
                 path, table = _write_swc(neuron, Path(tmp) / name, branch_types=branch_types,
                                          relax=relax, relax_bound=relax_bound,
-                                         lamellae=lamellae, sampling=sampling, radius=radius)
+                                         lamellae=lamellae, sampling=sampling, radius=radius,
+                                         retina=retina)
                 # Everything the manifest row needs is worked out before the
                 # file joins the archive, so a failure here leaves neither a
                 # file nor a row that says it was written.

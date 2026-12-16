@@ -71,6 +71,9 @@ class VolumeInfoDTO(BaseModel):
     #: are set by hand on it (kept per volume in the browser): today only
     #: ``flip_z``, on for RC2.  Every key the viewer keeps per volume is listed.
     display_defaults: dict[str, bool] = Field(default_factory=dict)
+    #: Where the volume sits in the retina (2.117.0): ``eccentricity_mm``,
+    #: ``quadrant``, ``eye`` and ``source``; ``None`` when none is given.
+    retina: dict[str, Any] | None = None
     #: A note on the volume for everyone who opens it, set from the Settings
     #: tab by a Reviewer on the volume or a site admin; empty when none is.
     #: ``default_correction``, ``default_registration`` and ``flip_z`` above are

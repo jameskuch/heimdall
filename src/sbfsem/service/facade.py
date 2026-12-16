@@ -46,6 +46,7 @@ from ..analysis import compare_stats
 from ..analysis import composition as composition_analysis
 from ..analysis import dendrite as dendrite_analysis
 from ..analysis import density as density_analysis
+from ..analysis import groups as group_analysis
 from ..analysis import synapse as synapse_analysis
 from ..analysis import synapse_distance as distance_analysis
 from ..analysis.boundary import IPLBoundaries, load_ipl_boundaries, thickness_summary
@@ -1667,6 +1668,7 @@ class SbfsemService:
             kind=volume.kind if isinstance(volume, ExternalVolume) else "viking",
             surface="segmentation" if isinstance(volume, ExternalVolume) else "annotations",
             placement=values.get("placement"),
+            retina=values.get("retina"),
         )
 
     def builtin_volume_settings(self, source) -> dict[str, Any]:
@@ -1677,14 +1679,37 @@ class SbfsemService:
         if isinstance(volume, ExternalVolume):
             # Nothing of Viking's applies: its cells are where the source has them.
             return {"flip_z": volume.flip_z, "default_correction": "off",
-                    "default_registration": False, "note": "", "placement": None}
+                    "default_registration": False, "note": "", "placement": None, "retina": None}
         return {
             "flip_z": volume.flip_z,
             "default_correction": self.lab_corrections.get(volume.lab or "", self.correction_mode),
             "default_registration": self.live_registration,
             "note": "",
             "placement": None,
+            "retina": volume.retina.as_dict() if volume.retina is not None else None,
         }
+
+    def retina_of(self, source) -> dict[str, Any] | None:
+        """Where ``source`` sits in the retina, as it stands (2.117.0): the volume
+        table's, or what a Reviewer set; ``None`` when none is given."""
+        try:
+            return self.volume_settings_in_force(source).get("retina")
+        except ValueError:
+            return None
+
+    def retina_rows(self, sources) -> list[tuple[str, str]]:
+        """A workbook's About rows for the volumes in ``sources`` that have a retina
+        position: ``("Retina position", text)`` for one volume, one row per volume
+        (``"Retina position, RC1"``) for several."""
+        from ..core.retina import retina_text
+
+        named = [s for s in dict.fromkeys(str(s) for s in sources) if s]
+        rows = []
+        for source in named:
+            text = retina_text(self.retina_of(source))
+            if text:
+                rows.append(("Retina position" if len(named) == 1 else f"Retina position, {source}", text))
+        return rows
 
     def volume_settings_in_force(self, source) -> dict[str, Any]:
         """A volume's defaults as they stand: :meth:`builtin_volume_settings` with the
@@ -5155,6 +5180,7 @@ class SbfsemService:
                 "Sholl": f"{'circles in the section plane' if sholl_mode == 'plane' else 'spheres'}"
                          f", {sholl_step_um:g} µm apart",
                 "Axon starts": ", ".join(str(a) for a in tree.axon_starts) or "none",
+                **dict(self.retina_rows([neuron.source])),
             }
             return branch_analysis.branches_to_xlsx(tree, sholl, summary, field, synapse_fields,
                                                     about=about)
@@ -5365,6 +5391,7 @@ class SbfsemService:
             frm = options.get("direction_from", "cell")
             about = {
                 "Volume": neuron.source, "Cell": f"c{neuron.id}", "Label": str(neuron.label or ""),
+                **dict(self.retina_rows([neuron.source])),
                 "Made": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
                 "SBFSEM-tools": __version__,
                 "Side": composition_analysis.SIDES.get(options.get("side", "input"), ""),
@@ -5745,7 +5772,7 @@ class SbfsemService:
         return swc_archive(neuron_ids, load, volume=volume.source, pattern=pattern,
                            branch_types=branch_types, relax=relax, relax_bound=relax_bound,
                            bracket=bracket, lamellae=lamellae, sampling=sampling, radius=radius,
-                           time_budget_s=time_budget_s)
+                           time_budget_s=time_budget_s, retina=self.retina_of(volume.source) or {})
 
     def tortuosity(self, neuron_id: int, source, location_a: int, location_b: int,
                    dim: int = 2) -> AnalysisResultDTO:
@@ -6022,6 +6049,7 @@ class SbfsemService:
             contacts_table = pd.concat(list(frames.values()), ignore_index=True)
             about = {
                 "Volume": neuron.source, "Cell": f"c{neuron.id}", "Label": str(neuron.label or ""),
+                **dict(self.retina_rows([neuron.source])),
                 "Grouping": composition_analysis.GROUPINGS[group_by],
                 "IPL depth": _IPL_METHOD_WORDS.get(ipl_method, ipl_method),
                 "Asked of Viking at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -6130,6 +6158,7 @@ class SbfsemService:
             "Mean_pct, SD_pct, Median_pct": "Over the cells, each cell's share once (SD with n - 1).",
             "Pooled_pct": "The group's count over every cell's together, as a paper pooling "
                           "synapses across cells reports it.",
+            **dict(self.retina_rows(c.source for c in info)),
         }
         test = table.attrs.get("test")
         if test and test.get("test"):
@@ -6187,6 +6216,41 @@ class SbfsemService:
         about = {"Made": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
                  "SBFSEM-tools": __version__}
         return compare_stats.comparison_to_xlsx(result, about=about)
+
+    # -- per-type summaries (2.117.0) ------------------------------------------
+    def group_summary(self, cells, measures, *, group_by: str = "mine") -> group_analysis.GroupSummary:
+        """Every measure of the cells described per group (:mod:`~sbfsem.analysis.groups`):
+        numbers the page measured, so nothing is asked of Viking."""
+        return group_analysis.summarize(cells, measures, group_by=group_by)
+
+    def group_summary_file(self, cells, measures, fmt: str, *, group_by: str = "mine",
+                           table: str = "by_group") -> bytes:
+        """:meth:`group_summary` as ``csv`` (``table``: ``by_group``, ``summary`` or
+        ``cells``) or ``xlsx`` (the three, and About)."""
+        from .. import __version__
+
+        result = self.group_summary(cells, measures, group_by=group_by)
+        if fmt == "csv":
+            return group_analysis.summary_to_csv(result, table).encode("utf-8")
+        if fmt != "xlsx":
+            raise ValueError("format must be csv or xlsx")
+        made = [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")), ("SBFSEM-tools", __version__)]
+        made += self.retina_rows(dict.fromkeys(str(c.get("volume", "")) for c in cells))
+        return group_analysis.summary_to_xlsx(result, made=made)
+
+    @staticmethod
+    def label_classes(labels_by_volume: Mapping[str, Sequence[str]],
+                      label_maps: Mapping[str, Mapping[str, str]] | None = None) -> dict[str, dict[str, str]]:
+        """Each label's class as the cards group by class (2.117.0): its volume's label
+        map for it, else the class its words name (``GC``, ``AC``, ``BC``, ``HC``,
+        ``PR``), ``(unclassified)`` or ``(no label)``.  For grouping cells by their own
+        labels; nothing is asked of Viking."""
+        out: dict[str, dict[str, str]] = {}
+        for volume, labels in labels_by_volume.items():
+            mapping = composition_analysis.normalize_label_map((label_maps or {}).get(volume) or {})
+            out[volume] = {str(label): composition_analysis.classify_partner(label, mapping)
+                           for label in labels}
+        return out
 
     # -- synapse distances -------------------------------------------------
     def synapse_distance_table(
@@ -6369,6 +6433,7 @@ class SbfsemService:
                     downstream_only=downstream_only, show_ungrouped=show_ungrouped, colors=colors))
             about = {
                 "Volume": neuron.source, "Cell": f"c{neuron.id}", "Label": str(neuron.label or ""),
+                **dict(self.retina_rows([neuron.source])),
                 "Made": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
                 "SBFSEM-tools": __version__,
                 "Summaries": f"{distance_analysis.METRICS[metric][1]}; grouped by: "
@@ -6603,7 +6668,8 @@ class SbfsemService:
         result, _read, _old, _missing = self.coupling(cells, source, group_by=group_by, label_map=label_map)
         if fmt == "net":
             return coupling_analysis.pajek_text(result).encode("utf-8")
-        made = [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")), ("SBFSEM-tools", __version__)]
+        made = [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")), ("SBFSEM-tools", __version__),
+                *self.retina_rows([Volumes.from_str(source).source])]
         return coupling_analysis.coupling_to_xlsx(result, made=made)
 
     _MOTIF_TABLES = ("cells", "motifs", "feed_forward", "feed_forward_groups", "reciprocal", "reciprocity",
@@ -6676,7 +6742,8 @@ class SbfsemService:
             result.partner_sets = pd.DataFrame(list(partner_sets), columns=motif_analysis.PARTNER_SET_COLUMNS)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"the output synapses' tables do not read: {exc}") from exc
-        made = [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")), ("SBFSEM-tools", __version__)]
+        made = [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")), ("SBFSEM-tools", __version__),
+                *self.retina_rows([Volumes.from_str(source).source])]
         return motif_analysis.motifs_to_xlsx(result, made=made)
 
     def network(self, neuron_ids, source) -> NetworkDTO:
@@ -6880,12 +6947,14 @@ class SbfsemService:
         tc = type_connectivity_from_dtos(cells, connections, group_by=group_by, volume=str(source))
         return self.type_connectivity_file(tc, fmt, table=table, threshold=threshold,
                                            shared_side=shared_side, shared_group=shared_group,
-                                           shared_min_cells=shared_min_cells)
+                                           shared_min_cells=shared_min_cells,
+                                           about=self.retina_rows([Volumes.from_str(source).source]))
 
     @staticmethod
     def type_connectivity_file(tc: type_conn.TypeConnectivity, fmt: str, *, table: str = "pairs",
                                threshold: int = 1, shared_side: str = "input",
-                               shared_group: str = "", shared_min_cells: int = 2) -> bytes:
+                               shared_group: str = "", shared_min_cells: int = 2,
+                               about: Sequence[tuple[str, str]] = ()) -> bytes:
         """The tables as ``csv`` (one: ``pairs``, ``connections``, ``shared``,
         ``jaccard`` or ``cells``) or ``xlsx`` (every one, and the definitions)."""
         from .. import __version__
@@ -6893,7 +6962,7 @@ class SbfsemService:
         group = shared_group or None
         if fmt == "xlsx":
             made = [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")),
-                    ("SBFSEM-tools", __version__)]
+                    ("SBFSEM-tools", __version__), *about]
             return type_conn.type_connectivity_to_xlsx(tc, threshold=threshold, side=shared_side,
                                                        partner_group=group, min_cells=shared_min_cells,
                                                        made=made)

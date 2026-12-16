@@ -1396,6 +1396,7 @@ def test_every_route_with_a_body_is_gated_by_the_guard_or_by_itself(signed_in):
         ("POST", "/api/stratification/export.xlsx"),
         ("POST", "/api/composition/cells"),
         ("POST", "/api/composition/cells.{fmt}"),
+        ("POST", "/api/stats/summary.{fmt}"),
         # The route checks, once the uploaded file says which volume it holds.
         ("POST", "/api/neurons/import"),
         # No volume: shared documents, shared libraries, and a job already started.
@@ -1415,6 +1416,8 @@ def test_every_route_with_a_body_is_gated_by_the_guard_or_by_itself(signed_in):
         # No volume: numbers the page measured, compared; nothing is read (2.104.0).
         ("POST", "/api/stats/compare"),
         ("POST", "/api/stats/compare.{fmt}"),
+        # A label read as a class through a label map the page sends; nothing is read (2.117.0).
+        ("POST", "/api/labels/classes"),
         # No volume: the render speeds for each kind of cell (a site admin's, 2.97.0).
         ("PUT", "/api/render-speeds/{kind}/{tier}"),
         # No volume: the saves in folders that nest, Render compares among them (2.98.0).

@@ -954,6 +954,85 @@ def coupling(c: Chrome, r: Report, ctx):
 
 
 
+def groupsummary(c: Chrome, r: Report, ctx):
+    r.start('groupsummary: per-type summaries in Loaded cells and a volume\'s retina position (2.117.0)')
+    boot(c, ctx.url)
+    js(c, '__hold()')
+    js(c, "localStorage.removeItem('sbfsem:compare-groups'); localStorage.removeItem('sbfsem:cell-groups')")
+    first, *rest = ctx.motif_cells
+    load(c, first, source=ctx.motif_source, mesh=False)
+    for cell in rest:
+        load(c, cell, mesh=False)
+    js(c, "document.querySelector('.tab[data-view=\"stats\"]').click()")
+    c.wait_for("!!document.querySelector('#analyses-index button[data-card=\"an-loaded\"]')", 60)
+    js(c, "document.querySelector('#analyses-index button[data-card=\"an-loaded\"]').click()")
+    card = "document.querySelector('#analysis-cards > .card[data-card=\"an-loaded\"]')"
+    drawer = f"{card}?.querySelector('details.compare-groups')"
+    made = c.wait_for(f"!!{drawer}?.querySelector('.card-tools select')", 240)
+    js(c, f"""(() => {{ const d = {drawer}; d.open = true; const s = d.querySelector('.card-tools select');
+        s.value = 'class'; s.dispatchEvent(new Event('change')); }})()""")
+    grouped = c.wait_for(f"/AC \\(\\d+\\):/.test({drawer}?.textContent || '')", 60)
+    text = js(c, f"[...{drawer}.querySelectorAll('p.muted')].map((p) => p.textContent).find((t) => /\\(\\d+\\):/.test(t)) || ''")
+    r.check('Group by class reads each cell\'s class from its label: the AII cells are AC, each with its volume',
+            made and grouped and f'c{first} ({ctx.motif_source})' in text and 'AC (' in text, text)
+    js(c, f"""(() => {{ const s = [...{card}.querySelectorAll('label.field')].find((l) => l.textContent.startsWith('Rows'))
+        .querySelector('select'); s.value = 'groups'; s.dispatchEvent(new Event('change')); }})()""")
+    shown = c.wait_for(f"{card}.querySelectorAll('.loaded-groups tbody tr').length >= 1", 30)
+    rows = js(c, f"""[...{card}.querySelectorAll('.loaded-groups tbody tr')].map((tr) => [...tr.cells].slice(0, 4)
+        .map((td) => [td.textContent, td.title]))""")
+    ac = next((row for row in rows if row[0][0] == 'AC'), None)
+    r.check('Rows: each group draws a row per class, each number mean ± SD with n and the CV on hover',
+            shown and ac is not None and '±' in ac[3][0] and ac[3][1].startswith(f'n = {ac[1][0]} of {ac[1][0]} cells')
+            and js(c, f"{card}.querySelector('.report-scroll:not(.loaded-groups)').hidden") is True, rows)
+    js(c, "window.__blobs = []; URL.createObjectURL = (b) => { window.__blobs.push(b); return 'blob:check'; }")
+    js(c, f"[...{drawer}.querySelectorAll('.actions a')].find((a) => a.textContent === 'By group .csv').click()")
+    csv = js(c, "new Promise((ok) => setTimeout(ok, 3000)).then(() => window.__blobs.at(-1)?.text())", wait=True) or ''
+    line = next((x for x in csv.splitlines() if x.startswith('AC,')), '')
+    r.check('By group .csv is the same groups, from the server', csv.startswith('Group,Cells,Volumes,')
+            and line.split(',')[1] == ac[1][0] if ac else False, csv.splitlines()[:3])
+    js(c, f"""[...{drawer}.querySelectorAll('label.chip')].find((l) => l.textContent.includes('Composition shares'))
+        .querySelector('input').click()""")
+    shares = c.wait_for(f"[...{drawer}.querySelectorAll('.compare-measure-line')].some((l) => /Inputs from/.test(l.textContent))", 240)
+    r.check('Composition shares adds each class\'s share of inputs and outputs as measures', shares,
+            js(c, f"[...{drawer}.querySelectorAll('.compare-measure-line')].map((l) => l.textContent.slice(0, 160))"))
+    local = urllib.parse.urlparse(ctx.url).hostname in ('127.0.0.1', 'localhost', '::1')
+    if not local:
+        r.check('the retina position is set only on a server on this machine', True, ctx.url)
+        return
+    src = ctx.motif_source
+    try:
+        js(c, "document.querySelector('.tab[data-view=\"settings\"]').click()")
+        c.wait_for(f"!!document.querySelector('.settings-volume-table tr[data-volume={json.dumps(src)}]')", 60)
+        # The button shows once the volume settings have come, and only to someone who may change them.
+        c.wait_for("""[...document.querySelectorAll('.settings-volumes button')]
+            .some((e) => e.textContent === 'Change defaults' && !e.hidden)""", 60)
+        js(c, """(() => { const b = [...document.querySelectorAll('.settings-volumes button')]
+            .find((e) => e.textContent === 'Change defaults'); b?.click(); })()""")
+        box = f"document.querySelector('.settings-volume-table tr[data-volume={json.dumps(src)}] .settings-retina')"
+        ready = c.wait_for(f"!!{box}", 15)
+        if not ready:
+            r.check('Change defaults makes the Retina column an editor', False,
+                    js(c, "document.querySelector('.settings-volumes')?.textContent.slice(0, 300)"))
+            return
+        js(c, f"""(() => {{ const b = {box}; b.querySelector('[data-retina=eccentricity]').value = '31';
+            b.querySelector('button[data-setting=retina]').click(); }})()""")
+        refused = js(c, f"{box}.querySelector('span.error:not([hidden])')?.textContent || ''")
+        r.check('the editor refuses an eccentricity out of range before asking the server', ready and '0 to 30' in refused,
+                refused)
+        js(c, f"""(() => {{ const b = {box}; b.querySelector('[data-retina=eccentricity]').value = '1.25';
+            b.querySelector('[data-retina=quadrant]').value = 'inferior';
+            b.querySelector('[data-retina=source]').value = 'check_app';
+            b.querySelector('button[data-setting=retina]').click(); }})()""")
+        saved = c.wait_for("[...document.querySelectorAll('.settings-volumes p, .settings-volumes span')]"
+                           ".some((e) => /Retina position 1.25 mm eccentricity, inferior/.test(e.textContent))", 15)
+        swc = js(c, f"fetch('/api/neurons/{src}/{first}/export/swc').then((x) => x.text())", wait=True) or ''
+        r.check('Save keeps it for everyone, and the cell\'s SWC names it', saved
+                and '# RETINA 1.25 mm eccentricity, inferior (from: check_app)' in swc, swc.splitlines()[:5])
+    finally:
+        js(c, """fetch('/api/volumes/' + %s + '/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ changes: { retina: null } }) }).then((x) => x.status)""" % json.dumps(src), wait=True)
+
+
 def motifs(c: Chrome, r: Report, ctx):
     r.start('motifs: the Motifs card on the Analyses tab (2.115.0)')
     boot(c, ctx.url)
@@ -8508,7 +8587,7 @@ def alignment(c: Chrome, r: Report, ctx):
 
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
-    'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'strata': strata, 'strataexport': strataexport,
+    'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
     'layout': layout, 'twod': twod, 'sheets': sheets, 'volume': volume,
     'hold': hold,
     'graphapp': graphapp,
