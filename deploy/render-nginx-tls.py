@@ -31,11 +31,23 @@ upstream sbfsem_app {{
     keepalive 8;
 }}
 
+# Addresses turned away before anything else: deploy/nginx-blocked.conf, installed by
+# bootstrap.sh.  Each server block below closes the connection on one (444: no answer).
+geo $sbfsem_blocked {{
+    default 0;
+    include /etc/nginx/sbfsem-blocked.conf;
+}}
+
 # Port 80 does two jobs: serve ACME renewals, and send everything else to HTTPS.
 server {{
     listen 80;
     listen [::]:80;
     server_name {DOMAIN} www.{DOMAIN} _;
+
+    # An address in deploy/nginx-blocked.conf gets no answer at all.
+    if ($sbfsem_blocked) {{
+        return 444;
+    }}
 
     location ^~ /.well-known/acme-challenge/ {{
         root /var/www/certbot;
@@ -58,6 +70,11 @@ server {{
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
     server_name {DOMAIN} www.{DOMAIN};
+
+    # An address in deploy/nginx-blocked.conf gets no answer at all.
+    if ($sbfsem_blocked) {{
+        return 444;
+    }}
 
     ssl_certificate     /etc/letsencrypt/live/{DOMAIN}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/{DOMAIN}/privkey.pem;
@@ -91,6 +108,11 @@ server {{
     server_name _;
     ssl_certificate     /etc/letsencrypt/live/{DOMAIN}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/{DOMAIN}/privkey.pem;
+
+    # An address in deploy/nginx-blocked.conf gets no answer at all.
+    if ($sbfsem_blocked) {{
+        return 444;
+    }}
     return 301 https://{DOMAIN}$request_uri;
 }}
 """

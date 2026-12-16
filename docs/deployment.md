@@ -441,6 +441,18 @@ leaving 22 open to the world invites constant brute-force attempts.
 **Do not open 8765.** The application binds to `127.0.0.1` only; nginx is what
 faces the network.
 
+**Blocking an address** (since 2.104.1). Lightsail's firewall only allows; it cannot
+turn one address away. nginx does that instead: `deploy/nginx-blocked.conf` lists
+addresses and CIDR ranges, one per line as `185.177.72.14 1;  # why, and when`.
+`bootstrap.sh` installs it to `/etc/nginx/sbfsem-blocked.conf`, the `geo` block at the
+top of both nginx configs reads it, and every server block closes the connection on a
+listed address with no answer (`return 444`), before the app or the sign-in sees
+anything. nginx's access log still shows each such request, with status 444. To add an
+address, add its line and redeploy: the list is part of the install stamp, so that
+deploy is a full run and restarts nginx. `tests/unit/test_deploy_files.py` checks
+every line and refuses a loopback or private range, which would shut out the server
+itself. Find candidates in Settings → Activity → *Not signed in, by address*.
+
 ---
 
 ## 4. Confirm you can log in

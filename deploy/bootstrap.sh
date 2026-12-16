@@ -272,6 +272,8 @@ systemctl enable sbfsem-web
 systemctl restart sbfsem-web
 
 echo "==> Installing the nginx site"
+# The addresses every server block closes the connection on (the geo block reads it).
+install -m 0644 "$APP_DIR/deploy/nginx-blocked.conf" /etc/nginx/sbfsem-blocked.conf
 # The webroot the ACME challenge is served from, in both configs.
 mkdir -p /var/www/certbot/.well-known/acme-challenge
 chown -R www-data:www-data /var/www/certbot 2>/dev/null || true

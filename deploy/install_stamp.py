@@ -6,7 +6,7 @@ Prints one sha256 over the files that decide what ``bootstrap.sh`` does apart fr
 reinstalling this package: the dependencies (``pyproject.toml`` without its
 ``version`` line, which every release changes and the package reinstall covers),
 the systemd unit (``ReadWritePaths=`` and ``Environment=``, CLAUDE.md ground rule 10),
-the nginx configs, and ``bootstrap.sh`` and this script themselves.
+the nginx configs and the addresses they block, and ``bootstrap.sh`` and this script themselves.
 
 A full ``bootstrap.sh`` run writes it into the venv when the service is up again;
 ``bootstrap.sh --quick`` reinstalls only the package when the synced tree's stamp
@@ -28,6 +28,7 @@ FILES = (
     "deploy/sbfsem-web.service",
     "deploy/nginx-sbfsem.conf",
     "deploy/nginx-sbfsem-tls.conf",
+    "deploy/nginx-blocked.conf",
 )
 
 _VERSION_LINE = re.compile(rb'^version\s*=\s*"[^"]*"[ \t]*\r?\n', re.M)

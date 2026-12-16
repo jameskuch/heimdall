@@ -263,3 +263,43 @@ def test_the_dev_servers_serve_their_own_tree():
         args = config["runtimeArgs"]
         python = next(i for i, arg in enumerate(args) if arg.endswith("python"))
         assert "PYTHONPATH=src" in args[:python], config["name"]
+
+
+# --- addresses nginx turns away (2.104.1) ---------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["nginx-sbfsem.conf", "nginx-sbfsem-tls.conf"])
+def test_every_server_block_closes_the_connection_on_a_blocked_address(name):
+    """The user's request of 2026-12-15, after Activity showed a scanner trying /.env: an
+    address in deploy/nginx-blocked.conf gets no answer from any server block (444),
+    the bare IP's and port 80's included, before any location is chosen."""
+    text = (DEPLOY / name).read_text(encoding="utf-8")
+    [geo] = _blocks(text, r"geo \$sbfsem_blocked")
+    assert re.search(r"default\s+0;", geo)
+    assert re.search(r"include\s+/etc/nginx/sbfsem-blocked\.conf;", geo)
+    servers = _blocks(text, "server")
+    assert len(servers) == (3 if "tls" in name else 1)
+    for body in servers:
+        gate = re.search(r"if \(\$sbfsem_blocked\)\s*\{\s*return 444;\s*\}", body)
+        assert gate, body[:200]
+        first_location = body.find("location ")
+        assert first_location == -1 or gate.start() < first_location, "before any location"
+
+
+def test_the_blocklist_is_installed_where_the_configs_read_it_and_every_line_parses():
+    import ipaddress
+
+    script = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
+    install = script.index('"$APP_DIR/deploy/nginx-blocked.conf" /etc/nginx/sbfsem-blocked.conf')
+    assert install < script.index("nginx -t"), "installed before the configs are tested"
+    entries = []
+    for line in (DEPLOY / "nginx-blocked.conf").read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        match = re.fullmatch(r"(\S+)\s+1;", line)
+        assert match, f"not `<address or range> 1;`: {line!r}"
+        entries.append(ipaddress.ip_network(match.group(1), strict=True))
+    assert ipaddress.ip_network("185.177.72.14/32") in entries
+    for net in entries:
+        assert not (net.is_loopback or net.is_private), f"{net} would turn away the server or its network"
