@@ -35,6 +35,7 @@ from typing import Any
 import httpx
 import numpy as np
 
+from .. import progress
 from ..core.external import UNIT_NM, ExternalVolume
 from ..geometry.mesh import Mesh
 from .outlines import BLOCK, TRACE_VERSION, OutlineSet, trace
@@ -319,12 +320,14 @@ class WebKnossosClient:
 
         def slabs():
             for z in rows:
+                # A load the page stopped ends here, between rows (a load job, 2.102.0).
+                progress.check_stop()
                 positions = corners[corners[:, 2] == z]
                 masks = self.read_blocks(positions, mag, segment_id)
                 found[0] += int(masks.sum())
                 yield positions, masks
 
-        outlines = trace(slabs(), mag, self.scale_nm(), total=len(rows), report=report)
+        outlines = trace(slabs(), mag, self.scale_nm(), total=len(corners), report=report)
         if not found[0]:
             raise WebKnossosError(
                 f"segment {segment_id}: no voxel of it in its {len(corners)} blocks at "
@@ -433,6 +436,15 @@ def outlines_path(cache_dir, volume: ExternalVolume, segment_id: int, mag) -> Pa
                                      volume.mapping or "", "-".join(map(str, mag)), TRACE_VERSION))
     folder = f"{volume.kind}-{hashlib.sha1(what.encode('utf-8')).hexdigest()[:16]}"
     return Path(cache_dir) / folder / f"{int(segment_id)}.npz"
+
+
+def is_traced(volume: ExternalVolume, segment_id: int, *, cache_dir,
+              client: WebKnossosClient | None = None) -> bool:
+    """Whether the cell's outlines are kept under ``cache_dir``, so that
+    :func:`load_cell` reads nothing of the cell from the source.  The traced
+    resolution is asked of the source once per client (its dataset document)."""
+    client = client or client_for(volume)
+    return outlines_path(cache_dir, volume, int(segment_id), client.trace_mag()).is_file()
 
 
 def load_cell(volume: ExternalVolume, segment_id: int, *, client: WebKnossosClient | None = None,

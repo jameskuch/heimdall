@@ -17,6 +17,7 @@ import logging
 import math
 import re
 import tempfile
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -643,12 +644,46 @@ class LoadNeuronBody(BaseModel):
     manual_moves: dict[str, list[dict[str, Any]]] | None = None
 
 
-@router.post("/neurons", response_model=NeuronDetailDTO)
+#: What the job gate holds for a cell's first read from a source outside Viking (MB):
+#: the largest cell of the first webKnossos volume, c5163688 (11,348 blocks, its
+#: widest sections contoured as one image each), peaked at 1.1 GB on the Mac.
+LOAD_JOB_MB = 1200.0
+
+
+def _load_job(request: Request, svc, neuron_id: int, source: str, refresh: bool) -> JSONResponse:
+    """A cell read from its source for the first time, as a job (202): the page
+    follows it (``GET /api/mesh-jobs/{id}``, the stage "reading and tracing blocks"
+    with blocks done and in all) and asks for the cell again once it is done, which
+    the held copy answers at once.  Loads of one cell at once share the job; a
+    refresh is a job of its own."""
+    def run() -> dict:
+        svc.load_neuron(neuron_id, source, refresh=refresh)
+        return {"loaded": True, "id": int(neuron_id), "source": source}
+
+    key = ("load", source, int(neuron_id), uuid.uuid4().hex if refresh else "")
+    job = request.app.state.mesh_jobs.submit(
+        key, run, weight_mb=LOAD_JOB_MB, kind="load",
+        label=f"c{neuron_id} {source} read from its source", user=_asker(request),
+    )
+    return JSONResponse(status_code=202, content={
+        "job_id": job.id, "status": job.status, "kind": job.kind, "weight_mb": job.weight_mb,
+    })
+
+
+@router.post("/neurons", response_model=NeuronDetailDTO, responses={202: {
+    "description": "The cell is read from a source outside Viking for the first time: "
+                   "a job to follow at GET /api/mesh-jobs/{job_id}, then the same request again",
+}})
 def load_neuron(request: Request, body: LoadNeuronBody):
+    """Load a cell, or answer 202 with a job when it must first be read from a
+    source outside Viking (:meth:`SbfsemService.reads_source`, 2.102.0): a large
+    cell takes minutes, longer than a proxy waits for one request."""
     svc = service(request)
     source = _source(body.source or "")  # null or blank names no volume: the 404 it always got
     _require_volume(request, source)
     neuron_id = body.id
+    if svc.reads_source(neuron_id, source, refresh=body.refresh):
+        return _load_job(request, svc, neuron_id, source, body.refresh)
     try:
         corrections = body.section_corrections
         mode = None if corrections is None else correction_mode(corrections)

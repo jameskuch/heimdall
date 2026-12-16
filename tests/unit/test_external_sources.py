@@ -258,7 +258,13 @@ def _loaded(monkeypatch, tmp_path, seen, **sources):
 def test_a_cell_is_traced_into_linked_section_outlines(monkeypatch, tmp_path):
     seen: list[httpx.Request] = []
     volume = _loaded(monkeypatch, tmp_path, seen)
-    neuron = wk.load_cell(volume, 81)
+    reports: list[tuple] = []
+    neuron = wk.load_cell(volume, 81, report=lambda *args: reports.append(args))
+
+    # How far it is, in blocks (rows of a large cell differ tenfold), from none to all.
+    blocks = len(_segment_index({"mag": [8, 8, 1], "cubeSize": [32] * 3}, 81))
+    assert reports[0] == (traced.TRACE_STAGE, 0, blocks) and reports[-1] == (traced.TRACE_STAGE, blocks, blocks)
+    assert [r[1] for r in reports] == sorted(r[1] for r in reports) and len(reports) >= 3
 
     # Traced at 8-8-1, the finest voxel 30 nm or wider; the mapping applied to every block.
     (index,) = _requests(seen, "segmentIndex")
@@ -324,6 +330,57 @@ def test_traced_outlines_are_kept_and_read_once(monkeypatch, tmp_path):
     assert traced.OutlineSet.load(kept) is None
     kept.write_bytes(b"not an npz")
     assert traced.OutlineSet.load(kept) is None
+
+
+def test_rings_are_joined_by_their_winding_into_the_even_odd_region():
+    """A square with a hole, an island in the hole, a hole in the island, and a square
+    apart: each counterclockwise ring a shell, each clockwise ring a hole of the
+    smallest shell around it -- the region the overlay of the rings made (until
+    TRACE_VERSION 2), to the bit, and the voxels' own area."""
+    from skimage.measure import find_contours
+
+    image = np.zeros((40, 60), dtype=np.uint8)
+    image[2:38, 2:38] = 1          # the square
+    image[8:32, 8:32] = 0          # its hole
+    image[12:28, 12:28] = 1        # an island in the hole
+    image[17:23, 17:23] = 0        # a hole in the island
+    image[5:15, 45:55] = 1         # a square apart
+    image[20, 45] = 1              # a voxel touching nothing (even diagonally)
+    padded = np.pad(image, 1)
+    rings = [np.column_stack([c[:, 1] - 1 + 0.5, c[:, 0] - 1 + 0.5]) for c in find_contours(padded, 0.5)]
+    polygons = traced._assemble(rings)
+    assert sorted(len(p.interiors) for p in polygons) == [0, 0, 1, 1]
+    assert all(p.is_valid for p in polygons)
+    overlay = traced.shapely.symmetric_difference_all([traced.shapely.Polygon(r) for r in rings])
+    assert traced.shapely.union_all(polygons).symmetric_difference(overlay).area == pytest.approx(0, abs=1e-12)
+    # The voxels' area, less the corners a contour at 0.5 cuts (an eighth of a voxel each).
+    whole = sum(p.area for p in polygons)
+    assert image.sum() - 2 < whole < image.sum()
+    # No ring, or only holes (never from a contour, but harmless): nothing.
+    assert traced._assemble([]) == []
+    assert traced._assemble([rings[0][::-1]]) == []
+
+
+def test_a_load_stops_between_rows_when_asked(monkeypatch, tmp_path):
+    from sbfsem import progress
+
+    seen: list[httpx.Request] = []
+    volume = _loaded(monkeypatch, tmp_path, seen)
+    with progress.stoppable(lambda: True), pytest.raises(progress.Stopped):
+        wk.load_cell(volume, 81)
+    # The index was asked; not one block was read.
+    assert _requests(seen, "segmentIndex") and not _requests(seen, "data")
+
+
+def test_whether_a_cell_is_traced_is_whether_its_outlines_are_kept(monkeypatch, tmp_path):
+    seen: list[httpx.Request] = []
+    volume = _loaded(monkeypatch, tmp_path, seen)
+    cache = tmp_path / "outlines"
+    assert not wk.is_traced(volume, 81, cache_dir=cache)
+    wk.load_cell(volume, 81, cache_dir=cache)
+    assert wk.is_traced(volume, 81, cache_dir=cache) and not wk.is_traced(volume, 82, cache_dir=cache)
+    reads = len(seen)
+    assert wk.is_traced(volume, 81, cache_dir=cache) and len(seen) == reads  # the document read once
 
 
 def test_a_cell_the_index_or_the_mapping_does_not_find_is_refused(monkeypatch, tmp_path):
@@ -419,6 +476,25 @@ def _mesh_from_job(client, source, cell, query="method=voxel2"):
     raise AssertionError(f"the mesh job did not finish: {state}")
 
 
+def _load_by_job(client, source, cell):
+    """POST /api/neurons for a cell read from its source: 202 and a job, followed to
+    its end; then the same request, answered from the copy the server now holds."""
+    started = client.post("/api/neurons", json={"id": cell, "source": source})
+    assert started.status_code == 202, started.text
+    job = started.json()
+    assert job["kind"] == "load" and job["job_id"]
+    for _ in range(120):
+        state = client.get(f"/api/mesh-jobs/{job['job_id']}?wait=0.5").json()
+        if state["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.02)
+    assert state["status"] == "done", state
+    assert state["result"] == {"loaded": True, "id": cell, "source": source}
+    detail = client.post("/api/neurons", json={"id": cell, "source": source})
+    assert detail.status_code == 200, detail.text
+    return detail
+
+
 def test_a_reader_sees_the_volume_loads_a_cell_and_gets_its_surface(signed_in, monkeypatch, tmp_path):
     seen: list[httpx.Request] = []
     _use_fake(monkeypatch, seen)
@@ -433,8 +509,9 @@ def test_a_reader_sees_the_volume_loads_a_cell_and_gets_its_surface(signed_in, m
     assert volume["placement"] is None
     assert client.app.state.service.builtin_volume_settings("WkRetina")["placement"] is None
 
-    detail = client.post("/api/neurons", json={"id": 81, "source": "WkRetina"})
-    assert detail.status_code == 200, detail.text
+    # Read from webKnossos for the first time: a job, which a proxy's limit on one
+    # request cannot cut off (2.102.0).
+    detail = _load_by_job(client, "WkRetina", 81)
     summary = detail.json()["summary"]
     assert summary["id"] == 81 and summary["label"] == "Agglomerate 81"
     assert summary["n_nodes"] == summary["n_curve_annotations"] > 0
@@ -443,6 +520,19 @@ def test_a_reader_sees_the_volume_loads_a_cell_and_gets_its_surface(signed_in, m
     assert summary["copy_tag"] == "off.0"
     traced_reads = len(_requests(seen, "data"))
     assert traced_reads > 0
+    # Held, or traced on disk once let go: one request, nothing read from the source.
+    assert client.delete("/api/neurons/WkRetina/81").status_code == 200
+    again = client.post("/api/neurons", json={"id": 81, "source": "WkRetina"})
+    assert again.status_code == 200 and again.json()["summary"]["n_nodes"] == summary["n_nodes"]
+    assert len(_requests(seen, "data")) == traced_reads
+    # A refresh reads it again, as a job of its own.
+    refreshed = client.post("/api/neurons", json={"id": 81, "source": "WkRetina", "refresh": True})
+    assert refreshed.status_code == 202 and refreshed.json()["job_id"]
+    for _ in range(120):
+        if client.get(f"/api/mesh-jobs/{refreshed.json()['job_id']}?wait=0.5").json()["status"] == "done":
+            break
+    assert len(_requests(seen, "data")) == 2 * traced_reads
+    traced_reads = len(_requests(seen, "data"))
 
     # Built here from the outlines, by the technique asked for; webKnossos is not asked again.
     ys, xs = np.nonzero(CELL.any(axis=0))

@@ -89,8 +89,9 @@ def _env_int(name: str, default: int) -> int:
 DEFAULT_WORKERS = _env_int("SBFSEM_MESH_WORKERS", 1)
 
 #: The kinds of job a cancel stops while it runs (between its steps, see the
-#: module docstring): every kind, since 2.56.4 (only ``report`` before).
-STOPPABLE_KINDS = frozenset({"mesh", "grid", "deviation", "diff", "report"})
+#: module docstring): every kind, since 2.56.4 (only ``report`` before); ``load``,
+#: a cell's first read from a source outside Viking, since 2.102.0.
+STOPPABLE_KINDS = frozenset({"mesh", "grid", "deviation", "diff", "report", "load"})
 
 #: A build priced at this much (MB) or more also waits for the machine to have its
 #: price free (``box_available_mb``): the gate counts only this service's builds,

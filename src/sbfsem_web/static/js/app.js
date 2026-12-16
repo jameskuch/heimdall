@@ -1286,8 +1286,6 @@ async function restoreSession(saved, { workspace = false, automatic = false } = 
       let ok = false;
       let dropped = false;
       try {
-        const traced = tracedSourceName(entry.source);
-        if (traced) cell.stage(`reading its outlines from ${traced} (a first load: up to a minute)`);
         const detail = await api.load({
           id: entry.id,
           source: entry.source,
@@ -1296,7 +1294,7 @@ async function restoreSession(saved, { workspace = false, automatic = false } = 
           live_registration: entry.registration,
           check_fresh: false,
           manual_moves: movesBody(entry.manualMoves),
-        });
+        }, readingFrom(entry.source, cell, strip));
         if (strip.stopped) {
           dropped = true;
           if (!listed) api.unload(entry.source, entry.id).catch(() => {});
@@ -2169,13 +2167,10 @@ async function loadCells(entries) {
     let ok = false;
     let dropped = false;
     try {
-      // A cell of a volume traced from a segmentation is read from the source on its
-      // first load, the whole load one request: say so, and how long it can take.
-      const traced = tracedSourceName(source);
-      if (traced) cell.stage(`reading its outlines from ${traced} (a first load: up to a minute)`);
       // Synapses always come along with the cell; whether they are drawn is
       // the per-cell Show synapses toggle, which starts off on a fresh load.
-      const detail = await api.load({ id, source, include_synapses: true, check_fresh: false });
+      const detail = await api.load({ id, source, include_synapses: true, check_fresh: false },
+        readingFrom(source, cell, strip));
       if (strip.stopped) {
         // Stopped while the annotations were on their way: never listed.
         dropped = true;
@@ -5761,6 +5756,27 @@ function discardCell(record) {
  * screen stays; one still fetching or building is dropped.  `started` holds
  * the keys of cells the load added that were not in the list before it.
  */
+/**
+ * What a load of a cell traced from a segmentation shows while the server reads it
+ * from its source for the first time (a job, 2.102.0): the job's stage on the
+ * cell's line of the load strip ("reading and tracing blocks 3,200 of 11,348 · 45 s"),
+ * and Stop stopping it.  Nothing for a Viking volume, whose load is one request.
+ */
+function readingFrom(source, cell, strip) {
+  const traced = tracedSourceName(source);
+  if (!traced) return {};
+  return {
+    onStatus: (job) => {
+      const reading = job?.status === 'running' && !job.downloading && !job.reconnecting;
+      // Until the server has the cell's blocks to count, the seconds alone.
+      const text = reading && !job.progress?.stage
+        ? `reading${job.seconds >= 1 ? ` · ${Math.round(job.seconds)} s` : ''}` : stageText(job);
+      cell.stage(reading ? `${traced}: ${text}` : text);
+    },
+    alive: () => !strip.stopped,
+  };
+}
+
 function stopLoad(started) {
   for (const key of started) {
     const record = state.neurons.get(key);

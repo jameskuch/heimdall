@@ -113,9 +113,11 @@ The render panel lists them as outlines traced from webKnossos's segmentation, a
 every render technique draws them as it draws traced outlines: the cell starts in
 Closed curve, Hybrid and Screened Poisson draw them as outlines too, and Voxel
 remesh draws each as a disc of its area. The first load of a cell reads its
-voxels from webKnossos (seconds for a soma, under a minute for a cell
-100 µm across); the outlines are kept on the server, so later loads read none.
-**↻** traces it again. The outlines are traced at 40 × 40 nm on every 50 nm
+voxels from webKnossos, and the load strip counts the blocks read and traced
+(*webKnossos: reading and tracing blocks 3,200 of 11,348 · 45 s*): seconds for a
+soma, half a minute for a cell 100 µm across, about two minutes for the largest
+(c5163688, 11,348 blocks); **Stop** stops it. The outlines are kept on the server,
+so later loads read none. **↻** traces it again. The outlines are traced at 40 × 40 nm on every 50 nm
 section, so a process thinner than about 80 nm may break into pieces. What needs
 Viking (Find, Update from Viking, the network, who annotated it, synapses) is not
 offered for such a cell or answers that the volume has none. Its microns are the

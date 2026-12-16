@@ -1574,6 +1574,34 @@ class SbfsemService:
                 self._store(key, neuron, tag)
         return self._held(key, tag, neuron_id, volume, moves)
 
+    def reads_source(self, neuron_id: int, source: str, *, refresh: bool = False) -> bool:
+        """Whether loading this cell would read it from its source: a cell of a
+        volume from outside Viking that is neither held nor traced on disk (or
+        ``refresh``).  Such a load takes up to minutes (c5163688: 11,348 blocks
+        read and traced in 113 s on the Mac), so the web app runs it as a job
+        (``POST /api/neurons`` answers 202) rather than in one request that a
+        proxy gives up on at 5 minutes.  A Viking volume never does."""
+        volume = Volumes.from_str(source)
+        if not isinstance(volume, ExternalVolume):
+            return False
+        if refresh:
+            return True
+        with self._lock:
+            if self._copies.get(_Key(volume.source, int(neuron_id)), {}).get(copy_tag("off", False)) is not None:
+                return False
+        if not self._cache_dir:
+            return True
+        if volume.kind == "webknossos":
+            from ..sources.webknossos import is_traced
+
+            try:
+                return not is_traced(volume, int(neuron_id), cache_dir=Path(self._cache_dir) / "outlines")
+            except (ValueError, OSError):
+                # The source did not answer for its resolutions: the load, as a
+                # job, says why.
+                return True
+        return True
+
     def _load_external(self, neuron_id: int, volume: ExternalVolume, *,
                        refresh: bool = False) -> NeuronDetailDTO:
         """Load a cell of a volume from outside Viking (:mod:`sbfsem.core.external`):

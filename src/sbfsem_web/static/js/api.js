@@ -772,6 +772,32 @@ export async function pollJob(start, {
   }
 }
 
+/**
+ * POST /api/neurons.  A cell of a volume outside Viking read from its source for
+ * the first time is a job (the server answers 202, 2.102.0), which a proxy's limit
+ * on one request cannot cut off: followed by pollJob, its stage given to `onStatus`
+ * (loadprogress.js `stageText`), and the cell asked for again once it is done,
+ * which the server answers from the copy it now holds.  A load no longer wanted
+ * (`alive` false, the load strip's Stop) stops the job.
+ */
+async function postLoad(body, label, { onStatus, alive } = {}) {
+  const post = (b) => request('/api/neurons', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b),
+  }, label);
+  const first = await post(body);
+  if (first.status !== 202) return first.json();
+  const started = await first.json();
+  await pollJob(Promise.resolve(started), {
+    label: `reading c${body.id}…`, what: `reading c${body.id}`, onStatus, alive,
+  });
+  // Read and held now: the same load, without the refresh that asked for the read.
+  const again = await post({ ...body, refresh: false });
+  if (again.status === 202) {
+    throw new ApiError(500, `c${body.id}: the server read the cell but no longer holds it; load it again`);
+  }
+  return again.json();
+}
+
 const postJSON = (path, body, label) => request(path, {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body),
@@ -904,12 +930,12 @@ export const api = {
     }, 'resolving structures…').then((r) => r.json()),
 
   loaded: () => getJSON('/api/neurons'),
-  load: (body) => counted(body.source, body.id, () =>
-    request('/api/neurons', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(withMoves(body)),
-    }, `loading c${body.id}…`).then((r) => r.json()).then(remember)),
+  /**
+   * Load a cell (`postLoad`: a first read from a source outside Viking is a job
+   * the page follows, `onStatus` its stage and `alive` false stopping it).
+   */
+  load: (body, { onStatus, alive } = {}) => counted(body.source, body.id, () =>
+    postLoad(withMoves(body), `loading c${body.id}…`, { onStatus, alive }).then(remember)),
   /**
    * Load another copy of a cell -- the cell under another registration setting
    * (`live_registration`, `section_corrections`) -- without making it this tab's:
@@ -917,11 +943,7 @@ export const api = {
    * Not counted as a load of the tab's cell, and the person's own moves are not
    * sent, so the copy is the setting's plain one.
    */
-  loadCopy: (body) => request('/api/neurons', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }, `loading c${body.id} under another registration…`).then((r) => r.json()),
+  loadCopy: (body) => postLoad(body, `loading c${body.id} under another registration…`),
   importFile: (file) => {
     const form = new FormData();
     form.append('file', file);

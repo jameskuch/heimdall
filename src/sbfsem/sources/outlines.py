@@ -41,7 +41,9 @@ BLOCK = 32
 
 #: Bumped when the same voxels would trace to different outlines (the contour
 #: level, the simplification, the links), so outlines kept on disk are traced again.
-TRACE_VERSION = 1
+#: 2 (2.102.0): a section's rings joined by their winding, not an overlay; the same
+#: regions, simplified from other starting vertices.
+TRACE_VERSION = 2
 
 #: Outline vertices may move this many voxels when the polygon is simplified:
 #: a staircase of voxel steps becomes its slope, a voxel's own corners stay.
@@ -214,12 +216,53 @@ class OutlineSet:
             return None
 
 
-def _region(rings: list) -> shapely.Geometry:
-    """The region a section's boundary rings enclose: even-odd, so a ring inside
-    another is a hole, and an island in the hole is region again."""
-    if len(rings) == 1:
-        return rings[0]
-    return shapely.symmetric_difference_all(rings)
+def _signed_area(ring: np.ndarray) -> float:
+    """A closed ring's area, positive when it winds counterclockwise (x right, y up)."""
+    x, y = ring[:, 0], ring[:, 1]
+    return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(np.roll(x, -1), y))
+
+
+def _assemble(rings: list[np.ndarray]) -> list:
+    """The polygons a section's boundary rings enclose, holes in them.
+
+    ``find_contours`` (its default ``positive_orientation='low'``) winds every ring
+    with the cell's voxels on the same side: an outer boundary counterclockwise in
+    (x, y), a hole's boundary clockwise, an island in the hole counterclockwise
+    again.  So each counterclockwise ring is a polygon's shell, and each clockwise
+    ring is a hole of the smallest shell around it.  The rings of a contour at 0.5
+    through a binary image never cross or touch, so this is the even-odd region
+    the rings enclose.  An overlay of the rings (``symmetric_difference_all``, until
+    ``TRACE_VERSION`` 2) found the same region in time that grew much faster than
+    the rings: 47 s of a 50 s row of the largest cell, against 0.5 s here.
+    """
+    areas = np.array([_signed_area(r) for r in rings])
+    shell_of = np.flatnonzero(areas > 0)
+    hole_of = np.flatnonzero(areas < 0)
+    if not len(shell_of):
+        return []
+    shells = [shapely.Polygon(rings[i]) for i in shell_of]
+    holes: list[list[np.ndarray]] = [[] for _ in shells]
+    if len(hole_of):
+        tree = shapely.STRtree(shells)
+        # Any vertex of a hole lies inside every shell around it and in no other.
+        points = shapely.points(np.array([rings[i][0] for i in hole_of]))
+        which, around = tree.query(points, predicate="within")
+        if len(which):
+            # The innermost shell around each hole: the smallest of them.
+            order = np.lexsort((areas[shell_of][around], which))
+            which, around = which[order], around[order]
+            first = np.ones(len(which), dtype=bool)
+            first[1:] = which[1:] != which[:-1]
+            for w, a in zip(which[first], around[first], strict=True):
+                holes[a].append(rings[hole_of[w]])
+    polygons: list[shapely.Polygon] = []
+    for i, shell in enumerate(shells):
+        polygon = shapely.Polygon(shell.exterior.coords, holes[i]) if holes[i] else shell
+        if not polygon.is_valid:
+            polygon = shapely.make_valid(polygon)
+        polygons.extend(g for g in getattr(polygon, "geoms", [polygon])
+                        if g.geom_type == "Polygon" and not g.is_empty)
+    return polygons
 
 
 def trace_slab(positions: np.ndarray, masks: np.ndarray, mag, voxel_nm, *,
@@ -258,14 +301,13 @@ def trace_slab(positions: np.ndarray, masks: np.ndarray, mag, voxel_nm, *,
             # in which voxel i spans [i, i + 1).
             xs = (contour[:, 1] - 1 + x0 + 0.5) * px_um[0]
             ys = (contour[:, 0] - 1 + y0 + 0.5) * px_um[1]
-            ring = shapely.Polygon(np.column_stack([xs, ys]))
-            if not ring.is_valid:
-                ring = shapely.make_valid(ring)
-            if not ring.is_empty and ring.area > 0:
-                rings.append(ring)
-        if not rings:
+            rings.append(np.column_stack([xs, ys]))
+        assembled = _assemble(rings)
+        if not assembled:
             continue
-        region = _region(rings).simplify(tolerance, preserve_topology=True)
+        # Simplified together, so no two of a section's polygons cross where
+        # they come within a voxel of each other.
+        region = shapely.MultiPolygon(assembled).simplify(tolerance, preserve_topology=True)
         polygons = [g for g in getattr(region, "geoms", [region])
                     if g.geom_type == "Polygon" and g.area >= smallest]
         if polygons:
@@ -273,17 +315,29 @@ def trace_slab(positions: np.ndarray, masks: np.ndarray, mag, voxel_nm, *,
     return out
 
 
+#: What :func:`trace` reports while it runs.
+TRACE_STAGE = "reading and tracing blocks"
+
+
 def trace(slabs: Iterable[tuple[np.ndarray, np.ndarray]], mag, voxel_nm, *,
-          total: int | None = None, report: Callable[[str], None] | None = None,
+          total: int | None = None, report: Callable[..., None] | None = None,
           simplify_px: float = SIMPLIFY_PX, min_area_px: float = MIN_AREA_PX) -> OutlineSet:
     """Trace a cell from its rows of blocks (``(positions, masks)`` per row, as
-    :func:`trace_slab` takes them), one row in memory at a time.  ``total`` rows,
-    when known, lets ``report`` say how far it is."""
+    :func:`trace_slab` takes them), one row in memory at a time.
+
+    ``report``, when given, is called before the first row and after each as
+    ``report(stage, blocks_done, total)``, the form of :func:`sbfsem.progress.report`;
+    ``total`` is the cell's blocks when known.  The rows of a large cell differ
+    tenfold in blocks (c5163688: 33 rows, up to 932 of its 11,348), so blocks say
+    how far it is where rows would not."""
     sections: dict[int, list] = {}
-    for done, (positions, masks) in enumerate(slabs, start=1):
+    done = 0
+    if report is not None:
+        report(TRACE_STAGE, done, total)
+    for positions, masks in slabs:
         sections.update(trace_slab(positions, masks, mag, voxel_nm,
                                    simplify_px=simplify_px, min_area_px=min_area_px))
+        done += len(positions)
         if report is not None:
-            report(f"tracing sections: {done} of {total} rows of blocks" if total
-                   else f"tracing sections: {done} rows of blocks")
+            report(TRACE_STAGE, done, total)
     return OutlineSet.from_sections(sections, mag, voxel_nm)

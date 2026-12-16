@@ -725,8 +725,15 @@ names `trace_mag`. The outlines are kept in `SBFSEM_CACHE_DIR/outlines/`, under 
 dataset, layer, mapping and resolution they were traced from, and its surfaces in
 `meshes/` with them, like any built render. A first load asks the datastore for the
 cell's blocks 64 at a time (8 MB a request): 482 blocks and 6 s for a soma 26 µm
-deep, 2,401 blocks and 26 s for a cell 107 µm across. The datastore is shared with
-other labs, so cells are not traced ahead of being asked for. `mesh_file` is still
+deep, 2,401 blocks and 26 s for a cell 107 µm across, 11,348 blocks and 113 s for the
+largest, c5163688 (on the Mac: 67 s reading, 39 s tracing, 1.1 GB at peak, its
+widest sections contoured as one image each). Since 2.102.0 that read is a job
+(`kind` `load`, priced at 1,200 MB at the gate, `LOAD_JOB_MB`), which the page follows
+with the blocks done: in one request, as until then, nginx's 300 s
+`proxy_read_timeout` cut c5163688's first load off with a 504 (2026-12-16), while its
+trace, which joined each section's rings by an overlay (`TRACE_VERSION` 1), ran on
+for many minutes; joined by their winding it takes a fifteenth of the time. The
+datastore is shared with other labs, so cells are not traced ahead of being asked for. `mesh_file` is still
 read when named, by `WebKnossosClient.mesh`, but the app does not draw it: an
 agglomerate's mesh is its supervoxels' surfaces side by side, the walls between them
 inside the cell (2.5 to 4 times the cell's own area).
