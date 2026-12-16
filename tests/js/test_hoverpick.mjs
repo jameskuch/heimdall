@@ -244,6 +244,17 @@ test('a ring behind the surface drawn under the pointer is not there to be on, n
   assert.equal(ringUnder([back, front], null), null, 'without the surface the two tie');
 });
 
+test('a ring drawn through the surface is never behind it: what is drawn on top is what a click is on', () => {
+  const back = { ...r(6, 0, 10 + HIDDEN_BEHIND_UM + 4), through: true };
+  assert.ok(!behindSurface(back, 10));
+  assert.ok(behindSurface({ ...back, through: false }, 10), 'depth tested, the same ring is out of sight');
+  // c1178 at 15 um (2026-12-15): the surface 6.1 um deep under the pointer, the clicked ring's
+  // disc beginning at 14.1; drawn through the surface, the click is on it.
+  const clicked = { ...r(39428, 0, 14.06), through: true };
+  assert.equal(ringUnder([clicked], 6.13), clicked);
+  assert.equal(ringUnder([{ ...clicked, through: false }], 6.13), null);
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

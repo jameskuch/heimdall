@@ -1511,14 +1511,32 @@ def markerthird(c: Chrome, r: Report, ctx):
             const v = new V(n.xyz_um[0] + n.radius_um, n.xyz_um[1], n.xyz_um[2]).applyMatrix4(d.matrixWorld).project(r.camera);
             const x = rect.left + (v.x + 1) / 2 * rect.width; const y = rect.top + (1 - v.y) / 2 * rect.height;
             const all = r.candidatesAt(x, y);
-            return { n: all.length, annotations: all.filter((q) => q.kind === 'annotation').length,
+            const rings = all.filter((q) => q.kind === 'annotation');
+            return { n: all.length, annotations: rings.length,
                      kinds: [...new Set(all.map((q) => q.kind))],
-                     px: all.map((q) => Math.round(q.px * 10) / 10),
+                     px: all.map((q) => Math.round(q.px * 1000) / 1000),
                      sections: all.map((q) => q.section ?? null),
-                     offered: M.choosable(all).length }; })()""" % plan['y'], wait=True)
-    r.check('a triple click on a ring offers it, and a ring it overlaps, not its neighbors a few pixels off '
-            '(it listed six at a whole cell\'s zoom)',
-            all(v and 1 <= v['offered'] <= 2 for v in counts.values()), counts)
+                     rings: rings.map((q) => [q.locationId, q.px]), tie: M.RING_TIE_PX,
+                     height: Math.round(rect.height),
+                     offered: M.choosable(all).filter((q) => q.kind === 'annotation').map((q) => q.locationId) };
+            })()""" % plan['y'], wait=True)
+
+    # The rule, not a count: how many rings lie within RING_TIE_PX of the nearest at a whole cell's
+    # zoom depends on the 3D view's height (c1178's third ring is 1.60 px off on a 742 px view and is
+    # left out, 1.47 px on a 682 px one and is offered: it read as a count that varied, 2026-12-15).
+    def by_rule(v) -> bool:
+        if not v or not v['rings']:
+            return False
+        nearest = min(px for _, px in v['rings'])
+        want = sorted(lid for lid, px in v['rings'] if px <= nearest + v['tie'])
+        return sorted(v['offered']) == want and plan['y'] in v['offered']
+    shown = {k: {key: v[key] for key in ('height', 'sections', 'px', 'offered')} if v else v
+             for k, v in counts.items()}
+    r.check('a triple click on a ring offers it and every ring within 1.5 px of the nearest, at 4, 15, 30 and '
+            '60 um from it', all(by_rule(v) for v in counts.values()), shown)
+    cell = counts.get('cell')
+    r.check('at a whole cell\'s zoom the neighbors farther off than that are left out (it listed six)',
+            bool(cell) and 0 < len(cell['offered']) < cell['annotations'], shown.get('cell'))
 
 
 def leftpick(c: Chrome, r: Report, ctx):

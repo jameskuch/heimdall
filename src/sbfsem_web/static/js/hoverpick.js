@@ -77,8 +77,8 @@ export const ON_RING_PX = 1;
  * How far behind the surface drawn under the pointer, in microns, an annotation's disc
  * may begin and still be under the pointer.  A surface swells up to 2 um past the discs
  * it is drawn around (above), so a disc that begins nearer is one of those; one that
- * begins farther is behind the surface, out of sight, though a ring drawn through the
- * surface shows it.
+ * begins farther is behind the surface, out of sight, unless its ring is drawn through
+ * the surface (`behindSurface`).
  */
 export const HIDDEN_BEHIND_UM = 2;
 
@@ -169,9 +169,15 @@ class Least {
   }
 }
 
-/** Whether a ring (`{ front }`, its disc's least depth along the view) lies behind a surface `surface` deep. */
+/**
+ * Whether a ring (`{ front, through }`, its disc's least depth along the view, and whether it is
+ * drawn through the surface) lies behind a surface `surface` deep, out of sight.  A ring drawn
+ * through the surface is drawn over it, so it is never behind it: until 2.98.1 it was, and where
+ * another part of the cell lay in front of it along the view a click on the ring named that part
+ * (c1178's Location 39428 at 15 and 30 um, Through the surface on: 39426, 6 um away).
+ */
 export function behindSurface(ring, surface) {
-  return surface !== null && surface !== undefined && ring.front > surface + HIDDEN_BEHIND_UM;
+  return !ring.through && surface !== null && surface !== undefined && ring.front > surface + HIDDEN_BEHIND_UM;
 }
 
 /**
