@@ -675,6 +675,16 @@ test('the Placement column says where everyone sees a volume, and its change in 
   assert.equal(nasal.cells[col].text, '—');
   assert.equal(settingText('placement', null), 'its own frame');
   assert.equal(settingText('placement', { s: [1, 1, -1] }), 'scaled ×(1, 1, −1), mirrored');
+  // 2.113.0: shown and marked, never a control here: a site admin sets it in Volume alignment.
+  assert.equal(VOLUME_EDITS.Placement.readOnly, true);
+  const settings = { volumes: { NeitzInferiorMonkey: { editable: true, values: { placement: null }, builtin: {},
+    changed: { placement: { by: 'jkuchen', at: '2026-12-16T10:00:00Z' } } } } };
+  const [mine] = volumeRows([placed], { settings });
+  assert.equal(mine.editable, true);
+  assert.equal(mine.cells[col].edit, undefined, 'no control for Placement');
+  assert.match(mine.cells[col].class, /settings-changed/);
+  assert.match(mine.cells[col].title, /site admin in Settings → Volume alignment/);
+  assert.match(VOLUME_COLUMNS[col][1], /Only a site admin places a volume, in Settings → Volume alignment/);
 });
 
 test('a changed default is marked with who set it and what is built in', () => {
@@ -723,7 +733,7 @@ test('the Correction log says the curve fit went on 2026-10-27 and that a cell�
 });
 
 test('every section says whose it is', () => {
-  for (const name of ['server', 'you', 'browser', 'volumes', 'correction-log', 'activity']) {
+  for (const name of ['server', 'you', 'browser', 'volumes', 'alignment', 'correction-log', 'activity']) {
     assert.ok(SCOPES[name]?.text && SCOPES[name]?.help, name);
   }
   assert.equal(SCOPES.volumes.text, 'everyone');

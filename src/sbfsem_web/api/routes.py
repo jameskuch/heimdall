@@ -437,12 +437,12 @@ def list_volumes(request: Request):
 
 
 def _with_right(request: Request, volume: VolumeInfoDTO) -> VolumeInfoDTO:
-    """``volume`` with ``may_place`` this caller's (2.92.0): placing a volume, for their own
-    view or for everyone, is for those who may change its settings
-    (:func:`.volume_settings.edit_right`: ``Review`` on it in Viking, or a site admin)."""
-    from .volume_settings import edit_right  # that module imports this one
+    """``volume`` with ``may_place`` this caller's: placing a volume, for their own view or for
+    everyone, is a site admin's alone since 2.113.0 (:func:`.volume_settings.place_right`; a
+    volume's Reviewers in Viking could from 2.92.0 to 2.112.x)."""
+    from .volume_settings import place_right  # that module imports this one
 
-    return volume.model_copy(update={"may_place": edit_right(request, volume.name) is not None})
+    return volume.model_copy(update={"may_place": place_right(request) is not None})
 
 
 def _with_organizations(request: Request, volumes: list[VolumeInfoDTO]) -> list[VolumeInfoDTO]:

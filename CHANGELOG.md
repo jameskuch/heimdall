@@ -76,6 +76,33 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.113.0 — 2026-12-16
+
+### Settings → Volume alignment: a site admin places each volume for everyone, beside a view of cells from many volumes
+
+Stage 1 of the volume-alignment plan (`docs/context/volume-alignment-plan-2026-12-16.md`), on the user's decisions of 2026-12-16. Flattening per volume (stage 2) and the boundary grid (stage 3) are still to come.
+
+- **Only a site admin places a volume now**, for everyone or for their own view: a name in `SBFSEM_ADMIN_USERS`, a request from the server itself, or anyone where no sign-in is configured. From 2.92.0 to 2.112.0 a volume's Reviewers in Viking could too. Reviewers keep the volume's other defaults: live registration, correction, Flip Z and note.
+  - `/api/volumes` `may_place` is the site-admin right (`volume_settings.place_right`).
+  - `PUT /api/volumes/{source}/settings` refuses `placement` from anyone else with a 403 that names it, and then changes nothing, not even the other keys sent with it (`ADMIN_KEYS`).
+  - A webKnossos volume takes a placement too, and nothing else (404 for any other key). `/api/volumes` shows it.
+- **Settings → Volume alignment** (a site admin's; hidden from everyone else, like Activity):
+  - **The boxes.** On the left are the chosen volume's nine degrees of freedom: Move, Turn and Scale along X, Y and Z, about an Anchor. With them:
+    - **Quarter turn** buttons about X, Y and Z.
+    - **Invert Z**, the sign of Scale Z.
+    - **Anchor at its cells' middle**: the volume turns and scales about its cells without moving. The anchor is rounded to 1 nm.
+  - **Drafts and saving.** A change is a draft, drawn on the view at once.
+    - **Save for everyone** keeps it on the server, with a note for the history under Volumes.
+    - *Revert* goes back to what everyone sees; *Its own frame* empties the boxes.
+    - A table lists every volume, what everyone sees, and any draft not saved.
+  - **The view.** On the right is a bare-bones view of cells added by volume and Structure ID: up to 24, from any volumes.
+    - Each volume gets one color. Only surfaces are drawn, built at the Fast render speed.
+    - Each cell is read as a copy of its own (`api.loadCopy`), so the 3D render's cells are left alone.
+    - The list of cells is kept in this browser (`sbfsem:alignment-cells`). The section does not move into a window of its own, because its view is a WebGL canvas of this page.
+- **Settings → Volumes**: the Placement column is read-only and points to Volume alignment. Its *Use this page's* button is gone.
+- Display & context → Volumes, and its hover, say that placing a volume is for the site's admins.
+- New: `static/js/alignment.js` (the pure half, `tests/js/test_alignment.mjs`), `alignpanel.js` (the section) and `alignview.js` (the view).
+
 ## 2.112.0 — 2026-12-16
 
 ### Path strength on the Connectivity tab, and a Gap-junction coupling card

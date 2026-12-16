@@ -17,10 +17,10 @@
 //
 // Where a placement comes from, for a volume shown on this page: what this person set by hand
 // on it (kept in this browser, every tab), else the volume's own for everyone (`/api/volumes`
-// `placement`, set from Settings → Volumes by a Reviewer on it or a site admin), else the
-// identity.  A person's own placement counts only on a volume they may place (2.92.0,
-// `/api/volumes` `may_place`: Review on it in Viking, or a site admin), the right that sets
-// its placement for everyone; anyone else sees each volume where its own placement puts it.
+// `placement`, set by a site admin in Settings → Volume alignment), else the
+// identity.  A person's own placement counts only on a volume they may place (`/api/volumes`
+// `may_place`: a site admin, since 2.113.0), the right that sets its placement for everyone;
+// anyone else sees each volume where its own placement puts it.
 //
 // Pure: storage is passed in, so node can test it.
 
@@ -319,16 +319,16 @@ export function volumePlacement(volumes, source) {
 }
 
 /**
- * Whether this person may place `source` (2.92.0): `/api/volumes` says so per volume
- * (`may_place`, Review on it in Viking or a site admin).  A volume the list does not name,
- * or names without it, may not be placed.
+ * Whether this person may place `source`: `/api/volumes` says so per volume (`may_place`: a
+ * site admin since 2.113.0; Review on it in Viking too from 2.92.0).  A volume the list does
+ * not name, or names without it, may not be placed.
  */
 export function mayPlace(volumes, source) {
   return (volumes || []).find((v) => v.name === source)?.may_place === true;
 }
 
 /** The words the page gives where a volume may not be placed. */
-export const PLACE_RIGHT_TEXT = 'Placing a volume is for its Reviewers in Viking and the site’s admins';
+export const PLACE_RIGHT_TEXT = 'Placing a volume is for the site’s admins';
 
 /**
  * What `source` is drawn with: `{ placement, from }`, `from` 'mine' (set by hand in this

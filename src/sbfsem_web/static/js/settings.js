@@ -38,7 +38,8 @@ import { techniqueWords } from './renderpanel.js';
 import { Drawer, makeDrawer } from './drawer.js';
 import { TIERS, TIER_LABELS, sizeText, tierText } from './layout.js';
 import { MODE_LABELS as CELL_LIST_LABELS } from './celllist.js';
-import { keptPlacement, normalizePlacement, placementText, samePlacement } from './placement.js';
+import { normalizePlacement, placementText } from './placement.js';
+import { AlignmentPanel } from './alignpanel.js';
 
 /**
  * Everything this site keeps in the browser, by what it is for.  `keys` are
@@ -128,8 +129,13 @@ export const STORAGE_GROUPS = [
   },
   {
     id: 'volume-placement', label: 'Volume placements',
-    help: 'Where you placed each volume (moved, turned, scaled) in Display & context → Volumes; a volume you have not placed is drawn where it is placed for everyone, in its own frame unless a Reviewer set one',
+    help: 'Where you placed each volume (moved, turned, scaled) in Display & context → Volumes; a volume you have not placed is drawn where it is placed for everyone, in its own frame unless a site admin set one',
     keys: ['sbfsem:volume-placement'],
+  },
+  {
+    id: 'alignment-cells', label: 'Volume alignment cells',
+    help: 'The cells on Settings → Volume alignment’s view, by volume (a site admin’s); clearing it empties the view, and no placement changes',
+    keys: ['sbfsem:alignment-cells'],
   },
   { id: 'connectivity', label: 'Connectivity query', help: 'The last query on the Connectivity tab', keys: ['sbfsem.connectivity.query'] },
   {
@@ -970,8 +976,8 @@ export const VOLUME_COLUMNS = Object.freeze([
   ['Note', 'A note on the volume for everyone who opens it; a Reviewer on the volume in Viking, or a site '
     + 'admin, may write one'],
   ['Placement', 'Where the volume sits in the world frame volumes share (moved, turned, scaled about an anchor), '
-    + 'for everyone: for display only, never a measurement. Each person may place a volume their own way in '
-    + 'Display & context → Volumes; a Reviewer on it, or a site admin, may make this page’s placement everyone’s'],
+    + 'for everyone: for display only, never a measurement. Only a site admin places a volume, in Settings → '
+    + 'Volume alignment'],
 ]);
 
 /**
@@ -984,7 +990,8 @@ export const VOLUME_EDITS = Object.freeze({
     choices: Object.freeze([['neighbor', 'Residual field'], ['off', 'None']]) },
   'Flip Z': { key: 'flip_z', kind: 'bool', label: 'Flip Z' },
   Note: { key: 'note', kind: 'text', label: 'Note' },
-  Placement: { key: 'placement', kind: 'placement', label: 'Placement' },
+  // Shown and marked here, set only in Volume alignment, by a site admin (2.113.0).
+  Placement: { key: 'placement', kind: 'placement', label: 'Placement', readOnly: true },
 });
 
 const EDIT_BY_KEY = Object.fromEntries(Object.values(VOLUME_EDITS).map((e) => [e.key, e]));
@@ -1157,8 +1164,8 @@ export function volumeRows(volumes, { facts = {}, ipl = {}, settings = null } = 
         v.note ? { text: v.note, class: 'settings-volume-note', title: v.note } : { text: '—' },
         v.placement
           ? { text: placementText(normalizePlacement(v.placement)), class: 'settings-volume-note',
-            title: `Everyone sees ${v.display_name} ${placementText(normalizePlacement(v.placement))}, until they `
-              + 'place it their own way in Display & context → Volumes' }
+            title: `Everyone sees ${v.display_name} ${placementText(normalizePlacement(v.placement))}, set by a `
+              + 'site admin in Settings → Volume alignment' }
           : { text: '—', title: `${v.display_name} is in its own frame for everyone` },
       ],
     };
@@ -1174,7 +1181,7 @@ export function volumeRows(volumes, { facts = {}, ipl = {}, settings = null } = 
         const said = changedTitle(edit.key, change, mine.builtin?.[edit.key]);
         cell.title = cell.title ? `${cell.title}\n${said}` : said;
       }
-      if (mine?.editable) {
+      if (mine?.editable && !edit.readOnly) {
         const value = mine.values?.[edit.key];
         cell.edit = { ...edit, value, changed: Boolean(change), builtin: mine.builtin?.[edit.key],
           inert: mine.inert?.[edit.key] || '' };
@@ -1288,8 +1295,10 @@ export const SCOPES = Object.freeze({
     + 'computer starts with its own' },
   browser: { text: 'this browser', help: 'This browser only: what it has cached and saved of this site' },
   volumes: { text: 'everyone', help: 'The same for everyone who may open the volume: what Viking says, and the '
-    + 'defaults a Reviewer on it or a site admin set. Which volumes are listed is your account’s. Flip Z and '
-    + 'Placement may also be set for yourself alone, in Display & context → Volumes' },
+    + 'defaults a Reviewer on it or a site admin set. Which volumes are listed is your account’s. Flip Z may '
+    + 'also be set for yourself alone, in Display & context' },
+  alignment: { text: 'everyone · admin', help: 'Where each volume is drawn for everyone: a site admin’s to set. '
+    + 'The cells on its view are kept in this browser' },
   'correction-log': { text: 'everyone’s cells', help: 'Every cell loaded on this server, by anyone, in the '
     + 'volumes you may open. Its ratio is yours, kept in this browser' },
   speeds: { text: 'everyone', help: 'The same for everyone: Fast, Recommended and Best in the render options’ '
@@ -1619,7 +1628,7 @@ export class SettingsPanel {
   constructor({
     root, api, assets, beforeReload = () => {}, stopSaving = () => {}, annotations = null, onRatioChange = null,
     onExpertChange = null, onIplMethodChange = null, volumes = () => [], iplThickness = null,
-    onVolumesChange = null, account = null, layout = null, panels = null, placementOf = null,
+    onVolumesChange = null, account = null, layout = null, panels = null, makeAlignView = null,
     renderOptions = null, onSpeedsChange = null, cellList = () => null,
   }) {
     // The cell list's modes (`() => CellList`, celllist.js), for Layout's Cell list choice.
@@ -1649,9 +1658,10 @@ export class SettingsPanel {
     // A volume's defaults were changed here: the page asks for /api/volumes again
     // (and shows the new Flip Z where it was not set by hand); `(source, keys)`.
     this.onVolumesChange = onVolumesChange;
-    // `(source) => { placement, from }`: what this page draws a volume with (2.89.0), for
-    // the Placement column's "Use this page's".
-    this.placementOf = placementOf;
+    // `(container, { onChange }) => view`: Volume alignment's bare-bones view (alignview.js),
+    // made by the page so this module needs no three.js.
+    this.makeAlignView = makeAlignView;
+    this.alignment = null;
     // /api/volumes/settings: what was changed per volume, and what this account may change.
     this.volumeSettings = null;
     this.editingVolumes = false;
@@ -1668,6 +1678,9 @@ export class SettingsPanel {
   async show() {
     if (!this.built) this._build();
     this.shown = true;
+    if (this.drawers?.alignment && !this.drawers.alignment.section.hidden) {
+      this.alignment?.opened(this.drawers.alignment.isOpen);
+    }
     this._drawLayout();
     this._watchVisibility();
     this._syncPolling();
@@ -1694,6 +1707,7 @@ export class SettingsPanel {
   /** Called when another tab is shown: both timers stop, and nothing is asked until it is shown again. */
   hide() {
     this.shown = false;
+    this.alignment?.view?.setPaused(true);
     this._syncPolling();
   }
 
@@ -1764,6 +1778,17 @@ export class SettingsPanel {
       parent: main });
     this._section('volumes', 'Volumes', this._buildVolumes(), { open: 'spacious', className: 'settings-volumes',
       parent: left });
+    // A site admin's (2.113.0): hidden until the server says this is one (_showActivity).  Not
+    // moved into a window of its own: its view is a WebGL canvas of this page's.
+    this.alignment = new AlignmentPanel({
+      api: this.api, volumes: () => this.volumes() || [], makeView: this.makeAlignView,
+      storage: globalThis.localStorage ?? null,
+      onSaved: (source) => this.onVolumesChange?.(source, ['placement']),
+      onChange: () => this.drawers?.alignment?.summary(this.alignment.summary()),
+    });
+    const alignment = this._section('alignment', 'Volume alignment', this.alignment.build(),
+      { open: 'false', className: 'settings-alignment', id: 'settings-alignment', parent: left, popout: false });
+    alignment.onToggle = (open) => this.alignment.opened(open && this.shown);
     this._section('speeds', 'Render speeds', this._buildSpeeds(), { open: 'spacious', className: 'settings-speeds',
       parent: left });
     this._section('correction-log', 'Correction log', this._buildLog(),
@@ -1781,7 +1806,7 @@ export class SettingsPanel {
    * at the right of its bar saying whose it is (SCOPES).  Each can move into a window of its
    * own (popout.js; the Correction log and Activity since 2.86.0, every section since 2.109.0).
    */
-  _section(name, title, children, { open, className, id = null, parent = this.root }) {
+  _section(name, title, children, { open, className, id = null, parent = this.root, popout = true }) {
     const scope = SCOPES[name];
     const { section, body } = makeDrawer(document, {
       name: `settings-${name}`, title, open, id, className: `card settings-section ${className}`,
@@ -1791,7 +1816,7 @@ export class SettingsPanel {
     parent.append(section);
     const drawer = new Drawer(section);
     this.drawers[name] = drawer;
-    this.panels?.attach(drawer, `${title} · Settings`, { onChange: () => this._syncPolling() });
+    if (popout) this.panels?.attach(drawer, `${title} · Settings`, { onChange: () => this._syncPolling() });
     return drawer;
   }
 
@@ -1801,6 +1826,13 @@ export class SettingsPanel {
     if (!activity) return;
     activity.section.hidden = !on;
     this.root.classList.toggle('with-activity', on);
+    // Volume alignment is a site admin's too (2.113.0).
+    const alignment = this.drawers?.alignment;
+    if (alignment) {
+      alignment.section.hidden = !on;
+      if (on) this.alignment?.refresh();
+      this.alignment?.opened(on && this.shown && alignment.isOpen);
+    }
   }
 
   /** Move a section's body into a window of its own, or bring that window to the front. */
@@ -1812,6 +1844,7 @@ export class SettingsPanel {
     const tier = this.layout ? tierText(this.layout.info().choice, this.layout.info().tier) : '';
     d.you.summary([who && `${who}${this.me?.admin ? ' (admin)' : ''}`, restoreWords(this.restoreMode),
       this.expert ? 'unbuildable cells left unbuilt' : '', tier && `layout ${tier}`].filter(Boolean).join(' · '));
+    if (this.alignment) d.alignment?.summary(this.alignment.summary());
     if (this.rows) {
       const total = this.rows.reduce((sum, row) => sum + row.bytes, 0);
       const check = buildCheck(this.assets, this.server);
@@ -2029,11 +2062,6 @@ export class SettingsPanel {
     ];
   }
 
-  /** This page placed a volume another way: the Placement column's button follows, while it is shown. */
-  placementsChanged() {
-    if (this.editingVolumes && this.volumeBody) this._drawVolumes();
-  }
-
   _toggleVolumeEditing() {
     this.editingVolumes = !this.editingVolumes;
     this._drawVolumes();
@@ -2052,19 +2080,6 @@ export class SettingsPanel {
       control = el('select', { 'data-setting': edit.key, onchange: (e) => send(e.target.value) },
         edit.choices.map(([value, label]) => el('option', { value, text: label })));
       control.value = edit.value;
-    } else if (edit.kind === 'placement') {
-      // Typed in Display & context → Volumes, where it is seen; here it is made everyone's.
-      const mine = this.placementOf?.(row.name)?.placement ?? null;
-      const same = samePlacement(mine, edit.value ? normalizePlacement(edit.value) : null);
-      control = el('span', { class: 'settings-placement' }, [
-        el('span', { text: settingText('placement', edit.value) }),
-        ' ',
-        el('button', { type: 'button', 'data-setting': edit.key, disabled: same || !this.placementOf,
-          text: 'Use this page’s',
-          title: same ? 'This page draws the volume as everyone sees it already'
-            : `Make this page’s placement everyone’s: ${placementText(mine)}`,
-          onclick: () => send(keptPlacement(mine) ?? null) }),
-      ]);
     } else {
       control = el('input', { type: 'text', 'data-setting': edit.key, class: 'settings-volume-note-input',
         maxlength: this.volumeSettings?.note_max || 500, placeholder: 'A note for everyone',
@@ -2155,6 +2170,7 @@ export class SettingsPanel {
     if (!this.volumeBody) return;
     const volumes = (this.volumes() || []).filter((v) => v.is_odata);
     this._drawVolumes();
+    this.alignment?.refresh();
     // What this page has measured already (the Stratification tab), without asking.
     for (const v of volumes) {
       if (!v.has_boundary || this.ipl[v.name]?.answer) continue;

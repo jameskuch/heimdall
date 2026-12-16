@@ -13,7 +13,8 @@
     may change them; and the last changes, newest first.
 
 ``PUT /api/volumes/{source}/settings``
-    A Reviewer's on that volume, or a site admin's: ``{"changes": {"flip_z":
+    A Reviewer's on that volume, or a site admin's (``placement`` a site admin's
+    only, :data:`~sbfsem.service.volume_settings.ADMIN_KEYS`): ``{"changes": {"flip_z":
     true, "note": "..."}}`` (``null`` puts the built-in value back).  Sent as
     ``application/json`` only, as the admin tools are, so a page elsewhere cannot
     press it for a signed-in reviewer.  Each change is kept for everyone and
@@ -23,7 +24,8 @@ Who may change a volume's settings: a Viking user whose permissions on it includ
 ``Review`` (or ``Admin``/``Administrator``, which production has not shown), and a
 site admin (``SBFSEM_ADMIN_USERS``, a request from the machine itself, or anyone
 when no sign-in is configured: :func:`.admin.is_admin`).  A built-in account that is
-not an admin may look, not change.
+not an admin may look, not change.  Where a volume is drawn (``placement``) is a
+site admin's alone (:func:`place_right`, 2.113.0), for a webKnossos volume too.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from sbfsem import __version__
 from sbfsem.core.external import ExternalVolume
 from sbfsem.core.volumes import Volumes
 from sbfsem.service.volume_settings import (
+    ADMIN_KEYS,
     EDIT_PERMISSIONS,
     EDITABLE,
     NOTE_MAX,
@@ -69,13 +72,21 @@ def edit_right(request: Request, source: str) -> str | None:
         for permission in held:
             if permission.strip().casefold() in EDIT_PERMISSIONS:
                 return permission.strip()
-    if is_admin(request):
-        if not _login_configured(request):
-            return "no sign-in"
-        if _loopback(request):
-            return "this machine"
-        return "site admin"
-    return None
+    return place_right(request)
+
+
+def place_right(request: Request) -> str | None:
+    """What lets this caller place volumes (2.113.0): ``site admin``, ``this machine`` or
+    ``no sign-in`` (:func:`.admin.is_admin`), or ``None``.  Placing a volume, for their own
+    view or for everyone (:data:`~sbfsem.service.volume_settings.ADMIN_KEYS`), is a site
+    admin's alone: a volume's Reviewers keep its other settings."""
+    if not is_admin(request):
+        return None
+    if not _login_configured(request):
+        return "no sign-in"
+    if _loopback(request):
+        return "this machine"
+    return "site admin"
 
 
 def _readable(request: Request) -> list[Volumes]:
@@ -86,7 +97,7 @@ def _readable(request: Request) -> list[Volumes]:
     return [v for v in Volumes if v.is_odata and session.may_read(v.source)]
 
 
-def _volume_state(request: Request, volume: Volumes) -> dict[str, Any]:
+def _volume_state(request: Request, volume: Volumes | ExternalVolume) -> dict[str, Any]:
     svc = service(request)
     builtin = svc.builtin_volume_settings(volume)
     store = svc.volume_settings
@@ -136,19 +147,27 @@ def change_volume_settings(request: Request, source: str, body: Any = _BODY):
     """Change a volume's settings for everyone: a Reviewer's on it, or a site admin's."""
     found = Volumes.from_str(_source(source))
     _require_volume(request, found.source)
-    if isinstance(found, ExternalVolume):
-        raise HTTPException(status_code=404, detail=f"{found.display_name} has no settings to change here")
-    volume = found
     declared = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     changes = body.get("changes") if isinstance(body, dict) else None
     if declared != "application/json" or not isinstance(changes, dict) or not changes:
         raise HTTPException(status_code=400, detail='send {"changes": {"key": value}} as application/json')
+    # A volume from outside Viking keeps only where it is drawn (2.113.0).
+    if isinstance(found, ExternalVolume) and set(changes) - set(ADMIN_KEYS):
+        raise HTTPException(status_code=404, detail=(
+            f"{found.display_name} has no settings to change here but its placement"))
+    volume = found
     svc = service(request)
     store = svc.volume_settings
     if store is None:
         raise HTTPException(status_code=409, detail="This server keeps no volume settings")
-    right = edit_right(request, volume.source)
     user = getattr(request.state, "user", None)
+    admin_keys = sorted(set(changes) & set(ADMIN_KEYS))
+    right = place_right(request) if admin_keys else edit_right(request, volume.source)
+    if right is None and admin_keys:
+        raise HTTPException(
+            status_code=403,
+            detail=(f"Where {volume.display_name} is drawn ({', '.join(admin_keys)}) is a site admin's to "
+                    f"set; {user or 'this account'} is not one"))
     if right is None:
         raise HTTPException(
             status_code=403,
@@ -159,7 +178,8 @@ def change_volume_settings(request: Request, source: str, body: Any = _BODY):
         entries = store.change(
             volume.source, changes, builtin=svc.builtin_volume_settings(volume),
             user=user if isinstance(user, str) else right, user_id=getattr(session, "user_id", "") or "",
-            right=right, viking_name=volume.viking_name, has_transforms=volume.vikingxml_url is not None)
+            right=right, viking_name=getattr(volume, "viking_name", None),
+            has_transforms=getattr(volume, "vikingxml_url", None) is not None)
     except VolumeSettingsError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     for entry in entries:

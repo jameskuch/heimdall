@@ -883,15 +883,15 @@ Where a placement comes from, first to last:
 1. **Yours**: a volume you placed by hand is kept in this browser, in every
    tab, keyed by volume (Settings → Saved in this browser lists it as
    *Volume placements*). Its block says *yours*.
-2. **Everyone's**: a Reviewer on the volume in Viking, or a site admin, may
-   make the placement this page draws everyone's, from Settings → Volumes
-   (Change defaults, the Placement column's *Use this page's*). Its block says
-   *everyone's*.
+2. **Everyone's**: where a site admin placed the volume for everyone, in
+   Settings → **Volume alignment** (below). Its block says *everyone's*.
+   Settings → Volumes shows it in the Placement column, read-only.
 3. Otherwise the volume is in its own frame.
 
-**Who may place a volume** (since 2.92.0): a Reviewer (or an Admin) on it in
-Viking, and the site's admins, the people who may change its defaults from
-Settings → Volumes. For anyone else the volume's block is a single line,
+**Who may place a volume**: the site's admins alone, since 2.113.0 (from
+2.92.0 to 2.112.x a Reviewer on the volume in Viking could too). A volume's
+Reviewers keep its other defaults in Settings → Volumes. For anyone else the
+volume's block is a single line,
 with no boxes, saying where it is drawn (its placement for everyone, or its
 own frame), and a note under the blocks says why; **Side by side** and
 **Align selected somas** show only when you may place every volume in view,
@@ -5546,7 +5546,7 @@ being shown, and the pair 3D render | GraphApp, are never in it.
 Since 2.86.0 the tab is in sections that fold to their title and a line saying what is in
 them: **This server** at the top right (first, where the tab is narrow), **Your settings**
 and **This browser** beside it, **Volumes**, **Render speeds** (since 2.97.0) and the **Correction log** under them, and for a
-site admin **Activity** (since 2.94.0). For an admin (since 2.99.1) the page is two columns
+site admin **Volume alignment** (since 2.113.0) and **Activity** (since 2.94.0). For an admin (since 2.99.1) the page is two columns
 that stack on their own: This server with Activity under it on the right, at the same width,
 and every other section on the left, as wide as that leaves; Activity's tables, lines and
 buttons are smaller there and wrap to fit (in a window of its own, ⧉, it has the room). Each
@@ -5569,7 +5569,8 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
 | This server | everyone | the server everyone shares; its tools are an admin's and act for everyone |
 | Your settings | you | your account, and your choices kept in this browser |
 | This browser | this browser | what this browser cached and saved of the site |
-| Volumes | everyone | the same for everyone who may open a volume; which volumes are listed is your account's, and Flip Z and Placement may also be set for yourself in Display & context |
+| Volumes | everyone | the same for everyone who may open a volume; which volumes are listed is your account's, and Flip Z may also be set for yourself in Display & context |
+| Volume alignment | everyone · admin | where each volume is drawn for everyone (since 2.113.0); only a site admin sees it, and its view's cells are kept in this browser |
 | Render speeds | everyone | Fast, Recommended and Best for each kind of cell (since 2.97.0); a site admin may change them |
 | Correction log | everyone's cells | every cell loaded on the server, by anyone, in the volumes you may open; its ratio is yours |
 | Activity | everyone · admin | everyone's requests and builds; only a site admin sees it |
@@ -5639,6 +5640,24 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   a volume's note. *Every parameter: JSON · CSV* opens the list of every parameter of a
   volume: what it means, its unit, where it comes from, and whether it can be changed here.
   That list is open without a sign-in, for Viking's developers to read.
+  The *Placement* column shows where each volume is drawn for everyone; it is set in
+  Volume alignment, by a site admin, and is read-only here (since 2.113.0).
+- **Volume alignment** (since 2.113.0; a site admin's) places each volume for everyone,
+  Viking's and webKnossos's alike: what is saved here is where every person starts. On the
+  left, a volume's nine degrees of freedom: *Move* (µm), *Turn* (°, about X, then Y, then
+  Z, fixed axes) and *Scale* along X, Y and Z, about an *Anchor* in the volume's own µm;
+  *Quarter turn* buttons turn it 90° about X, Y or Z; *Invert Z* mirrors it along its own Z
+  (the sign of Scale Z); *Anchor at its cells' middle* turns and scales it about the middle
+  of its cells on the view, without moving it. A change is a draft, drawn on the view at
+  once; **Save for everyone** keeps it on the server, and everyone who opens the volume
+  starts with it. *Revert* puts the boxes back to what everyone sees; *Its own frame* empties
+  them. The note box says why, and goes into the history under Volumes with your name. The
+  table under them lists every volume, what everyone sees and any draft not saved.
+  On the right, a bare-bones view: add cells by volume and Structure ID (*Add*, up to 24
+  cells, any volumes), each volume in one color, surfaces only, built at the Fast render
+  speed. A cell is read as a copy of its own, so the 3D render's cells are left as they are.
+  The list of cells is kept in this browser. Display only, like every placement: no surface
+  is built again, and every measurement stays in the volume's own µm.
 - **Activity** (since 2.94.0; a site admin's, the names in `SBFSEM_ADMIN_USERS`) shows who
   is asking the server what, as it happens, asked every 2 s while it is open (*Pause* stops
   that, *Refresh* asks once). *People* has a line per person seen since the server started,

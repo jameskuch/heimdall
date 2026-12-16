@@ -5824,7 +5824,7 @@ def placement(c: Chrome, r: Report, ctx):
                 % (json.dumps(src), json.dumps(ctx.source), json.dumps(src)))
     r.check('a volume this person may not place is a line with no boxes; Side by side and Align go, and a note says why',
             fixed['cls'] == 'vol-block vol-fixed' and fixed['boxes'] == 0 and fixed['arrange'] and fixed['align']
-            and 'Reviewers in Viking' in (fixed['note'] or '') and fixed['mine'] == [0, 12, 0]
+            and 'site’s admins' in (fixed['note'] or '') and fixed['mine'] == [0, 12, 0]
             and fixed['other'] == [0, 0, 0], fixed)
     js(c, """void (window.sbfsem.state.volumes.find((v) => v.name === %s).may_place = true)""" % json.dumps(src))
     js(c, "document.getElementById('vol-reset').click()")
@@ -8206,6 +8206,138 @@ def blur(c: Chrome, r: Report, ctx):
             {'box': box['faces'], 'none': none})
 
 
+def alignment(c: Chrome, r: Report, ctx):
+    """Settings → Volume alignment (2.113.0): a site admin places volumes for everyone beside a
+    bare-bones view of cells from several volumes.  It saves --other-source's placement for
+    everyone on the server it checks, and always puts it back (its own frame)."""
+    r.start('alignment: Settings → Volume alignment, a site admin\'s, with its bare-bones view (2.113.0)')
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    src, other = ctx.other_source, ctx.other
+    js(c, "document.querySelector('[data-view=settings]').click()")
+    shown = c.wait_for("!!document.getElementById('settings-alignment')"
+                       " && !document.getElementById('settings-alignment').hidden"
+                       " && document.querySelectorAll('#align-volume option').length > 1", 20)
+    r.check('an admin (an open server makes everyone one) sees Volume alignment', shown)
+    card = js(c, """(() => { const s = document.getElementById('settings-alignment');
+        return { scope: s.querySelector('.settings-scope')?.textContent,
+          volumes: [...document.querySelectorAll('#align-volume option')].map((o) => o.value),
+          popout: !!s.querySelector('.drawer-pop, [data-pop]') }; })()""")
+    r.check('it says whose it is: everyone\'s, an admin\'s', card['scope'] == 'everyone · admin', card)
+    r.check('its volumes are Viking\'s and the other sources\', not the demo',
+            src in card['volumes'] and ctx.source in card['volumes'] and 'DemoVolume' not in card['volumes'], card)
+    js(c, """(() => { const s = document.getElementById('settings-alignment');
+        if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
+    c.settle(2)
+
+    # -- cells from two volumes on the bare-bones view ------------------------------------------------
+    def add(source, ids):
+        js(c, """(() => { const v = document.getElementById('align-cell-volume'); v.value = %s;
+            document.getElementById('align-cell-ids').value = %s; document.getElementById('align-add').click(); })()"""
+           % (json.dumps(source), json.dumps(ids)))
+    add(ctx.source, str(ctx.cell))
+    add(src, f'c{other}, x1')
+    said = js(c, "document.getElementById('align-status').textContent")
+    r.check('typed IDs are added and anything else named', f'Added c{other}' in said and 'not IDs: x1' in said, said)
+    drawn = c.wait_for("[...document.querySelectorAll('.align-cell')].length === 2"
+                       " && [...document.querySelectorAll('.align-cell')].every((e) => e.classList.contains('drawn'))", 240)
+    view = js(c, """(() => { const a = window.sbfsem.alignment, v = a.view, rr = v?.renderer;
+        return { meshes: rr ? [...rr.meshes.keys()].sort() : [], colors: [%s, %s].map((s) => v?.colorOf(s)),
+          kept: JSON.parse(localStorage.getItem('sbfsem:alignment-cells') || '[]'),
+          canvas: !!document.querySelector('#align-canvas canvas'),
+          main: [...window.sbfsem.renderer.meshes.keys()] }; })()""" % (json.dumps(ctx.source), json.dumps(src)))
+    r.check('both cells are built at the Fast speed and drawn on the view', drawn and view['canvas']
+            and view['meshes'] == sorted([f'{ctx.source}/{ctx.cell}', f'{src}/{other}']), view)
+    r.check('each volume has its own color', None not in view['colors'] and view['colors'][0] != view['colors'][1], view)
+    r.check('the cells are kept in this browser', view['kept'] == [{'source': ctx.source, 'id': ctx.cell},
+                                                                   {'source': src, 'id': other}], view['kept'])
+    r.check('the 3D render\'s cells are left as they are', view['main'] == [], view['main'])
+
+    # -- a draft: drawn on the view at once, nowhere else ----------------------------------------------
+    js(c, "document.querySelector('.align-table tr[data-source=%s]').click()" % json.dumps(src))
+
+    def box(part, axis, value):
+        js(c, """(() => { const b = document.querySelector('.align-box[data-part=%s][data-axis="%d"]');
+            b.value = %s; b.dispatchEvent(new Event('change')); })()""" % (json.dumps(part), axis, json.dumps(str(value))))
+    box('t', 0, 50)
+    js(c, "[...document.querySelectorAll('.align-turn')].find((b) => b.textContent === 'Z +90°').click()")
+    js(c, """(() => { const i = document.getElementById('align-invert-z'); i.checked = true;
+        i.dispatchEvent(new Event('change')); })()""")
+    # The cell's box in the world, from its surface's own box (the renderer keeps a group per key).
+    where = """(() => { const g = window.sbfsem.alignment.view.renderer.meshes.get(%s); g.updateMatrixWorld(true);
+        const solid = g.children.find((o) => o.isMesh); solid.geometry.computeBoundingBox();
+        const b = solid.geometry.boundingBox.clone().applyMatrix4(solid.matrixWorld);
+        return [...b.min.toArray(), ...b.max.toArray()]; })()""" % json.dumps(f'{src}/{other}')
+    draft = js(c, """(() => { const a = window.sbfsem.alignment;
+        return { p: a.view.renderer.placement(%s), main: window.sbfsem.renderer.placement(%s),
+          save: document.getElementById('align-save').disabled,
+          line: document.querySelector('.align-saved').textContent,
+          cell: document.querySelector('.align-table tr[data-source=%s] td:last-child').textContent }; })()"""
+                 % (json.dumps(src), json.dumps(src), json.dumps(src)))
+    r.check('Move X 50, a quarter turn about Z and Invert Z make the draft',
+            draft['p']['t'] == [50, 0, 0] and draft['p']['r'] == [0, 0, 90] and draft['p']['s'] == [1, 1, -1], draft['p'])
+    r.check('the draft is drawn on the view only, and offered to save',
+            draft['main']['t'] == [0, 0, 0] and not draft['save'] and 'Draft, not saved' in draft['line']
+            and draft['cell'] != '—', draft)
+    before = js(c, where)
+    js(c, "[...document.querySelectorAll('.align-edit button')].find((b) => b.textContent.startsWith('Anchor at')).click()")
+    after = js(c, where)
+    anchored = js(c, "window.sbfsem.alignment.view.renderer.placement(%s)" % json.dumps(src))
+    r.check('Anchor at its cells\' middle moves the anchor, not the cell',
+            anchored['anchor'] != [0, 0, 0] and max(abs(a - b) for a, b in zip(before, after, strict=True)) < 0.01,
+            {'anchor': anchored['anchor'], 'before': before, 'after': after})
+
+    # -- saved for everyone, then put back --------------------------------------------------------------
+    local = urllib.parse.urlparse(ctx.url).hostname in ('127.0.0.1', 'localhost', '::1')
+    if not local:
+        r.check('the save is checked only against a server on this machine', True, ctx.url)
+        return
+    try:
+        js(c, "document.getElementById('align-note').value = 'check_app alignment'")
+        js(c, "document.getElementById('align-note').dispatchEvent(new Event('change'))")
+        js(c, "document.getElementById('align-save').click()")
+        saved = c.wait_for("/placed for everyone/.test(document.getElementById('align-status').textContent)", 15)
+        server = js(c, """fetch('/api/volumes').then((x) => x.json()).then((list) => {
+            const v = list.find((e) => e.name === %s); return { p: v.placement, may: v.may_place }; })""" % json.dumps(src),
+                    wait=True)
+        history = js(c, "fetch('/api/volumes/settings').then((x) => x.json()).then((a) => a.history[0])", wait=True)
+        page = js(c, "window.sbfsem.renderer.placement(%s)" % json.dumps(src))
+        r.check('Save keeps it on the server for everyone, with its note',
+                saved and server['p'] and server['p']['r'] == [0, 0, 90] and server['p']['s'] == [1, 1, -1]
+                and server['p']['note'] == 'check_app alignment', server)
+        r.check('the history names it', history and history['volume'] == src and history['key'] == 'placement', history)
+        r.check('this page draws the volume where everyone now sees it', page['r'] == [0, 0, 90], page)
+        r.check('the draft is gone once saved', js(c, "document.querySelector('.align-table tr[data-source=%s] "
+                                                   "td:last-child').textContent" % json.dumps(src)) == '—')
+        # The Volumes card shows it, read-only.
+        js(c, """(() => { const b = [...document.querySelectorAll('.settings-volumes button')]
+            .find((e) => e.textContent === 'Change defaults'); b?.click(); })()""")
+        c.settle(1)
+        column = js(c, """(() => ({ controls: document.querySelectorAll('.settings-volumes [data-setting=placement]').length,
+            others: document.querySelectorAll('.settings-volumes [data-setting=flip_z]').length }))()""")
+        r.check('the Volumes card\'s Placement column is read-only, its other defaults still controls',
+                column['controls'] == 0 and column['others'] > 0, column)
+        js(c, """(() => { const b = [...document.querySelectorAll('.settings-volumes button')]
+            .find((e) => e.textContent === 'Done'); b?.click(); })()""")
+        js(c, "document.getElementById('align-own').click()")
+        js(c, "document.getElementById('align-save').click()")
+        cleared = c.wait_for("/placed for everyone: its own frame/.test(document.getElementById('align-status').textContent)", 15)
+        r.check('Its own frame and Save put it back for everyone', cleared
+                and js(c, "window.sbfsem.renderer.placement(%s).r" % json.dumps(src)) == [0, 0, 0])
+    finally:
+        js(c, """fetch('/api/volumes/' + %s + '/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ changes: { placement: null } }) }).then((x) => x.status)""" % json.dumps(src), wait=True)
+
+    # -- a cell taken off the view ----------------------------------------------------------------------
+    js(c, "document.querySelector('.align-cell[data-id=\"%d\"] .align-remove').click()" % ctx.cell)
+    c.settle(1)
+    left = js(c, """(() => ({ meshes: [...window.sbfsem.alignment.view.renderer.meshes.keys()],
+        kept: JSON.parse(localStorage.getItem('sbfsem:alignment-cells') || '[]') }))()""")
+    r.check('✕ takes a cell off the view and out of the kept list',
+            left['meshes'] == [f'{src}/{other}'] and left['kept'] == [{'source': src, 'id': other}], left)
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'strata': strata, 'strataexport': strataexport,
@@ -8259,6 +8391,7 @@ SECTIONS = {
     'blur': blur,
     'workspace': workspace,
     'placement': placement,
+    'alignment': alignment,
 }
 
 

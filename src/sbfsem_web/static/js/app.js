@@ -55,6 +55,7 @@ import {
 import { ConflictPanel } from './conflictpanel.js';
 
 import { Renderer3D } from './render3d.js';
+import { AlignView } from './alignview.js';
 import { RenderErrorMap } from './rendererror.js';
 import { lookFinish, surfaceParts } from './errorlook.js';
 import { CompareView } from './compare.js';
@@ -985,8 +986,8 @@ async function boot() {
       if (source === state.source && keys.includes('flip_z')) applyVolumeDisplay(source, ['flip_z']);
       if (keys.includes('placement')) applyPlacements();
     },
-    // What this page draws a volume with, for the Volumes card's Placement column.
-    placementOf: (source) => placementOf(source),
+    // Volume alignment's bare-bones view (2.113.0): a 3D view of its own, many volumes' cells.
+    makeAlignView: (container, { onChange }) => new AlignView(container, { api, onChange }),
     iplThickness: (source, { ask = true } = {}) => (ask || iplThickness.has(source) ? askIplThickness(source) : null),
     // The account the server stamped the page with (no longer shown in a title bar).
     account: { user: stampedUser() },
@@ -11589,7 +11590,6 @@ function setPlacementChoice(source, placement) {
     drawPlacement(source);
   }
   display?.refreshScaledChip();
-  settings?.placementsChanged?.();
   return true;
 }
 
@@ -12344,6 +12344,8 @@ function bindUpdateBanner() {
 // browser console, and it is how the render state is debugged.
 window.sbfsem = {
   get renderer() { return renderer; },
+  /** Settings → Volume alignment (2.113.0): its panel, and its view's renderer once opened. */
+  get alignment() { return settings?.alignment ?? null; },
   // The Save and Open windows' file browsers (2.98.0), for the browser checks.
   saveBrowser: () => fileBrowsers().saveBrowser,
   openBrowser: () => fileBrowsers().openBrowser,

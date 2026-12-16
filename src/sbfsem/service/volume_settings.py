@@ -51,6 +51,7 @@ except ImportError:  # pragma: no cover - not on the server
     fcntl = None  # type: ignore[assignment]
 
 __all__ = [
+    "ADMIN_KEYS",
     "EDITABLE",
     "NOTE_MAX",
     "PARAMETERS",
@@ -213,9 +214,10 @@ PARAMETERS: tuple[VolumeParameter, ...] = (
                     "(µm), S = diag(s) (1, 1, 1 unless set; a negative value mirrors), R the turns r "
                     "about x, then y, then z in degrees (fixed axes), and t in µm; matrix is the 4 × 4 "
                     "they make, row-major for column vectors. Null is the identity. It never changes a "
-                    "mesh or a measurement, which stay in the volume's own µm; a person may also place "
-                    "a volume for themselves, in their browser", "server", "editable", unit="µm, °",
-                    api=_VOLUMES),
+                    "mesh or a measurement, which stay in the volume's own µm. Set by a site admin only "
+                    "(Settings → Volume alignment, since 2.113.0), for webKnossos volumes too; a site "
+                    "admin may also place a volume for themselves, in their browser", "server",
+                    "editable", unit="µm, °", api=_VOLUMES),
     VolumeParameter("invert", "Light background", "boolean",
                     "The Display panel's Light background; each browser keeps its own today",
                     "browser", "candidate"),
@@ -229,6 +231,12 @@ PARAMETERS: tuple[VolumeParameter, ...] = (
 
 #: The keys a Reviewer or a site admin may change.
 EDITABLE: tuple[str, ...] = tuple(p.key for p in PARAMETERS if p.status == "editable")
+
+#: The keys only a site admin may change (2.113.0, the user's decision of 2026-12-16):
+#: where a volume is drawn for everyone.  A volume's Reviewers keep the rest of
+#: :data:`EDITABLE`.  These are also the only keys kept for a volume from outside
+#: Viking (a webKnossos volume), whose other defaults are fixed.
+ADMIN_KEYS: tuple[str, ...] = ("placement",)
 
 _BY_KEY = {p.key: p for p in PARAMETERS}
 

@@ -561,6 +561,28 @@ def test_a_reader_sees_the_volume_loads_a_cell_and_gets_its_surface(signed_in, m
     assert not any("odata" in str(r.url).lower() for r in seen)
 
 
+def test_a_site_admin_places_a_webknossos_volume_and_changes_nothing_else(signed_in, monkeypatch, tmp_path):
+    # 2.113.0: a volume from outside Viking keeps its fixed defaults, but where it is drawn
+    # is a site admin's to set, as for any volume.
+    from sbfsem_web.api import admin
+
+    monkeypatch.setenv("SBFSEM_VOLUME_SETTINGS_DIR", str(tmp_path / "vs"))
+    monkeypatch.delenv(admin.ADMIN_ENV, raising=False)
+    client = signed_in(_sources(tmp_path))
+    placed = {"t": [40, 0, 0], "r": [0, 0, 90]}
+    refused = client.put("/api/volumes/WkRetina/settings", json={"changes": {"placement": placed}})
+    assert refused.status_code == 403 and "site admin" in refused.json()["detail"]
+    monkeypatch.setenv(admin.ADMIN_ENV, "alice")
+    other = client.put("/api/volumes/WkRetina/settings", json={"changes": {"flip_z": True}})
+    assert other.status_code == 404 and "but its placement" in other.json()["detail"]
+    answer = client.put("/api/volumes/WkRetina/settings", json={"changes": {"placement": placed}})
+    assert answer.status_code == 200, answer.text
+    listed = {v["name"]: v for v in client.get("/api/volumes").json()}
+    assert listed["WkRetina"]["placement"]["t"] == [40.0, 0.0, 0.0] and listed["WkRetina"]["may_place"] is True
+    # Its other defaults are as fixed as before.
+    assert listed["WkRetina"]["default_correction"] == "off" and listed["WkRetina"]["default_registration"] is False
+
+
 def test_anyone_else_finds_no_such_volume(signed_in, monkeypatch, tmp_path):
     seen: list[httpx.Request] = []
     _use_fake(monkeypatch, seen)

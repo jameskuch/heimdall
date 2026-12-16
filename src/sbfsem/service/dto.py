@@ -83,11 +83,11 @@ class VolumeInfoDTO(BaseModel):
     #: the volume's own frame, which every volume has until a Reviewer on it or a
     #: site admin sets one.  Display only: no mesh or measurement depends on it.
     placement: dict[str, Any] | None = None
-    #: Whether the caller may place this volume (2.92.0): move, turn and scale it
-    #: for their own view, and set its ``placement`` for everyone.  Not a parameter
-    #: of the volume but the caller's right on it, the one that lets them change
-    #: its settings: ``Review`` (or ``Admin``) on it in Viking, or a site admin.
-    #: The web API fills it in; the library's lists leave it ``False``.
+    #: Whether the caller may place this volume: move, turn and scale it for their
+    #: own view, and set its ``placement`` for everyone.  Not a parameter of the
+    #: volume but the caller's right: a site admin's alone since 2.113.0 (a
+    #: volume's Reviewers in Viking too from 2.92.0 to 2.112.x).  The web API
+    #: fills it in; the library's lists leave it ``False``.
     may_place: bool = False
 
 

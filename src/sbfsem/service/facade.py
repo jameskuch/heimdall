@@ -272,7 +272,7 @@ from .estimate import (
 )
 from .estimate import traced_um as _traced_um
 from .meshcache import MeshDiskCache
-from .volume_settings import VolumeSettingsStore
+from .volume_settings import ADMIN_KEYS, VolumeSettingsStore
 
 if TYPE_CHECKING:
     from ..export.bulk import SwcArchive
@@ -1686,12 +1686,16 @@ class SbfsemService:
 
     def volume_settings_in_force(self, source) -> dict[str, Any]:
         """A volume's defaults as they stand: :meth:`builtin_volume_settings` with the
-        changes made from the Settings tab over them."""
+        changes made from the Settings tab over them.  A volume from outside Viking keeps
+        its fixed defaults but where it is drawn (``ADMIN_KEYS``, 2.113.0)."""
         volume = Volumes.from_str(source)
         builtin = self.builtin_volume_settings(volume)
-        if self.volume_settings is None or isinstance(volume, ExternalVolume):
+        if self.volume_settings is None:
             return builtin
-        return self.volume_settings.effective(volume.source, builtin)
+        effective = self.volume_settings.effective(volume.source, builtin)
+        if isinstance(volume, ExternalVolume):
+            return {**builtin, **{k: effective[k] for k in ADMIN_KEYS if k in effective}}
+        return effective
 
     # -- loading -----------------------------------------------------------
     def load_neuron(

@@ -296,34 +296,47 @@ def test_a_reviewer_changes_the_volume_they_review_and_no_other(viking):
     assert [(e["volume"], e["key"]) for e in history] == [("RC1", "flip_z")]
 
 
-def test_a_reviewer_places_a_volume_for_everyone_and_the_list_serves_it(viking):
+def test_a_site_admin_places_a_volume_for_everyone_and_a_reviewer_may_not(viking, monkeypatch):
+    # 2.113.0: where a volume is drawn is a site admin's alone; Review on RC1 is not enough.
     rc1 = next(v for v in viking.get("/api/volumes").json() if v["name"] == "RC1")
     assert rc1["placement"] is None
     placed = {"t": [-300, 25, 0], "r": [0, 0, 30], "s": [1, 1, -1], "anchor": [0, 0, 0]}
+    refused = viking.put("/api/volumes/RC1/settings", json={"changes": {"placement": placed}})
+    assert refused.status_code == 403 and "site admin" in refused.json()["detail"]
+    # Sent with a key the Reviewer may change, nothing is changed.
+    both = viking.put("/api/volumes/RC1/settings", json={"changes": {"placement": placed, "flip_z": True}})
+    assert both.status_code == 403
+    assert viking.get("/api/volumes/settings").json()["history"] == []
+    # The Reviewer keeps the volume's other settings.
+    assert viking.put("/api/volumes/RC1/settings", json={"changes": {"note": "x"}}).status_code == 200
+    monkeypatch.setenv(admin.ADMIN_ENV, "reviewer")
     answer = viking.put("/api/volumes/RC1/settings", json={"changes": {"placement": placed}})
     assert answer.status_code == 200, answer.text
     assert answer.json()["values"]["placement"]["s"] == [1.0, 1.0, -1.0]
+    assert answer.json()["changes"][0]["right"] == "site admin"
     rc1 = next(v for v in viking.get("/api/volumes").json() if v["name"] == "RC1")
     assert rc1["placement"]["t"] == [-300.0, 25.0, 0.0] and len(rc1["placement"]["matrix"]) == 4
     assert viking.get("/api/volumes/RC1").json()["placement"] == rc1["placement"]
-    # Annotate on RC2 is not enough to place it.
+    # A site admin places a volume they hold only Annotate on, too.
     assert viking.put("/api/volumes/RC2/settings",
-                      json={"changes": {"placement": placed}}).status_code == 403
+                      json={"changes": {"placement": placed}}).status_code == 200
     bad = viking.put("/api/volumes/RC1/settings", json={"changes": {"placement": {"r": [999, 0, 0]}}})
     assert bad.status_code == 400 and "placement" in bad.json()["detail"]
     cleared = viking.put("/api/volumes/RC1/settings", json={"changes": {"placement": None}})
     assert cleared.status_code == 200 and cleared.json()["values"]["placement"] is None
     history = viking.get("/api/volumes/settings").json()["history"]
-    assert [(e["key"], e["new"] is None) for e in history] == [("placement", True), ("placement", False)]
+    assert [(e["volume"], e["key"], e["new"] is None) for e in history] == [
+        ("RC1", "placement", True), ("RC2", "placement", False), ("RC1", "placement", False), ("RC1", "note", False)]
 
 
-def test_placing_a_volume_is_for_its_reviewers_in_viking(viking):
-    # 2.92.0: the list says which volumes the caller may place, by the right that changes
-    # their settings: Review on RC1 is enough, Read and Annotate on RC2 are not.
+def test_placing_a_volume_is_not_for_its_reviewers_in_viking(viking, monkeypatch):
+    # 2.113.0: the list says the caller may place no volume, Review on RC1 or not
+    # (2.92.0 to 2.112.x let a volume's Reviewers place it).
     listed = {v["name"]: v["may_place"] for v in viking.get("/api/volumes").json()}
-    assert listed["RC1"] is True and listed["RC2"] is False
-    assert viking.get("/api/volumes/RC1").json()["may_place"] is True
-    assert viking.get("/api/volumes/RC2").json()["may_place"] is False
+    assert listed["RC1"] is False and listed["RC2"] is False
+    assert viking.get("/api/volumes/RC1").json()["may_place"] is False
+    monkeypatch.setenv(admin.ADMIN_ENV, "reviewer")
+    assert all(v["may_place"] for v in viking.get("/api/volumes").json())
 
 
 def test_placing_a_volume_is_for_the_site_s_admins(built_in, monkeypatch):

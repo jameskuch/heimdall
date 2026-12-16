@@ -502,7 +502,7 @@ export class DisplayPanel {
     where.className = 'vol-from';
     where.textContent = from === 'volume' ? `everyone’s: ${placementText(p)}` : 'its own frame';
     block.dataset.help = `${name} is drawn ${from === 'volume'
-      ? `where its placement for everyone puts it (${placementText(p)}), set from Settings → Volumes`
+      ? `where its placement for everyone puts it (${placementText(p)}), set in Settings → Volume alignment`
       : 'in its own frame'}. ${PLACE_RIGHT_TEXT}.`;
     head.append(label, where);
     block.append(head);
@@ -528,7 +528,7 @@ export class DisplayPanel {
     whose.dataset.help = from === 'mine'
       ? `You placed ${name} by hand: this browser keeps your placement for it, in every tab, over the volume’s own.`
       : from === 'volume'
-        ? `${name}’s own placement, set for everyone from Settings → Volumes by a Reviewer on it or a site admin. Change a box to place it your own way, in this browser.`
+        ? `${name}’s own placement, set for everyone by a site admin in Settings → Volume alignment. Change a box to place it your own way, in this browser.`
         : '';
     head.append(label, whose);
     const turnsOrScales = p.r.some((v) => v !== 0) || isScaled(p) || p.anchor.some((v) => v !== 0);

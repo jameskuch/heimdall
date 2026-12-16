@@ -450,7 +450,7 @@ test('Volumes: a volume this person may not place has no boxes, and nothing plac
   assert.equal(b.className, 'vol-block vol-fixed', 'B: a line, no boxes');
   assert.ok(!b.children.some((c) => c.className === 'vol-row'));
   assert.match(b.children[0].children[1].textContent, /^everyone’s: move/);
-  assert.match(b.dataset.help, /Placing a volume is for its Reviewers in Viking and the site’s admins/);
+  assert.match(b.dataset.help, /Placing a volume is for the site’s admins/);
   // Side by side and Align need every volume in view; Reset stays for A; the note says why.
   assert.equal(byId('vol-arrange').hidden, true);
   assert.equal(byId('vol-align').hidden, true);
@@ -462,7 +462,7 @@ test('Volumes: a volume this person may not place has no boxes, and nothing plac
   display.arrangeSideBySide();
   display.alignSelectedSomas();
   assert.deepEqual(placed, []);
-  assert.match(statuses.at(-1)[0], /^Monkey not placed: Placing a volume is for its Reviewers/);
+  assert.match(statuses.at(-1)[0], /^Monkey not placed: Placing a volume is for the site’s admins/);
   assert.deepEqual(renderer.placement('B').t, [40, 0, 0]);
   // Forgetting is allowed; A is placed as before.
   assert.equal(display._setPlacement('B', null), true);
