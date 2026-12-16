@@ -796,6 +796,75 @@ def analysis(c: Chrome, r: Report, ctx):
     js(c, '__release()')
 
 
+def analysesindex(c: Chrome, r: Report, ctx):
+    r.start('analysesindex: the Analyses tab\'s Cell box, index and two groups of cards (2.108.0)')
+    boot(c, ctx.url)
+    js(c, '__hold()')
+    home = load(c, ctx.cell, mesh=False)
+    js(c, "document.querySelector('.tab[data-view=\"stats\"]').click()")
+    c.wait_for("document.querySelectorAll('#analyses-index button').length > 0", 60)
+    c.settle(2)
+    buttons = "[...document.querySelectorAll('#analyses-index button')]"
+    off = js(c, f"{buttons}.filter((b) => b.disabled).map((b) => b.dataset.card)")
+    r.check('with one cell, the index offers every analysis but Loaded cells and Compare groups',
+            off == ['an-loaded', 'an-compare'], off)
+    cards = js(c, "[...document.querySelectorAll('#analysis-cards > .card[data-card]')].map((n) => n.dataset.card)")
+    entries = js(c, f"{buttons}.filter((b) => !b.disabled).map((b) => b.dataset.card)")
+    r.check('every card is on the tab at once, one per button', sorted(cards) == sorted(entries), [cards, entries])
+    groups = js(c, "[...document.querySelectorAll('#analysis-cards > .cards-group h2')].map((h) => h.textContent)")
+    r.check('two group headings, the first naming the cell with its volume',
+            len(groups) == 2 and groups[0].startswith(f'This cell: c{ctx.cell} (') and groups[1] == 'Loaded cells: 1',
+            groups)
+
+    js(c, "document.querySelector('.tab[data-view=\"render\"]').click()")
+    other = load(c, ctx.other, source=ctx.other_source, mesh=False)
+    js(c, "document.querySelector('.tab[data-view=\"stats\"]').click()")
+    c.wait_for("document.querySelectorAll('#analyses-cell option').length === 2", 60)
+    c.settle(2)
+    options = js(c, "[...document.querySelectorAll('#analyses-cell option')].map((o) => [o.value, o.textContent])")
+    r.check('the Cell box offers both cells, each with its volume',
+            [o[0] for o in options] == [home, other] and all(' · ' in o[1] for o in options), options)
+    note = js(c, "document.querySelector('#analysis-cards > .cards-group[data-group=\"loaded\"] p').textContent")
+    r.check('with cells of two volumes, the loaded group says which cards take which', 'from every volume' in note, note)
+
+    # The last card, folded below the first screen: its button opens it and brings it into view.
+    js(c, "document.querySelector('#analyses-index button[data-card=\"an-types\"]').click()")
+    flagged = js(c, "document.querySelector('#analysis-cards > .card[data-card=\"an-types\"]').classList.contains('arrived')")
+    # Pressed while the cards above are still filling: it must stay in view as they grow.
+    c.wait_for("!document.querySelector('#analysis-cards .card.queued')", 120)
+    c.settle(3)
+    seen = js(c, """(() => { const n = document.querySelector('#analysis-cards > .card[data-card="an-types"]');
+        const s = document.getElementById('analysis-cards'); const box = s.getBoundingClientRect();
+        const r = n.getBoundingClientRect();
+        return { open: n.classList.contains('open'), top: Math.round(r.top - box.top),
+                 bottom: Math.round(r.bottom - box.top), height: Math.round(box.height),
+                 atEnd: s.scrollTop + s.clientHeight >= s.scrollHeight - 2 }; })()""")
+    r.check('Connectivity by type\'s button opens the card, outlines it, and brings it to the top of the tab '
+            '(or as far as the scroll goes) once the cards above have filled',
+            flagged and seen['open'] and seen['top'] >= -2
+            and (seen['top'] < 40 or (seen['atEnd'] and seen['top'] < seen['height'])), [flagged, seen])
+
+    # Compare groups is a drawer of Loaded cells: its button opens both.
+    js(c, "document.querySelector('#analyses-index button[data-card=\"an-compare\"]').click()")
+    opened = c.wait_for("""(() => { const n = document.querySelector('#analysis-cards > .card[data-card="an-loaded"]');
+        return n.classList.contains('open') && !!n.querySelector('details.compare-groups')?.open; })()""", 90)
+    r.check('Compare groups\' button opens Loaded cells and its drawer', opened)
+
+    # The other cell from the Cell box: the focus moves, in the list too, and the cards follow.
+    focused = js(c, f'{STATE}.selected')
+    r.check('the Cell box shows the focused cell', js(c, "document.getElementById('analyses-cell').value") == focused,
+            focused)
+    target, target_id = (home, ctx.cell) if focused == other else (other, ctx.other)
+    js(c, """(() => { const s = document.getElementById('analyses-cell'); s.value = %s;
+        s.dispatchEvent(new Event('change', { bubbles: true })); })()""" % json.dumps(target))
+    moved = c.wait_for(f"{STATE}.selected === {json.dumps(target)} && document.querySelector("
+                       "'#analysis-cards > .cards-group h2')?.textContent.startsWith('This cell: c%d (')" % target_id, 60)
+    r.check('choosing the other cell in the Cell box focuses it and the cards describe it', moved,
+            js(c, f"[{STATE}.selected, document.querySelector('#analysis-cards > .cards-group h2')?.textContent]"))
+    r.check('and the Cell box shows it', js(c, "document.getElementById('analyses-cell').value") == target)
+    js(c, '__release()')
+
+
 def strata(c: Chrome, r: Report, ctx):
     r.start('strata: the Stratification tab and its statistics')
     boot(c, ctx.url)
@@ -7690,7 +7759,7 @@ def blur(c: Chrome, r: Report, ctx):
 
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
-    'picker': picker, 'save': save, 'analysis': analysis, 'strata': strata, 'strataexport': strataexport,
+    'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'strata': strata, 'strataexport': strataexport,
     'layout': layout, 'twod': twod, 'sheets': sheets, 'volume': volume,
     'hold': hold,
     'graphapp': graphapp,

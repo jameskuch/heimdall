@@ -3397,6 +3397,44 @@ body.rp-window.rp-waiting .render-panel { opacity: 0.5; pointer-events: none; tr
   flex: none; display: flex; justify-content: flex-end; gap: 6px; padding: 8px 12px 0;
 }
 .cards-actions button { font-size: 12px; padding: 2px 10px; }
+
+/* The Analyses tab's head (2.108.0): the cell the cards describe, an index of the cards
+   in their two groups, and Fold all and Open all.  The cards sit under a heading per
+   group; one still waiting its turn says so, and one the index brought into view is
+   outlined for a moment. */
+.analyses-head {
+  flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 18px; padding: 8px 12px 0;
+}
+.analyses-head .cards-actions { order: 2; padding: 0; margin-left: auto; }
+.analyses-cell { order: 1; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.analyses-cell select { max-width: min(420px, 70vw); color: var(--ink); font-size: 12px; }
+/* The index on a row of its own under the Cell box, one line per group where it fits. */
+.analyses-index { order: 3; flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.analyses-index-group { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: start; }
+.analyses-index-label { font-size: 11px; color: var(--muted); padding-top: 3px; }
+.analyses-index-items { display: flex; flex-wrap: wrap; gap: 4px; }
+.analyses-index-item {
+  font-size: 12px; line-height: 1.3; padding: 1px 9px; border: 1px solid var(--line);
+  border-radius: 999px; background: none; color: inherit;
+}
+.analyses-index-item:hover:not(:disabled) { color: var(--accent); }
+.analyses-index-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cards-group { grid-column: 1 / -1; margin-top: 8px; }
+.cards-group:first-child { margin-top: 0; }
+.cards-group h2 { font-size: 14px; margin: 0; }
+.cards-group p { font-size: 12px; margin: 2px 0 0; }
+.cards > .card { scroll-margin-top: 10px; outline: 2px solid transparent; outline-offset: 2px; }
+.cards > .card .compare-groups { scroll-margin-top: 10px; }
+.card.queued:is(:not(.fold-card), .open)::after,
+.card.stalled:is(:not(.fold-card), .open)::after {
+  display: block; margin-top: 6px; font-size: 12px; color: var(--muted);
+  content: 'Fills in once the cards above have finished.';
+}
+.card.stalled:is(:not(.fold-card), .open)::after { content: 'Not filled: a card above stopped with an error.'; }
+.cards > .card.arrived { outline-color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .cards > .card { transition: outline-color 0.6s; }
+}
 .card .card-fold {
   display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 0; margin: 0;
   border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;

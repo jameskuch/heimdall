@@ -77,7 +77,8 @@ left it:
   its count; a click on a cell of the matrix opens Paths to list that cell's paths;
 - every **Analyses** card, to its title.
 
-The Analyses and Settings tabs have **Fold all** and **Open all** above their cards.
+The Analyses and Settings tabs have **Fold all** and **Open all** above their cards; the Analyses tab
+also has an index whose buttons open a card and bring it into view (see *Analyses*).
 
 **The account** (who is signed in, and Sign out) is in *Settings → Your settings*.
 
@@ -4703,6 +4704,28 @@ Per-neuron summary, morphometrics, a dendrite-diameter profile (mean diameter in
 synapse distances, the input composition, reciprocal synapses, the network of the loaded cells
 in numbers and, with more than one cell loaded, a table of every loaded cell for comparison across
 volumes. The pane scrolls when the cards run past the bottom.
+
+**Getting there.** Click the **Analyses** tab, or right-click a cell (its row in the list, or the
+cell in the 3D view) and choose **Analysis › Analyses**, which also focuses that cell.
+
+**The top of the tab (2.108.0):**
+
+- **Cell** names the cell the tab describes, with its label and volume. Choose another here, or
+  click it in the cell list: the two move together.
+- **The index**, a button per analysis in two lines. **This cell** has Summary, Export,
+  Morphology, Diameter, Branches, Linked neurons, Synapse distance, Density, Composition and
+  Reciprocal. **Loaded cells** has Loaded cells, Compare groups, Network and Connectivity by
+  type. A button opens its card and scrolls it to the top of the tab, even while the card is
+  still waiting for the ones above it. It keeps the card in place as those fill, until you scroll
+  or click the cards. **Compare groups** opens Loaded cells and its drawer. Loaded cells and
+  Compare groups need two loaded cells. Hover a button for what the analysis answers.
+- **Fold all** and **Open all**.
+
+**The cards are in two groups, each under a heading.** *This cell* is about the focused cell
+alone. *Loaded cells* is about every loaded cell: Loaded cells compares them all, whatever their
+volume; Network of the loaded cells and Connectivity by type take the loaded cells of the focused
+cell's volume, as the group's note says. Every card is on the tab from the start, and they fill one
+after another; a card waiting its turn says so.
 
 The summary card lists the cell's synapse structures by type. The type is
 this tool's name (ConvPost, RibbonPre, GapJunction…) with the volume's own

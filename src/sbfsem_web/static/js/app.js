@@ -91,6 +91,7 @@ import { fillDensityCard } from './density.js';
 import { fillCompareGroups, readCellGroups, setCellGroup } from './comparegroups.js';
 import { fillNetworkNumbersCard, fillReciprocalCard } from './connections.js';
 import { fillTypeConnectivityCard } from './typeconnectivity.js';
+import { ANALYSES, fillAnalysesHead, groupHeadings } from './analysesindex.js';
 import {
   cellsToLoad, csvFilename, labelOptions, matchesCsv, nextSort, sortMatches, typeText, withLabel,
 } from './searchtable.js';
@@ -2337,6 +2338,10 @@ async function loadFromSpec(text) {
 // -- state -----------------------------------------------------------------
 let analysesFor = null;   // analysesSignature() of what the Analyses tab shows
 let analysesRun = 0;      // the latest renderAnalyses; an older one stands down
+// The Analyses tab's cards by fold name, `{ node, fold }`, for its index (2.108.0).
+const analysisCards = new Map();
+let openCompareWhenMade = false;   // Compare groups was asked for before Loaded cells made it
+let stopFollowing = null;          // ends followCard's hold on the card the index went to
 let tableFor = null;      // tableSignature() of what the Annotations table shows
 let tableRun = 0;
 
@@ -10660,168 +10665,267 @@ async function renderAnalyses() {
   const container = $('analysis-cards');
   const record = selectedRecord();
   analysesFor = analysesSignature();
+  stopFollowing?.();
   container.replaceChildren();
+  analysisCards.clear();
+  drawAnalysesHead(record);
   if (!record) {
     container.innerHTML = '<p class="empty">Load a neuron to run analyses.</p>';
     return;
   }
 
-  container.append(summaryCard(record), exportCard(record));
-
-  const morphology = card(`Morphology — c${record.id}`, { name: 'an-morphology' });
-  container.append(morphology);
-  const fillMorphology = async () => {
-    const m = await cellMetrics(record);
-    if (superseded()) return;
-    morphology.replaceChildren(morphology.firstElementChild);
-    morphology.append(kvTable(METRIC_ROWS.map(({ label, help, cell }) => [label, cell(m), help])));
-    if (m.axon?.length) {
-      const note = document.createElement('p');
-      note.className = 'muted';
-      note.textContent = `The axon (from Location ${m.axon.join(', ')} on, set on the Branches card) `
-        + 'is left out of the field, the soma\'s processes and the branching.';
-      morphology.append(note);
-    }
-    morphology.append(howComputed());
-  };
-  try { await fillMorphology(); } catch (error) { if (!superseded()) fail(error); }
-  if (superseded()) return;
-
+  // Every card is made at once, under its group's heading (2.108.0, analysesindex.js),
+  // so the index can open and go to one still waiting its turn.  They fill one after
+  // another, as before; until its turn a card says it waits for the ones above.
+  const where = `c${record.id} (${volumeName(record.source)})`;
+  const headings = groupHeadings({
+    focused: { id: record.id, volume: volumeName(record.source) },
+    count: state.neurons.size,
+    sameVolume: [...state.neurons.values()].filter((r) => r.source === record.source).length,
+  });
+  const wide = (node) => { node.classList.add('wide'); return node; };
+  const queued = (node) => { node.classList.add('queued'); return node; };
+  const start = (node) => node.classList.remove('queued');
+  const morphology = queued(card(`Morphology — c${record.id}`, { name: 'an-morphology' }));
+  const diameter = queued(card(`Dendrite diameter — c${record.id}`, { name: 'an-diameter' }));
+  const branchCard = queued(wide(card(`Branches and field shape — ${where}`,
+    { name: 'an-branches', open: 'spacious' })));
+  const links = queued(wide(card(`Linked neurons — ${where}`, { name: 'an-links', open: 'spacious' })));
+  const distances = queued(wide(card(`Synapse distance — ${where}`, { name: 'an-distance', open: 'spacious' })));
+  const densityCard = queued(wide(card(`Synapse density and direction — ${where}`,
+    { name: 'an-density', open: 'spacious' })));
+  const composition = queued(wide(card(`Input composition — ${where}`,
+    { name: 'an-composition', open: 'spacious' })));
+  const reciprocal = queued(wide(card(`Reciprocal synapses — ${where}`,
+    { name: 'an-reciprocal', open: 'spacious' })));
   // Every loaded cell side by side, whatever volume it came from: the table
   // for "dendritic length per cell, compared across volumes".
-  if (state.neurons.size > 1) {
-    const all = card(`Loaded cells — ${state.neurons.size}`, { name: 'an-loaded' });
-    all.classList.add('wide');
-    container.append(all);
-    fillLoadedCellsCard(all).catch((error) => { if (!superseded()) fail(error); });
+  const all = state.neurons.size > 1
+    ? queued(wide(card(`Loaded cells — ${state.neurons.size}`, { name: 'an-loaded' }))) : null;
+  const network = queued(wide(card(`Network of the loaded cells — ${volumeName(record.source)}`,
+    { name: 'an-network', open: 'spacious' })));
+  const byType = queued(wide(card(`Connectivity by type — ${volumeName(record.source)}`,
+    { name: 'an-types', open: 'spacious' })));
+  container.append(
+    groupHeading(headings.cell, 'cell'), summaryCard(record), exportCard(record), morphology, diameter,
+    branchCard, links, distances, densityCard, composition, reciprocal,
+    groupHeading(headings.loaded, 'loaded'), ...(all ? [all] : []), network, byType,
+  );
+
+  try {
+    await fillAnalyses();
+  } catch (error) {
+    // The cards below the one that failed are never filled: say so, not that they wait.
+    if (!superseded()) for (const node of container.querySelectorAll('.card.queued')) node.classList.replace('queued', 'stalled');
+    throw error;
   }
 
-  const diameter = card(`Dendrite diameter — c${record.id}`, { name: 'an-diameter' });
-  container.append(diameter);
-  try {
-    const result = await api.dendriteDiameter(record.source, record.id);
-    if (superseded()) return;
-    const holder = document.createElement('div');
-    diameter.append(holder);
-    barChart(holder, result.rows, {
-      xKey: 'distance', yKey: 'mean', binWidth: result.bin_width_um,
-      xLabel: 'Distance from soma (µm)', yLabel: 'Mean diameter (µm)', color: record.color,
-    });
-  } catch (error) { if (!superseded()) fail(error); }
-  if (superseded()) return;
-
-  // Segments between branch points, their orders, Sholl, the soma and its
-  // primary dendrites, and the shape of the dendritic and synapse fields, with
-  // the axon left out where a person says it starts (2.95.0; the analysis
-  // plan's A3, A7 and A8).
-  // The Synapse density card (below) is filled again when the axon changes here.
-  let densityCard = null;
-  const densityOptions = {
-    api, volumeName, iplMethod: currentIplMethod,
-    // Directions from the partners' somas need the partners loaded.
-    loadPartners: (ids) => loadCells(ids.map((id) => ({ source: record.source, id }))),
-  };
-  const branchCard = card(`Branches and field shape — c${record.id} (${volumeName(record.source)})`,
-    { name: 'an-branches', open: 'spacious' });
-  branchCard.classList.add('wide');
-  container.append(branchCard);
-  await fillBranchesCard(branchCard, record, {
-    api, volumeName,
-    chosenLocation: () => {
-      const chosen = renderer.selection;
-      return chosen?.kind === 'annotation' && chosen.key === record.key ? chosen.locationId : null;
-    },
-    // The Morphology card's field and branching, and the density card, leave the same axon out.
-    onAxonChange: () => {
-      metricsCache.delete(record.key);
-      fillMorphology().catch((error) => { if (!superseded()) fail(error); });
-      if (densityCard?.isConnected) {
-        fillDensityCard(densityCard, record, densityOptions)
-          .catch((error) => { if (!superseded()) fail(error); });
+  async function fillAnalyses() {
+    start(morphology);
+    const fillMorphology = async () => {
+      const m = await cellMetrics(record);
+      if (superseded()) return;
+      morphology.replaceChildren(morphology.firstElementChild);
+      morphology.append(kvTable(METRIC_ROWS.map(({ label, help, cell }) => [label, cell(m), help])));
+      if (m.axon?.length) {
+        const note = document.createElement('p');
+        note.className = 'muted';
+        note.textContent = `The axon (from Location ${m.axon.join(', ')} on, set on the Branches card) `
+          + 'is left out of the field, the soma\'s processes and the branching.';
+        morphology.append(note);
       }
-    },
+      morphology.append(howComputed());
+    };
+    try { await fillMorphology(); } catch (error) { if (!superseded()) fail(error); }
+    if (superseded()) return;
+
+    if (all) {
+      start(all);
+      fillLoadedCellsCard(all).catch((error) => { if (!superseded()) fail(error); });
+    }
+
+    start(diameter);
+    try {
+      const result = await api.dendriteDiameter(record.source, record.id);
+      if (superseded()) return;
+      const holder = document.createElement('div');
+      diameter.append(holder);
+      barChart(holder, result.rows, {
+        xKey: 'distance', yKey: 'mean', binWidth: result.bin_width_um,
+        xLabel: 'Distance from soma (µm)', yLabel: 'Mean diameter (µm)', color: record.color,
+      });
+    } catch (error) { if (!superseded()) fail(error); }
+    if (superseded()) return;
+
+    // Segments between branch points, their orders, Sholl, the soma and its
+    // primary dendrites, and the shape of the dendritic and synapse fields, with
+    // the axon left out where a person says it starts (2.95.0; the analysis
+    // plan's A3, A7 and A8).
+    // The Synapse density card (below) is filled again when the axon changes here.
+    const densityOptions = {
+      api, volumeName, iplMethod: currentIplMethod,
+      // Directions from the partners' somas need the partners loaded.
+      loadPartners: (ids) => loadCells(ids.map((id) => ({ source: record.source, id }))),
+    };
+    start(branchCard);
+    await fillBranchesCard(branchCard, record, {
+      api, volumeName,
+      chosenLocation: () => {
+        const chosen = renderer.selection;
+        return chosen?.kind === 'annotation' && chosen.key === record.key ? chosen.locationId : null;
+      },
+      // The Morphology card's field and branching, and the density card, leave the same axon out.
+      onAxonChange: () => {
+        metricsCache.delete(record.key);
+        fillMorphology().catch((error) => { if (!superseded()) fail(error); });
+        if (densityCard.isConnected && !densityCard.classList.contains('queued')) {
+          fillDensityCard(densityCard, record, densityOptions)
+            .catch((error) => { if (!superseded()) fail(error); });
+        }
+      },
+    });
+    if (superseded()) return;
+
+    // getAllLinkedNeurons: every synapse, its partner, its position — the
+    // table the lab exports from MATLAB, with the volume named in the file.
+    start(links);
+    await fillLinkedNeuronsCard(links, record, {
+      api, pick: pickStructure, volumeName, iplMethod: currentIplMethod(),
+      vikingOf: ([x, y, z]) => vikingFromUm({ x, y, z }, pickScale(record)),
+      // ↻ Viking is the row's Update first: the synapses as Viking has them now.
+      updateCell: async () => {
+        await refetchCell(record);
+        return state.neurons.get(record.key) ?? record;
+      },
+    });
+    if (superseded()) return;
+
+    // How far each synapse is from the soma, the first branch point or a chosen
+    // annotation, by synapse type and partner (2026-12-10, a paper revision).
+    start(distances);
+    await fillSynapseDistanceCard(distances, record, {
+      api, volumeName, iplMethod: currentIplMethod,
+      // The annotation chosen in the 3D view (the red marker), if it is on this cell.
+      chosenLocation: () => {
+        const chosen = renderer.selection;
+        return chosen?.kind === 'annotation' && chosen.key === record.key ? chosen.locationId : null;
+      },
+    });
+    if (superseded()) return;
+
+    // Synapses per µm of dendrite, by group, path distance and IPL depth, the
+    // top-down maps, and each synapse's direction from a soma with the Rayleigh
+    // test (2.97.0; the analysis plan's A2 and A6).
+    start(densityCard);
+    await fillDensityCard(densityCard, record, densityOptions);
+    if (superseded()) return;
+
+    // What the cell's inputs and outputs connect to, in counts and shares, by
+    // partner class, label, cell, type or IPL stratum (2.91.0, the literature
+    // review's most reported number), with every loaded cell side by side.
+    const loadedCells = () => [...state.neurons.values()]
+      .map((r) => ({ source: r.source, id: r.id, label: r.label || '' }));
+    start(composition);
+    await fillCompositionCard(composition, record, {
+      api, volumeName, pick: pickStructure, loadedCells, iplMethod: currentIplMethod,
+    });
+    if (superseded()) return;
+
+    // The library's reciprocal synapses (MATLAB's ReciprocalSynapses) and the
+    // Network tab's network in numbers, with MATLAB's Pajek file (2.91.0).
+    start(reciprocal);
+    await fillReciprocalCard(reciprocal, record, { api, volumeName, pick: pickStructure });
+    if (superseded()) return;
+    start(network);
+    await fillNetworkNumbersCard(network, record, { api, volumeName, loadedCells, pick: pickStructure });
+    if (superseded()) return;
+
+    // Type x type connectivity, convergence and divergence, and the partners the
+    // loaded cells share (2.107.0; the analysis plan's B1 to B3).
+    start(byType);
+    await fillTypeConnectivityCard(byType, record, { api, volumeName, loadedCells, pick: pickStructure });
+  }
+}
+
+/**
+ * Bring `target` to the top of the cards, and keep it there while the cards above it
+ * fill and grow, until the person scrolls, touches or clicks the cards, or 30 seconds
+ * pass (2.108.0).  Without it the last card, asked for while the ones above were still
+ * filling, was pushed back out of view by them.
+ */
+function followCard(target) {
+  stopFollowing?.();
+  const scroller = $('analysis-cards');
+  const align = () => { if (target.isConnected) target.scrollIntoView({ block: 'start' }); };
+  const observer = new ResizeObserver(align);
+  for (const node of scroller.children) observer.observe(node);
+  const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+  const stop = () => {
+    observer.disconnect();
+    clearTimeout(timer);
+    for (const type of inputs) scroller.removeEventListener(type, stop);
+    if (stopFollowing === stop) stopFollowing = null;
+  };
+  for (const type of inputs) scroller.addEventListener(type, stop, { passive: true });
+  const timer = setTimeout(stop, 30_000);
+  stopFollowing = stop;
+  align();
+}
+
+/** A heading over one of the Analyses tab's two groups of cards (2.108.0). */
+function groupHeading({ title, note }, group) {
+  const box = document.createElement('div');
+  box.className = 'cards-group';
+  box.dataset.group = group;
+  const h = document.createElement('h2');
+  h.textContent = title;
+  const p = document.createElement('p');
+  p.className = 'muted';
+  p.textContent = note;
+  box.append(h, p);
+  return box;
+}
+
+/** The Analyses tab's Cell box and index (2.108.0), for the cells loaded now. */
+function drawAnalysesHead(record) {
+  fillAnalysesHead({ select: $('analyses-cell'), nav: $('analyses-index') }, {
+    // A record's label is its summary's (what the summary card and the list show).
+    records: [...state.neurons.values()].map((r) => ({
+      key: r.key, id: r.id, source: r.source, label: r.label || r.summary?.label || '',
+    })),
+    key: record?.key ?? null,
+    volumeName,
+    onPick: (key) => { if (state.neurons.has(key)) selectNeuron(key); },
+    onGo: goToAnalysis,
   });
-  if (superseded()) return;
+}
 
-  // getAllLinkedNeurons: every synapse, its partner, its position — the
-  // table the lab exports from MATLAB, with the volume named in the file.
-  const links = card(`Linked neurons — c${record.id} (${volumeName(record.source)})`,
-    { name: 'an-links', open: 'spacious' });
-  links.classList.add('wide');
-  container.append(links);
-  await fillLinkedNeuronsCard(links, record, {
-    api, pick: pickStructure, volumeName, iplMethod: currentIplMethod(),
-    vikingOf: ([x, y, z]) => vikingFromUm({ x, y, z }, pickScale(record)),
-    // ↻ Viking is the row's Update first: the synapses as Viking has them now.
-    updateCell: async () => {
-      await refetchCell(record);
-      return state.neurons.get(record.key) ?? record;
-    },
-  });
-  if (superseded()) return;
-
-  // How far each synapse is from the soma, the first branch point or a chosen
-  // annotation, by synapse type and partner (2026-12-10, a paper revision).
-  const distances = card(`Synapse distance — c${record.id} (${volumeName(record.source)})`,
-    { name: 'an-distance', open: 'spacious' });
-  distances.classList.add('wide');
-  container.append(distances);
-  await fillSynapseDistanceCard(distances, record, {
-    api, volumeName, iplMethod: currentIplMethod,
-    // The annotation chosen in the 3D view (the red marker), if it is on this cell.
-    chosenLocation: () => {
-      const chosen = renderer.selection;
-      return chosen?.kind === 'annotation' && chosen.key === record.key ? chosen.locationId : null;
-    },
-  });
-  if (superseded()) return;
-
-  // Synapses per µm of dendrite, by group, path distance and IPL depth, the
-  // top-down maps, and each synapse's direction from a soma with the Rayleigh
-  // test (2.97.0; the analysis plan's A2 and A6).
-  densityCard = card(`Synapse density and direction — c${record.id} (${volumeName(record.source)})`,
-    { name: 'an-density', open: 'spacious' });
-  densityCard.classList.add('wide');
-  container.append(densityCard);
-  await fillDensityCard(densityCard, record, densityOptions);
-  if (superseded()) return;
-
-  // What the cell's inputs and outputs connect to, in counts and shares, by
-  // partner class, label, cell, type or IPL stratum (2.91.0, the literature
-  // review's most reported number), with every loaded cell side by side.
-  const loadedCells = () => [...state.neurons.values()]
-    .map((r) => ({ source: r.source, id: r.id, label: r.label || '' }));
-  const composition = card(`Input composition — c${record.id} (${volumeName(record.source)})`,
-    { name: 'an-composition', open: 'spacious' });
-  composition.classList.add('wide');
-  container.append(composition);
-  await fillCompositionCard(composition, record, {
-    api, volumeName, pick: pickStructure, loadedCells, iplMethod: currentIplMethod,
-  });
-  if (superseded()) return;
-
-  // The library's reciprocal synapses (MATLAB's ReciprocalSynapses) and the
-  // Network tab's network in numbers, with MATLAB's Pajek file (2.91.0).
-  const reciprocal = card(`Reciprocal synapses — c${record.id} (${volumeName(record.source)})`,
-    { name: 'an-reciprocal', open: 'spacious' });
-  reciprocal.classList.add('wide');
-  container.append(reciprocal);
-  await fillReciprocalCard(reciprocal, record, { api, volumeName, pick: pickStructure });
-  if (superseded()) return;
-  const network = card(`Network of the loaded cells — ${volumeName(record.source)}`,
-    { name: 'an-network', open: 'spacious' });
-  network.classList.add('wide');
-  container.append(network);
-  await fillNetworkNumbersCard(network, record, { api, volumeName, loadedCells, pick: pickStructure });
-  if (superseded()) return;
-
-  // Type x type connectivity, convergence and divergence, and the partners the
-  // loaded cells share (2.107.0; the analysis plan's B1 to B3).
-  const byType = card(`Connectivity by type — ${volumeName(record.source)}`,
-    { name: 'an-types', open: 'spacious' });
-  byType.classList.add('wide');
-  container.append(byType);
-  await fillTypeConnectivityCard(byType, record, { api, volumeName, loadedCells, pick: pickStructure });
+/**
+ * An index button (2.108.0): open card `name` and bring it into view, even while it
+ * waits for the cards above.  Compare groups opens its drawer in Loaded cells too, or
+ * has it opened once the card has made it.
+ */
+function goToAnalysis(name) {
+  const entry = ANALYSES.find((a) => a.name === name);
+  const host = entry && analysisCards.get(entry.within ?? name);
+  if (!host) return;
+  host.fold.set(true);
+  let target = host.node;
+  if (name === 'an-compare') {
+    const drawer = host.node.querySelector('details.compare-groups');
+    if (drawer) {
+      drawer.open = true;
+      target = drawer;
+    } else {
+      openCompareWhenMade = true;
+    }
+  }
+  followCard(target);
+  host.node.classList.remove('arrived');
+  void host.node.offsetWidth;   // restart the outline's fade on a second press
+  host.node.classList.add('arrived');
+  clearTimeout(host.arrivedTimer);
+  host.arrivedTimer = setTimeout(() => host.node.classList.remove('arrived'), 1600);
 }
 
 // -- morphometrics ---------------------------------------------------------
@@ -11200,6 +11304,12 @@ async function fillLoadedCellsCard(node) {
   drawer.append(title);
   node.append(drawer);
   compare = fillCompareGroups(drawer, rows, { api, measures: COMPARE_MEASURES, storage: store });
+  // The index's Compare groups, pressed before this card had made its drawer (2.108.0).
+  if (openCompareWhenMade) {
+    openCompareWhenMade = false;
+    drawer.open = true;
+    followCard(drawer);
+  }
 }
 
 /**
@@ -11434,7 +11544,10 @@ function card(title, fold = null) {
   const h = document.createElement('h3');
   h.textContent = title;
   node.append(h);
-  if (fold) foldCard(node, fold);
+  if (fold) {
+    node.dataset.card = fold.name;
+    analysisCards.set(fold.name, { node, fold: foldCard(node, fold) });
+  }
   return node;
 }
 

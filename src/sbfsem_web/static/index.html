@@ -892,10 +892,16 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
       </div>
 
       <div class="view" id="view-stats">
-        <!-- Every card folds to its title (2.90.0); these fold or open them all. -->
-        <div class="cards-actions">
-          <button type="button" id="analyses-fold-all">Fold all</button>
-          <button type="button" id="analyses-open-all">Open all</button>
+        <!-- The cell the cards describe and an index of the cards in their two groups
+             (2.108.0, analysesindex.js); every card folds to its title (2.90.0), and
+             Fold all and Open all fold or open them all. -->
+        <div class="analyses-head">
+          <label class="analyses-cell">Cell <select id="analyses-cell"></select></label>
+          <nav id="analyses-index" class="analyses-index" aria-label="The analyses"></nav>
+          <div class="cards-actions">
+            <button type="button" id="analyses-fold-all">Fold all</button>
+            <button type="button" id="analyses-open-all">Open all</button>
+          </div>
         </div>
         <div id="analysis-cards" class="cards"></div>
       </div>
