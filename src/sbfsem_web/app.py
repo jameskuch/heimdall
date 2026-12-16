@@ -38,6 +38,7 @@ from sbfsem.service.facade import SbfsemService
 from sbfsem.service.volume_settings import VolumeSettingsStore
 
 from . import sources
+from .activity import ActivityLog, ActivityMiddleware
 from .api.admin import finish_restart
 from .api.admin import router as admin_router
 from .api.routes import router
@@ -715,6 +716,12 @@ def create_app() -> FastAPI:
                     status_code=507,
                 )
         return await call_next(request)
+
+    # What each person asks of the server, for the Settings tab's Activity (an admin's,
+    # 2.94.0).  Added before the login, so it runs inside it and sees who signed in.
+    app.state.activity = ActivityLog()
+    app.add_middleware(ActivityMiddleware, log=app.state.activity, loopback=LOOPBACK_HOSTS,
+                       login_on=lambda: bool(app.state.auth.enabled or app.state.viking.enabled))
 
     # Starlette runs the middleware added LAST outermost.  The login is added after the
     # cap on saved documents, so a caller with no session is answered 401 before the cap

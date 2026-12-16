@@ -22,6 +22,15 @@ export const MODE_LABELS = Object.freeze({
   neighbor: 'Residual field', curvefit: 'Curve fit (retired)', all: 'Field + fit (retired)',
 });
 
+/**
+ * The same, as the switch's chip starts (2.94.0): the chip names the correction it
+ * applied, so a ticked "Viking's section correction" is not read as the curve fit
+ * the Correction log says was retired (the user's report of 2026-12-15).
+ */
+export const MODE_CHIPS = Object.freeze({
+  neighbor: 'residual field', curvefit: 'curve fit (retired)', all: 'field + fit (retired)',
+});
+
 /** The names a correction setting was saved with that are the residual field now. */
 const FIELD_NAMES = new Set(['neighbor', 'residual', 'residualfield', 'field', 'on', 'true', 'yes', '1',
   'curvefit', 'all', 'fieldfit', '2', '3']);
@@ -63,10 +72,11 @@ export const REG_HELP = Object.freeze({
     + 'Position shift draws them.\n\n'
     + 'On: each annotation, outline and synapse moves by the field where it is, on top of the current section '
     + 'transforms; nothing moves where the field has no support. Off: where the transforms put it.\n\n'
-    + 'Until 2026-10-27 the service also ran a curve fit along each of the cell\'s own processes (Curve fit, '
-    + 'and Field + fit), and this viewer used it by default. Viking stopped running it then: on 11 cells the '
-    + 'field alone lined linked outlines up as well (mean overlap 0.792, against 0.791 with the fit) and lost '
-    + 'overlap on a quarter as many. A cell, Look, session or link saved with Curve fit or Field + fit is drawn '
+    + 'This switch is the residual field only; its chip says so. Until 2026-10-27 the service also ran a curve '
+    + 'fit along each of the cell\'s own processes (Curve fit, and Field + fit), and this viewer used it by '
+    + 'default. Viking stopped running it then (service 1.5.0; this viewer stopped asking for it in 2.42.0): '
+    + 'on 11 cells the field alone lined linked outlines up as well (mean overlap 0.792, against 0.791 with the '
+    + 'fit) and lost overlap on a quarter as many. A cell, Look, session or link saved with Curve fit or Field + fit is drawn '
     + 'with the residual field.\n\n'
     + 'The service publishes its own measurement for each volume; whether it has one for this cell is the '
     + 'chip beside this switch, and the last line here.',
@@ -168,7 +178,7 @@ export function correctionChip(sc, { stamp = (t) => String(t) } = {}) {
       + (sc.annotation_watermark ? `, from the annotations as of ${stamp(sc.annotation_watermark)}` : '') + '.',
   ];
   if (sc.note) lines.push(sc.note);
-  return { text: `${n(sc.n_moved)} moved`, warn: !!sc.note, help: lines.join('\n') };
+  return { text: `${MODE_CHIPS[mode] || mode} · ${n(sc.n_moved)} moved`, warn: !!sc.note, help: lines.join('\n') };
 }
 
 /**

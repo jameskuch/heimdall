@@ -103,7 +103,7 @@ test('the correction chip: a count and its facts; "unavailable" with the reason;
   assert.equal(R.correctionChip(null).text, '');
   assert.equal(R.correctionChip({ requested: false, mode: 'off' }).text, '');
   const chip = R.correctionChip(sc, { stamp });
-  assert.equal(chip.text, '2,183 moved');
+  assert.equal(chip.text, 'residual field · 2,183 moved', 'the chip names the correction it applied');
   assert.equal(chip.warn, false);
   for (const fact of ['Residual field · InferiorMonkey · SliceToVolume1 · built <2026-10-01T00:00:00Z>',
     '2,183 of 2,434 annotations moved', 'median 0.11 · 95% 0.56 · max 3.99 µm', '2,300 corrected by Viking',
@@ -112,6 +112,7 @@ test('the correction chip: a count and its facts; "unavailable" with the reason;
   }
   assert.match(R.correctionChip({ ...sc, mode: 'curvefit' }).help, /^Curve fit \(retired\) · /,
     'a cell read from a file saved under the fit says the fit, and that it is retired');
+  assert.equal(R.correctionChip({ ...sc, mode: 'all' }).text, 'field + fit (retired) · 2,183 moved');
   const cached = R.correctionChip({ ...sc, note: 'The service is not answering; offsets kept from before (x)' });
   assert.equal(cached.warn, true);
   assert.match(cached.help, /offsets kept from before/);

@@ -16,6 +16,12 @@
 //   Correction log  a line per loaded cell with its time (/api/correction-log), the
 //                   annotations Viking's curve fit pulled and the outlines it moved, saved
 //                   as .txt or .csv, and able to move into a window of its own (popout.js)
+//   Activity        an admin's (2.94.0): who is asking the server what, live: a line per
+//                   person, the builds each one started, and the latest requests
+//                   (/api/admin/activity), asked every 2 s while it is open
+//
+// Each section's bar says whose it is (SCOPES, 2.94.0): yours, this browser's, or
+// everyone's, as the user asked of the Correction log and the Volumes on 2026-12-15.
 //
 // The rules are pure and exported, so node can test them (tests/js/test_settings.mjs);
 // SettingsPanel is the view, and touches the page only when it is shown.
@@ -341,7 +347,8 @@ export function activeBuildLines(builds) {
       ? `running ${formatDuration(j.seconds)}${j.stage ? `: ${j.stage}` : ''}`
       : `waiting ${formatDuration(j.seconds)}${j.waiting === 'memory' ? ' for memory'
         : j.waiting === 'machine' ? ' for the machine' : ''}`;
-    return { text: `${j.label || 'a build'}${what} · ${state}`, title: `About ${j.weight_mb} MB at its peak`, status: j.status };
+    const who = (j.users || []).length ? ` · ${j.users.join(', ')}` : '';
+    return { text: `${j.label || 'a build'}${what} · ${state}${who}`, title: `About ${j.weight_mb} MB at its peak`, status: j.status };
   });
 }
 
@@ -806,11 +813,23 @@ export function outlineRuleText(rule = OUTLINE_RULE) {
     + 'what the same move takes from a circle of its area lying on a copy of itself.';
 }
 
-/** Why the log lists no cell corrected now: Viking's service no longer runs the fit (2026-10-27). */
-export const NO_FIT_NOW = 'Viking’s corrections service no longer runs a curve fit: it removed the fit as a '
-  + 'default on 2026-10-27, after the field alone measured as good on 11 cells, and this viewer has asked for the '
-  + 'residual field alone since, which pulls nothing this way. So no cell corrected now is checked; a cell read '
-  + 'from a file saved before then, under Curve fit or Field + fit, still is.';
+/**
+ * Why the log lists no cell corrected now: Viking's service no longer runs the fit (2026-10-27).
+ * Said again in 2.94.0 after the user read the cell's ticked "Viking's section correction" as
+ * the fit still on (2026-12-15): it names the switch, says what it is now and when the fit went.
+ */
+export const NO_FIT_NOW = 'Viking’s corrections service stopped running its curve fit on 2026-10-27 (service '
+  + '1.5.0), and this viewer has not asked for it since 2.42.0. This log looks for one flaw of that fit: it pulled '
+  + 'a thin process toward a much wider annotation linked to it. The section correction cells get now, '
+  + '“Viking’s section correction” in each cell’s Registration section (its chip says “residual field”), is '
+  + 'Viking’s residual field alone, with no curve fit, so those cells are listed here as not checked. Only a cell '
+  + 'read from a file saved under Curve fit or Field + fit before then is checked.';
+
+/** What *Wider by at least* is: the log's line under it, and its label's hover. */
+export const RATIO_HELP = 'Wider by at least: a pull is listed only when the annotation it moved toward is at least '
+  + 'this many times as wide as the one it moved. It sets only what this log (and a cell’s pull list) shows, and '
+  + 'only a cell corrected with the curve fit has pulls; it does not change Viking’s correction, which takes no '
+  + `such setting. Default ${RATIO_LIMITS.fallback}×; kept in this browser.`;
 
 /** What the pull line's hover says about the bug (the log's card says it at more length). */
 export const PULLS_HELP = 'Viking’s section correction (Curve fit, or Field + fit) takes a soma’s or a large '
@@ -1136,6 +1155,160 @@ const NOTE_KEY = 'sbfsem.settings.note';
 export const SERVER_POLL_MS = 5000;
 export const SERVER_SERIES = 60;
 
+/**
+ * Whose each section is, as a tag at the right of its bar, with a hover saying more (2.94.0:
+ * the user asked whether the Correction log and the Volumes were theirs alone).
+ */
+export const SCOPES = Object.freeze({
+  server: { text: 'everyone', help: 'The server everyone using this site shares: what it says is the same for '
+    + 'everyone, and its tools (an admin’s) act for everyone' },
+  you: { text: 'you', help: 'Your account, and your own choices, kept in this browser: another browser or '
+    + 'computer starts with its own' },
+  browser: { text: 'this browser', help: 'This browser only: what it has cached and saved of this site' },
+  volumes: { text: 'everyone', help: 'The same for everyone who may open the volume: what Viking says, and the '
+    + 'defaults a Reviewer on it or a site admin set. Which volumes are listed is your account’s. Flip Z and '
+    + 'Placement may also be set for yourself alone, in Display & context → Volumes' },
+  'correction-log': { text: 'everyone’s cells', help: 'Every cell loaded on this server, by anyone, in the '
+    + 'volumes you may open. Its ratio is yours, kept in this browser' },
+  activity: { text: 'everyone · admin', help: 'Every person’s requests and builds on this server since it last '
+    + 'started, held in its memory only; only a site admin sees this' },
+});
+
+// -- activity (an admin's, 2.94.0) ---------------------------------------------------
+
+/** How often the Activity section asks while it is open and the tab shown. */
+export const ACTIVITY_POLL_MS = 2000;
+/** How many requests it asks for. */
+export const ACTIVITY_LIMIT = 300;
+
+/** Who sent a request, or who a person is, in words: the name, else what kind of caller. */
+export function whoText(user, origin) {
+  if (user) return user;
+  return { machine: 'this machine', guest: 'not signed in', open: 'no sign-in' }[origin] || '—';
+}
+
+/** "now", "12 s ago", "3 min 5 s ago". */
+export function agoText(seconds) {
+  if (!Number.isFinite(seconds)) return '—';
+  return seconds < 1.5 ? 'now' : `${formatDuration(seconds)} ago`;
+}
+
+/** "14:03:21", local, from seconds since 1970; '—' for none. */
+export function clockText(epochS) {
+  if (!Number.isFinite(epochS)) return '—';
+  const d = new Date(epochS * 1000);
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+/**
+ * The people table: a row per person, the latest seen first, as the server ordered them:
+ * `{ key, who, lastSeen, recent, inFlight, builds, cells, cellsTitle, last, title, idle }`.
+ * `idle` when not seen in the last five minutes.  `key` is what `?user=` takes.
+ */
+export function activityPeople(report) {
+  const now = report?.now ?? Date.now() / 1000;
+  const active = report?.builds?.active || [];
+  return (report?.people || []).map((p) => {
+    const mine = p.user ? active.filter((b) => (b.users || []).includes(p.user)) : [];
+    const running = mine.filter((b) => b.status === 'running').length;
+    const waiting = mine.length - running;
+    const cells = p.cells || [];
+    return {
+      key: p.user || p.origin,
+      who: whoText(p.user, p.origin),
+      lastSeen: agoText(now - p.last_seen),
+      idle: now - p.last_seen > 300,
+      recent: p.recent ?? 0,
+      inFlight: p.in_flight ?? 0,
+      builds: mine.length ? `${running} running${waiting ? `, ${waiting} waiting` : ''}` : '—',
+      cells: cells.length ? cells.slice(0, 4).join(', ') + (cells.length > 4 ? ` +${cells.length - 4}` : '') : '—',
+      cellsTitle: cells.length ? `Latest first: ${cells.join(', ')}` : 'No cell asked for yet',
+      last: p.last || '—',
+      title: `${p.requests} request${p.requests === 1 ? '' : 's'} and ${p.polls} poll${p.polls === 1 ? '' : 's'} `
+        + `since ${clockText(p.first_seen)}; ${p.refused} refused (4xx), ${p.failed} failed (5xx)`,
+    };
+  });
+}
+
+const JOB_KINDS = Object.freeze({ mesh: 'render', grid: 'move grid', deviation: 'error map', diff: 'difference',
+  report: 'report' });
+
+/** A job's state in words: what it is doing or waiting for, or how it ended. */
+function jobState(j) {
+  if (j.status === 'running') {
+    const count = Number.isFinite(j.done) && Number.isFinite(j.total) ? ` ${j.done.toLocaleString('en-US')} of `
+      + `${j.total.toLocaleString('en-US')}` : '';
+    return `${j.stop_asked ? 'stopping' : 'running'}${j.stage ? `: ${j.stage}${count}` : ''}`;
+  }
+  if (j.status === 'queued') {
+    return `waiting for ${j.waiting === 'memory' ? 'memory' : j.waiting === 'machine' ? 'the machine' : 'a worker'}`;
+  }
+  if (j.status === 'error') return `failed${j.stage ? ` during ${j.stage}` : ''}`;
+  if (j.status === 'cancelled') return 'stopped';
+  return 'done';
+}
+
+/**
+ * The builds table: every queued and running job, oldest first, then the ones that
+ * ended, newest first: `{ id, who, what, kind, state, time, when, mb, status, ended, title }`.
+ * `who` the names that asked (a job two people asked for is one build).
+ */
+export function activityBuilds(report) {
+  const b = report?.builds || {};
+  const now = b.now ?? report?.now ?? Date.now() / 1000;
+  const row = (j, ended) => ({
+    id: j.id,
+    who: (j.users || []).length ? j.users.join(', ') : 'this machine or no sign-in',
+    what: j.label || 'a build',
+    kind: JOB_KINDS[j.kind] || j.kind,
+    state: jobState(j),
+    status: j.status,
+    ended,
+    time: formatDuration(j.started != null ? j.run_s : j.waited_s),
+    when: ended ? agoText(now - (j.finished ?? now)) : clockText(j.created),
+    mb: Number.isFinite(j.weight_mb) ? j.weight_mb.toLocaleString('en-US') : '—',
+    title: [`Job ${j.id}, asked for at ${clockText(j.created)}`,
+      j.waited_s ? `waited ${formatDuration(j.waited_s)} before it started` : '',
+      j.waiters > 1 && !ended ? `${j.waiters} requests waiting on it` : '',
+      j.detail ? `The server said: ${j.detail}` : ''].filter(Boolean).join('; '),
+  });
+  return [...(b.active || []).map((j) => row(j, false)), ...(b.ended || []).map((j) => row(j, true))];
+}
+
+/**
+ * The requests, as lines: those in flight first (the longest waiting first), then the
+ * latest answered, newest first: `{ id, time, who, what, status, ms, kind, flying, bad, title }`.
+ */
+export function activityRequests(report) {
+  const now = report?.now ?? Date.now() / 1000;
+  const line = (e, flying) => ({
+    id: e.id,
+    time: clockText(e.at),
+    who: whoText(e.user, e.origin),
+    what: `${e.method} ${e.path}${e.query ? `?${e.query}` : ''}`,
+    status: flying ? '…' : String(e.status ?? '—'),
+    ms: flying ? formatDuration(now - e.at) : (Number.isFinite(e.ms) ? `${Math.round(e.ms).toLocaleString('en-US')} ms` : '—'),
+    kind: e.kind,
+    flying,
+    bad: !flying && e.status >= 400,
+    title: flying ? `Waiting for its answer for ${formatDuration(now - e.at)}`
+      : `Answered ${e.status} after ${Number.isFinite(e.ms) ? Math.round(e.ms) : '?'} ms (to the answer’s first line)`,
+  });
+  return [...(report?.in_flight || []).map((e) => line(e, true)), ...(report?.recent || []).map((e) => line(e, false))];
+}
+
+/** The Activity section's folded line. */
+export function activitySummary(report) {
+  if (!report) return '';
+  const now = report.now ?? Date.now() / 1000;
+  const people = (report.people || []).filter((p) => p.user && now - p.last_seen <= 300).length;
+  const active = report.builds?.active || [];
+  const running = active.filter((j) => j.status === 'running').length;
+  return [`${people} signed in and active in the last 5 min`,
+    `${running} building, ${active.length - running} waiting`,
+    `${(report.in_flight || []).length} request${(report.in_flight || []).length === 1 ? '' : 's'} in flight`].join(' · ');
+}
+
 function browserStore(name) {
   try {
     const store = window[name];
@@ -1218,9 +1391,19 @@ export class SettingsPanel {
     this.shown = false;
     clearInterval(this.pollTimer);
     this.pollTimer = 0;
+    clearInterval(this.activityTimer);
+    this.activityTimer = 0;
   }
 
   _startPolling() {
+    if (!this.activityTimer) {
+      // The Activity section's own, faster: only while it is open (or in its window) and the server
+      // says this is an admin.
+      this.activityTimer = setInterval(() => {
+        if (!this.shown || document.hidden || this.activityAsking || this.activityPaused) return;
+        if (this._activityVisible()) this._refreshActivity();
+      }, ACTIVITY_POLL_MS);
+    }
     if (this.pollTimer) return;
     this.pollTimer = setInterval(() => {
       // Not while the browser's tab is hidden, nor while a server call is still out.
@@ -1252,13 +1435,23 @@ export class SettingsPanel {
     this._section('volumes', 'Volumes', this._buildVolumes(), { open: 'spacious', className: 'settings-volumes' });
     this._section('correction-log', 'Correction log', this._buildLog(),
       { open: 'spacious', className: 'settings-log-section', id: 'correction-log', popout: !!this.panels });
+    // An admin's: hidden until the server says this is one (_drawAccount).
+    const activity = this._section('activity', 'Activity', this._buildActivity(),
+      { open: 'true', className: 'settings-activity', id: 'settings-activity', popout: !!this.panels });
+    activity.section.hidden = !this.me?.admin;
+    activity.onToggle = (open) => { if (open && this.shown) this._refreshActivity(); };
     this._summaries();
   }
 
-  /** A section that folds to its title and a line saying what is in it (drawer.js). */
+  /**
+   * A section that folds to its title and a line saying what is in it (drawer.js), with a tag
+   * at the right of its bar saying whose it is (SCOPES).
+   */
   _section(name, title, children, { open, className, id = null, popout = false, parent = this.root }) {
+    const scope = SCOPES[name];
     const { section, body } = makeDrawer(document, {
       name: `settings-${name}`, title, open, popout, id, className: `card settings-section ${className}`,
+      extra: scope ? [el('span', { class: 'settings-scope', text: scope.text, title: scope.help })] : [],
     });
     body.append(...children);
     parent.append(section);
@@ -1671,6 +1864,131 @@ export class SettingsPanel {
     return this.failureSelect ? this.failureSelect.value === 'mark' : expertRender(browserStore('localStorage'));
   }
 
+  // -- activity (an admin's, 2.94.0) ---------------------------------------------------
+
+  _buildActivity() {
+    this.activityLive = el('p', { class: 'settings-text muted settings-live' });
+    this.activityWho = el('select', { id: 'settings-activity-who', 'aria-label': 'Whose requests to list',
+      onchange: () => this._refreshActivity() }, [el('option', { value: '', text: 'Everyone' })]);
+    this.activityPolls = el('input', { type: 'checkbox', id: 'settings-activity-polls',
+      onchange: () => this._refreshActivity() });
+    this.activityPause = el('button', { type: 'button', text: 'Pause', 'aria-pressed': 'false',
+      title: 'Stop asking the server, to read the lists as they are', onclick: () => this._toggleActivityPause() });
+    this.activityPeopleBody = el('tbody');
+    this.activityBuildBody = el('tbody');
+    this.activityLines = el('div', { class: 'settings-activity-lines', role: 'log',
+      'aria-label': 'Requests, newest first' });
+    this.activityStatus = el('p', { class: 'settings-text muted', role: 'status' });
+    const head = (names) => el('thead', {}, el('tr', {}, names.map(([t, help]) => el('th', { text: t, title: help || null }))));
+    return [
+      el('p', { class: 'settings-text', text: 'Who is asking this server what, as it happens: a line per person, '
+        + 'the builds each one started, and the latest requests. Kept in the server’s memory since it last started '
+        + '(a restart or a deploy clears it); the access log on the server is the lasting record.' }),
+      this.activityLive,
+      el('div', { class: 'row settings-actions' }, [
+        el('label', { for: 'settings-activity-who', text: 'Requests of' }), this.activityWho,
+        el('label', { class: 'check', title: 'Also list what a page asks again on a timer: a build’s progress, '
+          + 'the build stamp, this tab’s own' }, [this.activityPolls, ' Show polls']),
+        this.activityPause,
+        el('button', { type: 'button', text: 'Refresh', onclick: () => this._refreshActivity() }),
+      ]),
+      el('h4', { text: 'People' }),
+      el('div', { class: 'settings-scroll' }, el('table', { class: 'settings-table settings-activity-people' }, [
+        head([['Person'], ['Last seen'], ['Last 5 min', 'Requests in the last five minutes, polls not counted'],
+          ['Waiting', 'Requests waiting for their answer now'], ['Builds', 'Builds they asked for, running and waiting'],
+          ['Cells', 'The cells they asked about, the latest first'], ['Last request']]),
+        this.activityPeopleBody,
+      ])),
+      el('h4', { text: 'Builds' }),
+      el('div', { class: 'settings-scroll settings-activity-builds' }, el('table', { class: 'settings-table settings-activity-jobs' }, [
+        head([['Asked for', 'When it was asked for; for one that ended, how long ago it ended'], ['By'], ['What'],
+          ['Kind'], ['State'], ['Time', 'How long it has run (or ran); for one waiting, how long it has waited'],
+          ['MB', 'Its estimated peak memory']]),
+        this.activityBuildBody,
+      ])),
+      el('h4', { text: 'Requests' }),
+      el('div', { class: 'settings-log-scroll settings-activity-scroll' }, this.activityLines),
+      this.activityStatus,
+    ];
+  }
+
+  /** Whether the Activity section can be seen: an admin's, open or in a window of its own. */
+  _activityVisible() {
+    const d = this.drawers?.activity;
+    return !!(this.me?.admin && d && !d.section.hidden && (d.isOpen || d.popped));
+  }
+
+  _toggleActivityPause() {
+    this.activityPaused = !this.activityPaused;
+    this.activityPause.textContent = this.activityPaused ? 'Resume' : 'Pause';
+    this.activityPause.setAttribute('aria-pressed', String(this.activityPaused));
+    if (!this.activityPaused) this._refreshActivity();
+    else this.activityLive.textContent = `Paused at ${new Date().toLocaleTimeString('en-US', { hour12: false })}: `
+      + 'Resume to ask again.';
+  }
+
+  async _refreshActivity() {
+    if (!this.me?.admin || this.activityAsking) return;
+    this.activityAsking = true;
+    const asked = performance.now();
+    try {
+      const report = await this.api.adminActivity({ polls: this.activityPolls.checked,
+        user: this.activityWho.value || null, limit: ACTIVITY_LIMIT });
+      this._drawActivity(report, Math.round(performance.now() - asked));
+    } catch (error) {
+      this.activityStatus.textContent = `No answer: ${error.message}. Asked again in ${ACTIVITY_POLL_MS / 1000} s.`;
+    } finally {
+      this.activityAsking = false;
+    }
+  }
+
+  _drawActivity(report, ms) {
+    this.activityReport = report;
+    if (!this.activityPaused) {
+      this.activityLive.textContent = `Live: asked every ${ACTIVITY_POLL_MS / 1000} s while open · last `
+        + `${new Date().toLocaleTimeString('en-US', { hour12: false })}, answered in ${ms} ms · kept since `
+        + `${clockText(report.since)}${report.ring_from ? `, requests from ${clockText(report.ring_from)}` : ''}`;
+    }
+    this.activityStatus.textContent = '';
+    // The person list: everyone seen, the one chosen kept even when gone.
+    const people = activityPeople(report);
+    const chosen = this.activityWho.value;
+    const options = [el('option', { value: '', text: 'Everyone' }),
+      ...people.map((p) => el('option', { value: p.key, text: p.who }))];
+    if (chosen && !people.some((p) => p.key === chosen)) options.push(el('option', { value: chosen, text: chosen }));
+    this.activityWho.replaceChildren(...options);
+    this.activityWho.value = chosen;
+    this.activityPeopleBody.replaceChildren(...(people.length ? people.map((p) => el('tr', {
+      class: p.idle ? 'muted' : null, title: p.title, 'data-person': p.key,
+    }, [
+      el('td', {}, el('button', { type: 'button', class: 'link-btn', text: p.who,
+        title: `List only ${p.who}’s requests`, onclick: () => { this.activityWho.value = p.key; this._refreshActivity(); } })),
+      el('td', { text: p.lastSeen }),
+      el('td', { class: 'num', text: String(p.recent) }),
+      el('td', { class: 'num', text: String(p.inFlight) }),
+      el('td', { text: p.builds }),
+      el('td', { text: p.cells, title: p.cellsTitle }),
+      el('td', { class: 'settings-activity-path', text: p.last }),
+    ])) : [el('tr', {}, el('td', { colspan: 7, class: 'muted', text: 'Nobody has asked anything since the server started.' }))]));
+    const builds = activityBuilds(report);
+    this.activityBuildBody.replaceChildren(...(builds.length ? builds.map((b) => el('tr', {
+      class: `settings-job ${b.status}${b.ended ? ' ended' : ''}`, title: b.title, 'data-job': b.id,
+    }, [
+      el('td', { text: b.when }), el('td', { text: b.who }), el('td', { text: b.what }), el('td', { text: b.kind }),
+      el('td', { text: b.state }), el('td', { class: 'num', text: b.time }), el('td', { class: 'num', text: b.mb }),
+    ])) : [el('tr', {}, el('td', { colspan: 7, class: 'muted', text: 'No build since the server started.' }))]));
+    const lines = activityRequests(report);
+    this.activityLines.replaceChildren(...(lines.length ? lines.map((l) => el('div', {
+      class: `settings-activity-line ${l.kind}${l.flying ? ' flying' : ''}${l.bad ? ' bad' : ''}`, title: l.title,
+    }, [
+      el('time', { text: l.time }), el('span', { class: 'settings-activity-who', text: l.who }),
+      el('span', { class: 'settings-activity-status', text: l.status }),
+      el('span', { class: 'settings-activity-ms', text: l.ms }),
+      el('span', { class: 'settings-activity-path', text: l.what }),
+    ])) : [el('div', { class: 'muted', text: 'No request to list.' })]));
+    this.drawers?.activity?.summary(activitySummary(report));
+  }
+
   _buildLog() {
     this.ratio = savedRatio(browserStore('localStorage'));
     this.ratioInput = el('input', {
@@ -1701,7 +2019,7 @@ export class SettingsPanel {
           + 'annotation in the 3D view; ↗ shows it in Viking.' }),
       ]),
       el('div', { class: 'row settings-actions' }, [
-        el('label', { for: 'correction-log-ratio', text: 'Wider by at least' }),
+        el('label', { for: 'correction-log-ratio', text: 'Wider by at least', title: RATIO_HELP }),
         this.ratioInput,
         el('span', { class: 'settings-unit', text: '×' }),
         el('button', { type: 'button', text: 'Refresh', onclick: () => this._refreshLog() }),
@@ -1710,9 +2028,7 @@ export class SettingsPanel {
         el('button', { type: 'button', text: 'Save .csv', title: 'A row per cell, for a spreadsheet',
           onclick: () => this._saveLog('csv') }),
       ]),
-      el('p', { class: 'settings-text muted', id: 'correction-log-ratio-help', text: 'This ratio sets only what this '
-        + 'log lists. It does not change Viking’s correction: the corrections service does not take one yet. '
-        + `Default ${RATIO_LIMITS.fallback}×; kept in this browser.` }),
+      el('p', { class: 'settings-text muted', id: 'correction-log-ratio-help', text: RATIO_HELP }),
       this.logStatus,
       el('div', { class: 'settings-log-scroll' }, [this.logLines, this.logBody]),
     ];
@@ -1849,7 +2165,12 @@ export class SettingsPanel {
       ? `${pulled} pull${pulled === 1 ? '' : 's'} toward an annotation ${formatRatio(view.ratio)} as wide or wider, `
         + `and ${off} traced outline${off === 1 ? '' : 's'} moved off the outlines linked to them, `
         + `in ${view.checked.length} loaded cell${view.checked.length === 1 ? '' : 's'} with a curve fit.`
-      : 'No cell loaded on this server has a curve-fit correction (see above).';
+      : 'No cell loaded on this server was corrected with the curve fit, so none was checked: the residual '
+        + 'field they have moves nothing this way.';
+    // The ratio filters pulls, and only a curve-fit cell has any: greyed out until one is loaded.
+    this.ratioInput.disabled = !view.checked.length;
+    this.ratioInput.title = view.checked.length ? '' : 'Only for a cell corrected with the retired curve fit; '
+      + 'none is loaded on this server';
     const blocks = [];
     if (view.checked.length) {
       const head = el('tr', {}, ['Volume', 'Cell', 'Mode', 'Service', 'Location', 'Z', 'r µm', 'Moved µm',
@@ -2046,6 +2367,11 @@ export class SettingsPanel {
           return;
         }
         this._drawAccount();
+        const activity = this.drawers?.activity;
+        if (activity) {
+          activity.section.hidden = !this.me.admin;
+          if (this.me.admin && this._activityVisible()) this._refreshActivity();
+        }
       }
       const asked = performance.now();
       let status;
