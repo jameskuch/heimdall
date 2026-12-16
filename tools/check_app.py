@@ -4111,11 +4111,6 @@ def worstspots(c: Chrome, r: Report, ctx):
             shown['open'] and 0 < shown['rows'] <= 10 and shown['other'] and shown['label'] == 'Worst spots ▾'
             and shown['first'] and shown['first'].startswith('1. too ') and ' µm³ · to ' in shown['first']
             and shown['inPane'], shown)
-    # 2.152.0: the same spots as numbered pins in that pane only.
-    pins = js(c, f"""{COMPARE}.panes.map((p) => {{ const g = p.renderer.errorPins.get(p.layers[0].key);
-        return g ? g.userData.pins : 0; }})""")
-    r.check('the open list\'s spots are numbered pins in its pane, one a row, and none in the other pane',
-            pins[0] == shown['rows'] and pins[1] == 0, pins)
     # A row flies there: every pane (Sync cameras) ends with its target on the spot and turns about it.
     click(*center(f"{hide}.list.querySelector('button[data-spot]')"))
     flown = c.wait_for(f"""(() => {{ const v = {COMPARE}, s = v.panes[0].layers[0].deviation.signed_spots[0].xyz;
@@ -4127,36 +4122,12 @@ def worstspots(c: Chrome, r: Report, ctx):
             'saying which', flown and status.startswith('Pane 1: worst spot 1, too '), status)
     current = js(c, f"{hide}.list.querySelector('button[aria-current=\"true\"]')?.dataset.spot")
     r.check('the row flown to stays marked', current == '1', current)
-    # A click on a pin in the pane is its row's click: a pin other than the first, where nothing covers it.
-    free = js(c, f"""(() => {{ const p = {COMPARE}.panes[0], R = p.renderer, g = R.errorPins.get(p.layers[0].key);
-        const rect = R.webgl.domElement.getBoundingClientRect(); const out = [];
-        g.updateMatrixWorld(true);
-        g.children.forEach((pt, i) => {{ const v = pt.geometry.getAttribute('position');
-          const w = new pt.position.constructor(v.getX(0), v.getY(0), v.getZ(0)).applyMatrix4(pt.matrixWorld).project(R.camera);
-          const x = rect.left + (w.x + 1) / 2 * rect.width, y = rect.top + (1 - w.y) / 2 * rect.height;
-          if (i > 0 && document.elementFromPoint(x, y) === R.webgl.domElement && R.errorPinAt(x, y)?.index === i)
-            out.push({{ i, x, y, rank: p.layers[0].pinRows[i].rank }}); }});
-        return out; }})()""")
-    by_pin = None
-    if free:
-        click(free[0]['x'], free[0]['y'])
-        c.wait_for(f"{hide}.list.querySelector('button[aria-current=\"true\"]')?.dataset.spot === '{free[0]['rank']}'", 10)
-        # The flight eases in over 1.4 s and says where it went when it gets there.
-        c.wait_for(f"(document.querySelector('#compare-status')?.textContent || '')"
-                   f".startsWith('Pane 1: worst spot {free[0]['rank']},')", 15)
-        by_pin = {'current': js(c, f"{hide}.list.querySelector('button[aria-current=\"true\"]')?.dataset.spot"),
-                  'status': js(c, "document.querySelector('#compare-status')?.textContent || ''"),
-                  'want': str(free[0]['rank'])}
-    r.check('a click on a pin in the pane marks its row and flies there, as the row does',
-            by_pin is not None and by_pin['current'] == by_pin['want']
-            and by_pin['status'].startswith(f"Pane 1: worst spot {by_pin['want']}, too "), {'free': free, 'by_pin': by_pin})
     # Hide within leaves out the spots whose worst is nearer than it.
     js(c, f"{COMPARE}.setErrorThreshold(Math.max(...{COMPARE}.panes[0].layers[0].deviation.signed_spots.map((s) => s.max)) * 0.999)")
     left = js(c, f"""(() => {{ const l = {hide}.list; return {{ rows: l.querySelectorAll('button[data-spot]').length,
         note: l.querySelector('li.note')?.textContent || '' }}; }})()""")
-    left['pins'] = js(c, f"{COMPARE}.panes[0].renderer.errorPins.get({COMPARE}.panes[0].layers[0].key)?.userData.pins ?? 0")
-    r.check('Hide within at the worst spot\'s worst leaves only it, row and pin, and says how many it left out',
-            left['rows'] == 1 and left['pins'] == 1 and 'nearer than' in left['note'], left)
+    r.check('Hide within at the worst spot\'s worst leaves only it, and says how many it left out',
+            left['rows'] == 1 and 'nearer than' in left['note'], left)
     js(c, f'{COMPARE}.setErrorThreshold(0)')
     c.wait_for("""(() => { try { return Object.values(JSON.parse(localStorage.getItem('sbfsem:compare-settings')))
         .some((s) => s.panes?.[0]?.spots === true && s.errorThreshold === 0); } catch (e) { return false; } })()""", 5)
@@ -4712,12 +4683,13 @@ def rendererror(c: Chrome, r: Report, ctx):
             and stepped['section'] > opened['section'] and stepped['line']
             and closed['hidden'] and not closed['line'] and not closed['open'],
             {'opened': opened, 'stepped': stepped, 'closed': closed})
-    # 2.139.0: the worst spots as numbered pins and a list; a row flies there and brings the Section view.
-    spots = f"""(() => {{ const E = {ERRMAP}; const g = window.sbfsem.renderer.errorPins.get({k});
+    # 2.139.0: the worst spots as a list; a row flies there and brings the Section view.  (Drawn as pins on the
+    # cell too until 2.157.0: none must be drawn now.)
+    spots = f"""(() => {{ const E = {ERRMAP};
         const rows = [...document.querySelectorAll('.render-error-legend .worst-spots li')];
-        const first = g?.children[0]; const R = window.sbfsem.renderer;
-        return {{ open: E.spotsOpen, pins: g?.userData.pins ?? 0, size: first?.material.size ?? 0,
-          ratio: R.webgl.getPixelRatio(), depth: first?.material.depthTest ?? null,
+        const R = window.sbfsem.renderer;
+        return {{ open: E.spotsOpen, drawn: 'errorPins' in R,
+          shown: !document.querySelector('.render-error-legend .worst-spots')?.hidden,
           rows: rows.filter((li) => li.querySelector('button')).map((li) => li.textContent),
           notes: rows.filter((li) => !li.querySelector('button')).map((li) => li.textContent),
           current: document.querySelector('.render-error-legend .worst-spots [aria-current]')?.textContent ?? null,
@@ -4739,52 +4711,20 @@ def rendererror(c: Chrome, r: Report, ctx):
         const s = c.spots.find((x) => !x.between) || c.spots[0]; const w = R.toWorld(s.xyz, c.record.source);
         const t = R.controls.target; return Math.hypot(t.x - w[0], t.y - w[1], t.z - w[2]) < 0.05; }})()""", 30)
     flown = js(c, spots)
-    # 2.146.0: a click on a pin in the 3D view is its row's click.  The last pin, where no panel covers it.
-    pin_at = f"""(() => {{ const R = window.sbfsem.renderer; const g = R.errorPins.get({k});
-        const rect = R.webgl.domElement.getBoundingClientRect(); const out = [];
-        g.updateMatrixWorld(true);
-        g.children.forEach((p, i) => {{ const v = p.geometry.getAttribute('position');
-          const w = new p.position.constructor(v.getX(0), v.getY(0), v.getZ(0)).applyMatrix4(p.matrixWorld).project(R.camera);
-          const x = rect.left + (w.x + 1) / 2 * rect.width; const y = rect.top + (1 - w.y) / 2 * rect.height;
-          const top = document.elementFromPoint(x, y);
-          if (top === R.webgl.domElement && R.errorPinAt(x, y)?.index === i) out.push({{ i, x, y }}); }});
-        return out; }})()"""
-    js(c, "(() => { window.sbfsem.renderer.resetView(); return true; })()")
-    c.settle(3)
-    free = js(c, pin_at)
-    by_pin = None
-    if free:
-        target = free[-1]
-        c.send('Input.dispatchMouseEvent', type='mouseMoved', x=target['x'], y=target['y'], button='none', buttons=0)
-        c.settle(1)
-        cursor = js(c, "window.sbfsem.renderer.webgl.domElement.style.cursor")
-        click(target['x'], target['y'])
-        c.settle(1)
-        by_pin = js(c, f"""(() => {{ const E = {ERRMAP}; return {{ n: E.spotAt?.n ?? null,
-            current: document.querySelector('.render-error-legend .worst-spots [aria-current]')?.dataset.spot ?? null,
-            selection: !!window.sbfsem.renderer.selection }}; }})()""")
-        by_pin.update(cursor=cursor, want=target['i'] + 1)
-    r.check('a click on a pin in the 3D view is its row\'s click: the pointer turns to a hand over it, the click '
-            'marks that row and flies there, and selects nothing',
-            by_pin is not None and by_pin['cursor'] == 'pointer' and by_pin['n'] == by_pin['want']
-            and by_pin['current'] == str(by_pin['want']) and not by_pin['selection'],
-            {'free': free, 'by_pin': by_pin})
     click(*center("document.querySelector('.render-error-legend .section-toggle')"))
     click(*center("document.querySelector('.render-error-legend .spots-toggle')"))
     c.settle(1)
     unpinned = js(c, spots)
-    near = lambda a, b: sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5 < 0.05  # noqa: E731
-    r.check('Spots, in the legend, pins the worst spots on the cell with numbers, 20 px discs over everything, and '
-            'lists them; a row flies to its pin, is marked, and brings the section it lies on to the Section view; Spots again '
-            'takes the pins away',
-            no_pins['pins'] == 0 and not no_pins['open']
-            and pinned['open'] and 0 < pinned['pins'] <= 10 and pinned['pins'] == len(pinned['rows'])
-            and pinned['rows'][0].startswith('1. ') and abs(pinned['size'] - 20 * pinned['ratio']) < 1e-6
-            and pinned['depth'] is False
+    near = lambda a, b: sum((x - y) ** 2 for x, y in zip(a, b, strict=True)) ** 0.5 < 0.05  # noqa: E731
+    r.check('Spots, in the legend, lists the worst spots, numbered, with nothing drawn on the cell; a row flies to its '
+            'spot, is marked, and brings the section it lies on to the Section view; Spots again closes the list',
+            not no_pins['open'] and not no_pins['shown'] and not no_pins['drawn']
+            and pinned['open'] and pinned['shown'] and 0 < len(pinned['rows']) <= 10
+            and pinned['rows'][0].startswith('1. ') and not pinned['drawn']
             and flown['current'] == flown['rows'][0] and near(flown['target'], flown['first']['world'])
             # The section the point lies on, which is within a few of its annotation's.
             and flown['section'] is not None and abs(flown['section'] - flown['first']['section']) <= 10
-            and unpinned['pins'] == 0 and not unpinned['open'],
+            and not unpinned['open'] and not unpinned['shown'],
             {'none': no_pins, 'pinned': pinned, 'flown': flown, 'unpinned': unpinned})
     # 2.130.0: the error as a share of the local radius, and the surface between annotated sections.
     pick = lambda text: f"[...{panel}.querySelectorAll('button.choice')].find((b) => b.textContent === '{text}')"  # noqa: E731
@@ -6615,6 +6555,82 @@ def vikingcheck(c: Chrome, r: Report, ctx):
     js(c, "window.fetch = window.__real")
 
 
+def vikingpoll(c: Chrome, r: Report, ctx):
+    """The minute check (2.158.0, the user's choice of 2026-12-16): a visible tab with cells asks
+    Viking every minute, quietly, whether any was edited; a hidden tab asks nothing and asks at
+    once when shown again; a cell newly edited is marked and named once.  The minute is made 3 s
+    here (window.sbfsem.vikingPoll), and the freshness batch is answered by a stub when one is set."""
+    r.start('vikingpoll: a visible tab asks Viking every minute, quietly, and names a cell newly edited')
+    boot(c, ctx.url)
+    js(c, """window.__fresh = []; window.__answer = null; window.__said = []; window.__other = [];
+        window.__real = window.fetch;
+        window.fetch = (u, o) => { const url = String(u);
+            if (!url.includes('/api/neurons/freshness')) { window.__other.push(url); return window.__real(u, o); }
+            const entry = { url, timer: url.includes('timer=1'), at: performance.now(), status: 0 };
+            window.__fresh.push(entry);
+            const reply = window.__answer ? Promise.resolve(window.__answer(o)) : window.__real(u, o);
+            return reply.then((res) => { entry.status = res.status; return res; }); };
+        new MutationObserver(() => window.__said.push(document.getElementById('status').textContent))
+            .observe(document.getElementById('status'), { childList: true, characterData: true, subtree: true });
+        Object.assign(window.sbfsem.vikingPoll, { intervalMs: 3000, tickMs: 300 });""")
+    timers = "window.__fresh.filter((e) => e.timer).length"
+    c.settle(1)
+    js(c, "new Promise((ok) => setTimeout(ok, 4000))", wait=True)
+    r.check('with no cells loaded it asks nothing', js(c, timers) == 0, js(c, "window.__fresh"))
+    load(c, 943, source='NeitzInferiorMonkey')
+    # The load's own check first (not on the timer), then the timer's, a minute (3 s) after it ended.
+    r.check("the load's own check is not the timer's", c.wait_for(
+        "window.__fresh.some((e) => !e.timer && e.status)", 60), js(c, "window.__fresh"))
+    js(c, "window.__said = []")
+    r.check('a minute after the last check it asks on its own', c.wait_for(f"{timers} >= 1", 15), js(c, "window.__fresh"))
+    c.wait_for("window.__fresh.filter((e) => e.timer).every((e) => e.status)", 15)
+    timed = js(c, "window.__fresh.filter((e) => e.timer)")
+    r.check('the server answers it (200), as the batch Check Viking sends', bool(timed) and timed[0]['status'] == 200
+            and timed[0]['url'].endswith('/api/neurons/freshness?timer=1'), timed)
+    r.check('quietly: the status line never says "checking Viking for updates…"',
+            not any('checking Viking' in t for t in js(c, "window.__said")), js(c, "window.__said"))
+    gaps = js(c, """(() => { const t = window.__fresh.map((e) => e.at); return t.slice(1).map((x, i) => x - t[i]); })()""")
+    r.check('one at a time, a minute (3 s) apart', all(g >= 2900 for g in gaps), gaps)
+    # Nothing new: no list redraw, whose cost chip would ask for its estimate and write "ready"
+    # over the status line (hiddensurface's "built when shown" was lost so, once a minute).
+    js(c, "window.__other = []; window.__said = []")
+    n = js(c, timers)
+    c.wait_for(f"{timers} >= {n + 1} && window.__fresh.filter((e) => e.timer).every((e) => e.status)", 15)
+    c.settle(3)
+    other, said = js(c, "window.__other"), js(c, "window.__said")
+    r.check('a minute with nothing new asks nothing else and leaves the status line alone',
+            not any('/render-estimate' in u for u in other) and not said, [other, said])
+    # Viking edits the cell: the next minute marks it and names it once.
+    js(c, """window.__said = []; window.__answer = (o) => { const body = JSON.parse(o.body);
+        return new Response(JSON.stringify({ cells: body.cells.map((x) => ({ source: x.source, id: x.id, freshness: {
+            loaded: '2026-12-16T09:00:00Z', live: '2026-12-16T12:05:00Z', stale: true, surface_stale: true,
+            children_stale: false, loaded_count: 189, live_count: 191 } })) }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }); }""")
+    named = "window.__said.some((t) => t.startsWith('c943 was edited in Viking (seen at '))"
+    r.check('a cell newly edited is named on the status line', c.wait_for(named, 15), js(c, "window.__said"))
+    marked = js(c, """({ stale: document.querySelector('.neuron-item')?.classList.contains('stale'),
+        line: document.querySelector('.selection-count').innerText })""")
+    r.check('and marked and counted, as after a load', bool(marked) and marked['stale']
+            and '1 edited in Viking' in marked['line'], marked)
+    before = js(c, timers)
+    c.wait_for(f"{timers} >= {before + 2}", 15)
+    r.check('a cell already marked is not named again on the next minutes',
+            sum(t.startswith('c943 was edited') for t in js(c, "window.__said")) == 1, js(c, "window.__said"))
+    # A hidden tab asks nothing; shown again a minute later it asks at once.
+    js(c, """Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'))""")
+    c.settle(1)
+    hidden_from = js(c, timers)
+    js(c, "new Promise((ok) => setTimeout(ok, 5000))", wait=True)
+    r.check('a hidden tab asks nothing', js(c, timers) == hidden_from, [hidden_from, js(c, timers)])
+    shown_at = js(c, """(() => { delete document.visibilityState; const t = performance.now();
+        document.dispatchEvent(new Event('visibilitychange')); return t; })()""")
+    r.check('shown again after a minute, it asks at once', c.wait_for(f"{timers} > {hidden_from}", 5)
+            and js(c, "window.__fresh.filter((e) => e.timer).at(-1).at") - shown_at < 250,
+            js(c, f"window.__fresh.filter((e) => e.timer).at(-1).at - {shown_at}"))
+    js(c, "Object.assign(window.sbfsem.vikingPoll, { intervalMs: 60000, tickMs: 10000 }); window.fetch = window.__real")
+
+
 def hiddensurface(c: Chrome, r: Report, ctx):
     """A surface neither shown nor drawn as a wireframe is not built (the render audit's §2c,
     2.149.0): Apply with key 1 on sets the cell and asks the server nothing; 3 builds it with
@@ -6642,11 +6658,16 @@ def hiddensurface(c: Chrome, r: Report, ctx):
         set_control(c, 'voxel2-um', voxel)
         js(c, "document.getElementById('apply-all').click()")
 
-    one = press('1')
+    # The skeleton is fetched ahead, but on a cold server it can arrive after a frame or two.
+    skeleton = f"window.sbfsem.renderer.skeletons.has({k})"
+    press('1')
+    c.wait_for(skeleton, 30)
+    one = js(c, now)
     r.check('1 hides the surface, still drawn from before', one['mesh'] and not one['surface'] and one['skeleton'], one)
     before = js(c, count)
     apply('0.2')
     c.wait_for(f"!!{rec}.surfaceDeferred", 30)
+    c.wait_for(skeleton, 30)
     c.settle(2)
     held = js(c, now)
     r.check('Apply with the surface hidden sets the cell and asks the server for no surface',
@@ -10495,6 +10516,7 @@ SECTIONS = {
     'conflicts': conflicts,
     'compareconflicts': compareconflicts,
     'hiddensurface': hiddensurface,
+    'vikingpoll': vikingpoll,
     'outlinechoice': outlinechoice,
     'vikingcheck': vikingcheck,
     'compare': compare, 'comparekeys': comparekeys, 'comparestate': comparestate, 'comparememory': comparememory,

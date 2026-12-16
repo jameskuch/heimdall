@@ -1,15 +1,16 @@
-// The 3D render's error map: its worst spots as numbered pins and a list (2.139.0).  Pure: no
-// page, no renderer.
+// The 3D render's error map: its worst spots as a numbered list (2.139.0; drawn as pins on the cell
+// as well until 2.157.0).  Pure: no page, no renderer.
 //
 // The spots are the server's `signed_spots` (the places that carry the most error past the
 // tolerance on each side, no two of a side within 2 µm).  A too-big spot is read from the surface,
 // and most of the surface that reads too big lies between annotated sections (errorvalues.js), so
 // each such spot is told apart: `between` when the surface vertex it stands on is.  Drawn as the
-// map's Between choice says: as error, in that surface's own color, or left out.
+// map's Between choice says: as error, in that surface's own color, or left out.  The names keep
+// the word pin from when they were drawn.
 
 import { worstSpots } from './errorpaint.js';
 
-/** Most pins drawn, and rows listed. */
+/** Most rows listed. */
 export const PIN_COUNT = 10;
 
 /** The index of the vertex of `vertices` (flat x, y, z) nearest `xyz`, or -1 with none. */

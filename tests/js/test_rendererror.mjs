@@ -61,9 +61,6 @@ function fakeRenderer() {
     recolorErrorRibbon(key, rgba) { r.calls.push(['recolorErrorRibbon', key]); const o = r.ribbons.get(key); if (!o) return false; o.rgba = rgba; return true; },
     removeErrorRibbon(key) { r.ribbons.delete(key); },
     setQuiet(key, on) { if (on) r.quiet.add(key); else r.quiet.delete(key); },
-    pins: new Map(),
-    setErrorPins(key, pins) { r.calls.push(['setErrorPins', key]); if (pins?.length) r.pins.set(key, pins); else r.pins.delete(key); return {}; },
-    removeErrorPins(key) { r.pins.delete(key); },
     whiskers: new Map(),
     setErrorWhiskers(key, positions, rgba) { r.calls.push(['setErrorWhiskers', key]); r.whiskers.set(key, { positions, rgba }); return {}; },
     recolorErrorWhiskers(key, rgba) { r.calls.push(['recolorErrorWhiskers', key]); const o = r.whiskers.get(key); if (!o) return false; o.rgba = rgba; return true; },
@@ -514,7 +511,7 @@ test('the ribbon draws a link that is too big only between annotated sections in
   assert.ok(Math.abs(plain.big[0] - plain.big[2]) < 0.1 && plain.big[3] <= 0.31, `agreeing, a faint line: ${plain.big}`);
 });
 
-test('Spots, in the legend, pins the worst spots on the cell and lists them; a row or a click on a pin flies there; Between and Hide within are followed', async () => {
+test('Spots, in the legend, lists the worst spots of the cell; a row flies there; Between and Hide within are followed', async () => {
   const { mesh, result } = meshAndResult();
   // Three spots: too big on the vertex between sections (vertex 2), too small at a rim, too big on a supported vertex.
   result.signed_spots = [
@@ -528,22 +525,22 @@ test('Spots, in the legend, pins the worst spots on the cell and lists them; a r
   s.map.surfaceDrawn(cell(), mesh, { technique: 'voxel2' });
   await flush();
   const g = s.map.legend;
-  assert.equal(s.renderer.pins.size, 0, 'none until asked for');
-  assert.equal(g.spots.hidden, true);
+  assert.equal(g.spots.hidden, true, 'closed until asked for');
   assert.equal(g.spotsButton.hidden, false);
   s.map.setSpotsOpen(true);
-  const pins = s.renderer.pins.get('i:943');
-  assert.deepEqual(pins.map((p) => p.text), ['1', '2', '3']);
-  assert.deepEqual(pins.map((p) => p.color), ['#3b73eb', '#db3838', '#3fae7a'], 'the sides, then between in its own color');
-  assert.deepEqual(pins[2].xyz, [0, 1, 0]);
+  assert.equal(g.spots.hidden, false);
   const rows = () => g.spots.children.map((li) => li.children[0]?.children[1]?.textContent ?? li.textContent);
+  const swatches = () => g.spots.children.filter((li) => li.children[0]?.children).map((li) => li.children[0].children[0].style.background);
+  assert.deepEqual(swatches(), ['#3b73eb', '#db3838', '#3fae7a'], 'the sides, then between in its own color');
+  // Nothing is drawn on the cell for them (pins were taken out in 2.157.0).
+  assert.ok(!s.renderer.calls.some((c) => /Pin/.test(c[0])));
   assert.deepEqual(rows(), [
     '1. too small · to 0.20 µm · section 14',
     '2. too big · to 0.060 µm · section 15',
     '3. too big · to 0.40 µm · section 12 · between annotations',
   ]);
   assert.equal(g.spotsButton.textContent, 'Spots ▾');
-  // A row flies to its pin and is marked.
+  // A row flies to its spot and is marked.
   // The Section view, when open, is given the same point as an object (errorsection.js `setSectionAt`).
   const sent = [];
   s.map.pickedAt = (key, point) => sent.push(point);
@@ -551,34 +548,22 @@ test('Spots, in the legend, pins the worst spots on the cell and lists them; a r
   assert.deepEqual(sent, [{ x: 1, y: 0, z: 0 }]);
   assert.deepEqual(flown, [['i:943', 1, 0, 0]]);
   assert.equal(g.spots.children[0].children[0].getAttribute('aria-current'), 'true');
-  // A click on a pin in the 3D view (the renderer names it by its place) is its row's click.
-  s.renderer.onErrorPinClick('i:943', 2);
-  assert.deepEqual(flown.at(-1), ['i:943', 0, 1, 0]);
-  assert.equal(g.spots.children[2].children[0].getAttribute('aria-current'), 'true');
-  assert.equal(g.spots.children[0].children[0].getAttribute('aria-current'), null);
-  s.renderer.onErrorPinClick('i:943', 9);
-  s.renderer.onErrorPinClick('i:none', 0);
-  assert.equal(flown.length, 2, 'a pin that is not there does nothing');
-  // As error: the server's order, largest first, and the first pin is red.  Agreeing: it is left out, the rest renumbered, and the list says so.
+  // As error: the server's order, largest first, the first row red.  Agreeing: it is left out, the rest renumbered, and the list says so.
   s.look.set({ spans: 'error' });
-  assert.equal(s.renderer.pins.get('i:943')[0].color, '#db3838');
-  assert.deepEqual(s.renderer.pins.get('i:943')[0].xyz, [0, 1, 0]);
+  assert.equal(swatches()[0], '#db3838');
+  assert.match(rows()[0], /^1\. too big · to 0\.40 µm · section 12 · between annotations/);
   s.look.set({ spans: 'plain' });
-  assert.deepEqual(s.renderer.pins.get('i:943').map((p) => [p.text, p.xyz[0]]), [['1', 1], ['2', 1]]);
+  assert.deepEqual(rows().slice(0, 2), ['1. too small · to 0.20 µm · section 14', '2. too big · to 0.060 µm · section 15']);
   assert.match(rows().at(-1), /^1 more between annotations/);
   // Hide within leaves out a spot whose worst is nearer than it.
   s.look.set({ spans: 'mark' });
   s.map.setThreshold(0.1);
-  assert.equal(s.renderer.pins.get('i:943').length, 2);
+  assert.equal(swatches().length, 2);
   assert.match(rows().at(-1), /^1 more nearer than 0\.10 µm/);
-  // Closed, or the map off: the pins go.
+  // Closed: the list goes, the button stays.
   s.map.setSpotsOpen(false);
-  assert.equal(s.renderer.pins.size, 0);
   assert.equal(g.spots.hidden, true);
-  s.map.setSpotsOpen(true);
-  assert.equal(s.renderer.pins.size, 1);
-  s.map.forget('i:943');
-  assert.equal(s.renderer.pins.size, 0);
+  assert.equal(g.spotsButton.hidden, false);
 });
 
 test('Display → Error in × radius paints the error over the local radius; the scale and Hide within change unit', async () => {

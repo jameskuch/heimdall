@@ -119,6 +119,18 @@ function formatValidationDetail(detail) {
   return parts.join('; ');
 }
 
+/** The freshness batch's request: each cell sent with the copy of it this tab holds. */
+function freshnessBody(cells) {
+  return {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      cells: cells.map(({ source, id }) => ({
+        source, id, copy: copies.get(cellKey(source, id)) || undefined,
+      })),
+    }),
+  };
+}
+
 async function request(path, options = {}, label = '') {
   pending += 1;
   notify(label || 'working…', 'busy');
@@ -993,14 +1005,15 @@ export const api = {
   /** Many cells' freshness in one request per volume: `[{ source, id }]`, each
    * sent with the copy of the cell this tab holds. */
   freshnessBatch: (cells) =>
-    request('/api/neurons/freshness', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        cells: cells.map(({ source, id }) => ({
-          source, id, copy: copies.get(cellKey(source, id)) || undefined,
-        })),
-      }),
-    }, 'checking Viking for updates…').then((r) => r.json()),
+    request('/api/neurons/freshness', freshnessBody(cells), 'checking Viking for updates…').then((r) => r.json()),
+  /** The same, asked on a visible tab's minute timer (2.158.0): quiet, so the status line
+   * does not say "checking…" and "ready" every minute, and `timer=1` so the admin's
+   * Activity counts it as a poll. */
+  freshnessPoll: async (cells) => {
+    const r = await fetch('/api/neurons/freshness?timer=1', freshnessBody(cells));
+    if (!r.ok) throw new ApiError(r.status, `${r.status} ${r.statusText}`.trim());
+    return r.json();
+  },
   // Shared libraries (materials, gradients): what one user saves, all see.
   library: (kind) => getJSON(`/api/library/${kind}`),
   librarySave: (kind, name, doc) =>

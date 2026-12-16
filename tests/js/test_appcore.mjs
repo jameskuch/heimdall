@@ -21,7 +21,7 @@ const {
   extrasWanted, startExtras, adoptExtras, sharedRequest, sameCamera,
   extrasKey, extrasWeight, keptAnswer, keptRequest, KEPT_EXTRAS_LIMIT,
   WORKSPACE_VERSION, workspaceProblem, workspacePage, workspacePageField, seedsSavedRender, positionField,
-  vikingCheckText,
+  vikingCheckText, VIKING_POLL_MS, vikingPollDue, vikingNoticeText,
 } = await load('appcore.js');
 
 const cases = [];
@@ -913,6 +913,26 @@ test('Check Viking says what it found first, by cell, and what to do about it', 
   const down = vikingCheckText({ asked: 4, error: 'Viking query failed: timed out' });
   assert.equal(down.error, true);
   assert.equal(down.text, 'Could not ask Viking whether the cells changed: Viking query failed: timed out. Their marks are as before.');
+});
+
+test('a visible tab with cells asks Viking a minute after the last check, one at a time', () => {
+  assert.equal(VIKING_POLL_MS, 60_000);
+  const at = { visible: true, cells: 3, last: 0, inFlight: false };
+  assert.equal(vikingPollDue({ ...at, now: 59_999 }), false, 'not before a minute');
+  assert.equal(vikingPollDue({ ...at, now: 60_000 }), true);
+  assert.equal(vikingPollDue({ ...at, now: 90_000, visible: false }), false, 'a hidden tab never asks');
+  assert.equal(vikingPollDue({ ...at, now: 90_000, cells: 0 }), false, 'nothing to ask about');
+  assert.equal(vikingPollDue({ ...at, now: 90_000, inFlight: true }), false, 'one check at a time');
+  assert.equal(vikingPollDue({ ...at, now: 4_000, interval: 3_000 }), true, 'the interval can be set');
+});
+
+test('the minute check names the cells it finds newly edited', () => {
+  assert.equal(vikingNoticeText([]), '');
+  assert.equal(vikingNoticeText([943], '11:02 AM'),
+    'c943 was edited in Viking (seen at 11:02 AM); ↻ on its row fetches it again');
+  assert.equal(vikingNoticeText([943, 1178]), 'c943 and c1178 were edited in Viking; ↻ on a row fetches it again');
+  assert.equal(vikingNoticeText([1, 2, 3]), 'c1, c2 and c3 were edited in Viking; ↻ on a row fetches it again');
+  assert.match(vikingNoticeText([1, 2, 3, 4, 5, 6]), /^c1, c2, c3, c4 and 2 more were edited in Viking/);
 });
 
 let failed = 0;

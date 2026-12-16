@@ -41,6 +41,10 @@ def test_a_request_is_a_page_a_poll_or_an_api_call():
     assert request_kind("GET", "/api/build") == "poll"
     assert request_kind("GET", "/api/admin/activity") == "poll"
     assert request_kind("GET", "/api/neurons/RC1/1178/mesh-job") == "api"
+    # A visible tab's minute check of its cells is a poll; Check Viking pressed is not.
+    assert request_kind("POST", "/api/neurons/freshness", "timer=1") == "poll"
+    assert request_kind("POST", "/api/neurons/freshness") == "api"
+    assert request_kind("POST", "/api/neurons/freshness", "timer=10") == "api"
 
 
 def test_a_secret_in_a_query_string_is_never_kept():

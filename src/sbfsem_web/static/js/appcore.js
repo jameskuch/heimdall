@@ -736,3 +736,27 @@ export function vikingCheckText({ asked = 0, edited = [], unanswered = [], error
   else if (unanswered.length && asked > 1) text += ` (${names(unanswered)})`;
   return { text, error: !answered };
 }
+
+// -- the minute check while the tab is visible (2.158.0) ---------------------------------
+/** How often a visible tab asks Viking whether its cells were edited: the user's choice of 2026-12-16. */
+export const VIKING_POLL_MS = 60_000;
+
+/**
+ * Whether the minute check is due: the tab is visible, it holds cells, no check of
+ * any kind is out, and the last one (a load's, Check Viking's or this one's, answered
+ * or failed) ended at least `interval` ago.  A hidden tab never asks; shown again, it
+ * asks at once if a minute has passed.
+ */
+export function vikingPollDue({ visible, cells, last, now, inFlight, interval = VIKING_POLL_MS }) {
+  return !!visible && cells > 0 && !inFlight && now - last >= interval;
+}
+
+/** The status line when the minute check finds cells newly edited in Viking (their IDs). */
+export function vikingNoticeText(ids, at = '') {
+  if (!ids.length) return '';
+  const shown = ids.slice(0, 4).map((id) => `c${id}`);
+  const named = ids.length > 4 ? `${shown.join(', ')} and ${ids.length - 4} more`
+    : shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0];
+  return `${named} ${ids.length === 1 ? 'was' : 'were'} edited in Viking${at ? ` (seen at ${at})` : ''}; `
+    + `↻ on ${ids.length === 1 ? 'its row fetches it' : 'a row fetches it'} again`;
+}

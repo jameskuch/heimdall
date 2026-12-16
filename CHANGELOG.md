@@ -94,6 +94,33 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.158.0 — 2026-12-16
+
+### A shown tab asks Viking every minute whether its cells were edited
+
+Your decision of 2026-12-16 ("Yes, every minute"; the freshness audit's decision 3). Until now a tab asked only when its cells loaded, or when Check Viking was pressed.
+
+- **Every minute while the tab is shown**, the page asks Viking whether any loaded cell was edited since it was fetched: the same one request per volume as Check Viking. It is quiet: the status line does not say "checking Viking for updates…" and "ready" each minute.
+- **A cell newly edited** gets the amber dot, its ↻ says what changed and the count under the list says how many, as after a load. The status line names it once: "c943 was edited in Viking (seen at 11:02 AM); ↻ on its row fetches it again". A cell already marked is not named again.
+- **A tab in the background asks nothing.** Shown again, it asks at once if a minute has passed since the last check. A load's own check and Check Viking each count as a check. A check that fails says nothing and is tried a minute later.
+- **In Settings → Activity** these requests are polls (`POST /api/neurons/freshness?timer=1`), shown under *Show polls* like the build stamp, so they do not fill an admin's list.
+- **Fixed:** a check that found nothing new redrew the cell list anyway. Now the list is redrawn only when an answer differs.
+- **Fixed:** Apply's "surface hidden, built when it or its wireframe is shown" (2.149.0) is now held on the status line for 4 s. A request still finishing could write "ready" over it at once.
+- Check Viking's hover says the page also asks every minute.
+- `check_app.py`: new `--only vikingpoll`, with the minute made 3 s. `--only hiddensurface` now waits for the skeleton instead of expecting it within two frames: on a freshly started server it arrived later.
+
+## 2.157.0 — 2026-12-16
+
+### The error map's numbered pins taken out; the lists of worst spots stay
+
+The user's decision of 2026-12-16, after screenshots of the pins in Render compare and in a whole-cell view of the 3D render: "no, let's not do this", then "Remove the pins too".
+
+- **The numbered discs are no longer drawn**, in the 3D render (2.139.0, clickable since 2.146.0) or in Render compare's panes (2.152.0). A click in the view is again only a click on the cell.
+- **The lists stay as they were.** The 3D render's **Spots** button still lists up to 10 worst spots in its legend, a row flies there and brings the Section view to its section, and the spots between annotated sections still follow Display → Between. Render compare's **Worst spots** list (since 2.73.0) is unchanged.
+- The spread of overlapping pins that was being built (never shipped) was dropped with them.
+- Removed: `render3d.js` `setErrorPins`, `removeErrorPins`, `errorPinAt`, `onErrorPinClick` and the hand over a pin; `rendererror.js` `goToPin` and the pins' drawing; `compare.js` `_syncPins` and each pane's pin click. `errorpins.js` stays: it orders and words the 3D render's list.
+- `tests/js/test_rendererror.mjs` 21 and `test_compare.mjs` 205, their Spots and Worst spots cases now checking the lists and that nothing is drawn. `tools/check_app.py --only rendererror` 13 of 13 and `--only worstspots` 7 of 7 on c943 (the pin steps taken out, one step now checking no pins are drawn).
+
 ## 2.156.0 — 2026-12-16
 
 ### Smooth outlines no longer enlarges a cell whose outlines a segmentation traced

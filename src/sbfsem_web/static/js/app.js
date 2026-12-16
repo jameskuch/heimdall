@@ -27,6 +27,7 @@ import {
   StatusHold, extrasWanted, startExtras, adoptExtras, sharedRequest, sameCamera,
   extrasWeight, keptRequest, KEPT_EXTRAS_LIMIT, WORKSPACE_VERSION, workspaceProblem,
   workspacePage, workspacePageField, seedsSavedRender, positionField, vikingCheckText,
+  VIKING_POLL_MS, vikingPollDue, vikingNoticeText,
 } from './appcore.js';
 import { buildRenderForm } from './renderform.js';
 import {
@@ -1780,6 +1781,11 @@ function bindEvents() {
   $('refresh-all').addEventListener('click', refreshAllCells);
   $('check-viking').addEventListener('click', () => { checkViking().catch(fail); });
   checkVikingTitle();
+  // The minute check, and at once when the tab is shown again after a minute or more.
+  scheduleVikingPoll();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') pollViking().catch((error) => console.warn('minute check skipped:', error));
+  });
 
   $('import-file').addEventListener('change', async (e) => {
     const [file] = e.target.files;
@@ -3612,6 +3618,9 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
     ? `${describeCells(hidden)}: surface hidden, built when it or its wireframe is shown (keys 3 to 5, or Display)` : '';
   statusEl.textContent = hidden.length === changed.length ? `Set ${later}`
     : `Rebuilt ${changed.length - hidden.length} cell(s)${later ? `; ${later}` : ''}`;
+  // Held from the busy line: the layers fetched ahead (skeleton, annotations) can still be
+  // arriving, and each wrote its "skeleton…" and "ready" over this (a cold server, 2.158.0).
+  if (later) holdStatusLine();
 }
 
 /**
@@ -7065,40 +7074,88 @@ const FRESHNESS_BATCH = 500;
  * rather than one live query per cell during it.  Best effort and in the
  * background: the dots and the "edited in Viking" count appear when it
  * answers, and a failure leaves the cells unmarked, as an unreachable Viking
- * always has.
+ * always has.  `quiet` (the minute check) asks without the status line's
+ * "checking…" and "ready".
  */
-async function checkFreshness(records) {
+async function checkFreshness(records, { quiet = false } = {}) {
   const cells = records.filter(Boolean);
   if (!cells.length) return null;
-  // What it found, for Check Viking's status line (the automatic checks ignore it).
-  const found = { asked: cells.length, answered: new Set(), error: null };
+  // What it found, for Check Viking's status line and the minute check's notice.
+  const found = { asked: cells.length, answered: new Set(), changed: false, error: null };
+  vikingPoll.inFlight += 1;
   try {
     // The route answers at most FRESHNESS_BATCH cells; a larger session asks in pieces.
     for (let from = 0; from < cells.length; from += FRESHNESS_BATCH) {
-      const { cells: answers } = await api.freshnessBatch(
+      const ask = quiet ? api.freshnessPoll : api.freshnessBatch;
+      const { cells: answers } = await ask(
         cells.slice(from, from + FRESHNESS_BATCH).map((r) => ({ source: r.source, id: r.id })));
       for (const answer of answers || []) {
         const record = state.neurons.get(keyOf(answer.source, answer.id));
         if (record && answer.freshness) {
+          if (JSON.stringify(record.freshness) !== JSON.stringify(answer.freshness)) found.changed = true;
           record.freshness = answer.freshness;
           found.answered.add(record.key);
         }
       }
     }
-    renderNeuronListWhenIdle();
+    // Only when an answer differs from what the cell held: the minute check (2.158.0)
+    // must not redraw the list every minute, whose cost chip asks for its estimate and
+    // writes "ready" over whatever the status line was saying.
+    if (found.changed) renderNeuronListWhenIdle();
   } catch (error) {
     console.warn('freshness check skipped:', error);
     found.error = error;
+  } finally {
+    // Any check, answered or failed, puts the minute check's next ask a minute away.
+    vikingPoll.inFlight -= 1;
+    vikingPoll.last = Date.now();
   }
   return found;
+}
+
+/**
+ * The minute check (2.158.0, the user's choice of 2026-12-16): a visible tab with
+ * cells asks Viking every minute whether any was edited since it was fetched, the
+ * batch Check Viking sends, quietly.  A hidden tab asks nothing; shown again it asks
+ * at once if a minute has passed (appcore.js vikingPollDue).  A cell it finds newly
+ * edited is marked as after a load and named on the status line once; a failure says
+ * nothing and is asked again a minute later.  `intervalMs` and `tickMs` are read at
+ * each tick, so the browser check can shorten them (window.sbfsem.vikingPoll).
+ */
+const vikingPoll = { intervalMs: VIKING_POLL_MS, tickMs: 10_000, last: Date.now(), inFlight: 0, timer: 0, asks: 0 };
+
+async function pollViking() {
+  const records = [...state.neurons.values()];
+  if (!vikingPollDue({
+    visible: document.visibilityState === 'visible', cells: records.length, last: vikingPoll.last,
+    now: Date.now(), inFlight: vikingPoll.inFlight > 0, interval: vikingPoll.intervalMs,
+  })) return;
+  vikingPoll.asks += 1;
+  const before = new Set(records.filter((r) => r.freshness?.stale).map((r) => r.key));
+  const found = await checkFreshness(records, { quiet: true });
+  if (!found || found.error) return;
+  const now = records.filter((r) => state.neurons.get(r.key) === r && found.answered.has(r.key)
+    && r.freshness?.stale && !before.has(r.key));
+  if (!now.length) return;
+  const at = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  statusEl.textContent = vikingNoticeText(now.map((r) => r.id), at);
+  statusEl.className = 'status';
+  holdStatusLine(8000);
+}
+
+function scheduleVikingPoll() {
+  clearTimeout(vikingPoll.timer);
+  vikingPoll.timer = setTimeout(() => {
+    pollViking().catch((error) => console.warn('minute check skipped:', error)).finally(scheduleVikingPoll);
+  }, vikingPoll.tickMs);
 }
 
 /**
  * The cell list's Check Viking (2.153.0): whether Viking has edited any loaded cell
  * since it was fetched, asked now, in one request per volume.  It fetches nothing again
  * and builds nothing: an edited cell gets its dot, its ↻ says what changed, and the
- * list's count says how many.  Only when the person asks: the page asks by itself only
- * when cells load (the freshness audit's decision 3, the user's).
+ * list's count says how many.  The page also asks by itself when cells load and, since
+ * 2.158.0, every minute while the tab is shown (pollViking).
  */
 async function checkViking() {
   const records = [...state.neurons.values()];
@@ -7137,8 +7194,8 @@ function checkVikingTitle() {
   const last = button.dataset.checked ? ` Last asked at ${button.dataset.checked}.` : '';
   button.title = 'Ask Viking now whether any loaded cell was edited since it was fetched: one request '
     + 'per volume, nothing fetched again or rebuilt. An edited cell gets a dot and its ↻ says what '
-    + 'changed; ↻ above the list fetches every cell again. The page asks by itself only when cells '
-    + `load, so a tab left open does not hear of later edits until you ask.${last}`;
+    + 'changed; ↻ above the list fetches every cell again. The page also asks by itself when cells '
+    + `load and every minute while this tab is shown.${last}`;
 }
 
 /** What changed in Viking, for the refresh button's tooltip. */
@@ -13152,6 +13209,8 @@ function bindUpdateBanner() {
 // browser console, and it is how the render state is debugged.
 window.sbfsem = {
   get renderer() { return renderer; },
+  /** The minute check of the cells against Viking (2.158.0): its timing, for the browser check. */
+  vikingPoll,
   /** Settings → Volume alignment (2.113.0): its panel, and its view's renderer once opened. */
   get alignment() { return settings?.alignment ?? null; },
   // The Save and Open windows' file browsers (2.98.0), for the browser checks.

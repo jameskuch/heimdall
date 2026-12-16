@@ -224,8 +224,6 @@ export class Renderer3D {
     this.calls.push(['removeAll', key]); this.meshes.delete(key); this.zhide.delete(key); this.points.delete(key);
   }
   removePoints(key) { this.calls.push(['removePoints', key]); this.points.delete(key); }
-  setErrorPins(key, pins) { this.calls.push(['setErrorPins', key]); (this.pins ??= new Map()).set(key, pins); }
-  removeErrorPins(key) { this.pins?.delete(key); }
   setPoints(key, xyz, colors, opts = {}) {
     this.calls.push(['setPoints', key, opts.size ?? 3]); this.points.set(key, { visible: true, size: opts.size ?? 3 });
     this.pointColors.set(key, colors);
@@ -3550,11 +3548,8 @@ test('Worst spots: a list by side under Hide within, per pane, kept; a row flies
   assert.equal(button.attrs.get('aria-expanded'), 'true');
   assert.equal(list.hidden, false);
   assert.equal(b.legendRefs.hide.list.hidden, true, 'each pane its own');
-  // The same spots as numbered pins in that pane only, each its row's number in its side's color (2.152.0).
-  const pinsOf = (pane) => view.panes[pane].renderer.pins?.get(view.panes[pane].layers[0].key);
-  assert.deepEqual(pinsOf(0).map((p) => [p.text, p.color]), [['1', '#db3838'], ['2', '#3b73eb'], ['3', '#db3838']]);
-  assert.deepEqual(pinsOf(0)[1].xyz, [0, 1, 0]);
-  assert.equal(pinsOf(1), undefined, 'no pins where the list is closed');
+  // Nothing is drawn in the pane for them (pins were taken out in 2.157.0).
+  assert.ok(!view.panes[0].renderer.calls.some((c) => /Pin/.test(c[0])));
   // Largest first, as the server sent them, each with its side, excess, worst and section.
   const rows = () => list.children.filter((li) => li.className !== 'note').map((li) => li.children[0]);
   assert.deepEqual(rows().map((r) => r.className), ['too-big', 'too-small', 'too-big']);
@@ -3570,10 +3565,8 @@ test('Worst spots: a list by side under Hide within, per pane, kept; a row flies
   view.setErrorThreshold(0.1);
   assert.deepEqual(rows().map((r) => r.dataset.spot), ['1', '2']);
   assert.equal(list.children.at(-1).textContent, '1 more nearer than 0.10 µm (Hide within)');
-  assert.deepEqual(pinsOf(0).map((p) => p.text), ['1', '2'], 'the pins are the rows');
   view.setErrorThreshold(1);
   assert.deepEqual(rows().map((r) => r.dataset.spot), ['2'], 'only the one 1.5 µm off');
-  assert.deepEqual(pinsOf(0).map((p) => p.text), ['2']);
   a.legendRefs.hide.slider.value = '0';
   a.legendRefs.hide.slider.fire('input');
   // A row flies the pane's camera there, then turns about it: the pivot's ring marks the place,
@@ -3587,16 +3580,6 @@ test('Worst spots: a list by side under Hide within, per pane, kept; a row flies
   assert.equal(rows()[1].attrs.get('aria-current'), 'true');
   assert.equal(rows()[0].attrs.get('aria-current'), undefined);
   assert.match(statuses.at(-1)[0], /Pane 1: worst spot 2, too small by up to 1\.50 µm at section 1591 — every pane turns about the ringed point/);
-  // A click on a pin in the pane (the renderer names it by its place) is its row's click.
-  r0.onErrorPinClick(a.key, 0);
-  await until(() => /worst spot 1,/.test(statuses.at(-1)?.[0] ?? ''), 'the flight to the pin');
-  assert.equal(rows()[0].attrs.get('aria-current'), 'true');
-  r0.onErrorPinClick(a.key, 7);
-  r0.onErrorPinClick('nothing', 0);
-  // The palette's colors are the pins'.
-  view.setErrorDisplay({ bigColor: '#ff8a1f' });
-  assert.equal(pinsOf(0)[0].color, '#ff8a1f');
-  view.setErrorDisplay({ bigColor: '#db3838' });
   // Kept per pane with the other settings, and put back.
   assert.deepEqual(view.settings().panes.map((p) => p.spots), [true, false]);
   const again = makeView(2).view;
@@ -3606,12 +3589,6 @@ test('Worst spots: a list by side under Hide within, per pane, kept; a row flies
   button.fire('click', {});
   assert.equal(list.hidden, true);
   assert.equal(view.panes[0].spots, false);
-  assert.equal(pinsOf(0), undefined, 'the pins go with the list');
-  // Open again, then the error map off: the pins go with the map.
-  button.fire('click', {});
-  assert.equal(pinsOf(0).length, 3);
-  view.setErrorAll(false);
-  assert.equal(pinsOf(0), undefined);
 });
 
 test('By section: a strip per pane, its ends and readout, a section flown to, kept; none from an older server', async () => {

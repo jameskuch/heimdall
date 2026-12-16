@@ -83,11 +83,9 @@ export class RenderErrorMap {
     // `locate(record, info)` shows an annotation clicked there in the 3D view.
     this.annotations = annotations;
     this.locate = locate;
-    // A click on a pin in the view is its row's click.
-    this.renderer.onErrorPinClick = (key, index) => this.goToPin(key, index);
     this.sectionOpen = false;   // the Section view, opened from the legend; not kept
-    this.spotsOpen = false;     // the worst spots' pins and list, opened from the legend; not kept
-    this.spotAt = null;         // the pin last flown to: { result, n }
+    this.spotsOpen = false;     // the worst spots' list, opened from the legend; not kept
+    this.spotAt = null;         // the spot last flown to: { result, n }
     this.section = null;        // its panel, made when first opened
     this.sectionLine = null;    // the cell whose section's cut is drawn in the 3D view
     this.onChange = onChange;
@@ -168,7 +166,6 @@ export class RenderErrorMap {
     if (!cell) return;
     this._stop(cell);
     this.renderer.removePoints(key);
-    this.renderer.removeErrorPins?.(key);
     this._unribbon(cell);
     if (this.section?.key === key) { this._unline(); this.section.clear(); }
     this.cells.delete(key);
@@ -224,21 +221,13 @@ export class RenderErrorMap {
     this._update();
   }
 
-  /** The worst spots of the legend's cell as numbered pins in the view and a list in the legend (errorpins.js). */
+  /** The worst spots of the legend's cell as a numbered list in the legend (errorpins.js). */
   setSpotsOpen(on) {
     this.spotsOpen = !!on;
     this._update();
   }
 
-  /** A pin clicked in the 3D view, by its place among the pins drawn: its row's click, and the row is brought into the list's view. */
-  goToPin(key, index) {
-    const pin = this.cells.get(key)?.pinsShown?.[index];
-    if (!pin) return;
-    this.goToSpot(key, pin);
-    this.legend?.spots.children?.[index]?.scrollIntoView?.({ block: 'nearest' });
-  }
-
-  /** Fly to a pin; the Section view, when open, goes to its section there. */
+  /** Fly to a spot of the list; the Section view, when open, goes to its section there. */
   goToSpot(key, pin) {
     const cell = this.cells.get(key);
     if (!cell) return;
@@ -250,18 +239,12 @@ export class RenderErrorMap {
   }
 
   /**
-   * The pins and the list as the legend's cell and the look are: drawn for a cell with a painted
-   * map while Spots is open, else put away.  Made again only when what they show changed.
+   * The worst spots' list as the legend's cell and the look are: shown for a cell with a painted
+   * map while Spots is open.  Made again only when what it shows changed.
    */
   _syncSpots(focus) {
     const g = this.legend;
     const open = this.spotsOpen && !!focus;
-    for (const cell of this.cells.values()) {
-      if (cell.pinsDrawn && (!open || cell !== focus)) {
-        this.renderer.removeErrorPins?.(cell.key);
-        cell.pinsDrawn = null;
-      }
-    }
     if (g) {
       g.spotsButton.hidden = !Array.isArray(focus?.result?.signed_spots);
       g.spotsButton.textContent = open ? 'Spots ▾' : 'Spots ▸';
@@ -281,14 +264,6 @@ export class RenderErrorMap {
     const found = errorPins(focus.spots, { spans: values.spans, threshold });
     const at = this.spotAt?.result === dev ? this.spotAt.n : null;
     const drawn = [values.spans, threshold, look.bigColor, look.smallColor, look.spanColor].join('|');
-    if (focus.pinsDrawn !== drawn) {
-      this.renderer.setErrorPins?.(focus.key, found.pins.map((pin) => ({
-        xyz: pin.xyz, text: String(pin.n), color: pinColor(pin, look, values.spans),
-      })));
-      this.renderer.setStyle(focus.key, { visible: focus.record.visible !== false });
-      focus.pinsDrawn = drawn;
-      focus.pinsShown = found.pins;
-    }
     if (!g) return;
     const listed = `${focus.key}|${drawn}|${at}`;
     if (g.spotsListed === listed && g.spotsOf === dev) return;
@@ -814,9 +789,9 @@ export class RenderErrorMap {
     buttons.append(sectionButton);
     const spotsButton = el('button', 'display-toggle spots-toggle', 'Spots ▸');
     spotsButton.type = 'button';
-    this.help(spotsButton, 'The places that carry the most error, as numbered pins on the cell and a list here: up to '
-      + '10, largest first, no two of a side within 2 µm. A row, or a click on the pin itself, flies to it. A pin on surface that lies between '
-      + 'annotated sections is drawn as Display → Between draws that surface: in its own color, as error, or left out.');
+    this.help(spotsButton, 'The places that carry the most error, as a numbered list here: up to 10, largest first, '
+      + 'no two of a side within 2 µm. A row flies to its spot. A spot on surface that lies between annotated sections '
+      + 'is listed as Display → Between draws that surface: in its own color, as error, or left out.');
     spotsButton.addEventListener('click', (e) => {
       e?.stopPropagation?.();
       this.setSpotsOpen(!this.spotsOpen);

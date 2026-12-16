@@ -25,7 +25,8 @@ Per request it keeps when it came, who sent it, the method and path, the query
 string of an ``/api/`` request (of every request of a guest's, 2.101.2) with any value
 whose name says it is a secret replaced (:func:`redact_query`), the status, how long the server took to start
 answering, and a kind (:func:`request_kind`): ``page``, ``poll`` (what a page asks
-again on a timer: a job's progress, the build stamp, the Settings tab's own) or
+again on a timer: a job's progress, the build stamp, the Settings tab's own, a visible
+tab's minute check of its cells, ``POST /api/neurons/freshness?timer=1``) or
 ``api``.  Static files are not kept.  Who sent it is the signed-in name, else
 ``None`` with an ``origin``: ``machine`` (the server's own machine: the deploy
 scripts), ``guest`` (not signed in, where sign-in is on: the sign-in page, the
@@ -103,17 +104,22 @@ HISTORY_JOBS = 500
 _POLL_PATHS = frozenset({"/api/build", "/api/health", "/api/admin/status", "/api/admin/activity",
                          "/api/admin/whoami"})
 _POLL_PREFIXES = ("/api/mesh-jobs/",)
+#: A visible tab's minute check of its cells (2.158.0): Check Viking's own request, marked
+#: ``timer=1`` when the page sends it on its timer rather than on a press.
+_POLL_POSTS = frozenset({"/api/neurons/freshness"})
 #: A query value whose name says it is a secret, compared without case.
 _SECRET = re.compile(r"token|secret|passw|key|code|state|session|auth|cookie", re.IGNORECASE)
 #: A cell named in a path: /api/neurons/{source}/{id}/...
 _CELL = re.compile(r"^/api/neurons/([^/]+)/(\d+)(?:/|$)")
 
 
-def request_kind(method: str, path: str) -> str:
+def request_kind(method: str, path: str, query: str = "") -> str:
     """``page``, ``poll`` or ``api`` (see the module docstring)."""
     if not path.startswith("/api/"):
         return "page"
     if method == "GET" and (path in _POLL_PATHS or path.startswith(_POLL_PREFIXES)):
+        return "poll"
+    if method == "POST" and path in _POLL_POSTS and "timer=1" in query.split("&"):
         return "poll"
     return "api"
 
@@ -691,7 +697,7 @@ class ActivityLog:
               addr: str = "", agent: str = "", away: bool = False) -> Entry:
         """A request begins.  ``addr`` and ``agent`` are kept for a guest's only."""
         now = self._clock()
-        kind = request_kind(method, path)
+        kind = request_kind(method, path, query)
         guest = origin == "guest"
         with self._lock:
             self._next += 1

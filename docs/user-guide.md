@@ -249,8 +249,14 @@ then says its own annotations, and so its surface, did not change. Click ↻
 to re-fetch that cell, or **Refresh all** to re-fetch every loaded cell —
 edited ones first. A refresh always goes to Viking, never to the cache.
 
-The viewer asks only when cells load, so a tab left open does not hear of
-later edits by itself. **Check Viking**, after the count under the list
+Since 2.158.0 a tab also asks by itself **every minute while it is shown**, the
+same one request per volume, quietly (the status line does not say "checking…").
+A cell it finds newly edited is marked as above and named once on the status line
+("c943 was edited in Viking (seen at 11:02 AM); ↻ on its row fetches it again"); a
+tab in the background asks nothing, and asks at once when shown again if a minute
+has passed. A check that fails says nothing and is tried again a minute later.
+
+**Check Viking**, after the count under the list
 (`9 loaded, none selected · Check Viking`), asks again now (since 2.153.0): the
 same one request per volume, with nothing fetched again or rebuilt. Edited cells
 are marked as above and named on the status line ("2 of 9 cells edited in
@@ -4273,18 +4279,15 @@ legend says how much of a map that is: `between annotations 53 % of the surface
 Surface is called between annotations by its nearest annotation alone: a link's
 surface counts however well it follows the line between its two annotations.
 
-**The worst spots (2.139.0).** **Spots**, beside Display and Section, pins the
-places that carry the most error on the cell: up to 10 numbered discs, the same
-size at every zoom, each in the color of its side, and the same spots as a list
-under the button. Click a row to fly to its pin; the Section view, when open,
-goes to the section the spot lies on. A spot on surface between annotated
+**The worst spots (2.139.0).** **Spots**, beside Display and Section, lists the
+places that carry the most error on the cell under the button: up to 10, each
+with a dot in the color of its side. Click a row to fly there; the Section view,
+when open, goes to the section the spot lies on. (Until 2.157.0 the spots were
+also drawn on the cell as numbered discs; they were taken out.) A spot on surface between annotated
 sections says so and follows Display → Between: under *Own color* the spots on
 annotated sections are listed first and those between annotations after them in
 green; under *As error* they are listed by size; under *Agreeing* the ones
-between annotations are left out. Hide within leaves out the spots it hides. A
-click on a pin in the 3D view does what its row does (2.146.0): the pointer
-turns to a hand over a pin, and the click flies there, marks the row and
-selects nothing.
+between annotations are left out. Hide within leaves out the spots it hides.
 
 ### Error maps: where a render and its annotations disagree
 
@@ -4346,11 +4349,8 @@ ring marks the place, and with Sync cameras every pane goes with it, so you see 
 same place in each rendering. Hide within leaves out the spots whose worst is
 nearer than it. The list belongs to its pane (each error layer in it shows its
 own), shows four rows and scrolls, and whether it is open is kept with the
-settings. While the list is open its spots are also numbered pins in that pane
-(since 2.152.0): each a disc with its row's number in its side's color, the same
-size at every zoom and drawn over the surface. Click a pin and it does what its
-row does. The pins follow Hide within and the Display panel's colors, and go
-when the list is closed, the layer is hidden or its error map is turned off.
+settings. (In 2.152.0 the spots were also drawn in the pane as numbered discs;
+they were taken out in 2.157.0.)
 
 **By section** (since 2.76.0), the button beside Worst spots, opens a strip of the
 render's error section by section, from the first annotated section to the last:
@@ -6175,7 +6175,8 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   for their answer, then the latest 300, newest first, with the time, who, the status, how
   long the server took to start answering, and the method, path and query. *Requests of*
   picks one person; *Show polls* adds what pages ask again on a timer (a build's progress,
-  the build stamp, this tab's own). A query value whose name says it is a secret shows as
+  the build stamp, this tab's own, and each shown tab's minute check of its cells against
+  Viking, `POST /api/neurons/freshness?timer=1`, since 2.158.0). A query value whose name says it is a secret shows as
   `(hidden)`. The server's own machine (the deploy scripts) is *this machine*.
 
   **Who is *not signed in*** (since 2.101.2). The build stamp (asked every 20 s by every
