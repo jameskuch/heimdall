@@ -4,7 +4,15 @@
 # on src and tests, and mypy. GitHub's Ubuntu and macOS runners carry node, which
 # tests/unit/test_js.py needs (it skips without it). Windows joins the matrix
 # once the suite has been run there. "Run workflow" on the Actions page (the
-# workflow_dispatch trigger) runs it again without a push.
+# workflow_dispatch trigger) runs every job again without a push, macOS included.
+#
+# Ubuntu runs on every push; production is Ubuntu with Python 3.12. macOS runs
+# once a day and when run by hand, not on each push: it is the only run on Apple
+# Silicon (the deploy gate's Python is x86_64), and twice on 2026-12-15, in an
+# evening of releases a few minutes apart, GitHub found no macOS arm64 runner for
+# it ("not acquired by Runner ... after multiple attempts"), failing the run with
+# nothing wrong in the code. A scheduled run tests the default branch's last
+# commit; GitHub pauses the schedule after 60 days with no push.
 name: CI
 
 on:
@@ -12,17 +20,17 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "23 11 * * *"  # 11:23 UTC daily: the macOS job alone
 
 jobs:
   test:
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         python-version: ["3.11", "3.12", "3.13"]
-        include:
-          - os: macos-latest
-            python-version: "3.13"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -39,8 +47,27 @@ jobs:
       - name: Test
         run: pytest -q --cov=sbfsem --cov=sbfsem_web --cov-report=term-missing
 
+  macos:
+    name: test (macos-latest, 3.13, daily)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -e ".[web,dev]"
+      - name: Lint
+        run: ruff check src tests
+      - name: Type check
+        run: mypy src/sbfsem src/sbfsem_web
+      - name: Test
+        run: pytest -q --cov=sbfsem --cov=sbfsem_web --cov-report=term-missing
+
   headless:
     name: Backend runs without a display
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

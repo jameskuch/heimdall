@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The public copy's macOS check runs once a day (2026-12-16)
+
+- **Two of the public copy's CI runs failed with nothing wrong in the code: #128 (2.88.0) and #138 (2.96.0), on 2026-12-15.** Both came in an evening of releases a few minutes apart, with 3 to 5 runs at once. GitHub never gave their macOS job a machine ("The job was not acquired by Runner of type hosted even after multiple attempts", with its notice that macOS arm64 runners are short of capacity), and after 15 minutes the job was cancelled and the run counted as failed. Every Ubuntu job in both runs passed, and so did 64 of the 66 runs from #97 to #162. `.github/workflows/ci.yml` now runs Ubuntu with Python 3.11 to 3.13, and the job without a display, on every push and pull request, as before. The macOS job (Apple Silicon, Python 3.13) runs once a day at 11:23 UTC on the last commit, and whenever **Run workflow** starts the workflow by hand. It is still the only run on Apple Silicon: the deploy gate's Python is x86_64, and production's is Ubuntu's Python 3.12.
+
 ### Render compare is kept every 3 s, as meant: the check reloaded too soon (2026-12-16)
 
 - 2.109.1 left open why, in `tools/check_app.py --only placement`, Render compare's copy in IndexedDB had no cell just before the reload, so that only the write on leaving the page held it. Every IndexedDB call the page made was logged: the section reaches its reload about 2 s after Compare is pressed, and the page's first keep with the cell came 2.5 s after the section's start, the next 3 s later after a placement changed (6.3 MB, both slots, no warning). With a real 4 s wait the copy names the cell. The 3 s keep is sound, and nothing in the app changes.
