@@ -172,7 +172,7 @@ class Least {
 /**
  * Whether a ring (`{ front, through }`, its disc's least depth along the view, and whether it is
  * drawn through the surface) lies behind a surface `surface` deep, out of sight.  A ring drawn
- * through the surface is drawn over it, so it is never behind it: until 2.98.1 it was, and where
+ * through the surface is drawn over it, so it is never behind it: until 2.101.0 it was, and where
  * another part of the cell lay in front of it along the view a click on the ring named that part
  * (c1178's Location 39428 at 15 and 30 um, Through the surface on: 39426, 6 um away).
  */
