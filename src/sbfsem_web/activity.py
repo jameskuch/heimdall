@@ -22,8 +22,8 @@ server and Activity, every 2 s while open) are kept in memory only, never writte
 (:func:`kept_on_disk`, 2.97.1): they were 39% of production's lines on its first day.
 
 Per request it keeps when it came, who sent it, the method and path, the query
-string of an ``/api/`` request with any value whose name says it is a secret
-replaced (:func:`redact_query`), the status, how long the server took to start
+string of an ``/api/`` request (of every request of a guest's, 2.101.2) with any value
+whose name says it is a secret replaced (:func:`redact_query`), the status, how long the server took to start
 answering, and a kind (:func:`request_kind`): ``page``, ``poll`` (what a page asks
 again on a timer: a job's progress, the build stamp, the Settings tab's own) or
 ``api``.  Static files are not kept.  Who sent it is the signed-in name, else
@@ -32,9 +32,17 @@ scripts), ``guest`` (not signed in, where sign-in is on: the sign-in page, the
 build stamp) or ``open`` (a server with no sign-in configured).
 
 The middleware runs inside the sign-in's (``app.require_login``), so it sees the
-name the sign-in found, and never a request the sign-in turned away.  A path that
-needs no sign-in (``AUTH_EXEMPT_PATHS``: the build stamp, the sign-in pages) is not
-looked up, so it is a guest's even from a signed-in page.
+name the sign-in found.  A path that needs no sign-in (``AUTH_EXEMPT_PATHS``: the
+build stamp, the sign-in pages) is not checked or renewed, but since 2.101.2 the
+sign-in still reads whose cookie it carries (``seen_user``), so a signed-in page's
+build stamp is that person's, not a guest's.  A request the sign-in turns away (a
+redirect to the sign-in page, or a 401) never reaches the middleware; the sign-in
+hands it to :meth:`ActivityLog.turned_away` instead.
+
+A guest's request also keeps the address it came from and its browser's
+``User-Agent`` (2.101.2, the user's request of 2026-12-15: who is "not signed in"),
+and the log keeps a line per such address (:class:`Visitor`): what it asked, how
+often it was turned away, and its browser.  A signed-in person's address is not kept.
 """
 
 from __future__ import annotations
@@ -60,7 +68,7 @@ from urllib.parse import parse_qsl
 log = logging.getLogger(__name__)
 
 __all__ = ["ENDED_KEPT", "KEEP_DAYS", "KEEP_REQUESTS", "ActivityDisk", "ActivityLog",
-           "ActivityMiddleware", "kept_on_disk", "redact_query", "request_kind"]
+           "ActivityMiddleware", "Visitor", "kept_on_disk", "redact_query", "request_kind"]
 
 #: How many requests the ring keeps, everyone's together, polls included.
 KEEP_REQUESTS = 3000
@@ -70,6 +78,14 @@ CELLS_KEPT = 12
 RECENT_WINDOW_S = 300.0
 #: The longest query string kept, after redaction.
 QUERY_MAX = 240
+#: The longest ``User-Agent`` kept, of a guest's request.
+AGENT_MAX = 200
+#: How many addresses that asked without signing in are kept (the latest seen).
+VISITORS_KEPT = 200
+#: How many of them the live report lists.
+VISITORS_SHOWN = 50
+#: How many of an address's distinct requests its line names.
+VISITOR_PATHS = 8
 #: How many ended builds are kept in memory and read back at a start.
 ENDED_KEPT = 100
 #: How many days of files are kept on disk, by default (``SBFSEM_ACTIVITY_DAYS``).
@@ -116,6 +132,14 @@ def tracked(path: str) -> bool:
     return not (path.startswith("/static/") or path == "/favicon.ico")
 
 
+def user_agent(headers: list) -> str:
+    """The ``User-Agent`` of an ASGI scope's headers, cut to :data:`AGENT_MAX`."""
+    for name, value in headers:
+        if name.lower() == b"user-agent":
+            return value.decode("latin-1")[:AGENT_MAX]
+    return ""
+
+
 def redact_query(query: str) -> str:
     """A query string as kept, decoded to be read (``method=voxel2&copy=neighbor.1``):
     any value whose name says it is a secret is ``(hidden)``, and it is cut at
@@ -141,11 +165,23 @@ class Entry:
     kind: str
     status: int = 0
     ms: float | None = None
+    # A guest's only (2.101.2): the address it came from and its browser.
+    addr: str = ""
+    agent: str = ""
+    # Turned away by the sign-in (a redirect to it, or a 401), not answered by a route.
+    away: bool = False
 
     def as_dict(self) -> dict:
-        return {"id": self.id, "at": round(self.at, 3), "user": self.user, "origin": self.origin,
-                "method": self.method, "path": self.path, "query": self.query, "kind": self.kind,
-                "status": self.status or None, "ms": None if self.ms is None else round(self.ms, 1)}
+        d = {"id": self.id, "at": round(self.at, 3), "user": self.user, "origin": self.origin,
+             "method": self.method, "path": self.path, "query": self.query, "kind": self.kind,
+             "status": self.status or None, "ms": None if self.ms is None else round(self.ms, 1)}
+        if self.addr:
+            d["addr"] = self.addr
+        if self.agent:
+            d["agent"] = self.agent
+        if self.away:
+            d["away"] = True
+        return d
 
     @classmethod
     def from_record(cls, r: dict) -> Entry:
@@ -154,7 +190,8 @@ class Entry:
                    origin=str(r.get("origin") or "open"), method=str(r.get("method") or "GET"),
                    path=str(r.get("path") or ""), query=str(r.get("query") or ""),
                    kind=str(r.get("kind") or "api"), status=int(r.get("status") or 0),
-                   ms=None if r.get("ms") is None else float(r["ms"]))
+                   ms=None if r.get("ms") is None else float(r["ms"]),
+                   addr=str(r.get("addr") or ""), agent=str(r.get("agent") or ""), away=bool(r.get("away")))
 
 
 @dataclass
@@ -224,6 +261,78 @@ class Person:
             self.failed += 1
         elif status >= 400:
             self.refused += 1
+
+
+@dataclass
+class Visitor:
+    """An address that asked without signing in (2.101.2): how much, what, and with
+    which browser (the last ``User-Agent`` it sent)."""
+
+    addr: str
+    first_seen: float
+    last_seen: float = 0.0
+    requests: int = 0
+    polls: int = 0
+    away: int = 0  # turned away by the sign-in
+    refused: int = 0  # answered 400 to 499 (a wrong password is a 401)
+    failed: int = 0  # answered 500 or more
+    agent: str = ""
+    asked: OrderedDict = field(default_factory=OrderedDict)  # "GET /.env" -> when, latest last
+
+    def count(self, e: Entry) -> None:
+        self.last_seen = max(self.last_seen, e.at)
+        self.first_seen = min(self.first_seen, e.at)
+        if e.agent:
+            self.agent = e.agent
+        if e.away:
+            self.away += 1
+        if e.kind == "poll":
+            self.polls += 1
+            return
+        self.requests += 1
+        what = f"{e.method} {e.path}{f'?{e.query}' if e.query else ''}"
+        self.asked.pop(what, None)
+        self.asked[what] = e.at
+        while len(self.asked) > VISITOR_PATHS:
+            self.asked.popitem(last=False)
+
+    def answered(self, status: int) -> None:
+        if status >= 500:
+            self.failed += 1
+        elif status >= 400:
+            self.refused += 1
+
+    def as_dict(self) -> dict:
+        return {"addr": self.addr, "first_seen": round(self.first_seen, 3), "last_seen": round(self.last_seen, 3),
+                "requests": self.requests, "polls": self.polls, "away": self.away, "refused": self.refused,
+                "failed": self.failed, "agent": self.agent, "asked": list(reversed(self.asked.keys()))}
+
+    def saved(self) -> dict:
+        return {**self.as_dict(), "first_seen": self.first_seen, "last_seen": self.last_seen,
+                "asked": [[what, at] for what, at in self.asked.items()]}
+
+    @classmethod
+    def from_saved(cls, d: dict) -> Visitor:
+        v = cls(addr=str(d["addr"]), first_seen=float(d.get("first_seen") or 0.0),
+                last_seen=float(d.get("last_seen") or 0.0), requests=int(d.get("requests") or 0),
+                polls=int(d.get("polls") or 0), away=int(d.get("away") or 0), refused=int(d.get("refused") or 0),
+                failed=int(d.get("failed") or 0), agent=str(d.get("agent") or ""))
+        for what, at in d.get("asked") or []:
+            v.asked[str(what)] = float(at)
+        return v
+
+
+def _visitors(entries: Iterator[Entry] | list[Entry]) -> dict[str, Visitor]:
+    """The addresses' lines made from a guest's requests, in the order given."""
+    out: dict[str, Visitor] = {}
+    for e in entries:
+        if e.origin == "guest" and e.addr:
+            v = out.get(e.addr)
+            if v is None:
+                v = out[e.addr] = Visitor(addr=e.addr, first_seen=e.at, last_seen=e.at)
+            v.count(e)
+            v.answered(e.status)
+    return out
 
 
 def utc_day(epoch_s: float) -> str:
@@ -462,6 +571,8 @@ class ActivityLog:
         self._ring: deque[Entry] = deque(maxlen=max(1, int(keep)))
         self._open: dict[int, Entry] = {}
         self._people: dict[str, Person] = {}
+        # The addresses that asked without signing in, the latest seen last (2.101.2).
+        self._visitors: OrderedDict[str, Visitor] = OrderedDict()
         self._ended: deque[dict] = deque(maxlen=ENDED_KEPT)
         self._next = 0
         self._disk: ActivityDisk | None = None
@@ -489,6 +600,12 @@ class ActivityLog:
                     person = Person.from_saved(d)
                     if person.key not in self._people:
                         self._people[person.key] = person
+            visitors = []
+            for d in saved.get("visitors") or []:
+                with contextlib.suppress(KeyError, TypeError, ValueError):
+                    visitors.append(Visitor.from_saved(d))
+            for v in sorted(visitors, key=lambda v: v.last_seen):
+                self._visitors.setdefault(v.addr, v)
             old = [Entry.from_record(r) for r in requests if "at" in r]
             for e in old:
                 self._next = max(self._next, e.id)
@@ -497,6 +614,9 @@ class ActivityLog:
                     person = self._person(e.user, e.origin, e.at)
                     person.count(e.kind, e.at, e.method, e.path)
                     person.answered(e.status)
+                    visitor = self._visit(e)
+                    if visitor is not None:
+                        visitor.answered(e.status)
             for person in self._people.values():
                 person.recent.clear()
             for e in old:
@@ -541,10 +661,10 @@ class ActivityLog:
                 "written": disk.written, "dropped": disk.dropped}
 
     def _state_saved(self) -> dict:
-        """What ``state.json`` keeps: the people's lines and the last builds to end."""
+        """What ``state.json`` keeps: the people's lines, the addresses' and the last builds to end."""
         with self._lock:
             return {"saved_at": self._clock(), "people": [p.saved() for p in self._people.values()],
-                    "ended": list(self._ended)}
+                    "visitors": [v.saved() for v in self._visitors.values()], "ended": list(self._ended)}
 
     def _person(self, user: str | None, origin: str, at: float) -> Person:
         """Their line, made at ``at`` if new.  Called under the lock."""
@@ -554,19 +674,42 @@ class ActivityLog:
             person = self._people[key] = Person(key=key, user=user, origin=origin, first_seen=at, last_seen=at)
         return person
 
+    def _visit(self, e: Entry) -> Visitor | None:
+        """Count a guest's request on its address's line.  Called under the lock."""
+        if e.origin != "guest" or not e.addr:
+            return None
+        visitor = self._visitors.pop(e.addr, None) or Visitor(addr=e.addr, first_seen=e.at, last_seen=e.at)
+        self._visitors[e.addr] = visitor
+        visitor.count(e)
+        while len(self._visitors) > VISITORS_KEPT:
+            self._visitors.popitem(last=False)
+        return visitor
+
     # -- requests ---------------------------------------------------------------------
 
-    def begin(self, method: str, path: str, query: str, user: str | None, origin: str) -> Entry:
+    def begin(self, method: str, path: str, query: str, user: str | None, origin: str, *,
+              addr: str = "", agent: str = "", away: bool = False) -> Entry:
+        """A request begins.  ``addr`` and ``agent`` are kept for a guest's only."""
         now = self._clock()
         kind = request_kind(method, path)
+        guest = origin == "guest"
         with self._lock:
             self._next += 1
             entry = Entry(id=self._next, at=now, user=user, origin=origin, method=method, path=path,
-                          query=redact_query(query) if path.startswith("/api/") else "", kind=kind)
+                          query=redact_query(query) if guest or path.startswith("/api/") else "", kind=kind,
+                          addr=addr if guest else "", agent=agent[:AGENT_MAX] if guest else "", away=away)
             self._open[entry.id] = entry
             self._ring.append(entry)
             self._person(user, origin, now).count(kind, now, method, path)
+            self._visit(entry)
         return entry
+
+    def turned_away(self, method: str, path: str, query: str, addr: str, agent: str, status: int) -> None:
+        """A request the sign-in turned away (sent to the sign-in page, or answered 401):
+        a guest's, answered at once.  Static files are left out, as the middleware leaves them."""
+        if not tracked(path):
+            return
+        self.end(self.begin(method, path, query, None, "guest", addr=addr, agent=agent, away=True), status)
 
     def end(self, entry: Entry, status: int) -> None:
         with self._lock:
@@ -576,6 +719,9 @@ class ActivityLog:
             person = self._people.get(entry.user or entry.origin)
             if person is not None:
                 person.answered(entry.status)
+            visitor = self._visitors.get(entry.addr) if entry.addr else None
+            if visitor is not None:
+                visitor.answered(entry.status)
             disk = self._disk
         if disk is not None and kept_on_disk(entry.kind, entry.path):
             disk.put({"t": "req", **entry.as_dict()})
@@ -602,14 +748,15 @@ class ActivityLog:
         """What the Activity section draws: the people, the requests in flight (oldest
         first) and the latest ones (newest first, at most ``limit``), polls only when
         ``polls``.  ``user`` keeps one person's: a name, or an origin for the requests
-        with none (``machine``, ``guest``, ``open``).  ``skip`` leaves out one request
-        (the one asking)."""
+        with none (``machine``, ``guest``, ``open``), or the address of a guest's.  ``skip``
+        leaves out one request (the one asking).  ``visitors``: the addresses that asked
+        without signing in, the latest seen first (at most :data:`VISITORS_SHOWN`)."""
         now = self._clock()
 
         def keep(e: Entry) -> bool:
             if e.id == skip or (e.kind == "poll" and not polls):
                 return False
-            return user is None or (e.user or e.origin) == user
+            return user is None or (e.user or e.origin) == user or (bool(e.addr) and e.addr == user)
 
         with self._lock:
             flying: dict[str, int] = {}
@@ -626,11 +773,13 @@ class ActivityLog:
                     recent.append(e.as_dict())
             people = [p.as_dict(now, flying.get(p.key, 0))
                       for p in sorted(self._people.values(), key=lambda p: -p.last_seen)]
+            visitors = [v.as_dict() for v in reversed(self._visitors.values())][:VISITORS_SHOWN]
+            visitors_total = len(self._visitors)
             oldest = self._ring[0].at if self._ring else None
         return {"now": round(now, 3), "since": round(self.started, 3),
                 "ring_from": None if oldest is None else round(oldest, 3), "kept": self._ring.maxlen,
-                "people": people, "in_flight": in_flight, "recent": recent,
-                "history": self.disk_info()}
+                "people": people, "visitors": visitors, "visitors_total": visitors_total,
+                "in_flight": in_flight, "recent": recent, "history": self.disk_info()}
 
     def _span(self, start: float, end: float) -> Iterator[dict]:
         """Every record that began in ``[start, end)``: from the files, or the memory
@@ -660,6 +809,7 @@ class ActivityLog:
         people: dict[str, Person] = {}
         shown: deque[dict] = deque(maxlen=max(1, limit))
         jobs: deque[dict] = deque(maxlen=HISTORY_JOBS)
+        guests: list[Entry] = []
         total = 0
         for r in self._span(start, end):
             if r.get("t") == "job":
@@ -675,7 +825,9 @@ class ActivityLog:
                 person = people[key] = Person(key=key, user=e.user, origin=e.origin, first_seen=e.at, last_seen=e.at)
             person.count(e.kind, e.at, e.method, e.path)
             person.answered(e.status)
-            if (e.kind != "poll" or polls) and (user is None or key == user):
+            if e.origin == "guest" and e.addr:
+                guests.append(e)
+            if (e.kind != "poll" or polls) and (user is None or key == user or (bool(e.addr) and e.addr == user)):
                 total += 1
                 shown.append(e.as_dict())
         rows = []
@@ -684,8 +836,10 @@ class ActivityLog:
             row["recent"] = None
             rows.append(row)
         recent = sorted(shown, key=lambda r: -r["at"])
+        visitors = sorted(_visitors(guests).values(), key=lambda v: -v.last_seen)
         return {"now": round(self._clock(), 3), "since": round(self.started, 3), "range": [start, end],
-                "people": rows, "in_flight": [], "recent": recent, "total": total,
+                "people": rows, "visitors": [v.as_dict() for v in visitors[:VISITORS_KEPT]],
+                "visitors_total": len(visitors), "in_flight": [], "recent": recent, "total": total,
                 "builds": {"active": [], "ended": sorted(jobs, key=lambda j: -(j.get("finished") or 0))},
                 "history": self.disk_info()}
 
@@ -695,7 +849,7 @@ class ActivityLog:
         for r in self._span(start, end):
             if r.get("t") == "req":
                 if (r.get("kind") == "poll" and not polls) or (
-                        user is not None and (r.get("user") or r.get("origin")) != user):
+                        user is not None and (r.get("user") or r.get("origin")) != user and r.get("addr") != user):
                     continue
             elif user is not None and user not in (r.get("users") or []):
                 continue
@@ -720,17 +874,23 @@ class ActivityMiddleware:
             await self.app(scope, receive, send)
             return
         state = scope.setdefault("state", {})
-        user = state.get("user")
+        # The name the sign-in found, or on a path that needs none, the name the
+        # browser's cookie carries (``seen_user``, 2.101.2).
+        user = state.get("user") or state.get("seen_user")
         user = user if isinstance(user, str) and user else None
         client = scope.get("client")
+        addr = agent = ""
         if user:
             origin = "user"
         elif client and client[0] in self.loopback:
             origin = "machine"
         else:
             origin = "guest" if self.login_on() else "open"
+            if origin == "guest":
+                addr = str(client[0]) if client else ""
+                agent = user_agent(scope.get("headers") or [])
         query = scope.get("query_string", b"").decode("latin-1")
-        entry = self.log.begin(scope.get("method", "GET"), path, query, user, origin)
+        entry = self.log.begin(scope.get("method", "GET"), path, query, user, origin, addr=addr, agent=agent)
         state["activity_id"] = entry.id
         status = 0
         ended = False

@@ -26,7 +26,13 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
@@ -767,11 +773,15 @@ def create_app() -> FastAPI:
         viking: VikingAuth = request.app.state.viking
         request.state.user = None
         request.state.viking_session = None
-        if (
-            not (auth.enabled or viking.enabled)
-            or request.url.path in AUTH_EXEMPT_PATHS
-            or (request.client is not None and request.client.host in LOOPBACK_HOSTS)
+        if not (auth.enabled or viking.enabled) or (
+            request.client is not None and request.client.host in LOOPBACK_HOSTS
         ):
+            return await call_next(request)
+        if request.url.path in AUTH_EXEMPT_PATHS:
+            # Needs no sign-in, so none is checked or renewed; but the Activity credits
+            # it to whoever the browser's cookie names (2.101.2): a signed-in page's
+            # build stamp every 20 s was "not signed in".  Only the Activity reads it.
+            request.state.seen_user = await cookie_name(request, auth, viking)
             return await call_next(request)
         if viking.enabled:
             # In a worker thread: renewing a session calls the identity
@@ -786,6 +796,10 @@ def create_app() -> FastAPI:
         if user is not None:
             request.state.user = user
             return await call_next(request)
+        return turned_away(request, signed_out_answer(request, viking))
+
+    def signed_out_answer(request: Request, viking: VikingAuth) -> Response:
+        """A 401 for the API, else the way to the sign-in page."""
         if request.url.path.startswith("/api/"):
             return JSONResponse({"detail": "Not authenticated"}, status_code=401)
         # The query string is part of where they were going.  Dropping it
@@ -801,6 +815,28 @@ def create_app() -> FastAPI:
         return RedirectResponse(
             f"/login?next={quote(wanted, safe='/')}", status_code=302
         )
+
+    def turned_away(request: Request, response: Response) -> Response:
+        """Keep a request the sign-in turned away in the Activity, with where it came from
+        (2.101.2): what someone not signed in was after (``/.env``, ``/.git/HEAD``) is
+        otherwise seen only as the sign-in page they were sent to."""
+        request.app.state.activity.turned_away(
+            request.method, request.url.path, request.url.query,
+            request.client.host if request.client else "",
+            request.headers.get("user-agent", ""), response.status_code,
+        )
+        return response
+
+    async def cookie_name(request: Request, auth: AuthManager, viking: VikingAuth) -> str | None:
+        """Whose sign-in a browser's cookie carries, without renewing or checking anything
+        with the identity server: for the Activity's word on who asked, never for access."""
+        sid = request.cookies.get(VIKING_COOKIE)
+        if viking.enabled and sid:
+            session = await run_in_threadpool(viking.store.load, sid)
+            if session is not None:
+                return session.user
+        token = request.cookies.get(COOKIE_NAME)
+        return auth.current_user(token) if auth.enabled and token else None
 
     def login_page(
         request: Request, next_path: str, error: str = "", status_code: int = 200

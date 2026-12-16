@@ -28,6 +28,7 @@ const {
   IPL_METHOD_KEY, IPL_METHOD_CHOICES, IPL_METHOD_DEFAULT, IPL_METHOD_HELP, iplMethod, setIplMethod,
   VOLUME_COLUMNS, volumeRows, organizationCell, damagedCell, iplCell, VOLUME_EDITS, settingText, changedTitle, historyRows,
   NO_FIT_NOW, RATIO_HELP, SCOPES, whoText, agoText, clockText, activityPeople, activityBuilds, activityRequests,
+  agentText, activityVisitors,
   activitySummary, dayRange, dayLabel, historyDays, historyText, dateTimeText, pollPlan,
   SPEED_KEYS, speedFromPanel, speedWords, speedRows, speedHistoryRows,
 } = await load('settings.js');
@@ -824,6 +825,60 @@ test('the Activity section: requests in flight first, then the latest, newest fi
   assert.equal(activitySummary(REPORT), '1 signed in and active in the last 5 min · 1 building, 1 waiting · '
     + '1 request in flight');
   assert.equal(activitySummary(null), '');
+});
+
+test('who is not signed in: a browser in a few words, from the sender’s own User-Agent (2.101.2)', () => {
+  // The User-Agents production saw from addresses not signed in, 2026-12-15 and 16.
+  assert.equal(agentText('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
+    + 'Chrome/126.0 Safari/537.36'), 'Chrome 126 · Windows');
+  assert.equal(agentText('Mozilla/5.0 (iPhone; CPU iPhone OS 13_2_3 like Mac OS X) AppleWebKit/605.1.15 '
+    + '(KHTML, like Gecko) Version/13.0.3 Mobile/15E148 Safari/604.1'), 'Safari 13 · iOS 13');
+  assert.equal(agentText('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
+    + 'Chrome/71.0.3578.98 Safari/537.36'), 'Chrome 71 · Linux');
+  assert.equal(agentText('Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)'), 'Bing’s crawler');
+  assert.equal(agentText('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
+    + 'Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0'), 'Edge 120 · Windows', 'Edge before the Chrome it names');
+  assert.equal(agentText('Mozilla/5.0 zgrab/0.x'), 'zgrab (a scanner)');
+  assert.equal(agentText('curl/8.4.0'), 'curl 8.4.0');
+  assert.equal(agentText('Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)'), 'AhrefsBot (a crawler)');
+  assert.equal(agentText(''), 'no browser named');
+  assert.equal(agentText(undefined), 'no browser named');
+  assert.equal(agentText('x'.repeat(60)), `${'x'.repeat(39)}…`);
+});
+
+test('who is not signed in: a line per address, and its requests named by it (2.101.2)', () => {
+  const report = {
+    ...REPORT,
+    visitors: [
+      { addr: '185.177.72.14', first_seen: NOW - 7200, last_seen: NOW - 20, requests: 5, polls: 0, away: 3, refused: 1,
+        failed: 0, agent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0 Safari/537.36',
+        asked: ['GET /login?next=/.env', 'GET /.env', 'GET /.git/HEAD', 'GET /actuator/heapdump', 'GET /api'] },
+      { addr: '10.1.2.3', first_seen: NOW - 9000, last_seen: NOW - 900, requests: 0, polls: 40, away: 0, refused: 0,
+        failed: 0, agent: '', asked: [] },
+    ],
+    visitors_total: 2,
+    recent: [{ id: 91, at: NOW - 20, user: null, origin: 'guest', method: 'GET', path: '/.env', query: '',
+      kind: 'page', status: 302, ms: 0.2, addr: '185.177.72.14', agent: 'curl/8.4.0', away: true },
+    { id: 92, at: NOW - 21, user: null, origin: 'guest', method: 'GET', path: '/login', query: '', kind: 'page',
+      status: 200, ms: 1 }],
+  };
+  const [scanner, tab] = activityVisitors(report);
+  assert.equal(scanner.addr, '185.177.72.14');
+  assert.equal(scanner.lastSeen, '20 s ago');
+  assert.equal(scanner.counts, '5 requests, 3 turned away, 1 refused');
+  assert.equal(scanner.asked, 'GET /login?next=/.env, GET /.env, GET /.git/HEAD +2');
+  assert.match(scanner.askedTitle, /GET \/actuator\/heapdump, GET \/api$/);
+  assert.equal(scanner.agent, 'Chrome 126 · Windows');
+  assert.match(scanner.title, /3 turned away by the sign-in/);
+  assert.equal(tab.counts, '40 polls', 'a signed-out tab still asking the build stamp');
+  assert.equal(tab.agent, 'no browser named');
+  assert.equal(tab.idle, true);
+  const [away, page] = activityRequests({ ...report, in_flight: [] });
+  assert.equal(away.who, '185.177.72.14');
+  assert.equal(away.guest, true);
+  assert.match(away.title, /^Not signed in, from 185\.177\.72\.14 \(curl 8\.4\.0: curl\/8\.4\.0\)\. Turned away by the sign-in: answered 302, sent to the sign-in page$/);
+  assert.equal(page.who, 'not signed in', 'a line read back from before 2.101.2 has no address');
+  assert.deepEqual(activityVisitors(REPORT), []);
 });
 
 test('the Activity section offers the days the server keeps, as local days', () => {

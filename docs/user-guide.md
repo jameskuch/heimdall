@@ -5348,8 +5348,29 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   long the server took to start answering, and the method, path and query. *Requests of*
   picks one person; *Show polls* adds what pages ask again on a timer (a build's progress,
   the build stamp, this tab's own). A query value whose name says it is a secret shows as
-  `(hidden)`. The build stamp and the sign-in pages need no sign-in, so they count as *not
-  signed in*; the server's own machine (the deploy scripts) is *this machine*.
+  `(hidden)`. The server's own machine (the deploy scripts) is *this machine*.
+
+  **Who is *not signed in*** (since 2.101.2). The build stamp (asked every 20 s by every
+  open page), the health check and the sign-in pages need no sign-in, so the server never
+  checked who asked them, and they counted as *not signed in*, which made that line look
+  busy. Now the server reads whose sign-in the browser carries, without checking or
+  renewing it, so a signed-in page's build stamp is that person's. *Not signed in* is left
+  with real visitors and with pages whose sign-in has run out. For them the server also
+  keeps the address each request came from and what its browser says it is (its
+  `User-Agent`); a signed-in person's address is not kept. Their lines in *Requests* show
+  the address in place of a name (hover for the browser), and **Not signed in, by
+  address**, under *People*, has a line per address, the latest seen first (the last 50 of
+  the 200 kept): when last seen; how many requests, how many the sign-in **turned away**
+  (sent to the sign-in page, or answered 401) and how many were refused (a wrong password
+  is a 401); what it asked, the latest first; and its browser in a few words (*Chrome 126 ·
+  Windows*, *Bing's crawler*, *curl 8.4.0*, *zgrab (a scanner)*). Click an address for
+  its requests. A request the sign-in turns away is now listed too, with the path it was
+  after (`GET /.env`, `GET /.git/HEAD`): before, only the sign-in page it was sent to
+  showed. A `User-Agent` is the sender's own word, so a bot can claim to be a browser: an
+  address that asks only for `/.env` and `/.git/HEAD` from *Chrome 71 · Linux* is a scanner
+  trying the paths that leak a server's passwords elsewhere. Here everything but the
+  sign-in page, the build stamp and the health check needs a sign-in, so such an address
+  was shown the sign-in page and nothing else.
 
   Since 2.96.0 it is **kept across restarts and deploys**: the server writes every answered
   request and every ended build to a file per day and keeps 90 days of them

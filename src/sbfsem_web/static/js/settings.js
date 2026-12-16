@@ -1285,6 +1285,58 @@ export function whoText(user, origin) {
   return { machine: 'this machine', guest: 'not signed in', open: 'no sign-in' }[origin] || '—';
 }
 
+/** Crawlers and link previews that say who they are, by their User-Agent's own word. */
+const NAMED_BOTS = Object.freeze([
+  [/bingbot|msnbot|BingPreview/i, 'Bing’s crawler'],
+  [/Googlebot|Google-InspectionTool|GoogleOther|AdsBot-Google/i, 'Google’s crawler'],
+  [/Applebot/i, 'Apple’s crawler'],
+  [/DuckDuckBot/i, 'DuckDuckGo’s crawler'],
+  [/YandexBot/i, 'Yandex’s crawler'],
+  [/Baiduspider/i, 'Baidu’s crawler'],
+  [/GPTBot|OAI-SearchBot|ChatGPT-User/i, 'OpenAI’s crawler'],
+  [/ClaudeBot|Claude-User|Claude-SearchBot/i, 'Anthropic’s crawler'],
+  [/PerplexityBot/i, 'Perplexity’s crawler'],
+  [/CCBot/i, 'Common Crawl’s crawler'],
+  [/facebookexternalhit|meta-externalagent/i, 'Meta’s link preview'],
+  [/Slackbot/i, 'Slack’s link preview'],
+  [/Twitterbot/i, 'X’s link preview'],
+]);
+/** Tools that scan for weak servers. */
+const SCANNERS = /\b(zgrab|masscan|Nmap|Nuclei|sqlmap|Nikto|WPScan|Censys|Expanse|InternetMeasurement|l9scan|Odin)\b/i;
+/** Programs, not browsers. */
+const PROGRAMS = /\b(curl|Wget|python-requests|python-httpx|python-urllib|aiohttp|Go-http-client|okhttp|libwww-perl|axios|node-fetch|undici|Java|Scrapy|HeadlessChrome)(?:\/([\d.]+))?/i;
+
+/**
+ * A browser's User-Agent in a few words (2.101.2): a crawler that names itself, a scanner,
+ * a program, or the browser and its version on its system ("Chrome 126 · Windows").  A
+ * User-Agent is the sender's own word, so a bot can claim to be a browser: an old version
+ * on an address that only asks for /.env is a bot.
+ */
+export function agentText(ua) {
+  const text = String(ua || '').trim();
+  if (!text) return 'no browser named';
+  for (const [rule, name] of NAMED_BOTS) if (rule.test(text)) return name;
+  let m = text.match(SCANNERS);
+  if (m) return `${m[1]} (a scanner)`;
+  m = text.match(PROGRAMS);
+  if (m) return m[2] ? `${m[1]} ${m[2]}` : m[1];
+  m = text.match(/\b([\w-]*(?:bot|crawler|spider))\b/i);
+  if (m) return `${m[1]} (a crawler)`;
+  const ios = text.match(/(?:iPhone|iPad|iPod).*? OS (\d+)_/);
+  const system = ios ? `iOS ${ios[1]}` : /iPhone|iPad|iPod/.test(text) ? 'iOS'
+    : /Android/.test(text) ? 'Android' : /Windows/.test(text) ? 'Windows' : /CrOS/.test(text) ? 'ChromeOS'
+      : /Macintosh|Mac OS X/.test(text) ? 'Mac' : /Linux/.test(text) ? 'Linux' : '';
+  const version = (re) => text.match(re)?.[1];
+  const browser = version(/Edg(?:e|A|iOS)?\/(\d+)/) ? `Edge ${version(/Edg(?:e|A|iOS)?\/(\d+)/)}`
+    : version(/OPR\/(\d+)/) ? `Opera ${version(/OPR\/(\d+)/)}`
+      : version(/(?:Firefox|FxiOS)\/(\d+)/) ? `Firefox ${version(/(?:Firefox|FxiOS)\/(\d+)/)}`
+        : version(/(?:Chrome|CriOS)\/(\d+)/) ? `Chrome ${version(/(?:Chrome|CriOS)\/(\d+)/)}`
+          : version(/Version\/(\d+)[\d.]*.*Safari/) ? `Safari ${version(/Version\/(\d+)[\d.]*.*Safari/)}`
+            : '';
+  const words = [browser, system].filter(Boolean).join(' · ');
+  return words || (text.length > 40 ? `${text.slice(0, 39)}…` : text);
+}
+
 /** "now", "12 s ago", "3 min 5 s ago". */
 export function agoText(seconds) {
   if (!Number.isFinite(seconds)) return '—';
@@ -1384,6 +1436,36 @@ export function activityPeople(report) {
   });
 }
 
+/**
+ * The addresses that asked without signing in (2.101.2), the latest seen first:
+ * `{ addr, lastSeen, idle, counts, asked, askedTitle, agent, agentTitle, title }`.
+ */
+export function activityVisitors(report) {
+  const now = report?.now ?? Date.now() / 1000;
+  const past = Array.isArray(report?.range);
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  return (report?.visitors || []).map((v) => {
+    const asked = v.asked || [];
+    const requests = v.requests ?? 0;
+    const counts = [plural(requests, 'request'), v.away ? `${v.away} turned away` : '',
+      v.refused ? `${v.refused} refused` : ''].filter(Boolean).join(', ');
+    return {
+      addr: v.addr,
+      lastSeen: past ? `${clockText(v.first_seen)} to ${clockText(v.last_seen)}` : agoText(now - v.last_seen),
+      idle: !past && now - v.last_seen > 300,
+      counts: requests || !v.polls ? counts : plural(v.polls, 'poll'),
+      asked: asked.length ? asked.slice(0, 3).join(', ') + (asked.length > 3 ? ` +${asked.length - 3}` : '') : '—',
+      askedTitle: asked.length ? `Latest first: ${asked.join(', ')}` : 'Only what a page asks again on a timer',
+      agent: agentText(v.agent),
+      agentTitle: v.agent ? `Its User-Agent, its own word: ${v.agent}` : 'It sent no User-Agent',
+      title: `${plural(requests, 'request')} and ${plural(v.polls ?? 0, 'poll')} `
+        + `${past ? 'that day' : `since ${dateTimeText(v.first_seen)}`}; ${v.away ?? 0} turned away by the sign-in `
+        + `(sent to the sign-in page, or 401); ${v.refused ?? 0} refused (4xx: a wrong password is a 401); `
+        + `${v.failed ?? 0} failed (5xx)`,
+    };
+  });
+}
+
 const JOB_KINDS = Object.freeze({ mesh: 'render', grid: 'move grid', deviation: 'error map', diff: 'difference',
   report: 'report' });
 
@@ -1438,15 +1520,21 @@ export function activityRequests(report) {
   const line = (e, flying) => ({
     id: e.id,
     time: clockText(e.at),
-    who: whoText(e.user, e.origin),
+    // Someone not signed in by the address it came from (2.101.2).
+    who: e.addr || whoText(e.user, e.origin),
     what: `${e.method} ${e.path}${e.query ? `?${e.query}` : ''}`,
     status: flying ? '…' : String(e.status ?? '—'),
     ms: flying ? formatDuration(now - e.at) : (Number.isFinite(e.ms) ? `${Math.round(e.ms).toLocaleString('en-US')} ms` : '—'),
     kind: e.kind,
     flying,
+    guest: e.origin === 'guest',
     bad: !flying && e.status >= 400,
-    title: flying ? `Waiting for its answer for ${formatDuration(now - e.at)}`
-      : `Answered ${e.status} after ${Number.isFinite(e.ms) ? Math.round(e.ms) : '?'} ms (to the answer’s first line)`,
+    title: [e.origin === 'guest' ? `Not signed in${e.addr ? `, from ${e.addr}` : ''}`
+      + `${e.agent ? ` (${agentText(e.agent)}: ${e.agent})` : ''}` : '',
+    e.away ? `Turned away by the sign-in: answered ${e.status}${e.status === 401 ? '' : ', sent to the sign-in page'}`
+      : flying ? `Waiting for its answer for ${formatDuration(now - e.at)}`
+        : `Answered ${e.status} after ${Number.isFinite(e.ms) ? Math.round(e.ms) : '?'} ms (to the answer’s first line)`,
+    ].filter(Boolean).join('. '),
   });
   return [...(report?.in_flight || []).map((e) => line(e, true)), ...(report?.recent || []).map((e) => line(e, false))];
 }
@@ -2206,10 +2294,23 @@ export class SettingsPanel {
       title: 'Stop asking the server, to read the lists as they are', onclick: () => this._toggleActivityPause() });
     this.activityPeopleBody = el('tbody');
     this.activityBuildBody = el('tbody');
+    // Where someone not signed in asked from (2.101.2, the user's question of 2026-12-15).
+    this.activityVisitorBody = el('tbody');
+    this.activityVisitorsHead = el('h4', { text: 'Not signed in, by address' });
+    this.activityVisitorsNote = el('p', { class: 'settings-text muted settings-activity-visitors-note' });
     this.activityLines = el('div', { class: 'settings-activity-lines', role: 'log',
       'aria-label': 'Requests, newest first' });
     this.activityStatus = el('p', { class: 'settings-text muted', role: 'status' });
     const head = (names) => el('thead', {}, el('tr', {}, names.map(([t, help]) => el('th', { text: t, title: help || null }))));
+    this.activityVisitorsWrap = el('div', { class: 'settings-scroll' }, el('table', {
+      class: 'settings-table settings-activity-visitors' }, [
+      head([['Address', 'Where the requests came from'], ['Last seen'],
+        ['Requests', 'Requests (not polls); turned away: sent to the sign-in page or answered 401 by it; '
+          + 'refused: answered 400 to 499, a wrong password among them'],
+        ['Asked for', 'What it asked, the latest first: a path the sign-in turned away is what it was after'],
+        ['Browser', 'What its User-Agent says it is; the sender writes it, so a bot can claim to be a browser']]),
+      this.activityVisitorBody,
+    ]));
     return [
       el('p', { class: 'settings-text', text: 'Who is asking this server what, as it happens: a line per person, '
         + 'the builds each one started, and the latest requests. Kept on the server across restarts, for the days '
@@ -2233,6 +2334,9 @@ export class SettingsPanel {
           ['Cells', 'The cells they asked about, the latest first'], ['Last request']]),
         this.activityPeopleBody,
       ])),
+      this.activityVisitorsHead,
+      this.activityVisitorsNote,
+      this.activityVisitorsWrap,
       el('h4', { text: 'Builds' }),
       el('div', { class: 'settings-scroll settings-activity-builds' }, el('table', { class: 'settings-table settings-activity-jobs' }, [
         head([['Asked for', 'When it was asked for; for one that ended, how long ago it ended'], ['By'], ['What'],
@@ -2334,6 +2438,25 @@ export class SettingsPanel {
       el('td', { class: 'settings-activity-path', text: p.last }),
     ])) : [el('tr', {}, el('td', { colspan: 7, class: 'muted',
       text: past ? 'Nobody asked anything that day.' : 'Nobody has asked anything yet.' }))]));
+    const visitors = activityVisitors(report);
+    const total = report.visitors_total ?? visitors.length;
+    for (const node of [this.activityVisitorsHead, this.activityVisitorsNote, this.activityVisitorsWrap]) {
+      node.hidden = !visitors.length;
+    }
+    this.activityVisitorsNote.textContent = 'Everything but the sign-in page, the build stamp and the health '
+      + 'check needs a sign-in, so an address not signed in was shown the sign-in page and nothing else. '
+      + `${total > visitors.length ? `The ${visitors.length} latest of ${total.toLocaleString('en-US')} kept. ` : ''}`
+      + 'Click an address for its requests.';
+    this.activityVisitorBody.replaceChildren(...visitors.map((v) => el('tr', {
+      class: v.idle ? 'muted' : null, title: v.title, 'data-addr': v.addr,
+    }, [
+      el('td', {}, el('button', { type: 'button', class: 'link-btn', text: v.addr,
+        title: `List only ${v.addr}’s requests`, onclick: () => this._listOnly(v.addr) })),
+      el('td', { text: v.lastSeen }),
+      el('td', { text: v.counts }),
+      el('td', { class: 'settings-activity-path', text: v.asked, title: v.askedTitle }),
+      el('td', { class: 'settings-activity-long', text: v.agent, title: v.agentTitle }),
+    ])));
     const builds = activityBuilds(report);
     this.activityBuildBody.replaceChildren(...(builds.length ? builds.map((b) => el('tr', {
       class: `settings-job ${b.status}${b.ended ? ' ended' : ''}`, title: b.title, 'data-job': b.id,
@@ -2345,7 +2468,8 @@ export class SettingsPanel {
       text: past ? 'No build ended that day.' : 'No build kept yet.' }))]));
     const lines = activityRequests(report);
     this.activityLines.replaceChildren(...(lines.length ? lines.map((l) => el('div', {
-      class: `settings-activity-line ${l.kind}${l.flying ? ' flying' : ''}${l.bad ? ' bad' : ''}`, title: l.title,
+      class: `settings-activity-line ${l.kind}${l.flying ? ' flying' : ''}${l.bad ? ' bad' : ''}${l.guest ? ' guest' : ''}`,
+      title: l.title,
     }, [
       el('time', { text: l.time }), el('span', { class: 'settings-activity-who', text: l.who }),
       el('span', { class: 'settings-activity-status', text: l.status }),
@@ -2353,6 +2477,15 @@ export class SettingsPanel {
       el('span', { class: 'settings-activity-path', text: l.what }),
     ])) : [el('div', { class: 'muted', text: 'No request to list.' })]));
     this.drawers?.activity?.summary(activitySummary(report));
+  }
+
+  /** List one address's requests: "Requests of" offers an address only once it is picked. */
+  _listOnly(addr) {
+    if (![...this.activityWho.options].some((o) => o.value === addr)) {
+      this.activityWho.append(el('option', { value: addr, text: addr }));
+    }
+    this.activityWho.value = addr;
+    this._refreshActivity();
   }
 
   /** The Showing list: Live, then each day the server keeps, newest first; the one picked stays. */

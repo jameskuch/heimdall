@@ -718,6 +718,9 @@ body.panel-window .settings-activity-scroll { max-height: none; resize: none; }
 .settings-side .settings-activity-lines { font-size: 11px; }
 .settings-side .settings-activity-line { gap: 0 6px; flex-wrap: wrap; }
 .settings-side .settings-activity-line > .settings-activity-who { flex-basis: 6.5em; }
+/* Someone not signed in is named by an address (2.101.2): room for an IPv4 one. */
+.settings-activity-line.guest > .settings-activity-who { flex-basis: 10em; }
+.settings-side .settings-activity-line.guest > .settings-activity-who { flex-basis: 9.5em; }
 .settings-side .settings-activity-line > .settings-activity-status { flex-basis: 2.2em; }
 .settings-side .settings-activity-line > .settings-activity-ms { flex-basis: 4.5em; }
 /* The path keeps the rest of the line, or takes a line of its own under the time when less

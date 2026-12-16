@@ -10,7 +10,14 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from sbfsem_web.activity import ActivityDisk, ActivityLog, kept_on_disk, redact_query, request_kind
+from sbfsem_web.activity import (
+    AGENT_MAX,
+    ActivityDisk,
+    ActivityLog,
+    kept_on_disk,
+    redact_query,
+    request_kind,
+)
 from sbfsem_web.api import admin
 from sbfsem_web.auth import UserStore
 from sbfsem_web.jobs import MeshJobStore
@@ -144,9 +151,11 @@ def test_an_admin_sees_who_asked_what_and_nobody_else_does(admin_alice):
     only_bob = alice.get("/api/admin/activity", params={"user": "bob", "polls": "true"}).json()
     assert {e["user"] for e in only_bob["recent"]} == {"bob"}
     assert only_bob["recent"][0]["path"] == "/api/admin/activity", "his refused poll, with the polls"
-    # A path that needs no sign-in is not looked up: the build stamp is a guest's.
+    # A path that needs no sign-in is not checked, but is credited to the name its cookie
+    # carries (2.101.2): bob's build stamp is his, not a guest's.
+    assert ("bob", "/api/build") in [(e["user"], e["path"]) for e in only_bob["recent"]]
     guest = alice.get("/api/admin/activity", params={"user": "guest", "polls": "true"}).json()
-    assert "/api/build" in [e["path"] for e in guest["recent"]]
+    assert "/api/build" not in [e["path"] for e in guest["recent"]]
     assert "/api/admin/activity" not in [e["path"] for e in alice.get("/api/admin/activity").json()["in_flight"]], \
         "the request asking is not listed as waiting"
 
@@ -467,3 +476,71 @@ def test_a_span_reads_the_same_without_a_disk():
         e = log.begin("GET", path, "", "jkuchen", "user")
         log.end(e, 200)
     assert [r["path"] for r in log.history(T0 - 60, T0 + 60, polls=True)["recent"]] == ["/api/volumes"]
+
+
+# --- who "not signed in" is (2.101.2) ----------------------------------------------
+
+
+def test_a_guest_is_seen_by_address_and_browser_and_what_the_sign_in_turned_away(monkeypatch, tmp_path):
+    """The user's question of 2026-12-15: who is "not signed in", and is it a hacker?"""
+    from sbfsem_web.app import create_app
+
+    auth_dir = tmp_path / "auth"
+    UserStore(auth_dir / "users.json").add("alice", "sesame")
+    monkeypatch.setenv("SBFSEM_AUTH_DIR", str(auth_dir))
+    monkeypatch.setenv(admin.ADMIN_ENV, "alice")
+    app = create_app()
+    bot = "Mozilla/5.0 (compatible; zgrab/0.x)"
+    with TestClient(app) as alice, TestClient(app, client=("203.0.113.9", 5555), headers={"User-Agent": bot}) as stranger:
+        alice.post("/login", data={"username": "alice", "password": "sesame", "next": "/"})
+        alice.get("/api/build")
+        assert stranger.get("/.env", follow_redirects=False).status_code == 302
+        assert stranger.get("/api/volumes").status_code == 401
+        assert stranger.get("/static/js/app.js", follow_redirects=False).status_code == 302
+        stranger.get("/login?next=/.env")
+        assert stranger.post("/login", data={"username": "alice", "password": "nope", "next": "/"}).status_code == 401
+        report = alice.get("/api/admin/activity", params={"polls": "true"}).json()
+        only = alice.get("/api/admin/activity", params={"user": "203.0.113.9"}).json()
+
+    stamps = {e["user"] for e in report["recent"] if e["path"] == "/api/build"}
+    assert "alice" in stamps and None not in stamps, "a signed-in page's build stamp is its person's"
+    theirs = [e for e in reversed(report["recent"]) if e.get("addr") == "203.0.113.9"]
+    assert [(e["method"], e["path"], e["query"], e["status"], e.get("away", False)) for e in theirs] == [
+        ("GET", "/.env", "", 302, True),
+        ("GET", "/api/volumes", "", 401, True),
+        ("GET", "/login", "next=/.env", 200, False),
+        ("POST", "/login", "", 401, False),
+    ], "what the sign-in turned away is kept, and a guest's query; a static file is not"
+    assert {(e["origin"], e["user"], e["agent"]) for e in theirs} == {("guest", None, bot)}
+    assert not any(e.get("addr") or e.get("agent") for e in report["recent"] if e["user"]), \
+        "a signed-in person's address is not kept"
+    visitor = next(v for v in report["visitors"] if v["addr"] == "203.0.113.9")
+    assert (visitor["requests"], visitor["away"], visitor["refused"], visitor["agent"]) == (4, 2, 2, bot)
+    assert visitor["asked"] == ["POST /login", "GET /login?next=/.env", "GET /api/volumes", "GET /.env"]
+    assert report["visitors_total"] >= 1
+    assert {e.get("addr") for e in only["recent"]} == {"203.0.113.9"}, "an address picks its requests"
+
+
+def test_a_guests_address_line_is_saved_and_read_back(tmp_path):
+    clock = Clock(T0)
+    first = ActivityLog(clock=clock)
+    first.attach(tmp_path, keep_days=30)
+    entry = first.begin("GET", "/login", "next=/.git/HEAD", None, "guest", addr="198.51.100.7", agent="x" * 500)
+    clock.t += 1
+    first.end(entry, 200)
+    assert entry.agent == "x" * AGENT_MAX
+    first.turned_away("GET", "/actuator/heapdump", "", "198.51.100.7", "zgrab/0.x", 302)
+    signed = first.begin("GET", "/api/volumes", "", "alice", "user", addr="10.0.0.1", agent="Chrome")
+    first.end(signed, 200)
+    assert "addr" not in signed.as_dict() and "agent" not in signed.as_dict()
+    first.detach()
+
+    second = ActivityLog(clock=clock)
+    second.attach(tmp_path, keep_days=30)
+    [visitor] = second.report()["visitors"]
+    assert (visitor["addr"], visitor["requests"], visitor["away"], visitor["agent"]) == \
+        ("198.51.100.7", 2, 1, "zgrab/0.x")
+    assert visitor["asked"] == ["GET /actuator/heapdump", "GET /login?next=/.git/HEAD"]
+    [past] = second.history(T0 - 10, T0 + 3600)["visitors"]
+    assert {k: past[k] for k in ("addr", "requests", "away")} == {"addr": "198.51.100.7", "requests": 2, "away": 1}
+    second.detach()

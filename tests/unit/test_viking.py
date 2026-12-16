@@ -1153,6 +1153,22 @@ def signed_in(tmp_path, monkeypatch):
         yield client, app, session
 
 
+def test_a_no_sign_in_path_is_credited_to_the_viking_cookies_name_without_renewing(signed_in):
+    """2.101.2: a signed-in page's build stamp is its person's in the Activity, read from the
+    stored session alone; the identity server is never asked (``current`` is not called)."""
+    client, app, session = signed_in
+    asked = []
+    app.state.viking.current = lambda sid: asked.append(sid)
+    assert client.get("/api/build").status_code == 200
+    assert asked == [], "a path that needs no sign-in renews nothing"
+    stamp = next(e for e in app.state.activity.report(polls=True)["recent"] if e["path"] == "/api/build")
+    assert (stamp["user"], stamp["origin"], stamp.get("addr")) == ("jkuchen", "user", None)
+    client.cookies.set(VIKING_COOKIE, "no-such-session")
+    client.get("/api/build")
+    latest = next(e for e in app.state.activity.report(polls=True)["recent"] if e["path"] == "/api/build")
+    assert (latest["user"], latest["origin"], latest["addr"]) == (None, "guest", "testclient")
+
+
 def test_signed_out_browsers_are_sent_to_the_login_page(signed_in):
     client, _, _ = signed_in
     client.cookies.clear()
