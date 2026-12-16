@@ -233,6 +233,28 @@ def test_the_server_memory_limit_is_the_builds_budget_and_coarsens_too(service):
     assert _estimate(service, 0.005)["over"] == []
 
 
+def test_the_finest_size_named_for_a_size_that_fits_passes_the_voxel_limit_too(service,
+                                                                               monkeypatch):
+    """The finest size was checked against the voxel limit only when the size asked for was
+    over a limit: at 0.1 um c5163688 with Join bodies fit, and the hover named 0.067 um by
+    the memory, where its raster is about 450 M voxels and the build refuses (the finest it
+    takes is 0.081; 2026-12-16).  With the voxel limit between the fixture's raster at the
+    size asked and at the finest the other limits allow, the size named is the voxels'."""
+    cell = service._estimator._cell(service.neuron(CELL, SOURCE), True)
+    count = service._estimator._voxels
+    assert _estimate(service, 0.04)["finest_um"] == 0.005  # nothing else binds the fixture
+    limit = (count(cell, 0.05) + count(cell, 0.005)) // 2
+    monkeypatch.setattr(estimate, "MAX_VOXELS", limit)
+    answer = _estimate(service, 0.05)
+    assert answer["over"] == []
+    assert answer["binding"] == "voxels"
+    assert 0.005 < answer["finest_um"] < 0.05
+    assert count(cell, answer["finest_um"]) <= limit < count(cell, answer["finest_um"] - 0.001)
+    # The size named is not over, and a thousandth finer is over the voxels.
+    assert _estimate(service, answer["finest_um"])["over"] == []
+    assert _estimate(service, round(answer["finest_um"] - 0.001, 3))["over"] == ["voxels"]
+
+
 def test_the_page_limit_is_the_tabs_memory_not_a_string(service, monkeypatch):
     """The page has collected the binary reply since 2.15.0: what bounds a cell is what
     its tab grows by (2.71.0), not the 500 MB of JSON text V8 parses."""

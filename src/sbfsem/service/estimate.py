@@ -973,7 +973,11 @@ class CostEstimator:
         if voxels > MAX_VOXELS:
             over.insert(0, "voxels")
         # The finest pixel every limit holds with HEADROOM to spare: the analytic
-        # ones first, then the voxel plan at that pixel (searched only when over).
+        # ones first, then the voxel plan at that pixel, also when the pixel asked
+        # for fits.  A cell traced from a segmentation draws few faces for its
+        # raster, so the voxels can bind before the memory: c5163688 with Join
+        # bodies fit the memory at 0.063 um, 473 M voxels, and the build refuses
+        # under 0.081 (2.109.2).  A count is 0.15 s there, and kept per pixel.
         # A one-field Hybrid over a limit is searched from the pixel asked up: its
         # sheet stops being decimated where the outline half's triangles pass it, so
         # its price need not grow as the pixel shrinks.
@@ -984,7 +988,7 @@ class CostEstimator:
         if finest is not None and finest > FINEST_UM:
             broken = over_at(round(finest - 1e-3, 3), HEADROOM)
             binding = broken[0] if broken else None
-        if finest is not None and over and self._voxels(cell, finest) > MAX_VOXELS:
+        if finest is not None and self._voxels(cell, finest) > MAX_VOXELS:
             finest = finest_fitting_pixel(lambda px: self._voxels(cell, px), finest, MAX_VOXELS)
             binding = "voxels"
         # Past a limit with the averaging or the joining of bodies on, both of which

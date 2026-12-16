@@ -5212,6 +5212,10 @@ def correctionlog(c: Chrome, r: Report, ctx):
     def ratio(text: str) -> None:
         js(c, """(() => { const i = document.getElementById('correction-log-ratio'); i.value = %s;
             i.dispatchEvent(new Event('change', { bubbles: true })); })()""" % json.dumps(text))
+        # A ratio that reads asks for the log again: its answer is waited for, or on a busy server (production
+        # just restarted) it came after the next ratio and wrote its summary over that one's refusal (2.109.1).
+        c.settle(0.3)
+        c.wait_for("!document.getElementById('status').classList.contains('busy')", 60)
         c.settle(1)
 
     ratio('20')
@@ -5510,8 +5514,9 @@ def placement(c: Chrome, r: Report, ctx):
 
     # -- kept across a reload; Reset puts every volume back -------------------------------------------------
     # Render compare kept in the browser (2.98.0) as a reload keeps it, on pagehide, and read back until the
-    # tab's copy names the cell: a reload alone can cut that write short, and Render compare then does not
-    # come back (on production the copy kept before the reload had no cell, 2.109.1).
+    # tab's copy names the cell.  The page keeps it every 3 s too, but this section reaches here about 2 s after
+    # Compare is pressed, and the write on pagehide can be cut short by the reload: Render compare then came
+    # back from an older copy, or not at all (2.109.1).
     js(c, "window.dispatchEvent(new Event('pagehide'))")
     kept_cell = None
     for _ in range(30):
@@ -5543,7 +5548,7 @@ def placement(c: Chrome, r: Report, ctx):
     # on production and put its own copy of the placement back over the Reset (2.109.1).
     js(c, "document.getElementById('vol-reset').click()")
     reopened = c.wait_for(f'window.sbfsem.compare?.record?.key === {json.dumps(first)}', 120)
-    c.settle(2)
+    time.sleep(1)                                      # it places the volumes once its panes are back
     reopened = reopened and js(c, "document.getElementById('compare-status').textContent")
     reset = js(c, """(() => ({ placed: window.sbfsem.renderer.placements.size,
         at: window.sbfsem.renderer.meshes.get(%s)?.position.toArray(),
