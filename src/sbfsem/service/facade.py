@@ -132,6 +132,7 @@ from ..io.loader import NeuronLoader
 from ..io.odata import ODataClient, ODataError, odata_utc
 from ..io.registration import RegistrationError, RegistrationProvider
 from ..network import coupling as coupling_analysis
+from ..network import motifs as motif_analysis
 from ..network import type_connectivity as type_conn
 from ..network.graph import cytoscape_elements, degree_table, network_from_links
 from ..network.links import all_linked_neurons, count_linked_neurons, link_report
@@ -218,6 +219,7 @@ from .dto import (
     MeshDiffDTO,
     MeshDTO,
     MorphometricsDTO,
+    MotifsDTO,
     NetworkDTO,
     NetworkNumbersDTO,
     NeuronDetailDTO,
@@ -6603,6 +6605,79 @@ class SbfsemService:
             return coupling_analysis.pajek_text(result).encode("utf-8")
         made = [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")), ("SBFSEM-tools", __version__)]
         return coupling_analysis.coupling_to_xlsx(result, made=made)
+
+    _MOTIF_TABLES = ("cells", "motifs", "feed_forward", "feed_forward_groups", "reciprocal", "reciprocity",
+                     "synapse_partners", "partner_sets", "connections")
+
+    def motifs(self, cells, source, *, group_by: str = "class", label_map=None, threshold: int = 1,
+               null: str = "swap", samples: int = motif_analysis.SAMPLES, seed: int = 0,
+               min_linked: float = motif_analysis.MIN_LINKED, force: bool = False,
+               ) -> tuple[motif_analysis.Motifs, list, list, bool]:
+        """Motifs among the loaded ``cells`` of ``source`` (:mod:`~sbfsem.network.motifs`);
+        what was read of each cell; the answers Viking could not give now; whether
+        labels are missing."""
+        loaded, read, old, labels_missing = self._loaded_cells(cells, source)
+        result = motif_analysis.motifs(loaded, group_by=group_by, label_map=label_map, volume=str(source),
+                                       threshold=threshold, null=null, samples=samples, seed=seed,
+                                       min_linked=min_linked, force=force)
+        return result, read, old, labels_missing
+
+    @classmethod
+    def _motifs_dto(cls, result: motif_analysis.Motifs, source, **extra) -> MotifsDTO:
+        tables = {name: getattr(result, name) for name in cls._MOTIF_TABLES}
+        fields: dict[str, Any] = {name: _json_rows(frame) for name, frame in tables.items()}
+        fields.update(extra)
+        return MotifsDTO(
+            source=str(source), group_by=result.group_by, threshold=result.threshold, null=result.null,
+            samples=result.samples, samples_asked=result.samples_asked, seed=result.seed,
+            min_linked=result.min_linked, ready=result.ready, why=list(result.why), compared=result.compared,
+            columns={name: [str(c) for c in frame.columns] for name, frame in tables.items()}, **fields)
+
+    def motifs_report(self, cells, source, **options) -> MotifsDTO:
+        """:meth:`motifs` for the page: every table, its rows keyed by column, and
+        the connections the page sends back for :meth:`motif_tables_report`."""
+        asked_at = datetime.now(UTC)
+        started = time.perf_counter()
+        result, read, old, labels_missing = self.motifs(cells, source, **options)
+        stamps = [a.stored_at for a in old if getattr(a, "stored_at", None) is not None]
+        answered_from = (datetime.fromtimestamp(min(stamps), UTC) if stamps
+                         else (asked_at if old else None))
+        return self._motifs_dto(
+            result, source,
+            missing=[{"neuron_id": neuron_id, "copy_tag": copy, "error": error}
+                     for neuron_id, copy, error in read if error],
+            asked_at=asked_at, answered_from=answered_from, labels_missing=labels_missing,
+            seconds=round(time.perf_counter() - started, 3))
+
+    @staticmethod
+    def _motif_tables(cells, connections, source, **options) -> motif_analysis.Motifs:
+        base, table = motif_analysis.tables_from_rows(cells, connections)
+        return motif_analysis.motif_tables(base, table, volume=str(source), **options)
+
+    def motif_tables_report(self, cells, connections, source, **options) -> MotifsDTO:
+        """The motifs again from the cells and connections the page holds, at
+        another threshold, null or number of random networks: nothing is asked of
+        Viking, and the output synapses' tables are left out (they do not change)."""
+        started = time.perf_counter()
+        result = self._motif_tables(cells, connections, source, **options)
+        return self._motifs_dto(result, source, seconds=round(time.perf_counter() - started, 3))
+
+    def motif_tables_file(self, cells, connections, source, fmt: str = "xlsx", *, synapse_partners=(),
+                          partner_sets=(), **options) -> bytes:
+        """The motifs the page holds as ``xlsx``: every table, and what each column is."""
+        from .. import __version__
+
+        if fmt != "xlsx":
+            raise ValueError("format must be xlsx")
+        result = self._motif_tables(cells, connections, source, **options)
+        try:
+            result.synapse_partners = pd.DataFrame(list(synapse_partners),
+                                                   columns=motif_analysis.SYNAPSE_PARTNER_COLUMNS)
+            result.partner_sets = pd.DataFrame(list(partner_sets), columns=motif_analysis.PARTNER_SET_COLUMNS)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"the output synapses' tables do not read: {exc}") from exc
+        made = [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")), ("SBFSEM-tools", __version__)]
+        return motif_analysis.motifs_to_xlsx(result, made=made)
 
     def network(self, neuron_ids, source) -> NetworkDTO:
         """Connectivity among the given neurons and their partners."""

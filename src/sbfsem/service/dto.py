@@ -1952,6 +1952,47 @@ class CouplingDTO(BaseModel):
     labels_missing: bool = False
 
 
+
+class MotifsDTO(BaseModel):
+    """Motifs among a volume's loaded cells (2.115.0, :mod:`~sbfsem.network.motifs`):
+    each table's rows keyed by the library's column names (``columns``), NaN as
+    ``None``, and how the comparison was drawn."""
+
+    source: str
+    group_by: str = "class"
+    threshold: int = 1
+    #: The random networks: ``swap`` or ``pairs``.
+    null: str = "swap"
+    #: Random networks drawn (0 when the comparison was not), and asked for.
+    samples: int = 0
+    samples_asked: int = 0
+    seed: int = 0
+    min_linked: float = 0.5
+    #: Whether the loaded set is reconstructed enough, and why not.
+    ready: bool = False
+    why: list[str] = Field(default_factory=list)
+    #: Whether the comparison was drawn (ready, or asked for anyway).
+    compared: bool = False
+    #: Each table's columns, in order.
+    columns: dict[str, list[str]] = Field(default_factory=dict)
+    cells: list[dict[str, Any]] = Field(default_factory=list)
+    motifs: list[dict[str, Any]] = Field(default_factory=list)
+    feed_forward: list[dict[str, Any]] = Field(default_factory=list)
+    feed_forward_groups: list[dict[str, Any]] = Field(default_factory=list)
+    reciprocal: list[dict[str, Any]] = Field(default_factory=list)
+    reciprocity: list[dict[str, Any]] = Field(default_factory=list)
+    synapse_partners: list[dict[str, Any]] = Field(default_factory=list)
+    partner_sets: list[dict[str, Any]] = Field(default_factory=list)
+    #: Every connection that touches a loaded cell, at any threshold: sent back
+    #: with ``cells`` for the tables at another threshold or null.
+    connections: list[dict[str, Any]] = Field(default_factory=list)
+    #: The cells asked for that could not be read: ``neuron_id``, ``copy_tag``, ``error``.
+    missing: list[dict[str, Any]] = Field(default_factory=list)
+    asked_at: datetime | None = None
+    answered_from: datetime | None = None
+    labels_missing: bool = False
+    seconds: float = 0.0
+
 # -- synapse distances ------------------------------------------------------
 class SynapseDistanceReferenceDTO(BaseModel):
     """A point distances are measured from (:class:`~sbfsem.analysis.synapse_distance.Reference`)."""

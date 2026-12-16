@@ -80,6 +80,26 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.115.0 — 2026-12-16
+
+### A Motifs card: reciprocal pairs and triads among the loaded cells against random networks
+
+The analysis plan's B4 (`docs/context/analysis-gaps-plan-2026-12-15.md`), the last of its B items.
+
+- **A Motifs card** in the Analyses tab's *Loaded cells* group, after Gap-junction coupling, with a button in the index. It counts, among the loaded cells of the selected cell's volume:
+  - the pairs that are connected, reciprocal and one-way;
+  - every triple by its connections: the 16 triads of Holland and Leinhardt's census, each with a picture (*Feed-forward*, 030T, is A onto B, B onto C and A onto C).
+- **Against random networks.** Each count is compared with 200 to 10,000 random networks (1,000 by default): mean ± SD, ratio, z and a two-sided p, Holm-corrected across the rows; a row that stands out is bold. Two kinds:
+  - **Same connections per cell**, the default: targets swapped between connections whose targets share a group, so each cell keeps its connections in and out (Milo et al. 2002, *Science* 298:824, PubMed 12399590, doi 10.1126/science.298.5594.824);
+  - **Same rate per group pair**: each ordered pair of loaded cells connected with its two groups' rate (Song et al. 2005, *PLoS Biol.* 3:e68, PubMed 15737062, doi 10.1371/journal.pbio.0030068).
+- **Offered only when the loaded set is reconstructed enough:** three cells or more, a connection among them, and every cell with **Linked ≥** (50 %) of its synapses linked to a partner. Otherwise the card names the cells that fall short (RC1's AII c476: 38 %, 142 of 374) and offers **Compare anyway**, which says the counts then describe these cells, not the circuit. When no random network differs from the loaded cells, the card says so.
+- **Below:** the loaded cells; the feed-forward triads by group and one by one; the reciprocal pairs of a loaded cell with any partner and the reciprocity by group pair; and each loaded cell's **output synapses by partners**, from Viking's partners of each synapse. RC1's rod bipolar c518 has 49 % of its linked ribbons onto two amacrine cells, the AII and A17 dyad.
+- **Viking is asked once.** **Synapses ≥**, the random networks, their number and **Linked ≥** count again from the connections the page holds: RC1, nine cells, 22 s for the first answer, 0.26 s for 10,000 random networks after.
+- **Downloads:** Motifs, Cells, Feed-forward, Reciprocal and Output partners .csv (the volume first), and All .xlsx.
+- **Plan deviation:** B4 is an Analyses card, as B6 was, not a drawer in Network.
+- **The routes:** `POST /api/connectivity/motifs`, `/motifs/tables` and `/motifs/tables.xlsx`. The library is `sbfsem.network.motifs`. The choices are kept in the browser as `sbfsem:motifs` (Settings → This browser).
+- **The checks:** `tests/unit/test_motifs.py` (31; the census against networkx's on random graphs, a hand-counted circuit, both nulls, the round trip from the page's rows), the web and volume-gate tests, `tests/js/test_motifs.mjs`, and `tools/check_app.py --only motifs` (8 of 8 on RC1 c476, c514 and c518).
+
 ## 2.114.0 — 2026-12-16
 
 ### Several renders for one cell, kept under names: the Render list beside Look

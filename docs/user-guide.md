@@ -5553,6 +5553,61 @@ the gap junctions left out. The downloads are **Cells .csv**, **Pairs .csv**,
 **All .xlsx** (the four tables and what each column is) and **Pajek .net**, the
 coupling graph for Pajek, Gephi or NetworkX.
 
+### Motifs
+
+The wiring among the loaded cells of the selected cell's volume, compared with
+random networks, and the reciprocal pairs and output synapses of each loaded
+cell with any partner (2.115.0). **Group by** is **class** or **label**, as on
+Connectivity by type. **Synapses ≥** is the synapses a connection needs, one way.
+
+**Motifs among the loaded cells** counts the pairs of loaded cells that are
+connected, reciprocal and one-way, then every triple of loaded cells by the
+connections among the three: the 16 triads of Holland and Leinhardt's census,
+each with its picture. *Feed-forward* (030T) is A onto B, B onto C and A onto C.
+Only connections between loaded cells count here: a partner that is not loaded
+is not in the network.
+
+**Random networks** are drawn to see whether a count is more or less than chance:
+
+- **Same connections per cell** (the default) swaps the targets of two
+  connections whose targets are of one group, ten swaps per connection: each
+  cell keeps its connections in and out, and each connection the groups at its
+  two ends (Milo et al. 2002, doi
+  [10.1126/science.298.5594.824](https://doi.org/10.1126/science.298.5594.824)).
+- **Same rate per group pair** connects each ordered pair of loaded cells at
+  random with the rate its two groups have (Song et al. 2005, doi
+  [10.1371/journal.pbio.0030068](https://doi.org/10.1371/journal.pbio.0030068)).
+
+**×** is how many (200 to 10,000; fewer are drawn when there are many cells).
+Each row then shows the random networks' mean ± SD, the ratio, z and a
+two-sided p, Holm-corrected across the rows; a row that stands out is bold.
+The comparison is **offered only when the loaded set is reconstructed enough**:
+three cells or more, a connection among them, and every cell with **Linked ≥**
+(50 % by default) of its synapses linked to a partner. Otherwise the card says
+which cells fall short, and **Compare anyway** draws it, with a note that the
+counts then describe these cells rather than the circuit. When no random network
+differs from the loaded cells (few cells, or groups that leave no swap to make),
+the card says so.
+
+Below: the **loaded cells** (synapses linked, connections from and onto loaded
+cells, partners and reciprocal partners of any kind); the **feed-forward triads**
+by group and one by one; the **reciprocal pairs** of a loaded cell with any
+partner, and the reciprocity by group pair (a partner not loaded shows only its
+connections with the loaded cells, so this is the least it can be); and **output
+synapses by partners**, how many partners each linked output synapse has (a
+ribbon onto two is a dyad) and which groups together.
+
+Viking is asked once. A change of **Synapses ≥**, the random networks, **×** or
+**Linked ≥** counts again from the connections the page holds (RC1, nine cells:
+22 s for the first answer, 0.26 s for 10,000 random networks after). **Group
+by** asks again. RC1's rod bipolar cell c518 has 49 % of its linked ribbon
+outputs onto two amacrine cells (the AII and A17 dyad); the AII c476 has 38 %
+of its synapses linked, so a set with it is not compared unless asked.
+
+The downloads are **Motifs .csv**, **Cells .csv**, **Feed-forward .csv**,
+**Reciprocal .csv**, **Output partners .csv** (the volume first) and **All .xlsx**
+(every table and what each column is).
+
 ## Settings
 
 The last tab, set apart at the far end of the tab row. When the window is too narrow for

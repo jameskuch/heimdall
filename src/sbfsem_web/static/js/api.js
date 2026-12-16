@@ -1242,6 +1242,17 @@ export const api = {
   couplingFile: (source, ids, fmt, body, filename) => postDownload(`/api/connectivity/coupling.${fmt}`, {
     ...body, source, cells: ids.map((id) => ({ id, copy: copies.get(cellKey(source, id)) || undefined })),
   }, filename),
+  /**
+   * Motifs among a volume's loaded cells `ids` (motifs.js, 2.115.0): the triad census and
+   * reciprocal pairs against random networks, the feed-forward triads, the reciprocal
+   * pairs with any partner, the output synapses by partners, and every connection.
+   */
+  motifs: (source, ids, body) => postJSON('/api/connectivity/motifs', {
+    ...body, source, cells: ids.map((id) => ({ id, copy: copies.get(cellKey(source, id)) || undefined })),
+  }, 'motifs…'),
+  /** The motifs again from the cells and connections the page holds: nothing asked of Viking. */
+  motifTables: (body) => postJSON('/api/connectivity/motifs/tables', body, 'motifs at these settings…'),
+  motifTablesFile: (fmt, body, filename) => postDownload(`/api/connectivity/motifs/tables.${fmt}`, body, filename),
   /** The tables again from the cells and connections the page holds: nothing asked of Viking. */
   typeTables: (body) => postJSON('/api/connectivity/types/tables', body, 'tables at the threshold…'),
   typeTablesFile: (fmt, body, filename) => postDownload(`/api/connectivity/types/tables.${fmt}`, body, filename),

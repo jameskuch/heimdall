@@ -93,6 +93,7 @@ import { fillCompareGroups, readCellGroups, setCellGroup } from './comparegroups
 import { fillNetworkNumbersCard, fillReciprocalCard } from './connections.js';
 import { fillTypeConnectivityCard } from './typeconnectivity.js';
 import { fillCouplingCard } from './coupling.js';
+import { fillMotifsCard } from './motifs.js';
 import { ANALYSES, fillAnalysesHead, groupHeadings, indexEntries } from './analysesindex.js';
 import {
   cellsToLoad, csvFilename, labelOptions, matchesCsv, nextSort, sortMatches, typeText, withLabel,
@@ -10918,10 +10919,12 @@ async function renderAnalyses() {
     { name: 'an-types', open: 'spacious' })));
   const couplingCard = queued(wide(card(`Gap-junction coupling — ${volumeName(record.source)}`,
     { name: 'an-coupling', open: 'spacious' })));
+  const motifsCard = queued(wide(card(`Motifs — ${volumeName(record.source)}`,
+    { name: 'an-motifs', open: 'spacious' })));
   container.append(
     groupHeading(headings.cell, 'cell'), summaryCard(record), exportCard(record), morphology, diameter,
     branchCard, links, distances, densityCard, composition, reciprocal,
-    groupHeading(headings.loaded, 'loaded'), ...(all ? [all] : []), network, byType, couplingCard,
+    groupHeading(headings.loaded, 'loaded'), ...(all ? [all] : []), network, byType, couplingCard, motifsCard,
   );
   adoptPoppedCards();
 
@@ -11086,6 +11089,14 @@ async function renderAnalyses() {
       await fillCouplingCard(couplingCard, record, {
         api, volumeName, loadedCells, pick: pickStructure, showNetwork: showCouplingNetwork,
       });
+    }
+    if (superseded()) return;
+
+    // Motifs among the loaded cells against random networks, feed-forward triads,
+    // reciprocal pairs and each output synapse's partners (2.115.0; the plan's B4).
+    if (wanted(motifsCard)) {
+      start(motifsCard);
+      await fillMotifsCard(motifsCard, record, { api, volumeName, loadedCells, pick: pickStructure });
     }
   }
 }

@@ -1681,6 +1681,48 @@ def test_coupling_endpoints(client, faked_viking):
     assert client.post("/api/connectivity/coupling", json={**held, "group_by": "partner"}).status_code == 422
 
 
+def test_motifs_endpoints(client, faked_viking):
+    """Motifs (2.115.0): every table keyed by its columns, the comparison held back
+    for one cell, the tables again from the page's rows with nothing asked of
+    Viking, and the workbook."""
+    from sbfsem.network import motifs as M
+
+    body = client.post("/api/connectivity/motifs", json={
+        "source": "i", "cells": [{"id": 943}, {"id": 99999999}]}).json()
+    assert body["source"] == "NeitzInferiorMonkey" and body["null"] == "swap" and body["samples_asked"] == 1000
+    assert body["columns"]["cells"] == M.CELL_COLUMNS and body["columns"]["motifs"] == M.MOTIF_COLUMNS
+    assert body["columns"]["synapse_partners"] == M.SYNAPSE_PARTNER_COLUMNS
+    # One cell: nothing to compare, and the answer says why.
+    assert not body["ready"] and not body["compared"] and body["samples"] == 0
+    assert any("three or more" in w for w in body["why"])
+    assert [r["Motif"] for r in body["motifs"]][:3] == ["connections", "reciprocal", "one-way"]
+    assert body["motifs"][0]["Observed"] == 0 and body["motifs"][0]["NullMean"] is None
+    cell = body["cells"][0]
+    assert cell["CellID"] == 943 and cell["Synapses"] >= cell["SynapsesLinked"] > 0
+    assert body["connections"] and all(943 in (c["PreID"], c["PostID"]) for c in body["connections"])
+    assert body["missing"][0]["neuron_id"] == 99999999
+
+    held = {"source": "i", "cells": body["cells"], "connections": body["connections"], "threshold": 2,
+            "null": "pairs", "samples": 50}
+    again = client.post("/api/connectivity/motifs/tables", json=held)
+    assert again.status_code == 200, again.text
+    tables = again.json()
+    assert tables["threshold"] == 2 and tables["null"] == "pairs" and tables["synapse_partners"] == []
+    partners = {c["PreID"] if c["PostID"] == 943 else c["PostID"] for c in body["connections"] if c["Synapses"] >= 2}
+    assert partners and tables["cells"][0]["Partners"] == len(partners)
+    book = client.post("/api/connectivity/motifs/tables.xlsx", json={
+        **held, "synapse_partners": body["synapse_partners"], "partner_sets": body["partner_sets"]})
+    assert book.status_code == 200 and book.content[:2] == b"PK"
+    assert "NeitzInferiorMonkey-motifs-1-cells-2.xlsx" in book.headers["content-disposition"]
+    assert client.post("/api/connectivity/motifs/tables.csv", json=held).status_code == 400
+    stray = {**held, "connections": [{**body["connections"][0], "PreID": 1, "PostID": 2}]}
+    assert client.post("/api/connectivity/motifs/tables", json=stray).status_code == 400
+    assert client.post("/api/connectivity/motifs", json={
+        "source": "i", "cells": [{"id": 943}], "null": "erdos"}).status_code == 422
+    assert client.post("/api/connectivity/motifs", json={
+        "source": "i", "cells": [{"id": 943}], "samples": 0}).status_code == 422
+
+
 def test_reciprocal_synapses_endpoint(client, faked_viking):
     body = client.get("/api/neurons/i/943/reciprocal-synapses").json()
     assert body["neuron_id"] == 943 and body["source"] == "NeitzInferiorMonkey"

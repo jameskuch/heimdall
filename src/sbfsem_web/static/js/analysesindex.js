@@ -51,6 +51,9 @@ export const ANALYSES = [
     help: 'Which types connect to which and how strongly, convergence and divergence, and the partners the loaded cells share' },
   { name: 'an-coupling', label: 'Gap-junction coupling', short: 'Coupling', group: 'loaded',
     help: 'The cells each loaded cell is coupled to by gap junctions, by type, and the coupled clusters' },
+  { name: 'an-motifs', label: 'Motifs', group: 'loaded',
+    help: 'Reciprocal pairs and triads among the loaded cells against random networks, feed-forward triads, '
+      + 'and each output synapse\'s partners' },
 ];
 
 /** The index's two groups, in order, and what each is called there. */

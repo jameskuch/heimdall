@@ -3568,3 +3568,11 @@ body:not(.panel-window) .marker-table:not(.open) > :not(.mk-head) { display: non
 table.metrics th.text, table.metrics td.text { text-align: left; }
 table.metrics td.text.muted { color: var(--muted); }
 table.metrics tr.loaded td:first-child { font-weight: 600; }
+/* Motifs (2.115.0): the triad pictures, a motif that stands out, a cell short of links. */
+table.metrics.motif-table td { vertical-align: middle; padding-top: 1px; padding-bottom: 1px; }
+svg.motif-pic { display: block; width: 30px; height: 26px; stroke: currentColor; fill: currentColor; stroke-width: 1.3; opacity: 0.85; }
+svg.motif-pic line { fill: none; }
+table.metrics tr.motif-out td { font-weight: 600; }
+table.metrics tr.motif-out td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+table.metrics td.motif-low { color: var(--danger); }
+.card p.motif-warn { color: var(--warn); }

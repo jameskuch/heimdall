@@ -1342,6 +1342,13 @@ VOLUME_IN_BODY = {
         "coupling_report", lambda src: {"source": src, "cells": [{"id": 1178}]}),
     ("POST", "/api/connectivity/coupling.{fmt}"): (
         "coupling_file", lambda src: {"source": src, "cells": [{"id": 1178}]}),
+    # Motifs (2.115.0): the loaded cells, and the tables again from the rows the page holds.
+    ("POST", "/api/connectivity/motifs"): (
+        "motifs_report", lambda src: {"source": src, "cells": [{"id": 1178}]}),
+    ("POST", "/api/connectivity/motifs/tables"): (
+        "motif_tables_report", lambda src: {"source": src, "cells": [{"CellID": 1178}], "connections": []}),
+    ("POST", "/api/connectivity/motifs/tables.{fmt}"): (
+        "motif_tables_file", lambda src: {"source": src, "cells": [{"CellID": 1178}], "connections": []}),
     ("POST", "/api/neurons"): (
         "load_neuron", lambda src: {"id": 1178, "source": src}),
 }

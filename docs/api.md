@@ -779,6 +779,73 @@ format, one undirected `*Edges` line per pair weighted by its gap junctions.
 Another format is a 400. The library is `sbfsem.network.coupling`
 (`coupling`, `coupling_graph`, `coupling_to_xlsx`, `pajek_text`).
 
+## Motifs
+
+| Method | Path |
+|---|---|
+| POST | `/api/connectivity/motifs` |
+| POST | `/api/connectivity/motifs/tables` |
+| POST | `/api/connectivity/motifs/tables.xlsx` |
+
+2.115.0 (the analysis plan's B4): the wiring among the loaded cells of one volume,
+compared with random networks.
+
+```json
+{"source": "r", "cells": [{"id": 476}, {"id": 514}, {"id": 518}], "group_by": "class",
+ "threshold": 1, "null": "swap", "samples": 1000, "seed": 0, "min_linked": 0.5, "force": false}
+```
+
+`cells`, `group_by` and `label_map` are as for Connectivity by type. A
+connection is an ordered pair with `threshold` chemical synapses or more (1 to
+1000). `null` is `swap` (each random network swaps the targets of two
+connections whose targets share a group, ten swaps per connection: every loaded
+cell keeps its connections in and out, and each connection the groups at its
+ends; Milo et al. 2002) or `pairs` (each ordered pair of loaded cells connected
+with the rate of its two groups; Song et al. 2005). `samples` is 1 to 10,000;
+fewer are drawn when the triples of loaded cells times the samples would pass
+100 million (`samples` says how many were). The comparison is drawn when three
+cells or more are loaded, they have a connection among them, and every one has
+`min_linked` (0 to 1) of its synapses linked to a partner; `force` draws it with
+two cells and a connection. `ready`, `why` and `compared` say which.
+
+The answer holds `columns` and these tables:
+
+- `motifs`: `Motif` (`connections`, `reciprocal`, `one-way`, then the 16 triad
+  codes of Holland and Leinhardt's census, `003` to `300`), `Name`, `Pattern`
+  (`a→b, b→c, a→c`), `Observed`, `NullMean`, `NullSD`, `Ratio`, `Z`, `PHigh`
+  and `PLow` (the share of random networks at least as many, or as few, with
+  one added to both counts), `P` (twice the smaller, at most 1) and `PHolm`
+  (Holm across the rows); the null's columns are `null` when not compared;
+- `cells`: `CellID`, `Label`, `Group`, `Synapses` and `SynapsesLinked` (both
+  sides, gap junctions left out), `Linked`, `FromLoaded`, `OntoLoaded`,
+  `Partners` and `ReciprocalPartners` (loaded or not);
+- `feed_forward`: each ordered triple of loaded cells with A→B, B→C and A→C:
+  each cell's ID, label and group, `SynapsesAB`, `SynapsesBC`, `SynapsesAC`,
+  and `Triad` (its census code); `feed_forward_groups`: by the three groups,
+  `FeedForward` and `Exact` (030T: no other connection among them);
+- `reciprocal`: each pair of a loaded cell and any partner with a connection
+  each way, `SynapsesAB`, `SynapsesBA`, `TypesAB`, `TypesBA`;
+  `reciprocity`: by group pair, `ConnectedPairs`, `ReciprocalPairs`,
+  `Reciprocity`;
+- `synapse_partners`: each loaded cell's output synapses by name: `Synapses`,
+  `Unlinked`, `OnePartner`, `TwoPartners`, `ThreePartners`, `FourOrMore`,
+  `PartnersMean`; `partner_sets`: the groups of each synapse's partners
+  together (`AC + AC`), `PartnersOfSynapse`, `Synapses`, `Share`;
+- `connections`: every connection that touches a loaded cell, at any threshold
+  (Connectivity by type's connection columns);
+
+with `missing`, `asked_at`, `answered_from`, `labels_missing` and `seconds`.
+`/motifs/tables` takes `cells` and `connections` as an answer gave them, with
+`group_by`, `threshold`, `null`, `samples`, `seed`, `min_linked` and `force`,
+and counts again without asking Viking (the output synapses' tables come back
+empty: they do not change). `/motifs/tables.xlsx` is the same as a workbook,
+each table starting with a `Volume` column, and an About sheet, as
+`{source}-motifs-{n}-cells-{threshold}.xlsx`; send `synapse_partners` and
+`partner_sets` from the first answer to include them. Rows that do not fit the
+cells (a connection that touches none of them, a cell twice) are a 400. The
+library is `sbfsem.network.motifs` (`motifs`, `motif_tables`,
+`tables_from_rows`, `triad_census`, `null_samples`, `motifs_to_xlsx`).
+
 ## Network and export
 
 | Method | Path |

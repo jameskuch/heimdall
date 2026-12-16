@@ -174,6 +174,11 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:coupling'],
   },
   {
+    id: 'motifs', label: 'Motifs',
+    help: 'The Motifs card\'s choices: the grouping, the synapses a connection needs, the random networks and how many, and the share of synapses linked the comparison needs',
+    keys: ['sbfsem:motifs'],
+  },
+  {
     id: 'axon-starts', label: 'Axon starts and Branches settings',
     help: 'Where you said each cell\'s axon starts (per volume and cell), left out of the Branches card and the Morphology card\'s field, and the Branches card\'s Sholl choices',
     keys: ['sbfsem:axon-starts', 'sbfsem:branches'],

@@ -65,6 +65,7 @@ from sbfsem.service.dto import (
     MeshDiffDTO,
     MeshDTO,
     MorphometricsDTO,
+    MotifsDTO,
     NetworkDTO,
     NetworkNumbersDTO,
     NeuronDetailDTO,
@@ -2830,6 +2831,96 @@ def connectivity_coupling_file(request: Request, fmt: str, body: CouplingBody):
         raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
     name = f"{src}-coupling-{len(body.cells)}-cells.{fmt}"
     return Response(content=content, media_type=_COUPLING_FILES[fmt],
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+
+# -- motifs (2.115.0) ----------------------------------------------------------
+class MotifsBody(CouplingBody):
+    """A volume's loaded cells, how to group them, and how to draw the comparison."""
+
+    threshold: int = Field(1, ge=1, le=1000)
+    null: str = Field("swap", pattern="^(swap|pairs)$")
+    samples: int = Field(1000, ge=1, le=10_000)
+    seed: int = Field(0, ge=0, le=2**31 - 1)
+    min_linked: float = Field(0.5, ge=0.0, le=1.0)
+    force: bool = False
+
+    def options(self) -> dict:
+        return {**super().options(), "threshold": self.threshold, "null": self.null, "samples": self.samples,
+                "seed": self.seed, "min_linked": self.min_linked, "force": self.force}
+
+
+@router.post("/connectivity/motifs", response_model=MotifsDTO)
+def connectivity_motifs(request: Request, body: MotifsBody):
+    """Motifs among a volume's loaded cells (:mod:`sbfsem.network.motifs`): the
+    triad census and reciprocal pairs among them against random networks, the
+    feed-forward triads, reciprocal pairs with any partner, and each cell's output
+    synapses by their partners.  The links and labels are Viking's now."""
+    src = body.checked_source(request)
+    try:
+        return service(request).motifs_report([(c.id, c.copy_tag) for c in body.cells], src, **body.options())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ODataError as exc:
+        raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
+
+
+_MAX_MOTIF_CONNECTIONS = 50_000
+
+
+class MotifTablesBody(BaseModel):
+    """The cells and connections a :class:`MotifsDTO` gave, sent back for the
+    tables at another threshold, null or number of random networks, or as a file."""
+
+    source: str = Field(min_length=1, max_length=120)
+    group_by: str = Field("class", pattern="^(class|label)$")
+    cells: list[dict[str, Any]] = Field(min_length=1, max_length=_MAX_TYPE_CELLS)
+    connections: list[dict[str, Any]] = Field(max_length=_MAX_MOTIF_CONNECTIONS)
+    threshold: int = Field(1, ge=1, le=1000)
+    null: str = Field("swap", pattern="^(swap|pairs)$")
+    samples: int = Field(1000, ge=1, le=10_000)
+    seed: int = Field(0, ge=0, le=2**31 - 1)
+    min_linked: float = Field(0.5, ge=0.0, le=1.0)
+    force: bool = False
+    #: For the workbook: the output synapses' tables as the first answer gave them.
+    synapse_partners: list[dict[str, Any]] = Field(default_factory=list, max_length=_MAX_MOTIF_CONNECTIONS)
+    partner_sets: list[dict[str, Any]] = Field(default_factory=list, max_length=_MAX_MOTIF_CONNECTIONS)
+
+    def checked_source(self, request: Request) -> str:
+        src = _source(self.source)
+        _require_volume(request, src)
+        return src
+
+    def options(self) -> dict:
+        return {"group_by": self.group_by, "threshold": self.threshold, "null": self.null,
+                "samples": self.samples, "seed": self.seed, "min_linked": self.min_linked, "force": self.force}
+
+
+@router.post("/connectivity/motifs/tables", response_model=MotifsDTO)
+def connectivity_motif_tables(request: Request, body: MotifTablesBody):
+    """The motifs again from the cells and connections the page holds, at another
+    threshold, null or number of random networks: nothing is asked of Viking."""
+    src = body.checked_source(request)
+    try:
+        return service(request).motif_tables_report(body.cells, body.connections, src, **body.options())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/connectivity/motifs/tables.{fmt}")
+def connectivity_motif_tables_file(request: Request, fmt: str, body: MotifTablesBody):
+    """The motifs the page holds as ``xlsx``: every table, and what each column is."""
+    src = body.checked_source(request)
+    try:
+        # The service refuses any format but xlsx.
+        content = service(request).motif_tables_file(
+            body.cells, body.connections, src, fmt, synapse_partners=body.synapse_partners,
+            partner_sets=body.partner_sets, **body.options())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    name = f"{src}-motifs-{len(body.cells)}-cells-{body.threshold}.xlsx"
+    return Response(content=content, media_type=_COUPLING_FILES["xlsx"],
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 

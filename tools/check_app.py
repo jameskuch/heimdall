@@ -953,6 +953,73 @@ def coupling(c: Chrome, r: Report, ctx):
     js(c, '__release()')
 
 
+
+def motifs(c: Chrome, r: Report, ctx):
+    r.start('motifs: the Motifs card on the Analyses tab (2.115.0)')
+    boot(c, ctx.url)
+    js(c, '__hold()')
+    js(c, "localStorage.removeItem('sbfsem:motifs')")
+    first, *rest = ctx.motif_cells
+    load(c, first, source=ctx.motif_source, mesh=False)
+    for cell in rest:
+        load(c, cell, mesh=False)
+    # Count what the card asks of the server: Viking once, then the tables from the page's rows.
+    js(c, """window.__asked = []; const f = window.fetch; window.fetch = (u, o) => {
+        if (String(u).includes('/connectivity/motifs')) window.__asked.push(String(u)); return f(u, o); }""")
+    js(c, "document.querySelector('.tab[data-view=\"stats\"]').click()")
+    c.wait_for("!!document.querySelector('#analyses-index button[data-card=\"an-motifs\"]')", 60)
+    js(c, "document.querySelector('#analyses-index button[data-card=\"an-motifs\"]').click()")
+    card = "document.querySelector('#analysis-cards > .card[data-card=\"an-motifs\"]')"
+    state = f"""(() => {{ const n = {card};
+        const table = (title) => [...n.querySelectorAll('h4')].find((h) => h.textContent === title)
+            ?.nextElementSibling?.querySelector('table');
+        const rows = (t) => t ? [...t.tBodies[0].rows].map((tr) => [...tr.cells].map((td) => td.textContent)) : [];
+        const motifs = table('Motifs among the loaded cells');
+        return {{ open: n.classList.contains('open'), summary: n.querySelector('.card-tools + p')?.textContent || '',
+                  readiness: n.querySelector('[data-readiness]')?.dataset.readiness || '',
+                  why: n.querySelector('[data-readiness]')?.textContent || '',
+                  anyway: [...n.querySelectorAll('button')].some((b) => b.textContent === 'Compare anyway'),
+                  motifs: rows(motifs), pictures: motifs ? motifs.querySelectorAll('svg.motif-pic').length : 0,
+                  cells: rows(table('Loaded cells')),
+                  links: [...n.querySelectorAll('.actions a')].map((a) => a.textContent),
+                  asked: window.__asked.slice() }}; }})()"""
+    filled = c.wait_for(f"!{card}.classList.contains('queued') && !!{card}.querySelector('[data-readiness]')", 240)
+    got = js(c, state)
+    r.check('the index opens Motifs and it fills: a row per loaded cell, a picture per motif',
+            filled and got['open'] and sorted(int(x[0][1:]) for x in got['cells']) == sorted(ctx.motif_cells)
+            and got['motifs'] and got['pictures'] == len(got['motifs']),
+            {k: got[k] for k in ('open', 'summary', 'cells', 'pictures')})
+    r.check('the first three rows are the pairs: connections, reciprocal and one-way',
+            [x[2] for x in got['motifs'][:3]] == ['Connections', 'Reciprocal pairs', 'One-way pairs'], got['motifs'][:3])
+    r.check(f'c{first} has too few synapses linked: the comparison is held, with why and Compare anyway',
+            got['readiness'] == 'held' and f'c{first} has' in got['why'] and got['anyway']
+            and all(x[4] == '—' for x in got['motifs']), [got['readiness'], got['why']])
+    js(c, f"[...{card}.querySelectorAll('button')].find((b) => b.textContent === 'Compare anyway').click()")
+    forced = c.wait_for(f"{card}.querySelector('[data-readiness]')?.dataset.readiness === 'forced'", 60)
+    got = js(c, state)
+    r.check('Compare anyway draws the random networks, says the set is not ready, and fills Random',
+            forced and 'not reconstructed enough' in got['why'] and '±' in got['motifs'][0][4],
+            [got['why'], got['motifs'][:2]])
+    js(c, f"""(() => {{ const i = [...{card}.querySelectorAll('.card-tools input')][0]; i.value = '2';
+        i.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()""")
+    two = c.wait_for(f"{card}.querySelector('.card-tools + p')?.textContent.includes('of 2 synapses or more')", 60)
+    got = js(c, state)
+    r.check('Synapses ≥ 2 counts again from the rows the page holds: Viking asked once',
+            two and sum(u.endswith('/connectivity/motifs') for u in got['asked']) == 1
+            and sum(u.endswith('/motifs/tables') for u in got['asked']) == 2
+            and js(c, "JSON.parse(localStorage.getItem('sbfsem:motifs')).threshold") == 2,
+            [got['summary'], got['asked']])
+    r.check('its files: five tables as .csv and the workbook',
+            got['links'] == ['Motifs .csv', 'Cells .csv', 'Feed-forward .csv', 'Reciprocal .csv',
+                             'Output partners .csv', 'All .xlsx'], got['links'])
+    js(c, "window.__blobs = []; URL.createObjectURL = (b) => { window.__blobs.push(b); return 'blob:check'; }")
+    js(c, f"[...{card}.querySelectorAll('.actions a')].find((a) => a.textContent === 'Motifs .csv').click()")
+    text = js(c, "window.__blobs.at(-1)?.text()", wait=True) or ''
+    r.check('Motifs .csv starts with the volume and the motif\'s columns, the census rows after the pairs',
+            text.startswith('Volume,Motif,Name,Pattern,Observed,NullMean') and '\nRC1,030T,' in text, text[:200])
+    js(c, "localStorage.removeItem('sbfsem:motifs')")
+    js(c, '__release()')
+
 def strata(c: Chrome, r: Report, ctx):
     r.start('strata: the Stratification tab and its statistics')
     boot(c, ctx.url)
@@ -8441,7 +8508,7 @@ def alignment(c: Chrome, r: Report, ctx):
 
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
-    'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'strata': strata, 'strataexport': strataexport,
+    'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'strata': strata, 'strataexport': strataexport,
     'layout': layout, 'twod': twod, 'sheets': sheets, 'volume': volume,
     'hold': hold,
     'graphapp': graphapp,
@@ -8510,6 +8577,10 @@ def main() -> int:
     parser.add_argument('--coupled', default='476,514',
                         help='two cells of --coupled-source with gap junctions between them (RC1 AII cells)')
     parser.add_argument('--coupled-source', default='RC1')
+    parser.add_argument('--motif-cells', default='476,514,518',
+                        help='three cells or more of --motif-source connected to each other (RC1 AII cells and a rod '
+                             'bipolar cell), one with too few synapses linked for the comparison')
+    parser.add_argument('--motif-source', default='RC1')
     parser.add_argument('--traced', type=int, default=774,
                         help='a small cell of --traced-source with discs and traced outlines')
     parser.add_argument('--traced-source', default='RPC2')
@@ -8526,6 +8597,7 @@ def main() -> int:
     parser.add_argument('-v', '--verbose', action='store_true')
     args = parser.parse_args()
     args.coupled = [int(x) for x in str(args.coupled).split(',')][:2]
+    args.motif_cells = [int(x) for x in str(args.motif_cells).split(',')]
     wanted = [s for s in SECTIONS if s in set((args.only or ','.join(SECTIONS)).split(','))]
     report = Report(args.verbose)
     chrome = find_chrome(args.chrome)
