@@ -4640,6 +4640,50 @@ def rendererror(c: Chrome, r: Report, ctx):
             and overview['quiet'] and overview['discs'] is not True and not overview['rims'] and overview['big'] == '#ff8a1f'
             and back['links'] == 0 and not back['quiet'] and back['rims'] and not back['ribbon'],
             {'before': before, 'overview': overview, 'back': back})
+    # 2.123.0: whiskers, and the Section view opened from the legend.
+    whisk = f"""(() => {{ const g = window.sbfsem.renderer.errorWhiskers.get({k});
+        const a = g?.children[g.children.length - 1]?.geometry.getAttribute('lineColor'); let red = 0, blue = 0;
+        if (a) for (let i = 0; i < a.count; i += 6) {{ if (a.array[3 * i] > a.array[3 * i + 2]) red += 1; else blue += 1; }}
+        return {{ n: g?.userData.links ?? 0, red, blue }}; }})()"""
+    box = f"[...{panel}.querySelectorAll('input[type=checkbox]')].find((i) => i.getAttribute('aria-label') === \"Draw the rims' error as lines\")"
+    click(*center(box))
+    c.settle(1)
+    whiskers_on = js(c, whisk)
+    click(*center(box))
+    c.settle(1)
+    whiskers_off = js(c, whisk)
+    r.check('Display → Whiskers draws a line from each rim point past the tolerance, red where the render is too '
+            'big there and blue where too small; unticked takes them away',
+            whiskers_on['n'] > 10 and whiskers_on['red'] + whiskers_on['blue'] == whiskers_on['n']
+            and whiskers_on['red'] > 0 and whiskers_off['n'] == 0, {'on': whiskers_on, 'off': whiskers_off})
+    click(*center("document.querySelector('.render-error-legend .section-toggle')"))
+    c.wait_for(f"{ERRMAP}.section?.open && {ERRMAP}.section.key === {k} && !!window.sbfsem.renderer.lines.get({k})", 30)
+    c.settle(2)
+    sect = f"""(() => {{ const P = {ERRMAP}.section; const root = document.querySelector('.error-section');
+        const b = root.getBoundingClientRect(); const cv = root.querySelector('canvas');
+        const ctx = cv.getContext('2d'); const d = ctx.getImageData(0, 0, cv.width, cv.height).data; let colored = 0;
+        for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - d[i + 2]) > 60) colored += 1;
+        return {{ open: P.open, hidden: root.hidden, section: P.view.section, worst: P.worstAt,
+          title: root.querySelector('.title').textContent, box: [Math.round(b.width), Math.round(b.height)], colored,
+          scale: P.view.getView().scale, line: !!window.sbfsem.renderer.lines.get({k}),
+          cut: P.contour().length / 6 }}; }})()"""
+    opened = js(c, sect)
+    click(*center("[...document.querySelectorAll('.error-section .head button')].find((b) => b.textContent === '▶')"))
+    c.settle(1)
+    stepped = js(c, sect)
+    click(*center("[...document.querySelectorAll('.error-section .head button')].find((b) => b.textContent === '✕')"))
+    c.settle(1)
+    closed = js(c, f"({{ hidden: document.querySelector('.error-section').hidden, "
+                   f"line: !!window.sbfsem.renderer.lines.get({k}), open: {ERRMAP}.sectionOpen }})")
+    r.check('Section, in the legend, opens the cell\'s section farthest off, framed on one annotation, with the cut '
+            'filled in the map\'s colors and drawn as a line in the 3D view; ▶ goes to the next annotated section; '
+            '✕ closes it and takes the line away',
+            opened['open'] and not opened['hidden'] and opened['section'] == opened['worst']
+            and f"section {opened['section']}" in opened['title'] and opened['box'][0] > 300 and opened['colored'] > 50
+            and opened['scale'] > 5 and opened['line'] and opened['cut'] > 3
+            and stepped['section'] > opened['section'] and stepped['line']
+            and closed['hidden'] and not closed['line'] and not closed['open'],
+            {'opened': opened, 'stepped': stepped, 'closed': closed})
     js(c, f"{COMPARE}.setErrorDisplay({{ colors: 'side', agree: 0.125, solidAt: 0.5, ghost: 0.04, tolerance: 'auto', "
           f"rims: true, rimSize: 3, rimStyle: 'dots', rimStroke: 0, rimPaint: 'error' }}); {ERRMAP}.setThreshold(0); "
           f"{ERRMAP}.setStage('brief')")

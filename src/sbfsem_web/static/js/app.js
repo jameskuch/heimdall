@@ -810,6 +810,12 @@ async function boot() {
     },
     draw: drawErrorSurface,
     skeleton: (record) => askSkeleton(record),
+    // The Section view's annotations: the cell's nodes, and its traced outlines when it has any.
+    annotations: async (record) => ({
+      nodes: await askNodes(record),
+      outlines: hasClosedCurves(record) ? await askOutlines(record) : [],
+    }),
+    locate: (record, info) => renderer.flyTo(renderer.toWorld([info.x, info.y, info.z], record.source)),
     onChange: () => renderNeuronListWhenIdle(),
     storage: (() => { try { return localStorage; } catch { return null; } })(),
     help: (node, text) => setHelp(node, text),
@@ -4684,6 +4690,8 @@ async function showPick({ point, key, copied }) {
     locationId: null,
   };
   lastPick = pick;
+  // The error map's Section view, when open on this cell, goes to the section clicked.
+  if (key) errorMap?.pickedAt(key, point);
   showPickShift(null);
   // Structure and Location IDs are numbered per volume -- RC2's c74420 is a
   // ganglion cell, Inferior Monkey's is a child structure of c19698 -- so an
@@ -4833,6 +4841,7 @@ function showNearestAnnotation(record, node) {
     locationId: node.id, locationSource: record.source,
   };
   lastPick = pick;
+  errorMap?.pickedAt(record.key, point);
   writeGroups($('pick-text'), `${volumeLongName(record.source)} c${record.id}`,
     `µm ${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}`);
   writePositionField(pick);

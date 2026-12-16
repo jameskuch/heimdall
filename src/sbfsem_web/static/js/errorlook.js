@@ -38,6 +38,8 @@ export const ERROR_DISPLAY = Object.freeze({
   // The error along the skeleton, a set width on screen (errorribbon.js), and the cell's rings and
   // annotation wireframe put away while it shows its map.  The 3D render's maps only; off to start.
   ribbon: false, ribbonWidth: 5, ribbonStat: 'mean', quiet: false,
+  // The rims' error as lines, this many times its length (errorwhiskers.js).  Off to start.
+  whiskers: false, whiskerGain: 5,
 });
 
 /**
@@ -55,6 +57,7 @@ export const OVERVIEW_LOOK = Object.freeze({
 export const ERROR_DISPLAY_RANGES = Object.freeze({
   agree: [0, 1, 0.005], solidAt: [0.05, 1, 0.01], ghost: [0, 0.5, 0.005], rimSize: [1, 10, 1],
   rimStroke: [0, 4, 0.5], opacity: [0.05, 1, 0.05], ribbonWidth: [2, 12, 1],
+  whiskerGain: [1, 20, 1],
 });
 
 /** Surface: drawn filled, as its wireframe in the error's colors, or both. */
@@ -100,6 +103,8 @@ export function normalizeErrorDisplay(raw) {
     ribbonWidth: displayNumber('ribbonWidth', r.ribbonWidth),
     ribbonStat: r.ribbonStat === 'worst' ? 'worst' : 'mean',
     quiet: bool(r.quiet, false),
+    whiskers: bool(r.whiskers, false),
+    whiskerGain: displayNumber('whiskerGain', r.whiskerGain),
   });
 }
 
@@ -539,6 +544,13 @@ export function displayPanel({ kind = 'error', onChange, onToggle, help = (node)
     row('Quiet', 'While a cell shows its error map, put its annotation rings and annotation wireframe away, so '
       + 'their color is not read as error. The cell\'s own settings are left as they are.',
     check('quiet', 'Put the rings and the annotation wireframe away while the error map shows'));
+    row('Whiskers', 'A line from every rim point that is past the tolerance, in its annotation\'s section plane and '
+      + 'square to its rim: outward where the surface is too big there, inward where it is too small, this many '
+      + 'times as long as the error, so a miss too small to see reads as a length. Hide within leaves out the '
+      + 'whiskers of what it hides. The direction is the rim\'s own, not the line to the nearest surface, which '
+      + 'under a cap lies above or below the section.',
+    check('whiskers', 'Draw the rims\' error as lines'),
+    ...slider('whiskerGain', 1, (v) => `×${v}`, 'How many times its error a whisker is drawn long'));
     const preset = el('button', 'choice', 'Overview look');
     preset.type = 'button';
     help(preset, 'Set the map for a whole-cell view: the ribbon on, the rings, annotation wireframe and rims put '
@@ -602,6 +614,7 @@ export function syncDisplayPanel(ui, look, { open = false, tolerance = null } = 
   for (const key of ['rimSize', 'rimStroke']) if (ui.values[key]) ui.values[key].input.disabled = !look.rims;
   if (ui.values.ribbonWidth) ui.values.ribbonWidth.input.disabled = !look.ribbon;
   for (const b of ui.values.ribbonStat?.buttons ?? []) b.disabled = !look.ribbon;
+  if (ui.values.whiskerGain) ui.values.whiskerGain.input.disabled = !look.whiskers;
   // A dot has a size, a line a width.
   if (ui.names?.Size) ui.names.Size.textContent = look.rimStyle === 'line' ? 'Width' : 'Size';
   for (const b of ui.values.rimStyle?.buttons ?? []) b.disabled = !look.rims;

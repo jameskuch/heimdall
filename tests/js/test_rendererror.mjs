@@ -59,6 +59,10 @@ function fakeRenderer() {
     recolorErrorRibbon(key, rgba) { r.calls.push(['recolorErrorRibbon', key]); const o = r.ribbons.get(key); if (!o) return false; o.rgba = rgba; return true; },
     removeErrorRibbon(key) { r.ribbons.delete(key); },
     setQuiet(key, on) { if (on) r.quiet.add(key); else r.quiet.delete(key); },
+    whiskers: new Map(),
+    setErrorWhiskers(key, positions, rgba) { r.calls.push(['setErrorWhiskers', key]); r.whiskers.set(key, { positions, rgba }); return {}; },
+    recolorErrorWhiskers(key, rgba) { r.calls.push(['recolorErrorWhiskers', key]); const o = r.whiskers.get(key); if (!o) return false; o.rgba = rgba; return true; },
+    removeErrorWhiskers(key) { r.whiskers.delete(key); },
   };
   return r;
 }
@@ -427,6 +431,43 @@ test('Display → Ribbon draws the error along the skeleton, colors it in place,
   s.map.setShown(record, false);
   assert.equal(s.renderer.ribbons.size, 0);
   assert.ok(!s.renderer.quiet.has('i:943'));
+});
+
+test('Display → Whiskers draws a line from each rim point past the tolerance, colored by side; the gain and Hide within build them again', async () => {
+  const { mesh, result } = meshAndResult();
+  // Three rim points of one annotation: one agrees, one is 0.2 inside the render, one 0.2 outside it.
+  const s = setup({ result });
+  const record = cell();
+  s.map.surfaceDrawn(record, mesh, { technique: 'voxel2' });
+  await flush();
+  assert.equal(s.renderer.whiskers.size, 0, 'off to start');
+  s.look.set({ whiskers: true });
+  const drawn = s.renderer.whiskers.get('i:943');
+  assert.ok(drawn, 'the whiskers are drawn');
+  assert.equal(drawn.positions.length, 12, 'two of the three rim points are past the tolerance');
+  assert.equal(drawn.rgba.length, 8);
+  assert.ok(drawn.rgba[0] > drawn.rgba[2], 'too big is red');
+  assert.ok(drawn.rgba[6] > drawn.rgba[4], 'too small is blue');
+  assert.equal(drawn.rgba[3], 1);
+  // Five times the error: 0.2 um is drawn 1 um long.
+  const length = Math.hypot(drawn.positions[3] - drawn.positions[0], drawn.positions[4] - drawn.positions[1]);
+  assert.ok(Math.abs(length - 1) < 1e-5, `length ${length}`);
+  // A color changes them in place; the gain builds them again, twice as long.
+  s.renderer.calls.length = 0;
+  s.look.set({ bigColor: '#ff8a1f' });
+  assert.ok(s.renderer.calls.some(([k]) => k === 'recolorErrorWhiskers'));
+  assert.ok(!s.renderer.calls.some(([k]) => k === 'setErrorWhiskers'));
+  s.look.set({ whiskerGain: 10 });
+  const longer = s.renderer.whiskers.get('i:943').positions;
+  assert.ok(Math.abs(Math.hypot(longer[3] - longer[0], longer[4] - longer[1]) - 2) < 1e-5);
+  // Hide within past every rim point's error leaves none; off takes them away with the map.
+  s.map.setThreshold(0.3);
+  assert.equal(s.renderer.whiskers.size, 0);
+  s.map.setThreshold(0);
+  assert.equal(s.renderer.whiskers.size, 1);
+  record.display.showError = false;
+  s.map.setShown(record, false);
+  assert.equal(s.renderer.whiskers.size, 0);
 });
 
 let failed = 0;

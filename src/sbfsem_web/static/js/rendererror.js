@@ -16,10 +16,12 @@
 // the legend shows (its stage: hidden, brief or full) are kept in this browser (`SETTINGS_KEY`); whether a cell shows its map is the cell's display setting.
 
 import {
-  displayPanel, errorLook, legendBrief, legendMiddle, legendStage, legendStats, lookGradient, lookPaint, overallError,
+  displayPanel, errorLook, paintOf, legendBrief, legendMiddle, legendStage, legendStats, lookGradient, lookPaint, overallError,
   rimPaint, rimStyleOf, rimsRedrawn, stageControls, surfaceRedrawn, syncDisplayPanel, syncStage,
 } from './errorlook.js';
 import { ribbonAlpha, ribbonOf, ribbonValues, skeletonLinks } from './errorribbon.js';
+import { rimWhiskers, whiskerColors } from './errorwhiskers.js';
+import { ErrorSectionPanel } from './errorsection.js';
 
 /** Hide within's slider: steps from 0 to the scale. */
 export const THRESHOLD_STEPS = 200;
@@ -65,6 +67,7 @@ const el = (tag, className = '', text = undefined) => {
 export class RenderErrorMap {
   constructor({
     renderer, host, measure, draw, onChange = () => {}, look = null, storage = null, skeleton = null,
+    annotations = null, locate = null,
     help = (node, text) => { node.dataset.help = text; return node; }, label = (record) => `c${record.id}`,
   } = {}) {
     this.renderer = renderer;
@@ -73,6 +76,13 @@ export class RenderErrorMap {
     this.draw = draw;
     // `skeleton(record)` resolves with the cell's skeleton (`{ segments: [{ points_um }] }`): the ribbon's links.
     this.skeleton = skeleton;
+    // `annotations(record)` resolves with `{ nodes, outlines }`, what the Section view draws;
+    // `locate(record, info)` shows an annotation clicked there in the 3D view.
+    this.annotations = annotations;
+    this.locate = locate;
+    this.sectionOpen = false;   // the Section view, opened from the legend; not kept
+    this.section = null;        // its panel, made when first opened
+    this.sectionLine = null;    // the cell whose section's cut is drawn in the 3D view
     this.onChange = onChange;
     this.help = help;
     this.label = label;
@@ -145,6 +155,7 @@ export class RenderErrorMap {
     this._stop(cell);
     this.renderer.removePoints(key);
     this._unribbon(cell);
+    if (this.section?.key === key) { this._unline(); this.section.clear(); }
     this.cells.delete(key);
     if (this.focus === key) this.focus = null;
     this._paintAll();
@@ -190,6 +201,70 @@ export class RenderErrorMap {
     this.pinned = next;
     this._recolor();
     this._save();
+  }
+
+  /** The Section view open or closed: one section of the legend's cell, cut flat (errorsection.js). */
+  setSectionOpen(on) {
+    this.sectionOpen = !!on && !!this.annotations;
+    this._update();
+  }
+
+  /** A click on a cell in the 3D view, at `point` (µm, the cell's frame): the Section view goes to its section. */
+  pickedAt(key, point) {
+    if (!this.sectionOpen || !this.section?.open || this.section.key !== key) return;
+    this.section.setSectionAt(point);
+  }
+
+  /** The Section view as the legend's cell is: shown for a cell with a painted map, else put away. */
+  _syncSection(focus) {
+    if (!this.sectionOpen || !focus || !focus.mesh?.vertices || !focus.mesh?.faces) {
+      this._unline();
+      this.section?.hide();
+      return;
+    }
+    if (!this.section) {
+      this.section = new ErrorSectionPanel({
+        host: this.host, help: this.help,
+        onSection: () => this._line(),
+        onSelect: (key, info) => { const c = this.cells.get(key); if (c) this.locate?.(c.record, info); },
+        onClose: () => this.setSectionOpen(false),
+      });
+    }
+    const look = this.look.get();
+    const panel = this.section;
+    panel.setLook({ big: look.bigColor, small: look.smallColor }, this.scale());
+    if (panel.shown?.key === focus.key && panel.shown.mesh === focus.mesh && panel.shown.result === focus.result) {
+      if (!panel.open) { panel.show({ key: focus.key, mesh: focus.mesh, result: focus.result }); this._line(); }
+      return;
+    }
+    if (focus.sectionAsked === focus.result) return;
+    focus.sectionAsked = focus.result;
+    const { mesh, result } = focus;
+    Promise.resolve(this.annotations(focus.record)).then(({ nodes = [], outlines = [] } = {}) => {
+      focus.sectionAsked = null;
+      if (!this.sectionOpen || focus.mesh !== mesh || focus.result !== result || !this.cells.has(focus.key)) return;
+      panel.show({
+        key: focus.key, label: this.label(focus.record), volume: focus.record.source, color: focus.record.color,
+        nodes, outlines, mesh, result,
+      });
+      this._line();
+    }).catch(() => { focus.sectionAsked = null; });
+  }
+
+  /** The Section view's cut drawn in the 3D view, a white line around the cell at that section. */
+  _line() {
+    const panel = this.section;
+    if (!panel?.open || !panel.key) { this._unline(); return; }
+    if (this.sectionLine && this.sectionLine !== panel.key) this.renderer.removeLines?.(this.sectionLine);
+    const cut = panel.contour();
+    if (!cut.length) { this._unline(); return; }
+    this.renderer.setLines?.(panel.key, Float32Array.from(cut), { color: '#ffffff', through: true });
+    this.sectionLine = panel.key;
+  }
+
+  _unline() {
+    if (this.sectionLine) this.renderer.removeLines?.(this.sectionLine);
+    this.sectionLine = null;
   }
 
   setDisplayOpen(on) {
@@ -352,7 +427,46 @@ export class RenderErrorMap {
     }
     this._rims(cell, b.rims, redrawRims);
     this._ribbon(cell, scale);
+    this._whiskers(cell, scale);
     cell.paintedScale = scale;
+  }
+
+  /**
+   * The cell's whiskers as the look says (Display → Whiskers): built again when their lengths or
+   * which rim points have one change (the gain, the tolerance, Hide within), else colored in place.
+   * Each in its side's color, solid: the length says how far.
+   */
+  _whiskers(cell, scale) {
+    const look = this.look.get();
+    const dev = cell.result;
+    const n = dev?.rim_signed_um?.length ?? 0;
+    if (!look.whiskers || !this.renderer.setErrorWhiskers || !n || dev.rim_ring?.length !== n
+      || (dev.rim_xyz?.length ?? 0) !== 3 * n) {
+      this.renderer.removeErrorWhiskers?.(cell.key);
+      cell.whiskersDrawn = null;
+      return;
+    }
+    const opts = this._options(cell);
+    const built = `${look.whiskerGain}|${opts.tolerance}|${opts.threshold}`;
+    if (cell.whiskersOf !== dev || cell.whiskersBuilt !== built) {
+      cell.whiskers = rimWhiskers(dev.rim_xyz, dev.rim_signed_um, dev.rim_ring, {
+        gain: look.whiskerGain, tolerance: opts.tolerance, threshold: opts.threshold,
+      });
+      cell.whiskersOf = dev;
+      cell.whiskersBuilt = built;
+      cell.whiskersDrawn = null;
+    }
+    if (!cell.whiskers.n) {
+      this.renderer.removeErrorWhiskers(cell.key);
+      cell.whiskersDrawn = null;
+      return;
+    }
+    const [small, , big] = paintOf(look).stops;
+    cell.buffers.whiskers = whiskerColors(cell.whiskers, dev.rim_signed_um, { big, small }, cell.buffers.whiskers);
+    if (cell.whiskersDrawn === built && this.renderer.recolorErrorWhiskers(cell.key, cell.buffers.whiskers)) return;
+    this.renderer.setErrorWhiskers(cell.key, cell.whiskers.positions, cell.buffers.whiskers);
+    this.renderer.setStyle(cell.key, { visible: cell.record.visible !== false });
+    cell.whiskersDrawn = built;
   }
 
   /**
@@ -395,6 +509,8 @@ export class RenderErrorMap {
   }
 
   _unribbon(cell) {
+    this.renderer.removeErrorWhiskers?.(cell.key);
+    cell.whiskersDrawn = null;
     this.renderer.removeErrorRibbon?.(cell.key);
     this.renderer.setQuiet?.(cell.key, false);
     cell.ribbonDrawn = null;
@@ -497,11 +613,22 @@ export class RenderErrorMap {
     });
     const buttons = el('span', 'error-buttons');
     buttons.append(display.button);
+    const sectionButton = el('button', 'display-toggle section-toggle', 'Section ▸');
+    sectionButton.type = 'button';
+    sectionButton.hidden = !this.annotations;
+    this.help(sectionButton, 'Open the Section view: one section of this cell cut flat, its annotations and the '
+      + 'surface\'s cut through the same plane, filled in the map\'s colors where they part. It opens on the section '
+      + 'farthest off; a click on the cell in the 3D view brings that section.');
+    sectionButton.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      this.setSectionOpen(!this.sectionOpen);
+    });
+    buttons.append(sectionButton);
     row.append(within, buttons);
     const stats = el('div', 'diff-stats');
     L.append(stage.tab, title, brief, bar, labels, row, display.root, stats);
     this.host.append(L, stage.chip);
-    this.legend = { root: L, stage, name, state, brief, bar, labels, left, middle, pin, row, slider, out, display, stats };
+    this.legend = { root: L, stage, name, state, brief, bar, labels, left, middle, pin, row, slider, out, display, stats, sectionButton };
     return this.legend;
   }
 
@@ -509,6 +636,7 @@ export class RenderErrorMap {
   _update() {
     const wanted = [...this.cells.values()].filter((c) => this._wants(c));
     if (!wanted.length) {
+      this._syncSection(null);
       if (this.legend) {
         this.legend.root.hidden = true;
         syncStage(this.legend.stage, this.legend.root, this.stage, { shown: false });
@@ -533,6 +661,9 @@ export class RenderErrorMap {
       ? ` · ${busy.map((c) => `${this.label(c.record)} ${c.message}`).join(' · ')}`
       : failed.length && !ready.length ? ` · ${this.label(failed[0].record)}: ${failed[0].message}` : '';
     const has = !!focus;
+    this._syncSection(focus);
+    g.sectionButton.textContent = this.sectionOpen ? 'Section ▾' : 'Section ▸';
+    g.sectionButton.setAttribute('aria-pressed', String(this.sectionOpen));
     for (const part of [g.bar, g.labels, g.row, g.stats, g.brief]) part.hidden = !has;
     if (!has) {
       syncDisplayPanel(g.display, this.look.get(), { open: false });

@@ -4178,6 +4178,29 @@ painted color. Four rows at the end of this legend's Display panel are for that 
 A surface point more than about 4 µm from every link of the skeleton is not
 counted, so a large soma's middle does not color its links.
 
+**Up close (2.123.0).** Two more are for reading the error at one place:
+
+- **Whiskers** (Display) draws a line from every rim point past the tolerance, in
+  its annotation's section plane and square to its rim: outward where the surface
+  is too big there, inward where it is too small, as many times the error as the
+  slider says (×5 to start), in its side's color. A miss too small to see as a
+  color reads as a length. The direction is the rim's own, not the line to the
+  nearest surface, which under a cap lies above or below the section.
+- **Section** (the button beside Display) opens the **Section view** at the bottom
+  right of the 3D view: one section of the cell cut flat, as Viking shows it. It
+  draws that section's annotations, the surface's cut through the same plane (the
+  light line), and the two filled where they part in the map's colors: too big
+  where the surface claims more than the annotation, too small where the
+  annotation holds what the surface does not reach. It opens on the section
+  farthest off, framed on that point. ◀ and ▶ go to the annotated section before
+  and after, keeping the dendrite in view, and **Worst** goes back; drag to pan,
+  scroll to zoom, double-click to fit the whole section. The section's cut is
+  drawn in the 3D view as a white line; a click on the cell there brings its
+  section to the panel, and a click on an annotation in the panel flies the 3D
+  view to it. A loop of the cut with no annotation of that section in it (a link
+  passing through, another branch) is left unfilled: nothing on that section
+  holds it to anything.
+
 ### Error maps: where a render and its annotations disagree
 
 Every solid layer has an **error** box in its editor (and the toolbar's **Error**

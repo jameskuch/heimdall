@@ -442,6 +442,7 @@ export class Renderer3D {
     this.moveSets = new Map();   // key -> the rings of what a manual step moves (setMoveSet)
     this.damaged = new Map();    // key -> where the cell crosses a damaged section (setDamaged)
     this.errorRibbons = new Map(); // key -> an error map along the skeleton, a set width on screen (setErrorRibbon)
+    this.errorWhiskers = new Map(); // key -> an error map's rim error as lines, exaggerated (setErrorWhiskers)
     this._quietCells = new Set(); // keys whose rings and annotation wireframe are put away (setQuiet)
     // key -> the cell as GraphApp draws it (setGraphCell): one group of the skeleton,
     // rings, a dot per annotation, the flagged annotations and the synapses.
@@ -2277,7 +2278,26 @@ export class Renderer3D {
    * visibility, volume offset and Z range; `recolorErrorRibbon` rewrites the colors in place.
    */
   setErrorRibbon(key, positions, rgba, { width = 5, stroke = 1 } = {}) {
-    this.removeErrorRibbon(key);
+    return this._setErrorLines(this.errorRibbons, key, positions, rgba, { width, stroke, role: 'errorRibbon', order: 6 });
+  }
+
+  /**
+   * An error map's whiskers (errorwhiskers.js): `positions`, six numbers a whisker, each `width`
+   * pixels wide in its own color (`rgba`, four numbers a whisker), drawn as the ribbon is and over it.
+   */
+  setErrorWhiskers(key, positions, rgba, { width = 2, stroke = 1 } = {}) {
+    return this._setErrorLines(this.errorWhiskers, key, positions, rgba, { width, stroke, role: 'errorWhiskers', order: 8 });
+  }
+
+  recolorErrorWhiskers(key, rgba) {
+    const write = this.errorWhiskers.get(key)?.userData.recolor;
+    return typeof write === 'function' ? write(rgba) : false;
+  }
+
+  removeErrorWhiskers(key) { this._dispose(this.errorWhiskers, key); }
+
+  _setErrorLines(map, key, positions, rgba, { width, stroke, role, order }) {
+    this._dispose(map, key);
     const n = Math.floor((positions?.length ?? 0) / 6);
     if (!n || rgba?.length !== n * 4) return null;
     const buffers = fatSegments(positions);
@@ -2287,7 +2307,7 @@ export class Renderer3D {
     const make = (px, order) => {
       const object = wideLines({ ...buffers, color: new Float32Array(buffers.position.length) }, 'rims');
       object.raycast = () => {};
-      object.userData.role = 'errorRibbon';
+      object.userData.role = role;
       object.userData.setWidth(px);
       object.material.depthTest = false;
       object.material.depthWrite = false;
@@ -2296,8 +2316,8 @@ export class Renderer3D {
       group.add(object);
       return object;
     };
-    const under = stroke > 0 ? make(width + 2 * stroke, 6) : null;
-    const over = make(width, 7);
+    const under = stroke > 0 ? make(width + 2 * stroke, order) : null;
+    const over = make(width, order + 1);
     const write = (colors) => {
       if (!colors || colors.length !== n * 4) return false;
       for (const object of [under, over]) {
@@ -2329,7 +2349,7 @@ export class Renderer3D {
     this._place(group, this._sourceOf(key));
     group.visible = !this._hiddenCells.has(key);
     this.renderLayer.add(group);
-    this.errorRibbons.set(key, group);
+    map.set(key, group);
     this._applyZHide(key);
     return group;
   }
@@ -2625,7 +2645,7 @@ export class Renderer3D {
   _cellLayers() {
     return [this.meshes, this.skeletons, this.synapses, this.discs, this.annoWires,
       this.shifts, this.points, this.lines, this.moveArrows, this.moveSets, this.damaged, this.errorRibbons,
-      this.graphs];
+      this.errorWhiskers, this.graphs];
   }
 
   removeAll(key) {
@@ -2639,6 +2659,7 @@ export class Renderer3D {
     this._dispose(this.moveSets, key);
     this.removeDamaged(key);
     this.removeErrorRibbon(key);
+    this.removeErrorWhiskers(key);
     this._quietCells.delete(key);
     this.removePoints(key);
     this.removeLines(key);

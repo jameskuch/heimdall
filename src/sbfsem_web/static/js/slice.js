@@ -633,6 +633,26 @@ export function pointInPolygon(points, x, y) {
 }
 
 /**
+ * Whether a closed contour loop (`points`, three numbers a point) is the cut of something an
+ * annotation of this section stands for: an annotation's middle lies inside the loop, or the
+ * loop's first point inside an annotation (`shapes`: the section's discs and outlines).  A loop
+ * that is not is surface carried through this section between annotations on others (a link that
+ * skips it, another branch): there is nothing on this section to hold it to.
+ */
+export function loopSupported(points, shapes) {
+  const m = Math.floor(points.length / 3);
+  if (m < 3) return false;
+  const flat = new Float64Array(m * 2);
+  for (let k = 0; k < m; k += 1) { flat[2 * k] = points[3 * k]; flat[2 * k + 1] = points[3 * k + 1]; }
+  for (const a of shapes) {
+    if (pointInPolygon(flat, a.x, a.y)) return true;
+    if (a.kind === 'outline' ? pointInPolygon(a.points, flat[0], flat[1])
+      : Math.hypot(flat[0] - a.x, flat[1] - a.y) <= a.r) return true;
+  }
+  return false;
+}
+
+/**
  * The annotation under (x, y) on `section`, or null: the smallest disc whose circle
  * contains the point (within `tolUm` of its edge), or an outline that contains it (a
  * cutout is a hole).  `sets` are `{ index, ... }` records, nearer the front winning ties.
@@ -815,6 +835,7 @@ export class SliceView {
     this._sections = new Int32Array(0);
     this._pendingSection = null;     // a section asked for before any annotation could bound it
     this._gapSurface = undefined;
+    this.difference = null;         // setDifference: the fill where the contour and the annotations part
     this._drag = null;
     this._size = { width: 0, height: 0, dpr: 1 };
 
@@ -974,6 +995,24 @@ export class SliceView {
   /** The error scale (um) the contour and gap colors reach red at. */
   setScale(scaleUm) {
     if (isNumber(scaleUm) && scaleUm > 0) { this.scaleUm = scaleUm; this._request(); }
+  }
+
+  /**
+   * Fill where the section's contour and its annotations part (2.123.0): `{ big, small, alpha }`,
+   * two CSS colors, or null for no fill.  `big` fills what the render claims outside the
+   * annotations, for the loops an annotation of this section stands for (`loopSupported`); `small`
+   * what the annotations hold that the render does not reach.  The annotations' strokes take the
+   * same two colors by the side of their gap.  A section with no annotation is not filled.
+   */
+  setDifference(spec) {
+    this.difference = spec && spec.big && spec.small ? { alpha: 0.55, ...spec } : null;
+    this._request();
+  }
+
+  /** The current section's contour of a surface: six numbers a segment (x0 y0 z0 x1 y1 z1), in µm. */
+  contourPositions(key) {
+    const surface = this.surfaces.get(key);
+    return surface && this.section !== null ? this._contour(surface).set.positions : new Float64Array(0);
   }
 
   /** Which surface the circles' stroke colors show the gap to: a key, or null for none (the first visible by default). */
@@ -1277,6 +1316,7 @@ export class SliceView {
     for (const set of this.sets.values()) this._drawGhosts(ctx, set, tx, ty);
     const reference = this._gapSurface === null ? null
       : (this._gapSurface !== undefined ? this.surfaces.get(this._gapSurface) : surfaces[0]) || null;
+    if (this.difference && reference) this._drawDifference(ctx, reference, tx, ty);
     for (const set of this.sets.values()) this._drawAnnotations(ctx, set, reference, tx, ty);
     for (const surface of surfaces) this._drawContour(ctx, surface, tx, ty);
     this._drawArrows(ctx, tx, ty);
@@ -1304,6 +1344,61 @@ export class SliceView {
     // where closed pieces overlap the tint is one fill and not holes.
     ctx.fill('nonzero');
     ctx.restore();
+  }
+
+  /**
+   * The two fills of `setDifference`, each made on a canvas of its own (one shape filled, the
+   * other cut out of it) and laid over the section.
+   */
+  _drawDifference(ctx, surface, tx, ty) {
+    const shapes = [];
+    for (const set of this.sets.values()) {
+      const here = annotationsAt(set.index, this.section);
+      shapes.push(...here.outlines, ...here.discs);
+    }
+    if (!shapes.length) return;
+    const c = this._contour(surface);
+    if (!c.loops) c.loops = contourLoops(c.set);
+    const closed = c.loops.filter((loop) => loop.closed);
+    const held = closed.filter((loop) => loopSupported(loop.points, shapes));
+    const { width, height, dpr } = this._size;
+    const layer = (this._layer ||= this._doc.createElement('canvas'));
+    const lctx = layer.getContext?.('2d');
+    if (!lctx) return;
+    layer.width = Math.round(width * dpr);
+    layer.height = Math.round(height * dpr);
+    const loopsPath = (loops) => {
+      lctx.beginPath();
+      for (const loop of loops) {
+        const p = loop.points;
+        lctx.moveTo(tx(p[0]), ty(p[1]));
+        for (let k = 3; k < p.length; k += 3) lctx.lineTo(tx(p[k]), ty(p[k + 1]));
+        lctx.closePath();
+      }
+    };
+    const shapesPath = () => {
+      lctx.beginPath();
+      for (const a of shapes) this._shapePath(lctx, a, tx, ty);
+    };
+    const pass = (color, first, cut) => {
+      lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      lctx.globalCompositeOperation = 'source-over';
+      lctx.clearRect(0, 0, width, height);
+      lctx.fillStyle = color;
+      first();
+      lctx.fill('nonzero');
+      lctx.globalCompositeOperation = 'destination-out';
+      lctx.fillStyle = '#000';
+      cut();
+      lctx.fill('nonzero');
+      ctx.save();
+      ctx.globalAlpha = this.difference.alpha;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(layer, 0, 0);
+      ctx.restore();
+    };
+    pass(this.difference.big, () => loopsPath(held), shapesPath);
+    pass(this.difference.small, shapesPath, () => loopsPath(closed));
   }
 
   _drawContour(ctx, surface, tx, ty) {
@@ -1384,7 +1479,9 @@ export class SliceView {
       const gap = reference ? this._gapOf(reference, set, a) : null;
       ctx.globalAlpha = 1;
       ctx.lineWidth = 1.6;
-      ctx.strokeStyle = gap ? gapColor(gap.meanSigned, this.scaleUm) : set.color;
+      ctx.strokeStyle = !gap ? set.color
+        : this.difference ? (gap.meanSigned >= 0 ? this.difference.big : this.difference.small)
+          : gapColor(gap.meanSigned, this.scaleUm);
       if (a.closedCurve) ctx.setLineDash([4, 3]);
       ctx.beginPath();
       this._shapePath(ctx, a, tx, ty);

@@ -1471,6 +1471,37 @@ test('a circle is stroked in the color of its gap, red where the render is fat a
   for (const bad of [0, -1, NaN, 'x']) { view.setScale(bad); assert.equal(view.scaleUm, 60); }
 });
 
+test('setDifference fills where the contour and the annotations part, in its two colors, and strokes the circles by side', () => {
+  const { view } = makeView();
+  // Section 40: disc 102 (radius 3) is 2 um inside the cylinder's cut (radius 5): the render is too big all round.
+  view.setSection(40);
+  view.setDifference({ big: '#ff8a1f', small: '#19c3e6' });
+  const calls = paint(view);
+  const laid = calls.filter((c) => c[0] === 'drawImage');
+  assert.equal(laid.length, 2, 'one layer a side, laid over the section');
+  const layer = laid[0][1];
+  const made = layer.getContext().calls;
+  const fills = made.filter((c) => c[0] === 'fill').map((c) => c.state.fillStyle);
+  // Too big: the loop filled, the annotations cut out of it; too small: the annotations, the loop cut out.
+  assert.deepEqual(fills, ['#ff8a1f', '#000', '#19c3e6', '#000']);
+  assert.ok(made.some((c) => c[0] === 'arc'), 'the disc is a path of the layer');
+  const circles = circleStrokes(calls);
+  assert.equal(circles[0].state.strokeStyle, '#ff8a1f', 'the circle takes the too-big color');
+  // A section with no annotation is not filled; null puts the ramp's colors back.
+  view.setSection(41);
+  assert.equal(paint(view).filter((c) => c[0] === 'drawImage').length, 0);
+  view.setSection(40);
+  view.setDifference(null);
+  const plain = paint(view);
+  assert.equal(plain.filter((c) => c[0] === 'drawImage').length, 0);
+  assert.notEqual(circleStrokes(plain)[0].state.strokeStyle, '#ff8a1f');
+  // The cut of the section, for the 3D view: six numbers a segment, at the section's Z.
+  const cut = view.contourPositions('L1');
+  assert.ok(cut.length >= 6 * 96 && cut.length % 6 === 0);
+  assert.ok(Math.abs(cut[2] - view.z) < 1e-9);
+  assert.equal(view.contourPositions('none').length, 0);
+});
+
 test('the neighbor sections are ghosted: dashed, faint and fainter the farther, in the set\'s color; none with ghost 0', () => {
   const { view } = makeView();                        // section 60: 40 and 80 are 20 sections away
   const dashed = (calls) => strokes(calls, (st) => st.lineDash.length === 2 && st.lineDash[0] === 3 && st.lineWidth === 1);
