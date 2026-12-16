@@ -255,6 +255,7 @@ from .estimate import (
     outline_surface_limit,
     raster_record,
 )
+from .estimate import traced_um as _traced_um
 from .meshcache import MeshDiskCache
 from .volume_settings import VolumeSettingsStore
 
@@ -6909,15 +6910,6 @@ def _source_token(volume: ExternalVolume, neuron: Neuron | None = None) -> str:
     return "|".join(str(part) for part in (
         volume.kind, volume.url, volume.dataset, volume.layer, volume.mapping or "",
         "-".join(str(m) for m in traced.get("mag") or ()), TRACE_VERSION))
-
-
-def _traced_um(neuron: Neuron) -> float | None:
-    """The traced voxel's width (um) of a cell traced from a segmentation, else ``None``."""
-    traced = (getattr(neuron, "analysis", None) or {}).get("traced_from")
-    if not traced or not isinstance(neuron.volume, ExternalVolume):
-        return None
-    mag = traced.get("mag") or (1, 1, 1)
-    return float(min(mag[0] * neuron.volume_scale[0], mag[1] * neuron.volume_scale[1]) / 1e3)
 
 
 def _external_token(neuron: Neuron) -> str | None:

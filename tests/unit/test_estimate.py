@@ -21,6 +21,8 @@ from sbfsem.io.legacy_json import read_legacy_json
 from sbfsem.service import estimate
 from sbfsem.service.estimate import (
     CURVE_RASTER_META,
+    DETAIL_STEP,
+    OutlineDetail,
     RasterCount,
     finest_by,
 )
@@ -68,6 +70,89 @@ def test_a_raster_count_scales_in_plane_as_one_over_the_pixel_and_across_as_its_
     assert RasterCount.from_meta(count.to_meta()) == RasterCount(0.1, 1000, 500, built=True)
     assert RasterCount.from_meta({"pixel_um": 0.1}) is None
     assert RasterCount.from_meta("nonsense") is None
+
+
+#: c5163688 and c8605791 of the first webKnossos volume (traced at 40 nm), their in-plane
+#: exposed faces counted at each pixel (um) on 2026-12-16 (``build_curve_volume``).
+WK_PLANE = {
+    5163688: {1.744: 115_436, 1.233: 183_484, 0.872: 288_260, 0.617: 445_658, 0.436: 693_912,
+              0.308: 1_064_352, 0.2: 1_787_254, 0.1: 3_885_182},
+    8605791: {0.8: 49_180, 0.566: 77_518, 0.4: 118_132, 0.283: 176_098, 0.2: 261_034,
+              0.141: 380_230, 0.1: 552_694, 0.071: 784_036, 0.05: 1_132_504},
+}
+
+
+@pytest.mark.parametrize("cell, reference, coarse, worst", [
+    (5163688, 0.436, 0.617, 0.02),     # the capped reference the largest cell gets
+    (8605791, 0.1, 0.141, 0.02),       # a reference at 0.1 um
+    (8605791, 0.283, 0.4, 0.02),       # one made at a coarse size first
+])
+def test_a_segmentation_traced_cells_plane_faces_grow_by_its_own_detail(cell, reference, coarse,
+                                                                         worst):
+    """2.105.0: a traced outline follows the segmentation's 40 nm voxels, so a finer raster
+    resolves more of it and the faces in the planes grow faster than 1 / pixel; from the
+    largest cell's 0.436 um reference, 1 / pixel was 22 % short at 0.1 um."""
+    plane = WK_PLANE[cell]
+    ref = RasterCount(reference, plane[reference], 0)
+    detail = OutlineDetail.measured(ref, RasterCount(coarse, plane[coarse], 0), 0.04)
+    assert detail is not None and 0 < detail.excess < 0.5
+    scaled = RasterCount(reference, plane[reference], 0, detail=detail)
+    for px in (p for p in plane if p < reference):
+        assert scaled.plane_at(px) == pytest.approx(plane[px], rel=worst), px
+    if cell == 5163688:
+        assert ref.plane_at(0.1) < 0.8 * plane[0.1], "1 / pixel alone: 22 % short"
+    # At the traced voxel and finer it resolves nothing more.
+    at_voxel = scaled.plane_at(0.04)
+    assert scaled.plane_at(0.02) == pytest.approx(at_voxel * 2, rel=1e-12)
+    # Coarser than the reference it shrinks faster than 1 / pixel, as it grew.
+    assert scaled.plane_at(2 * reference) < ref.plane_at(2 * reference)
+    # Not what a build counted: two counts differ only by their numbers.
+    assert scaled == ref
+
+
+def test_a_detail_is_none_without_two_counts_and_never_shrinks_the_faces():
+    a, b = RasterCount(0.1, 1000, 10), RasterCount(0.2, 600, 3)
+    assert OutlineDetail.measured(a, b, 0.0) is None
+    assert OutlineDetail.measured(b, a, 0.04) is None
+    assert OutlineDetail.measured(a, RasterCount(0.2, 0, 0), 0.04) is None
+    # Fewer faces than 1 / pixel at the coarser count: none added, none taken.
+    flat = OutlineDetail.measured(a, RasterCount(0.2, 520, 3), 0.04)
+    assert flat is not None and flat.excess == 0
+    assert RasterCount(0.1, 1000, 10, detail=flat).faces_at(0.05) == a.faces_at(0.05)
+    steep = OutlineDetail.measured(a, RasterCount(0.2, 10, 3), 0.04)
+    assert steep is not None and steep.excess == estimate.DETAIL_MAX_EXCESS
+
+
+def test_only_a_segmentation_traced_cell_counts_its_detail(service, monkeypatch):
+    """A Viking cell's reference is one raster, scaled as 1 / pixel; a cell traced from a
+    segmentation counts a second at DETAIL_STEP times its pixel and is scaled by both."""
+    made = _counting_rasters(monkeypatch)
+    viking = _estimate(service, 0.05)
+    assert made == [0.1] and "detail" not in viking["basis"]
+
+    traced = SbfsemService(offline=True)
+    traced.add_neuron(read_legacy_json(FIXTURE))
+    monkeypatch.setattr(estimate, "traced_um", lambda neuron: 0.04)
+    try:
+        made.clear()
+        answer = _estimate(traced, 0.05)
+        assert made == [0.1, round(0.1 * DETAIL_STEP, 4)]
+        detail = answer["basis"]["detail"]
+        assert detail["detail_um"] == 0.04 and detail["excess"] >= 0
+        assert answer["faces_plane"] >= viking["faces_plane"]
+        # Even a build at 0.1 um is scaled only once the law is measured.
+        fresh = SbfsemService(offline=True)
+        fresh.add_neuron(read_legacy_json(FIXTURE))
+        try:
+            fresh.mesh_for(fresh.neuron(CELL, SOURCE), {"method": "closedcurve", "pixel_size_um": 0.1})
+            made.clear()
+            built = _estimate(fresh, 0.05)
+            assert built["basis"]["kind"] == "built" and "detail" in built["basis"]
+            assert made == [round(0.1 * DETAIL_STEP, 4)], "the build's raster is not made again"
+        finally:
+            fresh.close()
+    finally:
+        traced.close()
 
 
 def test_finest_by_finds_the_first_thousandth_that_fits():
@@ -332,6 +417,25 @@ def test_a_capped_reference_is_final_for_the_cell(service, monkeypatch):
     assert first["basis"]["pixel_um"] == made[0]
     for pixel in (0.015, 0.03, 0.05, 0.25):
         assert _estimate(service, pixel)["approximate"] is False
+    time.sleep(0.3)
+    assert len(made) == 1, f"rasterized again: {made}"
+
+
+def test_a_capped_reference_made_for_a_coarse_size_is_the_cells_reference(service, monkeypatch):
+    """2.105.0, on production: c5163688 asked at 0.2 um was rasterized at the 0.436 um its
+    voxels allowed, and the head start made the same raster again for 0.1 um while every
+    0.1 um answer waited, approximate.  Capped, a coarse start reaches the reference's pixel."""
+    import time
+
+    made = _counting_rasters(monkeypatch)
+    monkeypatch.setattr(estimate, "REFERENCE_MAX_VOXELS", 10_000)
+    coarse = _estimate(service, 0.25)
+    assert len(made) == 1 and made[0] > 0.25, made
+    time.sleep(0.3)
+    for pixel in (0.1, 0.05):
+        answer = _estimate(service, pixel)
+        assert answer["approximate"] is False
+        assert answer["basis"]["pixel_um"] == coarse["basis"]["pixel_um"]
     time.sleep(0.3)
     assert len(made) == 1, f"rasterized again: {made}"
 

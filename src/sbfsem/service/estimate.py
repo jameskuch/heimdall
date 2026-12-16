@@ -26,7 +26,11 @@ How each number is made:
   whatever this cell was last built at -- a build counts its raster's faces
   anyway and leaves them in the mesh's meta (:data:`CURVE_RASTER_META`) -- or,
   when it has never been built with outlines, one raster made here at 0.1 um
-  or coarser and kept for the cell.
+  or coarser and kept for the cell.  A cell traced from a segmentation
+  (webKnossos, 2.105.0) resolves much more of its outlines at every finer pixel,
+  and its in-plane faces are scaled by a law measured on the cell itself
+  (:class:`OutlineDetail`): from its capped reference at 0.436 um the largest
+  (c5163688) was 22 % short at 0.1 um by 1 / pixel, and is within 1 %.
 * **Triangles**: marching cubes draws 1.4 to 2 per exposed face (c2628 1.41 to
   1.49, c410 1.43 to 1.56, c16137's thin processes 1.89 to 1.95).  A cell built
   before gives its own ratio; otherwise the high end.
@@ -83,11 +87,12 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..core.external import ExternalVolume
 from ..geometry.closed_curve import (
     MAX_SURFACE,
     MAX_SURFACE_BUDGETED,
@@ -108,6 +113,7 @@ __all__ = [
     "CURVE_RASTER_META",
     "CostEstimator",
     "FieldPlanner",
+    "OutlineDetail",
     "HybridSheet",
     "OneField",
     "RasterCount",
@@ -251,6 +257,72 @@ HEADROOM = 0.95
 FINEST_UM = 0.005
 
 
+#: The excess of a segmentation-traced cell's in-plane exponent over 1 is held to this.
+DETAIL_MAX_EXCESS = 0.5
+
+
+@dataclass(frozen=True)
+class OutlineDetail:
+    """How a cell traced from a segmentation resolves more of its outlines at every
+    finer pixel, so its in-plane faces grow faster than 1 / pixel.
+
+    A traced outline follows the segmentation's voxels (40 nm on the first webKnossos
+    volume), and its thin processes and wiggles come into a raster only as the pixel
+    nears them.  Measured 2026-12-16 at nine pixels from 1.74 to 0.05 um on two
+    cells of it (c5163688, the largest, and c8605791, a long arbor): the in-plane
+    faces grow as pixel^-k, k 1.34 at 1.5 um falling to 1.12 at 0.14 um (c5163688)
+    and 1.32 to 1.02 (c8605791), the excess ``k - 1`` falling as the log of
+    ``pixel / detail_um`` to none at the traced voxel.  So ``excess`` is measured
+    once per cell between two coarse rasters (at ``at_um``, their geometric mean)
+    and falls that way: from c5163688's capped reference at 0.436 um the faces at
+    0.1 um come within 1 % (1 / pixel alone: 22 % short; the excess kept whole: 17
+    % over), and over every pair and pixel measured on the two cells within -5 to
+    +15 % (1 / pixel: -35 to -1 %).  Between sections the faces keep to 1 /
+    pixel^2 (exponents 1.93 to 2.06)."""
+
+    excess: float
+    at_um: float
+    detail_um: float
+
+    def growth(self, from_um: float, to_um: float) -> float:
+        """What the in-plane faces at ``to_um`` are over ``from_um``'s scaled as 1 / pixel."""
+        if self.excess <= 0 or self.detail_um <= 0 or self.at_um <= self.detail_um:
+            return 1.0
+        span = math.log(self.at_um / self.detail_um)
+
+        def depth(px: float) -> float:
+            return max(math.log(px / self.detail_um), 0.0)
+
+        return math.exp(self.excess / (2.0 * span) * (depth(from_um) ** 2 - depth(to_um) ** 2))
+
+    @classmethod
+    def measured(cls, fine: RasterCount, coarse: RasterCount, detail_um: float) -> OutlineDetail | None:
+        """From two counts of the cell's raster, ``coarse`` the coarser."""
+        if not (detail_um > 0 and fine.plane > 0 and coarse.plane > 0
+                and coarse.pixel_um > fine.pixel_um > 0):
+            return None
+        k = math.log(fine.plane / coarse.plane) / math.log(coarse.pixel_um / fine.pixel_um)
+        excess = min(max(k - 1.0, 0.0), DETAIL_MAX_EXCESS)
+        return cls(round(excess, 4), math.sqrt(fine.pixel_um * coarse.pixel_um), float(detail_um))
+
+    def to_meta(self) -> dict[str, float]:
+        return {"excess": self.excess, "at_um": round(self.at_um, 4), "detail_um": self.detail_um}
+
+
+#: How much coarser than the reference a segmentation-traced cell's second raster is
+#: (half its voxels), for :class:`OutlineDetail`.
+DETAIL_STEP = math.sqrt(2.0)
+
+
+def traced_um(neuron: Neuron) -> float | None:
+    """The traced voxel's width (um) of a cell traced from a segmentation, else ``None``."""
+    traced = (getattr(neuron, "analysis", None) or {}).get("traced_from")
+    if not traced or not isinstance(getattr(neuron, "volume", None), ExternalVolume):
+        return None
+    mag = traced.get("mag") or (1, 1, 1)
+    return float(min(mag[0] * neuron.volume_scale[0], mag[1] * neuron.volume_scale[1]) / 1e3)
+
+
 @dataclass(frozen=True)
 class RasterCount:
     """An outline raster's size at one pixel, as a build counted it.
@@ -266,15 +338,26 @@ class RasterCount:
     triangles: int = 0
     #: Counted by a build of the cell (else by the estimate's own raster).
     built: bool = False
+    #: A cell traced from a segmentation (:class:`OutlineDetail`): how much faster than
+    #: 1 / pixel its in-plane faces grow.  Not part of what a build counted.
+    detail: OutlineDetail | None = field(default=None, compare=False)
 
     @property
     def faces(self) -> int:
         return self.plane + self.across
 
+    def plane_at(self, pixel_um: float) -> float:
+        """In-plane faces at another pixel: as 1 / pixel, and for a cell traced from
+        a segmentation as its :class:`OutlineDetail` says."""
+        plane = self.plane * self.pixel_um / float(pixel_um)
+        if self.detail is not None:
+            plane *= self.detail.growth(self.pixel_um, float(pixel_um))
+        return plane
+
     def faces_at(self, pixel_um: float) -> float:
-        """Faces at another pixel: in-plane as 1 / pixel, across as 1 / pixel^2."""
+        """Faces at another pixel: in-plane as :meth:`plane_at`, across as 1 / pixel^2."""
         ratio = self.pixel_um / float(pixel_um)
-        return self.plane * ratio + self.across * ratio * ratio
+        return self.plane_at(pixel_um) + self.across * ratio * ratio
 
     def to_meta(self) -> dict[str, Any]:
         return {"pixel_um": self.pixel_um, "plane": self.plane, "across": self.across,
@@ -422,6 +505,10 @@ class _Cell:
     #: The cell's reference raster has been made (or tried): final for this copy
     #: of the cell, at whatever pixel ``REFERENCE_MAX_VOXELS`` allowed.
     reference_made: bool = False
+    #: The traced voxel's width (um) of a cell traced from a segmentation, else None.
+    traced_um: float | None = None
+    #: For such a cell, measured with its reference.
+    detail: OutlineDetail | None = None
 
     def snapshot(self) -> list[RasterCount]:
         """The counts as they are now (a build or the head start may add one)."""
@@ -515,7 +602,8 @@ class CostEstimator:
             if cell is None:
                 traced = _traced_share(outlines)
                 cell = _Cell(outlines, how, voxels_at, len(outlines),
-                             dict(self._seen.pop(key, {})), {}, threading.Lock(), traced)
+                             dict(self._seen.pop(key, {})), {}, threading.Lock(), traced,
+                             traced_um=traced_um(neuron))
                 self._cells[key] = cell
                 while len(self._cells) > self.CELLS_KEPT:
                     self._cells.popitem(last=False)
@@ -550,9 +638,13 @@ class CostEstimator:
         counts = cell.snapshot()
         best = self._nearest(counts, pixel_um)
         kind = "built" if best is not None and best.built else "reference"
+        # A cell traced from a segmentation is scaled only once its law is measured,
+        # with its reference (:class:`OutlineDetail`): even a build at 0.1 um is
+        # 5 % short at 0.05 um by 1 / pixel alone (c5163688).
         if best is not None and (cell.reference_made
-                                 or best.pixel_um <= REFERENCE_PIXEL_UM + 1e-9
-                                 or best.pixel_um <= REFERENCE_REACH * pixel_um):
+                                 or (not cell.traced_um
+                                     and (best.pixel_um <= REFERENCE_PIXEL_UM + 1e-9
+                                          or best.pixel_um <= REFERENCE_REACH * pixel_um))):
             return best, kind, False
         if not _REFERENCE_SLOT.acquire(blocking=False):
             return best, kind, True
@@ -563,7 +655,7 @@ class CostEstimator:
             made = self._make_reference(neuron, cell, max(float(pixel_um), REFERENCE_PIXEL_UM))
         finally:
             _REFERENCE_SLOT.release()
-        return made, "reference", False
+        return made, ("built" if made.built else "reference"), False
 
     def _make_reference(self, neuron: Neuron, cell: _Cell, start: float) -> RasterCount:
         """Rasterize the cell at ``start`` (coarser while that raster would pass
@@ -579,6 +671,20 @@ class CostEstimator:
             if self._voxels(cell, start) > REFERENCE_MAX_VOXELS:
                 ref_px = finest_fitting_pixel(lambda px: self._voxels(cell, px), start,
                                               REFERENCE_MAX_VOXELS)
+                # Capped, it is the pixel a start at 0.1 um comes to as well: the cell's
+                # reference however coarse the size asked.  Until 2.105.0 a capped raster
+                # made for a coarse size was made again by the head start (c5163688,
+                # asked at 0.2 um: 0.436 um twice, its 0.1 um answers approximate meanwhile).
+                final = True
+            with cell.lock:
+                built = cell.counts.get(ref_px)
+            if built is not None and built.built:
+                # Built there already (a segmentation-traced cell asks for its
+                # detail even so): only the second raster is needed.
+                detail = self._measure_detail(neuron, cell, built)
+                with cell.lock:
+                    cell.detail = detail
+                return built
             volume = build_curve_volume(cell.outlines, volume_scale=neuron.volume_scale,
                                         pixel_size_um=ref_px, max_voxels=2 * REFERENCE_MAX_VOXELS,
                                         max_surface=2**62, **cell.how)
@@ -594,12 +700,33 @@ class CostEstimator:
             triangles = len(curve_volume_to_mesh(volume).faces) if contour else 0
             count = RasterCount(ref_px, int(plane), int(across), int(volume.allocated_voxels),
                                 int(triangles))
+            del volume
+            detail = self._measure_detail(neuron, cell, count) if cell.traced_um else None
             with cell.lock:
                 cell.counts[ref_px] = count
+                if detail is not None:
+                    cell.detail = detail
             return count
         finally:
             if final:
                 cell.reference_made = True
+
+    def _measure_detail(self, neuron: Neuron, cell: _Cell, ref: RasterCount) -> OutlineDetail | None:
+        """A segmentation-traced cell's :class:`OutlineDetail`: its in-plane faces
+        counted again at ``DETAIL_STEP`` times the reference's pixel (half its
+        voxels; c5163688 2.6 s at 0.617 um), not contoured.  ``None`` when that
+        raster cannot be made: the cell is then scaled as 1 / pixel."""
+        coarse_px = round(ref.pixel_um * DETAIL_STEP, 4)
+        try:
+            volume = build_curve_volume(cell.outlines, volume_scale=neuron.volume_scale,
+                                        pixel_size_um=coarse_px, max_voxels=2 * REFERENCE_MAX_VOXELS,
+                                        max_surface=2**62, **cell.how)
+            plane, across = volume.exposed or volume.exposed_faces()
+        except (ValueError, MemoryError) as exc:
+            log.info("c%s: no outline detail measured (%s)", neuron.id, exc)
+            return None
+        return OutlineDetail.measured(ref, RasterCount(coarse_px, int(plane), int(across)),
+                                      float(cell.traced_um or 0.0))
 
     def estimate(self, neuron: Neuron, options: dict, *, memory_limit_mb: float) -> dict:
         """What building ``neuron`` with ``options`` (the mesh route's options)
@@ -657,8 +784,8 @@ class CostEstimator:
         not twenty.
         """
         cell = self._cells.get(self._cell_key(neuron, method == "closedcurve"))
-        if cell is None or cell.reference_made or any(
-                c.pixel_um <= REFERENCE_PIXEL_UM + 1e-9 for c in cell.snapshot()):
+        if cell is None or cell.reference_made or (not cell.traced_um and any(
+                c.pixel_um <= REFERENCE_PIXEL_UM + 1e-9 for c in cell.snapshot())):
             return
         if not _REFERENCE_SLOT.acquire(blocking=False):
             return
@@ -690,7 +817,7 @@ class CostEstimator:
         at = float(pixel)
         if ref.faces_at(at) > OUTLINE_PLAN_MAX_FACES:
             ratio = ref.pixel_um / at
-            at = surface_fitting_pixel(at, int(ref.plane * ratio), int(ref.across * ratio * ratio),
+            at = surface_fitting_pixel(at, int(ref.plane_at(at)), int(ref.across * ratio * ratio),
                                        OUTLINE_PLAN_MAX_FACES)
         if self._voxels(cell, at) > OUTLINE_PLAN_MAX_VOXELS:
             at = finest_fitting_pixel(lambda px: self._voxels(cell, px), at,
@@ -733,6 +860,8 @@ class CostEstimator:
                     "seconds": 0.0, "download_mb": 0.0, "tab_mb": 0.0, "over": [],
                     "finest_um": None, "binding": None}
         ref, basis, approximate = self._reference(neuron, cell, pixel)
+        if ref is not None and cell.detail is not None:
+            ref = replace(ref, detail=cell.detail)
         if ref is None:
             # Another cell's reference raster is being made, and this one has no
             # count yet: ask again in a moment.
@@ -880,7 +1009,7 @@ class CostEstimator:
             "applies": True,
             "voxels": int(voxels),
             "faces": int(round(now["faces"])),
-            "faces_plane": int(round(ref.plane * ref.pixel_um / pixel)),
+            "faces_plane": int(round(ref.plane_at(pixel))),
             "faces_across": int(round(ref.across * (ref.pixel_um / pixel) ** 2)),
             "triangles": int(round(now["triangles"])),
             "triangles_range": [int(round(tri_low)), int(round(tri_high))],
@@ -905,7 +1034,8 @@ class CostEstimator:
             },
             "averaging": averaging,
             "joins": joins,
-            "basis": {"kind": basis, "pixel_um": ref.pixel_um},
+            "basis": {"kind": basis, "pixel_um": ref.pixel_um,
+                      **({"detail": ref.detail.to_meta()} if ref.detail is not None else {})},
             # Scaled further than a count should be, while the cell's reference
             # raster waits for another one to finish: not kept, asked again.
             "approximate": approximate,
