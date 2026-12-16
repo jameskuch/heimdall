@@ -86,6 +86,21 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.135.0 — 2026-12-16
+
+### Display & context's messages stay on the status line long enough to read
+
+- A volume placement Display & context refuses ("Inferior Monkey not placed: each scale must be between
+  0.001 and 1000 in size …"), and its other messages (an axis limit refused, a boundary or the blood vessels
+  missing or loaded, volumes laid side by side), were written on the status line without its hold. The next
+  request to end put "ready" over them at once, often before they could be read: a full browser check under
+  load caught it (2.131.1, `check_app --only placement`, "the status line says why"). They are held for 4 s
+  now, as a flared message is (`holdStatusLine`): a request ending meanwhile leaves the line alone, and only
+  work still going on takes it back afterwards.
+- Checked in the page: a scale of 0 typed, then a request that went busy and back to ready right after; the
+  refusal stayed through the hold, the box went back to 1, and the next request after the hold said
+  "ready". `check_app --only placement` passes 20 of 20.
+
 ## 2.134.0 — 2026-12-16
 
 ### The error map draws the surface between annotated sections in its own color to start

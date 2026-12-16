@@ -1006,6 +1006,9 @@ async function boot() {
     onStatus: (message, kind) => {
       statusEl.textContent = message;
       statusEl.className = `status ${kind || ''}`;
+      // Held for its 4 s, as a flare is: written bare, a refused placement ("… not placed: a scale
+      // must not be 0") was put under "ready" by the next request to end, before it could be read.
+      holdStatusLine();
     },
     // A volume placed by hand (2.89.0): kept as this person's, drawn everywhere.
     onPlacement: (source, placement) => setPlacementChoice(source, placement),
