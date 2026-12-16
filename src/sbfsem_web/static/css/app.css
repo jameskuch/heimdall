@@ -48,9 +48,14 @@ body {
    every tab and in full screen alike, 22 px tall.  ▴ lists what the line said before;
    the middle holds a button per panel in a window of its own; the right the size tier
    and Full screen. */
+/* Clipped across, not up: a flared message swells 1.28x from its left edge (`status-flare`),
+   past the window's right edge, and the page took a scrollbar each way for a second where
+   scrollbars take room (Windows, headless Chrome), the 3D view 15 px shorter and back
+   (2.86.0 to 2.101.0).  `clip`, unlike `hidden`, leaves the other axis visible, so the
+   history (`.status-log`) still opens above the bar; the swell grows upward (`.status.flare`). */
 .statusbar {
   flex: none; display: flex; align-items: center; gap: 6px; height: 22px; min-width: 0;
-  padding: 0 4px 0 2px; position: relative;
+  padding: 0 4px 0 2px; position: relative; overflow-x: clip;
   background: var(--panel); border-top: 1px solid var(--line);
 }
 .statusbar-btn {
@@ -105,7 +110,10 @@ body {
   0%, 70% { color: var(--danger); }
   100%    { color: var(--muted); }
 }
-.status.flare { animation: status-flare 2.4s ease-out both; transform-origin: left center; }
+/* From its bottom left corner: swelling from the middle it reached a few pixels below the window
+   at Compact (1190 x 620), and the page took a scrollbar for it; above the bar is inside the page,
+   and the bar clips it across (`.statusbar`). */
+.status.flare { animation: status-flare 2.4s ease-out both; transform-origin: left bottom; }
 @media (prefers-reduced-motion: reduce) {
   .status.flare { animation-name: status-flare-still; }
 }
