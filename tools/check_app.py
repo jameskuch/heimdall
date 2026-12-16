@@ -4638,7 +4638,8 @@ def rendererror(c: Chrome, r: Report, ctx):
     click(*center(f"{ERRMAP}.legend.stage.more"))
     c.settle(1)
     r.check('the legend opens brief, a few lines tall; ▴ opens it full',
-            brief['brief'] and brief['height'] <= 70 and js(c, f'{ERRMAP}.stage') == 'full', brief)
+            brief['brief'] and brief['height'] <= 88 and  # three lines since 2.130.0
+             js(c, f'{ERRMAP}.stage') == 'full', brief)
     disp = "document.querySelector('.render-error-legend .display-toggle')"
     click(*center(disp))
     c.settle(1)
@@ -4777,6 +4778,42 @@ def rendererror(c: Chrome, r: Report, ctx):
             and stepped['section'] > opened['section'] and stepped['line']
             and closed['hidden'] and not closed['line'] and not closed['open'],
             {'opened': opened, 'stepped': stepped, 'closed': closed})
+    # 2.130.0: the error as a share of the local radius, and the surface between annotated sections.
+    pick = lambda text: f"[...{panel}.querySelectorAll('button.choice')].find((b) => b.textContent === '{text}')"  # noqa: E731
+    state = f"""(() => {{ const E = {ERRMAP}; const c = E.cells.get({k}); const v = E._values(c);
+        const m = window.sbfsem.renderer.meshes.get({k}); let green = 0, red = 0, n = 0;
+        const a = c.buffers.surface; for (let i = 0; i < v.mask.length; i += 1) {{ if (!v.mask[i]) continue; n += 1;
+          if (a[4 * i + 1] > a[4 * i] && a[4 * i + 1] > a[4 * i + 2]) green += 1; else if (a[4 * i] > a[4 * i + 2] + 0.05) red += 1; }}
+        return {{ unit: E.unit(), scale: E.scale(), um: E.umScale(), middle: E.legend.middle.textContent,
+          brief: E.legend.brief.textContent, spans: v.spans, between: n, green, red, drawn: !!m }}; }})()"""
+    um = js(c, state)
+    click(*center(pick('× radius')))
+    c.settle(1)
+    shares = js(c, state)
+    click(*center(pick('µm')))
+    c.settle(1)
+    r.check('Display → Error in × radius draws the error as a share of the local radius: the bar says so, the scale '
+            'is the map\'s own in shares, and µm puts the distance back',
+            um['unit'] == 'µm' and shares['unit'] == '× radius' and '× radius' in shares['middle']
+            and shares['scale'] > 0 and abs(shares['scale'] - um['scale']) > 1e-6
+            and abs(shares['um'] - um['scale']) < 1e-9 and js(c, state)['unit'] == 'µm',
+            {'um': um, 'shares': shares})
+    click(*center(pick('Own color')))
+    c.settle(1)
+    marked = js(c, state)
+    click(*center(pick('Agreeing')))
+    c.settle(1)
+    plain = js(c, state)
+    click(*center(pick('As error')))
+    c.settle(1)
+    back = js(c, state)
+    r.check('the legend says how much of the surface lies between annotated sections; Display → Between draws it in '
+            'its own color (green to start), as agreeing, or as error again',
+            'between annotations' in um['brief'] and um['between'] > 10 and um['red'] > 0 and um['green'] == 0
+            and marked['spans'] == 'mark' and marked['green'] == marked['between']
+            and plain['spans'] == 'plain' and plain['green'] == 0 and plain['red'] == 0
+            and back['spans'] == 'error' and back['red'] == um['red'],
+            {'um': um, 'marked': marked, 'plain': plain, 'back': back})
     js(c, f"{COMPARE}.setErrorDisplay({{ colors: 'side', agree: 0.125, solidAt: 0.5, ghost: 0.04, tolerance: 'auto', "
           f"rims: true, rimSize: 3, rimStyle: 'dots', rimStroke: 0, rimPaint: 'error' }}); {ERRMAP}.setThreshold(0); "
           f"{ERRMAP}.setStage('brief')")

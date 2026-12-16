@@ -4676,6 +4676,11 @@ class SbfsemService:
                 arrays["vertex_signed_um"] = _round_um(found.vertex_signed_um)
             if found.rim_signed_um is not None:
                 arrays["rim_signed_um"] = _round_um(found.rim_signed_um)
+            # The radius of each vertex's nearest annotation (2.130.0): the page divides
+            # the error by it for the error as a share of the local radius.
+            if found.annotations is not None and found.owner is not None and len(found.owner) \
+                    and int(found.owner.min()) >= 0:
+                arrays["vertex_radius_um"] = _round_um(found.annotations.radius_um[found.owner])
             if found.signed is not None:
                 side = found.signed
                 detail["signed_scale_um"] = found.signed_scale_um

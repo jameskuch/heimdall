@@ -40,6 +40,9 @@ export const ERROR_DISPLAY = Object.freeze({
   ribbon: false, ribbonWidth: 5, ribbonStat: 'mean', quiet: false,
   // The rims' error as lines, this many times its length (errorwhiskers.js).  Off to start.
   whiskers: false, whiskerGain: 5,
+  // The error in µm or as a share of the local radius, and how the surface between annotated
+  // sections is drawn: as error, in a color of its own, or as agreeing (errorvalues.js).
+  measure: 'um', spans: 'error', spanColor: '#3fae7a',
 });
 
 /**
@@ -105,6 +108,9 @@ export function normalizeErrorDisplay(raw) {
     quiet: bool(r.quiet, false),
     whiskers: bool(r.whiskers, false),
     whiskerGain: displayNumber('whiskerGain', r.whiskerGain),
+    measure: r.measure === 'radius' ? 'radius' : 'um',
+    spans: r.spans === 'mark' || r.spans === 'plain' ? r.spans : 'error',
+    spanColor: hex(r.spanColor, ERROR_DISPLAY.spanColor),
   });
 }
 
@@ -308,12 +314,17 @@ export function legendMiddle({ sides, look, unit = 'µm' }) {
     : look.colors === 'size' ? `off by, either side, ${unit}` : `too small · 0 · too big, ${unit}`;
 }
 
+/** How much of the surface lies between annotated sections (errorvalues.js `betweenShares`), as the legend says it. */
+export function betweenText(between) {
+  return `between annotations ${percentText(between.share)} of the surface · ${percentText(between.ofBig)} of too big`;
+}
+
 /**
  * An error map's numbers under its bar (`text`, two lines for a map by side) and their hover help
  * (`help`), from a measurement result `dev` (`DeviationResultDTO`): the area on each side past the
  * tolerance and the distances without their sides.  Empty without the result's `deviation`.
  */
-export function legendStats(dev, { sides, look }) {
+export function legendStats(dev, { sides, look, between = null }) {
   const d = dev.deviation;
   const side = sides ? dev.signed : null;
   const sideText = side
@@ -327,6 +338,7 @@ export function legendStats(dev, { sides, look }) {
     : '';
   const statsText = d
     ? (sideText ? `${sideText}\n` : '')
+      + (side && between ? `${betweenText(between)}\n` : '')
       + `surface→annotation ${d.surface_um.toFixed(3)}`
       + ` · annotation→surface ${d.annotation_um.toFixed(3)} · mean ${d.mean_um.toFixed(3)}`
       + ` · p95 ${d.p95_um.toFixed(2)} · max ${d.max_um.toFixed(2)} µm`
@@ -359,7 +371,10 @@ export function legendStats(dev, { sides, look }) {
         + `±${side.tolerance_um.toFixed(3)} µm (half the gap between annotated sections: the error a `
         + 'perfect render still shows between sections), the mean distance on each side, and the '
         + 'share of the whole surface that is buried. ' : '')
-      + 'The second line is the distances without their sides: surface→annotation is the area '
+      + (side && between ? 'Between annotations is the surface that reads too big whose nearest annotation lies on '
+        + 'another section, more than the tolerance away along Z: nothing on its own section holds it to '
+        + 'anything, so its distance is mostly how far the next annotation is (Display → Between draws it apart). ' : '')
+      + 'The last line is the distances without their sides: surface→annotation is the area '
       + 'average from the surface, annotation→surface the average from the rims. '
       + rims
     : 'The surface is colored by each vertex\'s distance to the nearest annotation '
@@ -551,6 +566,21 @@ export function displayPanel({ kind = 'error', onChange, onToggle, help = (node)
       + 'under a cap lies above or below the section.',
     check('whiskers', 'Draw the rims\' error as lines'),
     ...slider('whiskerGain', 1, (v) => `×${v}`, 'How many times its error a whisker is drawn long'));
+    row('Error in', 'µm: the distance itself. × radius: the distance as a share of the radius of the annotation '
+      + 'nearest each point, so 0.1 µm on a dendrite 0.2 µm across (half its radius) reads stronger than 0.1 µm '
+      + 'on a soma. The scale and Hide within are then shares of the radius; the tolerance stays a distance, '
+      + 'and the numbers under the bar stay in µm. A traced outline\'s radius is that of the circle with its area.',
+    ...choice('measure', [['um', 'µm'], ['radius', '× radius']],
+      'Color the error by its distance, or by its share of the local radius'));
+    row('Between', 'The surface between annotated sections: it reads too big, and its nearest annotation lies '
+      + 'on another section, more than the tolerance away along Z. Nothing on its own section holds it to anything, '
+      + 'so its distance is mostly how far the next annotation is, not how wrong the surface is. As error: colored '
+      + 'like the rest. Own color: in the color beside, as strong as its error would have been, so what is '
+      + 'unsupported and what is wrong read apart. Agreeing: drawn as where they agree. The ribbon follows. '
+      + 'The numbers under the bar count it either way and say how much of the surface it is.',
+    ...choice('spans', [['error', 'As error'], ['mark', 'Own color'], ['plain', 'Agreeing']],
+      'How the surface between annotated sections is drawn'),
+    swatch('spanColor', 'The color of the surface between annotated sections', { spans: 'mark' }));
     const preset = el('button', 'choice', 'Overview look');
     preset.type = 'button';
     help(preset, 'Set the map for a whole-cell view: the ribbon on, the rings, annotation wireframe and rims put '
@@ -615,6 +645,7 @@ export function syncDisplayPanel(ui, look, { open = false, tolerance = null } = 
   if (ui.values.ribbonWidth) ui.values.ribbonWidth.input.disabled = !look.ribbon;
   for (const b of ui.values.ribbonStat?.buttons ?? []) b.disabled = !look.ribbon;
   if (ui.values.whiskerGain) ui.values.whiskerGain.input.disabled = !look.whiskers;
+  if (ui.values.spanColor) ui.values.spanColor.color.disabled = look.spans !== 'mark';
   // A dot has a size, a line a width.
   if (ui.names?.Size) ui.names.Size.textContent = look.rimStyle === 'line' ? 'Width' : 'Size';
   for (const b of ui.values.rimStyle?.buttons ?? []) b.disabled = !look.rims;
@@ -657,7 +688,7 @@ export function overallError(dev) {
  * An error map's brief stage: one or two lines, the error and nothing to set.  By side, the area too
  * big and too small past the tolerance (their means) and how much agrees; then the distance both ways.
  */
-export function legendBrief(dev, { sides }) {
+export function legendBrief(dev, { sides, between = null }) {
   const d = dev?.deviation;
   const side = sides ? dev?.signed : null;
   const lines = [];
@@ -668,6 +699,7 @@ export function legendBrief(dev, { sides }) {
       + (side.too_small_mean_um != null ? ` (${side.too_small_mean_um.toFixed(3)})` : '')
       + ` · within ±${side.tolerance_um.toFixed(3)} ${percentText(Math.max(0, 1 - side.too_big_share - side.too_small_share))}`);
   }
+  if (side && between) lines.push(betweenText(between));
   if (d) lines.push(`error ${d.mean_um.toFixed(3)} µm mean · p95 ${d.p95_um.toFixed(2)} · max ${d.max_um.toFixed(2)} µm`);
   return lines;
 }

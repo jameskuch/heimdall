@@ -750,6 +750,9 @@ class DeviationResultDTO(BaseModel):
     annotation each displayed rim point is on (an index into the cell's
     annotations as the measurement numbers them: discs, then traced outlines);
     one annotation's points are consecutive and run in order around it.
+    ``vertex_radius_um`` is the radius of each vertex's nearest annotation (a
+    disc's radius, or that of the circle with a traced outline's area), for the
+    error as a share of it.
     """
 
     mesh_id: str | None = None
@@ -776,6 +779,7 @@ class DeviationResultDTO(BaseModel):
     signed_spots: list[DeviationSignedSpotDTO] = Field(default_factory=list)
     signed_sections: DeviationSectionsDTO | None = None
     rim_ring: list[int] = Field(default_factory=list)
+    vertex_radius_um: list[float] = Field(default_factory=list)
 
 
 class DiffResultDTO(BaseModel):

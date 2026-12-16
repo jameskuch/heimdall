@@ -71,7 +71,8 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** A mesh of four vertices, and a measurement of it: two agree, one 0.4 um too big, one 0.3 um too small. */
 function meshAndResult(id = 'm1') {
-  const mesh = { mesh_id: id, n_vertices: 4, n_faces: 2 };
+  const mesh = { mesh_id: id, n_vertices: 4, n_faces: 2,
+    vertices: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]), faces: [0, 1, 2, 1, 3, 2] };
   const result = {
     mesh_id: id, n_vertices: 4,
     vertex_signed_um: [0, 0.01, 0.4, -0.3],
@@ -81,6 +82,8 @@ function meshAndResult(id = 'm1') {
       too_small_mean_um: 0.3, mean_signed_um: 0.02, hidden_share: 0 },
     rim_xyz: [0, 0, 0, 1, 0, 0, 0, 1, 0], rim_signed_um: [0, 0.2, -0.2], rim_ring: [0, 0, 0], rim_um: [0, 0.2, 0.2],
     rim_stride: 1, n_rims: 3,
+    // The third vertex lies between annotated sections (0.4 um along Z from its nearest annotation).
+    axial_um: [0, 0, 0.4, 0], vertex_radius_um: [2, 2, 0.5, 2], annotations: { radius: [2] },
     deviation: { surface_um: 0.18, annotation_um: 0.13, mean_um: 0.15, p95_um: 0.38, max_um: 0.4, n_discs: 1, n_curves: 0 },
   };
   return { mesh, result };
@@ -343,7 +346,8 @@ test('the legend opens brief: the error in a line or two; ▴ shows the settings
   await flush();
   const g = s.map.legend;
   assert.ok(g.root.classList.contains('stage-brief'));
-  assert.equal(g.brief.textContent.split('\n').length, 2);
+  assert.equal(g.brief.textContent.split('\n').length, 3);
+  assert.match(g.brief.textContent, /\nbetween annotations \d+ % of the surface · 100 % of too big\n/);
   assert.match(g.brief.textContent, /^too big 25 % \(0\.400\) · too small 25 % \(0\.300\)/);
   assert.match(g.brief.textContent, /error 0\.150 µm mean/);
   assert.equal(g.stage.chip.hidden, true);
@@ -468,6 +472,70 @@ test('Display → Whiskers draws a line from each rim point past the tolerance, 
   record.display.showError = false;
   s.map.setShown(record, false);
   assert.equal(s.renderer.whiskers.size, 0);
+});
+
+test('Display → Error in × radius paints the error over the local radius; the scale and Hide within change unit', async () => {
+  const { mesh, result } = meshAndResult();
+  const s = setup({ result });
+  s.map.surfaceDrawn(cell(), mesh, { technique: 'voxel2' });
+  await flush();
+  assert.equal(s.map.unit(), 'µm');
+  assert.equal(s.map.scale(), 0.4);
+  s.map.setScale(0.3);
+  s.map.setThreshold(0.1);
+  const before = [...s.renderer.painted.get('i:943')];
+  s.look.set({ measure: 'radius' });
+  assert.equal(s.map.unit(), '× radius');
+  // 0.4 um on a radius of 0.5 is 0.8; -0.3 on 2 is -0.15; the rims 0.2 on 2 are 0.1.  The typed scale and
+  // Hide within were distances and are let go.
+  assert.equal(s.map.pinned, null);
+  assert.equal(s.map.threshold, 0);
+  const values = s.map._values(s.map.cells.get('i:943'));
+  assert.deepEqual([...values.surface].map((v) => Math.round(v * 1000) / 1000), [0, 0, 0.8, -0.15]);
+  assert.equal(values.unit, 'r');
+  // The map's own scale is the 98th percentile of its sizes, as the server's is in µm; one typed is a share.
+  assert.ok(Math.abs(s.map.scale() - 0.15) < 1e-6, `scale ${s.map.scale()}`);
+  s.map.setScale(1);
+  assert.equal(s.map.umScale(), 0.4, 'the Section view keeps a distance');
+  const after = s.renderer.painted.get('i:943');
+  // The thin process (vertex 2) is as red as before; the wide one's -0.3 um is paler than it was.
+  assert.ok(after[4 * 3 + 3] < before[4 * 3 + 3], 'the same miss on a wide annotation is fainter');
+  assert.match(s.map.legend.middle.textContent, /× radius/);
+  // A result from before the radii were sent stays in µm.
+  const old = setup({ result: { ...result, vertex_radius_um: undefined } });
+  old.look.set({ measure: 'radius' });
+  old.map.surfaceDrawn(cell(), mesh, { technique: 'voxel2' });
+  await flush();
+  assert.equal(old.map.unit(), 'µm');
+});
+
+test('Display → Between draws the surface between annotated sections in its own color, or as agreeing; the legend says how much it is', async () => {
+  const { mesh, result } = meshAndResult();
+  const s = setup({ result });
+  s.map.surfaceDrawn(cell(), mesh, { technique: 'voxel2' });
+  await flush();
+  const colorsNow = () => [...s.renderer.painted.get('i:943')];
+  const asError = colorsNow();
+  assert.ok(asError[8] > asError[10], 'as error, the span is red');
+  // Half the surface's area hangs on vertex 2 and 1 (two triangles share them): the span is a third of it.
+  assert.match(s.map.legend.brief.textContent, /between annotations \d+ % of the surface · 100 % of too big/);
+  assert.match(s.map.legend.stats.textContent, /between annotations/);
+  s.look.set({ spans: 'mark' });
+  const marked = colorsNow();
+  assert.ok(marked[9] > marked[8] && marked[9] > marked[10], 'its own color, green to start');
+  assert.equal(marked[11], asError[11], 'as strong as its error was');
+  assert.deepEqual(marked.slice(12), asError.slice(12), 'the too-small vertex is left as it was');
+  s.look.set({ spans: 'plain' });
+  const plain = colorsNow();
+  assert.deepEqual(plain.slice(8, 12), plain.slice(0, 4), 'drawn as where they agree');
+  // A result with no gap along Z has nothing to tell apart: drawn as error, and the legend says nothing.
+  const bare = setup({ result: { ...result, axial_um: [] } });
+  bare.look.set({ spans: 'mark' });
+  bare.map.surfaceDrawn(cell(), mesh, { technique: 'voxel2' });
+  await flush();
+  assert.ok(!/between annotations/.test(bare.map.legend.brief.textContent));
+  const c = bare.renderer.painted.get('i:943');
+  assert.ok(c[8] > c[10]);
 });
 
 let failed = 0;

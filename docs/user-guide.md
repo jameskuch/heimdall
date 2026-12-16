@@ -4250,6 +4250,25 @@ counted, so a large soma's middle does not color its links.
   passing through, another branch) is left unfilled: nothing on that section
   holds it to anything.
 
+**What the red means (2.130.0).** A dendrite is annotated every few sections, and
+the measurement holds each point of the surface to its nearest annotation, taken
+half a section gap thick. Between two annotations there is nothing to hold the
+surface to, so it reads too big by about how far the next annotation is. The
+legend says how much of a map that is: `between annotations 53 % of the surface
+· 89 % of too big` on Inferior Monkey c1178. Two Display choices act on it:
+
+- **Between**: *As error* (the default), *Own color* (that surface in the color
+  beside it, green to start, as strong as its error would have been, so what is
+  unsupported and what is wrong read apart) or *Agreeing* (drawn as where they
+  agree, leaving the error on annotated sections). The ribbon follows.
+- **Error in**: *µm*, or *× radius*: each distance over the radius of the
+  annotation nearest it, so 0.1 µm on a dendrite 0.2 µm across reads stronger
+  than 0.1 µm on a soma. The scale and Hide within are then shares of the
+  radius; the tolerance and the numbers under the bar stay in µm.
+
+Surface is called between annotations by its nearest annotation alone: a link's
+surface counts however well it follows the line between its two annotations.
+
 ### Error maps: where a render and its annotations disagree
 
 Every solid layer has an **error** box in its editor (and the toolbar's **Error**

@@ -587,7 +587,8 @@ def test_a_measurements_text_is_the_models_bytes_on_real_results(web, options):
         assert made.arrays and all(json_float_list(v, made.decimals) is not None for v in made.arrays.values())
         assert _encoded_result(made) == _json_bytes(made.dto())
     deviation, one_way, both_ways, _ = buffers
-    assert set(deviation.arrays) == {"vertex_um", "rim_xyz", "rim_um", "axial_um", "vertex_signed_um", "rim_signed_um"}
+    assert set(deviation.arrays) == {"vertex_um", "rim_xyz", "rim_um", "axial_um", "vertex_signed_um", "rim_signed_um",
+                                    "vertex_radius_um"}
     assert len(deviation.arrays["vertex_um"]) == deviation.head.n_vertices and not deviation.head.vertex_um
     assert set(one_way.arrays) == {"distance_um"} and set(both_ways.arrays) == {"distance_um", "distance_b_um"}
     assert (one_way.arrays["distance_um"] < 0).any(), "a signed field, so the minus signs are tested too"
@@ -837,7 +838,10 @@ def test_the_job_result_and_the_old_routes_keep_their_shape(web):
     assert old <= set(result)
     assert set(result) - old == {"axial_um", "rim_enclosed", "surface", "annotations", "z_profile", "spots", "bias",
                                  "vertex_signed_um", "rim_signed_um", "signed_scale_um", "signed",
-                                 "signed_spots", "signed_sections", "rim_ring"}
+                                 "signed_spots", "signed_sections", "rim_ring", "vertex_radius_um"}
+    # The radius of each vertex's nearest annotation (2.130.0): one of the annotations' own.
+    assert len(result["vertex_radius_um"]) == result["n_vertices"]
+    assert set(result["vertex_radius_um"]) <= set(result["annotations"]["radius"])
     # One annotation a displayed rim point, a run of points each (2.82.0).
     assert len(result["rim_ring"]) == len(result["rim_um"])
     assert {"tolerance_um", "too_big_share", "too_small_share", "too_big_mean_um", "too_small_mean_um",

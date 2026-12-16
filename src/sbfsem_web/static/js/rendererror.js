@@ -22,6 +22,8 @@ import {
 import { ribbonAlpha, ribbonOf, ribbonValues, skeletonLinks } from './errorribbon.js';
 import { rimWhiskers, whiskerColors } from './errorwhiskers.js';
 import { ErrorSectionPanel } from './errorsection.js';
+import { betweenShares, mapValues, paintBetween, vertexRadii } from './errorvalues.js';
+import { vertexAreas } from './errorpaint.js';
 
 /** Hide within's slider: steps from 0 to the scale. */
 export const THRESHOLD_STEPS = 200;
@@ -98,9 +100,16 @@ export class RenderErrorMap {
     this.cells = new Map();   // key -> what the map knows of that cell
     this.focus = null;        // the cell whose numbers the legend shows, when it has a map
     this.legend = null;
-    this.look.subscribe((next, was) => this._recolor({
-      rimsChanged: rimsRedrawn(was, next), redraw: surfaceRedrawn(was, next),
-    }));
+    this.look.subscribe((next, was) => {
+      // µm and shares of a radius are not one unit: a scale typed and a Hide within set in one mean
+      // nothing in the other.
+      if (next.measure !== was.measure && (this.pinned || this.threshold)) {
+        this.pinned = null;
+        this.threshold = 0;
+        this._save();
+      }
+      this._recolor({ rimsChanged: rimsRedrawn(was, next), redraw: surfaceRedrawn(was, next) });
+    });
   }
 
   // -- what the app tells it ------------------------------------------------------------------
@@ -232,7 +241,7 @@ export class RenderErrorMap {
     }
     const look = this.look.get();
     const panel = this.section;
-    panel.setLook({ big: look.bigColor, small: look.smallColor }, this.scale());
+    panel.setLook({ big: look.bigColor, small: look.smallColor }, this.umScale());
     if (panel.shown?.key === focus.key && panel.shown.mesh === focus.mesh && panel.shown.result === focus.result) {
       if (!panel.open) { panel.show({ key: focus.key, mesh: focus.mesh, result: focus.result }); this._line(); }
       return;
@@ -282,7 +291,54 @@ export class RenderErrorMap {
 
   /** The scale every map is drawn at now. */
   scale() {
-    return sharedScale(this._ready().map((c) => c.result), this.pinned);
+    if (this.pinned > 0) return this.pinned;
+    if (this._relative()) return Math.max(...this._ready().map((c) => this._values(c).scale));
+    return this.umScale();
+  }
+
+  /** The maps' scale as a distance, µm: what the Section view's colors run to, whatever the map is in. */
+  umScale() {
+    return sharedScale(this._ready().map((c) => c.result), this._relative() ? null : this.pinned);
+  }
+
+  /** Whether the maps are drawn as shares of the local radius: asked for, and every map on screen can be. */
+  _relative() {
+    if (this.look.get().measure !== 'radius') return false;
+    const ready = this._ready();
+    return ready.length > 0 && ready.every((c) => vertexRadii(c.result));
+  }
+
+  /** The unit the maps' scale and Hide within are in: 'µm', or '× radius'. */
+  unit() {
+    return this._relative() ? '× radius' : 'µm';
+  }
+
+  /** What the cell's map paints (errorvalues.js `mapValues`), made once for a result and a look. */
+  _values(cell) {
+    const look = this.look.get();
+    const dev = cell.result;
+    const relative = this._relative();
+    const tolerance = this._umOptions(cell).tolerance;
+    const made = `${relative}|${look.spans}|${tolerance}`;
+    if (cell.valuesOf !== dev || cell.valuesMade !== made) {
+      cell.values = mapValues(dev, { relative, spans: look.spans, tolerance });
+      cell.valuesOf = dev;
+      cell.valuesMade = made;
+    }
+    return cell.values;
+  }
+
+  /** How much of the cell's surface lies between annotations (errorvalues.js), worked out once a result. */
+  _between(cell) {
+    const dev = cell.result;
+    if (cell.betweenOf !== dev) {
+      cell.betweenOf = dev;
+      const tol = Number(dev?.signed?.tolerance_um);
+      const { mask } = mapValues(dev, { spans: 'mark' });
+      cell.between = mask ? betweenShares(mask, dev.vertex_signed_um,
+        vertexAreas(cell.mesh.vertices, cell.mesh.faces), tol) : null;
+    }
+    return cell.between;
   }
 
   // -- inside ---------------------------------------------------------------------------------
@@ -383,24 +439,35 @@ export class RenderErrorMap {
     try { c?.abort(); } catch { /* already over */ }
   }
 
-  _options(cell) {
+  /** The paint's options in µm: the tolerance, and Hide within where the maps are in µm. */
+  _umOptions(cell) {
     const look = this.look.get();
     const tol = Number(cell.result?.signed?.tolerance_um);
     return {
       tolerance: look.tolerance !== 'off' && Number.isFinite(tol) && tol > 0 ? tol : 0,
-      threshold: this.threshold,
+      threshold: this._relative() ? 0 : this.threshold,
       agree: look.agree, solidAt: look.solidAt, ghost: look.ghost,
     };
+  }
+
+  /** The paint's options in the unit the map is drawn in (shares are 0 within the tolerance already). */
+  _options(cell) {
+    return { ...this._umOptions(cell), tolerance: this._values(cell).tolerance, threshold: this.threshold };
   }
 
   _buffers(cell, scale) {
     const look = this.look.get();
     const dev = cell.result;
     const opts = this._options(cell);
+    const values = this._values(cell);
     const b = cell.buffers;
-    b.surface = lookPaint(dev.vertex_signed_um, scale, b.surface, opts, look);
-    b.rims = dev.rim_signed_um?.length && dev.rim_signed_um.length === (dev.rim_xyz?.length ?? 0) / 3
-      ? rimPaint(dev.rim_signed_um, scale, b.rims, opts, look) : null;
+    b.surface = lookPaint(values.surface, scale, b.surface, opts, look);
+    // The surface between annotated sections in its own color, as strong as its error would have been.
+    if (values.spans === 'mark') {
+      paintBetween(b.surface, values.raw, values.mask, scale, opts, look.spanColor, look.opacity ?? 1);
+    }
+    b.rims = values.rims && values.rims.length === (dev.rim_xyz?.length ?? 0) / 3
+      ? rimPaint(values.rims, scale, b.rims, opts, look) : null;
     return b;
   }
 
@@ -446,7 +513,7 @@ export class RenderErrorMap {
       cell.whiskersDrawn = null;
       return;
     }
-    const opts = this._options(cell);
+    const opts = this._umOptions(cell);  // a whisker's length is a distance
     const built = `${look.whiskerGain}|${opts.tolerance}|${opts.threshold}`;
     if (cell.whiskersOf !== dev || cell.whiskersBuilt !== built) {
       cell.whiskers = rimWhiskers(dev.rim_xyz, dev.rim_signed_um, dev.rim_ring, {
@@ -483,15 +550,16 @@ export class RenderErrorMap {
       return;
     }
     const dev = cell.result;
-    if (cell.ribbonOf !== dev) {
-      cell.ribbonOf = dev;
+    const values = this._values(cell);
+    if (cell.ribbonOf !== values) {
+      cell.ribbonOf = values;
       cell.ribbon = null;
       cell.ribbonDrawn = null;
       const mesh = cell.mesh;
       Promise.resolve(this.skeleton(cell.record)).then((skeleton) => {
-        if (cell.result !== dev || cell.mesh !== mesh || !this.cells.has(cell.key)) return;
-        const sets = [{ xyz: mesh.vertices, values: dev.vertex_signed_um }];
-        if (dev.rim_signed_um?.length && dev.rim_xyz?.length) sets.push({ xyz: dev.rim_xyz, values: dev.rim_signed_um });
+        if (cell.result !== dev || cell.values !== values || cell.mesh !== mesh || !this.cells.has(cell.key)) return;
+        const sets = [{ xyz: mesh.vertices, values: values.surface }];
+        if (values.rims?.length && dev.rim_xyz?.length) sets.push({ xyz: dev.rim_xyz, values: values.rims });
         cell.ribbon = ribbonOf(skeletonLinks(skeleton), sets);
         if (this._wants(cell) && cell.painted) this._ribbon(cell, this.scale());
       }).catch(() => { cell.ribbon = null; });
@@ -673,16 +741,18 @@ export class RenderErrorMap {
     const scale = this.scale();
     const opts = this._options(focus);
     g.bar.style.background = lookGradient(scale, opts, look);
-    g.brief.textContent = legendBrief(focus.result, { sides: true }).join('\n');
+    const between = this._between(focus);
+    const unit = this.unit();
+    g.brief.textContent = legendBrief(focus.result, { sides: true, between }).join('\n');
     g.left.textContent = look.colors === 'size' ? '0' : `−${scale.toFixed(2)}`;
-    g.middle.textContent = legendMiddle({ sides: true, look, unit: this.pinned ? 'µm (pinned)' : 'µm' });
+    g.middle.textContent = legendMiddle({ sides: true, look, unit: this.pinned ? `${unit} (pinned)` : unit });
     if (globalThis.document?.activeElement !== g.pin) g.pin.value = scale.toFixed(2);
     if (globalThis.document?.activeElement !== g.slider) {
       g.slider.value = String(Math.round(Math.min(1, this.threshold / scale) * THRESHOLD_STEPS));
     }
-    g.out.textContent = this.threshold > 0 ? `${umText(this.threshold)} µm` : 'off';
+    g.out.textContent = this.threshold > 0 ? `${umText(this.threshold)} ${unit}` : 'off';
     g.row.classList.toggle('on', this.threshold > 0);
-    const { text, help } = legendStats(focus.result, { sides: true, look });
+    const { text, help } = legendStats(focus.result, { sides: true, look, between });
     g.stats.textContent = text;
     if (help) this.help(g.stats, help);
     const tol = Number(focus.result?.signed?.tolerance_um);
