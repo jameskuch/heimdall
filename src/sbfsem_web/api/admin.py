@@ -167,6 +167,7 @@ def status(request: Request) -> dict:
         "service_memory_bytes": _cgroup_memory_bytes(),
         "memory": service.memory_report(),
         "disk_cache": service.disk_cache_report(),
+        "answers_cache": service.answers_cache_report(),
         "pool": service.build_pool_report(),
         "builds": jobs.load() if jobs is not None else None,
         "machine": _machine(),

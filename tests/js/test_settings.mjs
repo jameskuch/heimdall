@@ -166,8 +166,9 @@ test('the server card reads the status the server sends', () => {
     version: '2.7.2', assets: '2.7.2-abc', instance: 'i1', uptime_s: 7260, pid: 42, supervised: true,
     service_memory_bytes: 1553 * 1024 ** 2,
     memory: { neurons_loaded: 342, copies_held: 350, annotations_held: 1234567, meshes_cached: 12,
-      mesh_cache_limit: 12, mesh_bytes: 300 * 1024 ** 2 },
+      mesh_cache_limit: 12, mesh_bytes: 300 * 1024 ** 2, mesh_cache_limit_bytes: 1024 ** 3 },
     disk_cache: { files: 4012, bytes: 21 * 1024 ** 3, budget_bytes: 64 * 1024 ** 3 },
+    answers_cache: { files: 22622, bytes: 3.2 * 1024 ** 3, budget_bytes: 4 * 1024 ** 3 },
     pool: { build_processes: 4, pool_running: true, pool_recycles: 1 },
     builds: { running: 1, queued: 2, gate_waits: 3, gate_wait_max_s: 30.2 },
   }));
@@ -175,6 +176,8 @@ test('the server card reads the status the server sends', () => {
   assert.match(rows.get('Memory'), /1\.5 GB for the service and its build processes/);
   assert.match(rows.get('Cells'), /342 loaded · 350 copies · 1,234,567 annotations/);
   assert.match(rows.get('Surfaces on disk'), /4,012 files · 21\.0 GB of 64\.0 GB/);
+  assert.match(rows.get('Surfaces in memory'), /12 of 12 · 300 MB of 1\.0 GB/);
+  assert.match(rows.get('Viking answers on disk'), /22,622 files · 3\.2 GB of 4\.0 GB/);
   assert.match(rows.get('Build processes'), /4 · running · replaced 1 time for memory/);
   assert.match(rows.get('Builds'), /1 running · 2 queued · 3 waits for memory \(longest 30\.2 s\)/);
   const local = new Map(serverRows({ version: 'v', assets: 'a', instance: 'i', uptime_s: 5, pid: 1,
@@ -182,6 +185,11 @@ test('the server card reads the status the server sends', () => {
     disk_cache: null, pool: { build_processes: 0 }, builds: null }));
   assert.match(local.get('Memory'), /1\.0 GB for this process/);
   assert.equal(local.get('Surfaces on disk'), 'no disk cache');
+  assert.equal(local.get('Viking answers on disk'), 'no disk cache', 'an older server sends none');
+  assert.doesNotMatch(local.get('Surfaces in memory'), / of .* of /, 'an older server sends no byte limit');
+  const open = new Map(serverRows({ version: 'v', assets: 'a', instance: 'i', uptime_s: 5, pid: 1,
+    memory: {}, answers_cache: { files: 3, bytes: 2048, budget_bytes: null } }));
+  assert.match(open.get('Viking answers on disk'), /3 files · 2\.0 kB · no limit/);
   assert.match(local.get('Build processes'), /none: builds run in the server process/);
   assert.match(local.get('Instance'), /not run by systemd/);
   assert.equal(local.get('Machine'), '—', 'an older server says nothing of its machine');

@@ -416,6 +416,7 @@ export function sparkPoints(values, width, height) {
 export function serverRows(status) {
   const mem = status.memory || {};
   const disk = status.disk_cache;
+  const answers = status.answers_cache;
   const pool = status.pool || {};
   const builds = status.builds || {};
   const serviceMemory = status.service_memory_bytes ?? mem.process_rss_bytes;
@@ -430,9 +431,12 @@ export function serverRows(status) {
     ['Machine', machineText(status.machine)],
     ['Cells', `${mem.neurons_loaded ?? '—'} loaded · ${mem.copies_held ?? '—'} copies · `
       + `${(mem.annotations_held ?? 0).toLocaleString('en-US')} annotations`],
-    ['Surfaces in memory', `${mem.meshes_cached ?? '—'} of ${mem.mesh_cache_limit ?? '—'} · ${formatBytes(mem.mesh_bytes)}`],
+    ['Surfaces in memory', `${mem.meshes_cached ?? '—'} of ${mem.mesh_cache_limit ?? '—'} · ${formatBytes(mem.mesh_bytes)}`
+      + (mem.mesh_cache_limit_bytes != null ? ` of ${formatBytes(mem.mesh_cache_limit_bytes)}` : '')],
     ['Surfaces on disk', disk ? `${disk.files.toLocaleString('en-US')} files · ${formatBytes(disk.bytes)} `
       + `of ${formatBytes(disk.budget_bytes)}` : 'no disk cache'],
+    ['Viking answers on disk', answers ? `${answers.files.toLocaleString('en-US')} files · ${formatBytes(answers.bytes)} `
+      + (answers.budget_bytes != null ? `of ${formatBytes(answers.budget_bytes)}` : '· no limit') : 'no disk cache'],
     ['Build processes', pool.build_processes
       ? `${pool.build_processes} · ${pool.pool_running ? 'running' : 'not started'} · `
         + `replaced ${pool.pool_recycles} time${pool.pool_recycles === 1 ? '' : 's'} for memory`

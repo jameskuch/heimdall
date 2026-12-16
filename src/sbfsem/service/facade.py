@@ -126,6 +126,7 @@ from ..geometry.unify import (
     raw_budget,
 )
 from ..geometry.volume import curve_volume_to_mesh
+from ..io.cache import DiskCache
 from ..io.corrections import CorrectionsError, CorrectionsProvider, choose_set, correction_mode
 from ..io.loader import NeuronLoader
 from ..io.odata import ODataClient, ODataError, odata_utc
@@ -1029,6 +1030,18 @@ def _drain_progress(queue, listeners: dict) -> None:
                 listener(stage, done, total)
 
 
+def _mesh_nbytes(mesh: Mesh) -> int:
+    """What a built mesh's arrays hold in memory."""
+    return (mesh.vertices.nbytes + mesh.faces.nbytes
+            + (mesh.vertex_data.nbytes if mesh.vertex_data is not None else 0))
+
+
+def _meshes_nbytes(meshes) -> int:
+    """What these meshes hold, each counted once however many keys name it."""
+    seen: dict[int, Mesh] = {id(m): m for m in meshes}
+    return sum(_mesh_nbytes(m) for m in seen.values())
+
+
 class SbfsemService:
     """Loads, caches, renders and analyzes neurons for a frontend."""
 
@@ -1038,6 +1051,20 @@ class SbfsemService:
     #: closed-curve mesh is a few hundred MB, so this ceiling is what keeps the
     #: process inside its memory budget.
     MESH_CACHE_SIZE = 12
+
+    #: And how many MB of them, counted as they are held (float64 vertices, int64
+    #: faces: about twice their ``.npz`` on disk); the least recently used goes
+    #: first, never the one just stored.  Twelve by count alone could hold 8 GB:
+    #: production's largest cached surfaces were 195 MB on disk at the 99th
+    #: percentile and 340 MB at most on 2026-12-16, beside a build gate of 9,000 MB
+    #: under a 13,500 MB service limit.  A surface let go here is read back from
+    #: the disk cache, not built again.  ``SBFSEM_MESH_CACHE_RAM_MB`` sets it.
+    MESH_CACHE_MB = 1024.0
+
+    #: MB of Viking's answers kept on disk under ``cache_dir`` (the library's own
+    #: cache is unbounded; ``sbfsem.io.cache``); 0 or less: no limit.
+    #: ``SBFSEM_ODATA_CACHE_MB`` sets it.
+    ODATA_CACHE_MB = 4096.0
 
     #: A build process that still holds more than this (MB) after a build, its
     #: heap trimmed, is let go with its pool (``_retire_pool``).  An idle worker
@@ -1060,7 +1087,8 @@ class SbfsemService:
     OUTLINE_REPLY_CACHE_MB = 128.0
 
     def __init__(self, *, offline: bool = False, cache_dir=None,
-                 mesh_cache_size: int | None = None, build_processes: int = 0,
+                 mesh_cache_size: int | None = None, mesh_cache_mb: float | None = None,
+                 odata_cache_mb: float | None = None, build_processes: int = 0,
                  build_recycle_mb: float | None = None,
                  untagged_psd: str = "assume", section_corrections: bool | str = False,
                  lab_corrections: Mapping[str, bool | str] | None = None,
@@ -1141,6 +1169,16 @@ class SbfsemService:
         self._mesh_cache_size = (
             self.MESH_CACHE_SIZE if mesh_cache_size is None else max(1, mesh_cache_size)
         )
+        self._mesh_cache_bytes = int(
+            (self.MESH_CACHE_MB if mesh_cache_mb is None else max(0.0, mesh_cache_mb))
+            * 1024 * 1024)
+        # One cache of Viking's answers for every volume's client, the section
+        # correction and the registrations: one budget, one count of writes.
+        self._answers: DiskCache | None = None
+        if cache_dir:
+            self._answers = DiskCache(
+                cache_dir,
+                budget_mb=self.ODATA_CACHE_MB if odata_cache_mb is None else odata_cache_mb)
         self._clients: dict[str, ODataClient] = {}
         # One fetch per cell at a time: a batch that names a cell twice, or
         # two tabs loading it, share the Viking round trip.
@@ -1206,12 +1244,10 @@ class SbfsemService:
                                 "Viking does not serve it")
         with self._lock:
             if volume.source not in self._clients:
-                from ..io.cache import DiskCache
-
                 self._clients[volume.source] = ODataClient(
                     volume,
                     offline=self.offline,
-                    cache=DiskCache(self._cache_dir) if self._cache_dir else None,
+                    cache=self._answers,
                 )
             return self._clients[volume.source]
 
@@ -1935,11 +1971,9 @@ class SbfsemService:
     def corrections(self) -> CorrectionsProvider:
         with self._lock:
             if self._corrections is None:
-                from ..io.cache import DiskCache
-
                 self._corrections = CorrectionsProvider(
                     self._corrections_url,
-                    cache=DiskCache(self._cache_dir) if self._cache_dir else None,
+                    cache=self._answers,
                     offline=self.offline,
                 )
             return self._corrections
@@ -1994,10 +2028,8 @@ class SbfsemService:
     def registrations(self) -> RegistrationProvider:
         with self._lock:
             if self._registrations is None:
-                from ..io.cache import DiskCache
-
                 self._registrations = RegistrationProvider(
-                    cache=DiskCache(self._cache_dir) if self._cache_dir else None,
+                    cache=self._answers,
                     offline=self.offline,
                 )
             return self._registrations
@@ -2657,12 +2689,21 @@ class SbfsemService:
             self._differences.pop(cached, None)
 
     def _cache_mesh(self, key: tuple, mesh: Mesh) -> None:
-        """Store a built mesh, evicting the least recently used one."""
+        """Store a built mesh, letting the least recently used go while there are
+        more than ``MESH_CACHE_SIZE`` or they hold more than ``MESH_CACHE_MB``.
+
+        The one just stored stays even when it alone is over the budget: it is
+        the one being served."""
         with self._lock:
             self._meshes[key] = mesh
             self._meshes.move_to_end(key)
-            while len(self._meshes) > self._mesh_cache_size:
-                evicted, _ = self._meshes.popitem(last=False)
+            held = _meshes_nbytes(self._meshes.values())
+            while len(self._meshes) > 1 and (
+                    len(self._meshes) > self._mesh_cache_size
+                    or held > self._mesh_cache_bytes):
+                evicted, gone = self._meshes.popitem(last=False)
+                if not any(m is gone for m in self._meshes.values()):
+                    held -= _mesh_nbytes(gone)
                 log.debug("Evicted cached mesh %s", evicted[1:])
 
     def clear_renders(self, *, disk: bool = False) -> dict:
@@ -2691,6 +2732,11 @@ class SbfsemService:
         """The disk cache of built meshes (files, bytes, budget), or ``None`` without one."""
         return self._disk_meshes.stats() if self._disk_meshes is not None else None
 
+    def answers_cache_report(self) -> dict | None:
+        """The disk cache of Viking's answers (files, bytes, budget: ``None`` when
+        unbounded), or ``None`` without one.  At most a minute old."""
+        return self._answers.stats() if self._answers is not None else None
+
     def memory_report(self) -> dict:
         """Rough resident cost of what the service is holding.
 
@@ -2699,17 +2745,15 @@ class SbfsemService:
         """
         held = [n for copies in self._copies.values() for n in copies.values()]
         nodes = sum(len(n.nodes) for n in held)
-        mesh_bytes = sum(
-            m.vertices.nbytes + m.faces.nbytes
-            + (m.vertex_data.nbytes if m.vertex_data is not None else 0)
-            for m in self._meshes.values()
-        )
+        with self._lock:
+            mesh_bytes = _meshes_nbytes(self._meshes.values())
         report = {
             "neurons_loaded": len(self._neurons),
             "copies_held": len(held),
             "annotations_held": nodes,
             "meshes_cached": len(self._meshes),
             "mesh_cache_limit": self._mesh_cache_size,
+            "mesh_cache_limit_bytes": self._mesh_cache_bytes,
             "mesh_bytes": mesh_bytes,
             "outline_reply_bytes": sum(len(body) for body in self._outline_replies.values()),
             "boundaries_fitted": load_ipl_boundaries.cache_info().currsize,

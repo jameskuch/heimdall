@@ -56,7 +56,8 @@ def test_everyone_is_an_admin_where_no_sign_in_is_configured(open_client):
     status = open_client.get("/api/admin/status")
     assert status.status_code == 200
     body = status.json()
-    for key in ("version", "assets", "instance", "uptime_s", "memory", "disk_cache", "pool", "builds"):
+    for key in ("version", "assets", "instance", "uptime_s", "memory", "disk_cache", "answers_cache",
+                "pool", "builds"):
         assert key in body, key
     assert body["supervised"] is False
     # The Settings tab's This server (2.86.0): the machine, and the builds by name (none here).

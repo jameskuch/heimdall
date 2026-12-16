@@ -227,7 +227,8 @@ interface feel broken. That is the number to design around.
 ### Disk
 
 About 500 MB for the virtual environment, 15 MB for the repository, plus the
-OData response cache, which grows a few MB per neuron and never expires (the label and vessel lists inside it are asked again after an hour), and
+OData response cache, which grows a few MB per neuron (the label and vessel lists inside it are asked again after an hour) and is held to
+`SBFSEM_ODATA_CACHE_MB` (4 GB) since 2.111.0, the answers used longest ago deleted first (production's held 3.2 GB in 22,622 files on 2026-12-16), and
 the built-mesh cache under it (`meshes/`, one `.npz` per cell × render
 options × annotation stamp; under a megabyte for a typical cell, ~25 MB for
 a 1.4M-face vessel), pruned least-recently-used past `SBFSEM_MESH_CACHE_MB`
@@ -834,6 +835,8 @@ these (CLAUDE.md ground rule 10).
 | `SBFSEM_MESH_MEMORY_MB` | 1700 | estimated peak memory the running builds may add up to (the build gate) |
 | `SBFSEM_MESH_CACHE_MB` | 4096 | built renders kept on disk, pruned least recently used |
 | `SBFSEM_MESH_CACHE_SIZE` | 12 | built renders kept in memory (a blank, zero or invalid value is the default) |
+| `SBFSEM_MESH_CACHE_RAM_MB` | 1024 | ... and at most this many MB of them, as held (about twice their `.npz`); the least recently used goes first, never the one just built; one let go is read back from the disk cache |
+| `SBFSEM_ODATA_CACHE_MB` | 4096 | Viking's answers kept on disk under `SBFSEM_CACHE_DIR`; past it the answers used longest ago are deleted, never one used in the last hour (0: no limit) |
 | `SBFSEM_GRID_CACHE_MB` | 512 | MB of whole-cell grids kept in memory for the manual moves' Apply, only for cells move mode was started on or that have moves (21 MB for Inferior c1178 under Voxel remesh, 45 MB under Hybrid; the least recently used goes first; 0 keeps none, and every Apply builds the whole cell) |
 | `SBFSEM_MESHLAB_TIMEOUT_S` | 1800 | a MeshLab remesh not back by then is killed |
 | `SBFSEM_CORE_LOCK_DIR` | the temporary directory | where the lock files Screened Poisson solves take their cores from are kept |

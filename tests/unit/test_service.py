@@ -556,6 +556,74 @@ def test_mesh_cache_evicts_least_recently_used(service):
     svc.close()
 
 
+def _sized_mesh(mb: float):
+    """A mesh whose arrays hold about ``mb`` MB in memory (vertices only)."""
+    from sbfsem.geometry.mesh import Mesh
+    n = int(mb * 1024 * 1024 / 24)
+    return Mesh(vertices=np.zeros((n, 3)), faces=np.zeros((1, 3), dtype=np.int64))
+
+
+def test_mesh_cache_lets_go_of_the_least_recently_used_past_its_megabytes():
+    """Twelve by count could hold 8 GB of the largest surfaces (production, 2026-12-16)."""
+    svc = SbfsemService(offline=True, mesh_cache_mb=10)
+    try:
+        svc._cache_mesh(("a",), _sized_mesh(4))
+        svc._cache_mesh(("b",), _sized_mesh(4))
+        svc._meshes.move_to_end(("a",))                    # a used again: b is the oldest
+        svc._cache_mesh(("c",), _sized_mesh(4))
+        assert list(svc._meshes) == [("a",), ("c",)]
+        report = svc.memory_report()
+        assert report["mesh_cache_limit_bytes"] == 10 * 1024 * 1024
+        assert report["mesh_bytes"] <= report["mesh_cache_limit_bytes"]
+        # One over the budget alone is the one being served: it stays, alone.
+        svc._cache_mesh(("d",), _sized_mesh(12))
+        assert list(svc._meshes) == [("d",)]
+        svc._cache_mesh(("e",), _sized_mesh(1))
+        assert list(svc._meshes) == [("e",)]
+    finally:
+        svc.close()
+
+
+def test_mesh_cache_counts_a_mesh_held_under_two_keys_once():
+    svc = SbfsemService(offline=True, mesh_cache_mb=10)
+    try:
+        shared = _sized_mesh(4)
+        svc._cache_mesh(("a", 1), shared)
+        svc._cache_mesh(("a", 2), shared)
+        svc._cache_mesh(("b",), _sized_mesh(4))
+        assert len(svc._meshes) == 3, "8 MB held, not 12"
+    finally:
+        svc.close()
+
+
+def test_mesh_cache_keeps_its_count_limit_beside_the_megabytes():
+    svc = SbfsemService(offline=True, mesh_cache_size=2, mesh_cache_mb=1000)
+    try:
+        for name in "abc":
+            svc._cache_mesh((name,), _sized_mesh(0.01))
+        assert list(svc._meshes) == [("b",), ("c",)]
+    finally:
+        svc.close()
+
+
+def test_one_cache_of_viking_answers_with_a_budget_for_every_client(tmp_path):
+    svc = SbfsemService(offline=True, cache_dir=tmp_path)
+    try:
+        caches = {id(svc.client(v).cache) for v in ("i", "r")}
+        caches.add(id(svc.registrations().cache))
+        assert caches == {id(svc._answers)}
+        assert svc._answers.budget_bytes == int(SbfsemService.ODATA_CACHE_MB * 1024 * 1024)
+        assert svc.answers_cache_report()["budget_bytes"] == svc._answers.budget_bytes
+    finally:
+        svc.close()
+    unbounded = SbfsemService(offline=True, cache_dir=tmp_path, odata_cache_mb=0)
+    assert unbounded._answers.budget_bytes is None
+    unbounded.close()
+    without = SbfsemService(offline=True)
+    assert without.answers_cache_report() is None
+    without.close()
+
+
 def test_memory_report(service):
     service.render_mesh(943, "i")
     report = service.memory_report()
@@ -564,6 +632,7 @@ def test_memory_report(service):
     assert report["meshes_cached"] >= 1
     assert report["mesh_bytes"] > 0
     assert report["mesh_cache_limit"] == SbfsemService.MESH_CACHE_SIZE
+    assert report["mesh_cache_limit_bytes"] == SbfsemService.MESH_CACHE_MB * 1024 * 1024
 
 
 def test_exports_reuse_the_render_cache(service):

@@ -551,6 +551,12 @@ async def lifespan(app: FastAPI):
         # option set of each cell is one, so a bigger box with more people on
         # it wants more.  The disk cache (SBFSEM_MESH_CACHE_MB) is separate.
         mesh_cache_size=_env_count("SBFSEM_MESH_CACHE_SIZE"),
+        # ... and how many MB of them (default 1024): a dozen of the largest
+        # surfaces would hold 8 GB.  One let go is read back from the disk cache.
+        mesh_cache_mb=_env_mb("SBFSEM_MESH_CACHE_RAM_MB"),
+        # MB of Viking's answers kept on disk, the least recently used deleted
+        # past it (default 4096; 0: no limit).
+        odata_cache_mb=_env_mb("SBFSEM_ODATA_CACHE_MB"),
         # A postsynapse Viking's tags do not type is not assumed conventional
         # here (RC1: 7,837 of 10,008 cached PSDs have no tag): it takes the
         # kind of the structure it is linked to, flagged "inferred", or stays

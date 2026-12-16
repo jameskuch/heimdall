@@ -53,6 +53,25 @@ def test_the_in_memory_mesh_cache_size_is_a_setting(monkeypatch, setting, expect
         assert c.app.state.service._mesh_cache_size == expected
 
 
+@pytest.mark.parametrize("name, setting, attribute, expected", [
+    ("SBFSEM_MESH_CACHE_RAM_MB", None, "_mesh_cache_bytes", 1024 * 1024 * 1024),
+    ("SBFSEM_MESH_CACHE_RAM_MB", "256", "_mesh_cache_bytes", 256 * 1024 * 1024),
+    ("SBFSEM_MESH_CACHE_RAM_MB", "lots", "_mesh_cache_bytes", 1024 * 1024 * 1024),
+    ("SBFSEM_ODATA_CACHE_MB", None, "budget_bytes", 4096 * 1024 * 1024),
+    ("SBFSEM_ODATA_CACHE_MB", "512", "budget_bytes", 512 * 1024 * 1024),
+    ("SBFSEM_ODATA_CACHE_MB", "0", "budget_bytes", None),
+])
+def test_the_caches_megabytes_are_settings(monkeypatch, name, setting, attribute, expected):
+    if setting is None:
+        monkeypatch.delenv(name, raising=False)
+    else:
+        monkeypatch.setenv(name, setting)
+    with TestClient(create_app()) as c:
+        service = c.app.state.service
+        owner = service._answers if attribute == "budget_bytes" else service
+        assert getattr(owner, attribute) == expected
+
+
 def test_build_instance_changes_between_processes():
     """A restart must be visible to clients even when no file changed."""
     ids = set()

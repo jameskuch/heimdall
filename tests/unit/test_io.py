@@ -185,6 +185,125 @@ def test_disk_cache_roundtrip(tmp_path):
     assert cache.get("u") is None
 
 
+def _aged(cache, url, *, used_s_ago, stored_s_ago=None):
+    """Set an answer's last use (access time) and when it was stored (modification time)."""
+    import os
+    import time
+    path = cache._path(url)
+    now = time.time()
+    os.utime(path, (now - used_s_ago, now - (stored_s_ago if stored_s_ago is not None else used_s_ago)))
+    return path
+
+
+def test_disk_cache_is_unbounded_unless_given_a_budget(tmp_path):
+    """The library's cache keeps everything: a dataset shipped with its answers is never thinned."""
+    cache = DiskCache(tmp_path)
+    assert cache.budget_bytes is None
+    cache.PRUNE_EVERY = 1
+    for i in range(5):
+        cache.set(f"u{i}", {"value": "x" * 2000})
+        _aged(cache, f"u{i}", used_s_ago=10 * 86400)
+    assert cache.prune() == 0
+    assert all(cache.get(f"u{i}") is not None for i in range(5))
+    assert DiskCache(tmp_path, budget_mb=0).budget_bytes is None, "0 is no limit"
+
+
+def test_disk_cache_prunes_the_answers_used_longest_ago(tmp_path):
+    cache = DiskCache(tmp_path, budget_mb=1)
+    for i in range(6):
+        cache.set(f"u{i}", {"value": "x" * 300_000})          # about 0.29 MB each
+    size = cache._path("u0").stat().st_size
+    # Stored in order, but used in another: u3 and u1 longest ago, u5 an hour and a half ago.
+    for url, ago in (("u3", 9e5), ("u1", 8e5), ("u0", 7e5), ("u4", 6e5), ("u2", 5e5), ("u5", 5400)):
+        _aged(cache, url, used_s_ago=ago, stored_s_ago=1e6)
+    freed = cache.prune()
+    kept = {f"u{i}" for i in range(6) if cache._path(f"u{i}").exists()}
+    assert kept == {"u4", "u2", "u5"}, kept
+    assert freed == 3 * size
+    assert 3 * size <= cache.budget_bytes
+
+
+def test_disk_cache_keeps_what_was_used_within_the_hour_past_its_budget(tmp_path):
+    """A cell being loaded still needs the answers it has just stored."""
+    cache = DiskCache(tmp_path, budget_mb=0.5)
+    for i in range(4):
+        cache.set(f"u{i}", {"value": "x" * 300_000})
+    _aged(cache, "u0", used_s_ago=7200)
+    assert cache.prune() > 0
+    assert not cache._path("u0").exists()
+    assert all(cache._path(f"u{i}").exists() for i in (1, 2, 3)), "used just now: kept, over budget"
+
+
+def test_a_read_marks_its_answer_used_and_leaves_when_it_was_stored(tmp_path):
+    cache = DiskCache(tmp_path, budget_mb=1)
+    cache.set("u", {"a": 1})
+    path = _aged(cache, "u", used_s_ago=3 * 86400, stored_s_ago=5 * 86400)
+    stored = cache.stored_at("u")
+    assert cache.get("u") == {"a": 1}
+    st = path.stat()
+    import time
+    assert time.time() - st.st_atime < 60, "the read is a use"
+    assert cache.stored_at("u") == stored, "max_age and freshness still see when it was stored"
+    assert cache.get("u", max_age=4 * 86400) is None, "a use does not make an answer newer"
+
+
+def test_disk_cache_prunes_after_every_so_many_writes(tmp_path):
+    cache = DiskCache(tmp_path, budget_mb=0.5)
+    cache.PRUNE_EVERY = 3
+    for i in range(2):
+        cache.set(f"u{i}", {"value": "x" * 300_000})
+        _aged(cache, f"u{i}", used_s_ago=86400)
+    assert all(cache._path(f"u{i}").exists() for i in range(2))
+    cache.set("u2", {"value": "x" * 300_000})                 # the third write prunes
+    assert not cache._path("u0").exists() and not cache._path("u1").exists()
+    assert cache._path("u2").exists()
+
+
+def test_disk_cache_counts_and_deletes_only_its_own_answers(tmp_path):
+    """meshes/, outlines/, matplotlib/ live in the same directory; clear() once took their .json too."""
+    cache = DiskCache(tmp_path, budget_mb=0.001)
+    cache.set("u", {"value": "x" * 5000})
+    _aged(cache, "u", used_s_ago=86400)
+    others = [tmp_path / "outlines" / "a.json", tmp_path / "matplotlib" / "fontlist.json",
+              tmp_path / "zz" / "b.json", tmp_path / "meshes" / "ab" / "c.json"]
+    for other in others:
+        other.parent.mkdir(parents=True, exist_ok=True)
+        other.write_text("{}" + " " * 50_000, encoding="utf-8")
+    stats = cache.stats()
+    assert stats["files"] == 1 and stats["budget_bytes"] == cache.budget_bytes
+    assert cache.prune() > 0
+    assert cache.stats()["files"] == 0, "the prune brings the report up to date"
+    cache.set("v", {"a": 1})
+    assert cache.clear() == 1
+    assert all(other.exists() for other in others)
+
+
+def test_disk_cache_stats_are_from_a_recent_walk(tmp_path):
+    cache = DiskCache(tmp_path, budget_mb=10)
+    cache.set("u", {"a": 1})
+    first = cache.stats()
+    assert first["files"] == 1 and first["bytes"] > 0
+    cache.set("v", {"a": 2})
+    assert cache.stats()["files"] == 1, "within the minute: the last walk"
+    cache.STATS_MAX_AGE_S = 0
+    assert cache.stats()["files"] == 2
+
+
+def test_disk_cache_sweeps_a_dead_writers_temporary(tmp_path):
+    import os
+    import time
+    cache = DiskCache(tmp_path, budget_mb=10)
+    cache.set("u", {"a": 1})
+    shard = cache._path("u").parent
+    dead, live = shard / "x.dead.tmp", shard / "x.live.tmp"
+    for t in (dead, live):
+        t.write_text("{", encoding="utf-8")
+    old = time.time() - 2 * cache.TEMPORARY_MAX_AGE_S
+    os.utime(dead, (old, old))
+    cache.prune()
+    assert not dead.exists() and live.exists()
+
+
 def test_disabled_cache_is_a_noop(tmp_path):
     cache = DiskCache(tmp_path, enabled=False)
     cache.set("u", {"a": 1})
