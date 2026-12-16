@@ -5152,6 +5152,169 @@ def panels(c: Chrome, r: Report, ctx):
         a.close()
 
 
+#: What a panel's window shows: `w` is the window named for panel id `%s`.
+PANEL_WIN = "window.open('', 'sbfsem-panel-%s')"
+
+
+def panelcards(c: Chrome, r: Report, ctx):
+    r.start("panelcards: the Analyses cards and the 3D render's Display & context, readout and marker table move "
+            "into windows of their own; a card follows the focused cell there, and a reload keeps them (2.110.0)")
+    R = 'window.sbfsem.renderer'
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    key = load(c, ctx.cell)
+
+    # Display & context: ⧉ in the toolbar, its controls working from the window.
+    disp = PANEL_WIN % 'display'
+    real_click(c, "document.getElementById('pop-display')")
+    out = c.wait_for("!document.getElementById('opt-invert') && !!document.querySelector('#taskbar [data-panel=\"display\"]')", 15)
+    # Its style sheet comes a moment after its content: until then the panel is as `hidden` leaves it.
+    c.wait_for(f"""(() => {{ const w = {disp}; const p = w.document.getElementById('panel-display');
+        return !!p && w.getComputedStyle(p).display === 'flex'; }})()""", 15)
+    inside = js(c, f"""(() => {{ const w = {disp}; const p = w.document.getElementById('panel-display');
+        return {{ head: w.document.querySelector('.panel-window-head h2')?.textContent,
+                 shown: !!p && p.getClientRects().length > 0 && w.getComputedStyle(p).display !== 'none',
+                 pressed: document.getElementById('pop-display').getAttribute('aria-pressed') }}; }})()""")
+    r.check('⧉ beside Display & context moves the panel into a window of its own, shown there',
+            bool(out) and inside['head'] == 'Display & context · 3D render' and inside['shown']
+            and inside['pressed'] == 'true', inside)
+    js(c, f"{disp}.document.getElementById('opt-invert').click()")
+    inverted = c.wait_for(f'{R}.inverted === true', 5)
+    js(c, f"{disp}.document.getElementById('opt-invert').click()")
+    r.check('Light background ticked in the window lights the view, and unticked darkens it again',
+            bool(inverted) and bool(c.wait_for(f'{R}.inverted === false', 5)))
+    # display.js finds its own controls there too (windowlookup.js): the gradient editor's delete button.
+    found = js(c, """(async () => { const m = await import('/static/js/windowlookup.js');
+        const b = m.byId('grad-delete'); return !!b && b.ownerDocument !== document; })()""", wait=True)
+    r.check("the page's modules find Display & context's controls in its window", found)
+    js(c, "document.getElementById('toggle-display').click()")
+    c.settle(1)
+    r.check('Display & context in the toolbar leaves it in its window (it brings the window to the front)',
+            js(c, f"!document.getElementById('panel-display') && !{disp}.closed"))
+    real_click(c, "document.querySelector('#taskbar [data-panel=\"display\"] .taskbar-back')")
+    home = c.wait_for("!!document.querySelector('#view-render .tool-panels > #panel-display')", 10)
+    r.check('↩ along the bottom puts it back in its place, closed as it was',
+            bool(home) and js(c, "document.getElementById('panel-display').hidden"))
+
+    # The readout: it follows the pointer in its window.
+    real_click(c, "document.getElementById('pick-pop')")
+    c.wait_for("!document.getElementById('pick-text')", 15)
+    rd = PANEL_WIN % 'readout'
+    c.wait_for(f"!!{rd}.document.getElementById('pick-text')", 15)
+    js(c, f'{R}.resetView()')
+    c.settle(2)
+    spots = js(c, f'({HOVER_SPOTS})({json.dumps(key)}, "render")', wait=True) or []
+    named = None
+    if spots:
+        c.move(spots[0]['x'], spots[0]['y'])
+        if c.wait_for(f"/Location ID \\d+/.test({rd}.document.getElementById('pick-location').textContent)", 30):
+            named = js(c, f"{rd}.document.getElementById('pick-location').textContent")
+    r.check('⧉ on the readout moves it into a window, where it names the annotation under the pointer',
+            bool(named), {'spots': len(spots), 'named': named})
+
+    # The marker table: ⧉ on its line, its rows in the window, and a note there while nothing is selected.
+    chosen = js(c, f"""(() => {{ const R = {R}; for (const s of %s) {{
+        const q = R.candidatesAt(s.x, s.y).find((k) => k.kind === 'annotation');
+        if (q) {{ R.select(q); return q.locationId; }} }} return null; }})()""" % json.dumps(spots[:8]))
+    c.wait_for("!!document.querySelector('#marker-table .mk-pop')", 15)
+    real_click(c, "document.querySelector('#marker-table .mk-pop')")
+    mk = PANEL_WIN % 'markers'
+    rows = c.wait_for(f"!document.getElementById('marker-table') && {mk}.document.querySelectorAll('.mk-row').length >= 1", 15)
+    r.check('⧉ on the marker table moves it into a window, the selection\'s row there', bool(chosen) and bool(rows),
+            chosen)
+    js(c, f'{R}.clearSelection()')
+    empty = c.wait_for(f"""(() => {{ const w = {mk}; const t = w.document.getElementById('marker-table');
+        return !!t && !t.children.length && t.getClientRects().length > 0
+          && w.getComputedStyle(t, '::before').content.includes('No markers'); }})()""", 10)
+    r.check('with nothing selected the window says how to list one', bool(empty))
+    for panel in ('markers', 'readout'):
+        real_click(c, f"document.querySelector('#taskbar [data-panel=\"{panel}\"] .taskbar-back')")
+    order = c.wait_for("""(() => { const r = document.querySelector('#view-render .readouts');
+        return !!r && [...r.children].map((e) => e.id).join(',') === 'pick-readout,marker-table,move-panel'; })()""", 10)
+    r.check('↩ puts the readout and the marker table back over the view, in their order', bool(order),
+            js(c, "[...document.querySelector('#view-render .readouts').children].map((e) => e.id)"))
+
+    # An Analyses card: ⧉ on every card, the card in its window, its stand-in on the tab.
+    js(c, "document.querySelector('[data-view=stats]').click()")
+    card = "document.querySelector('#analysis-cards > .card[data-card=\"an-morphology\"]')"
+    c.wait_for(f"!!{card} && !{card}.classList.contains('queued') && {card}.querySelectorAll('tr').length >= 5", 90)
+    pops = js(c, """(() => { const all = [...document.querySelectorAll('#analysis-cards > .card[data-card]')];
+        return [all.length, all.filter((n) => n.querySelector(':scope > h3 > .card-pop')).length]; })()""")
+    r.check('every card of the Analyses tab has a ⧉ in its title', pops[0] >= 10 and pops[0] == pops[1], pops)
+    real_click(c, f"{card}.querySelector('.card-pop')")
+    win = PANEL_WIN % 'an-morphology'
+    out = c.wait_for(f"!{card} && !!document.querySelector('#analysis-cards > [data-card-out=\"an-morphology\"]')", 15)
+    c.wait_for(f"!!{win}.document.querySelector('.card[data-card=\"an-morphology\"]')", 15)
+    there = js(c, f"""(() => {{ const w = {win}; const n = w.document.querySelector('.card[data-card="an-morphology"]');
+        const stand = document.querySelector('#analysis-cards > [data-card-out="an-morphology"]');
+        return {{ head: w.document.querySelector('.panel-window-head h2')?.textContent, title: n?.dataset.title,
+                 rows: n ? n.querySelectorAll('tr').length : 0,
+                 shown: !!n && [...n.children].slice(1).every((e) => w.getComputedStyle(e).display !== 'none'),
+                 stand: stand ? [...stand.querySelectorAll('button')].map((b) => b.textContent) : [],
+                 after: stand?.previousElementSibling?.dataset.card }}; }})()""")
+    r.check('⧉ moves the Morphology card into a window, whole and open; a stand-in keeps its place with ⧉ and ↩',
+            bool(out) and there['head'] == 'Morphology · Analyses' and there['rows'] >= 5 and there['shown']
+            and there['stand'] == ['⧉ Show', '↩ Back here'] and there['after'] == 'an-export', there)
+
+    # Another cell focused: the card in the window is made again for it.
+    other = load(c, ctx.other, source=ctx.other_source, mesh=False)
+    js(c, f"{row(other, '.neuron-name')}.click()")
+    follows = c.wait_for(f"""(() => {{ const n = {win}.document.querySelector('.card[data-card="an-morphology"]');
+        return !!n && n.dataset.title.includes('c{ctx.other}') && n.querySelectorAll('tr').length >= 5; }})()""", 90)
+    r.check('focusing another cell makes the card again for it, in its window', bool(follows),
+            js(c, f"{win}.document.querySelector('.card')?.dataset.title"))
+    # The tab hidden: the card in the window still follows, and only it is filled.
+    js(c, "document.querySelector('[data-view=render]').click()")
+    js(c, f"{row(key, '.neuron-name')}.click()")
+    hidden = c.wait_for(f"""(() => {{ const n = {win}.document.querySelector('.card[data-card="an-morphology"]');
+        return !!n && n.dataset.title.includes('c{ctx.cell}') && n.querySelectorAll('tr').length >= 5; }})()""", 90)
+    queued = js(c, "document.querySelector('#analysis-cards > .card[data-card=\"an-diameter\"]')?.classList.contains('queued')")
+    r.check('with the Analyses tab hidden, the card in its window follows the focus, and the tab\'s cards wait',
+            bool(hidden) and queued is True, queued)
+    js(c, "document.querySelector('[data-view=stats]').click()")
+    filled = c.wait_for("""(() => { const n = document.querySelector('#analysis-cards > .card[data-card="an-diameter"]');
+        return !!n && !n.classList.contains('queued') && !!n.querySelector('svg, canvas'); })()""", 90)
+    r.check('showing the tab fills its cards', bool(filled))
+    real_click(c, "document.querySelector('#analysis-cards > [data-card-out=\"an-morphology\"] button:last-child')")
+    back = c.wait_for(f"!!{card} && !document.querySelector('#taskbar [data-panel]')", 10)
+    r.check('↩ Back here puts the card back in its place on the tab and closes its window',
+            bool(back) and js(c, f"{card}.previousElementSibling?.dataset.card") == 'an-export')
+
+    # A reload keeps a card's window and Display & context's (pop-ups allowed, as a person would for it).
+    a = Chrome(find_chrome(ctx.chrome), 1440, 900,
+               preferences={'profile': {'default_content_setting_values': {'popups': 1}}})
+    try:
+        a.emulate('mac', 1440, 900)     # as `c`: real clicks land where the page lays the buttons out
+        boot(a, ctx.url)
+        _dismiss_offer(a)
+        load(a, ctx.cell, mesh=False)
+        real_click(a, "document.getElementById('pop-display')")
+        a.wait_for("!document.getElementById('opt-invert')", 15)
+        js(a, "document.querySelector('[data-view=stats]').click()")
+        a.wait_for(f"!!{card} && !{card}.classList.contains('queued')", 90)
+        a.settle(1)
+        # Display & context's window has the focus: headless Chrome then drops some clicks on the page.
+        a.send('Page.bringToFront')
+        a.settle(0.5)
+        real_click(a, f"{card}.querySelector('.card-pop')")
+        a.wait_for(f"!!{win}.document.querySelector('.card[data-card=\"an-morphology\"]')", 15)
+        boot(a, ctx.url, keep=True)
+        waiting = a.wait_for(f"!!{win}.document.querySelector('.card-note') && !document.getElementById('opt-invert')", 20)
+        note = js(a, f"{win}.document.querySelector('.card-note p')?.textContent || ''")
+        if a.wait_for("!document.getElementById('restore-banner').hidden", 10):
+            js(a, "document.getElementById('restore-yes').click()")
+        again = a.wait_for(f"""(() => {{ const n = {win}.document.querySelector('.card[data-card="an-morphology"]');
+            return !!n && n.dataset.title.includes('c{ctx.cell}') && n.querySelectorAll('tr').length >= 5
+              && document.querySelectorAll('#taskbar [data-panel]').length === 2; }})()""", 120)
+        r.check('after a reload both windows are taken back, the card\'s with a note while no cell is loaded',
+                bool(waiting) and 'the card is made for the cell' in note, note)
+        r.check('and once the cells are restored the card is made for the cell in its window', bool(again),
+                js(a, f"{win}.document.body.innerText.slice(0, 200)"))
+    finally:
+        a.close()
+
+
 def correctionlog(c: Chrome, r: Report, ctx):
     r.start('correctionlog: the Settings tab says Viking no longer runs the curve fit, a line per cell with its time, '
             'saved as .txt and .csv, in a window of its own')
@@ -7985,6 +8148,7 @@ SECTIONS = {
     'settings': settings,
     'correctionlog': correctionlog,
     'panels': panels,
+    'panelcards': panelcards,
     'shiftpulls': shiftpulls,
     'visualizations': visualizations,
     'locate': locate,

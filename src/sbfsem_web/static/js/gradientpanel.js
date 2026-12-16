@@ -1,12 +1,14 @@
 // The gradient editor under Colormap: start from any map, move and recolor
 // its stops with a live preview on the depth-colored cells, save it to the
 // shared library under a name, and it is on the Map menu for everyone.
+import { byId } from './windowlookup.js';
 import {
   colormapNames, gradientStops, isCustomGradient, registerGradient,
   setGradientLibrary, unregisterGradient,
 } from './colormaps.js';
 
-const $ = (id) => document.getElementById(id);
+// Display & context may be in a window of its own (2.110.0): its controls are looked up there too.
+const $ = byId;
 const PREVIEW = '__preview';
 
 /**

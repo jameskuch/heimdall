@@ -38,16 +38,19 @@ function element(tag = 'div', doc = null) {
     setAttribute(k, v) { this.attrs[k] = String(v); },
     addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
     click() { for (const fn of listeners.click ?? []) fn(); },
+    // A node put into another document's element is adopted by it, as the DOM does.
     append(...nodes) {
       for (const n of nodes) {
         if (n.parentNode) n.parentNode.children.splice(n.parentNode.children.indexOf(n), 1);
         n.parentNode = this;
+        if (this.ownerDocument) n.ownerDocument = this.ownerDocument;
         this.children.push(n);
       }
     },
     insertBefore(n, before) {
       if (n.parentNode) n.parentNode.children.splice(n.parentNode.children.indexOf(n), 1);
       n.parentNode = this;
+      if (this.ownerDocument) n.ownerDocument = this.ownerDocument;
       const at = before ? this.children.indexOf(before) : -1;
       if (at < 0) this.children.push(n); else this.children.splice(at, 0, n);
     },
@@ -295,6 +298,130 @@ await test('a window closed by the person brings the panel home on the next look
   windows.check('graph-tools', Date.now());
   assert.equal(drawer.popped, false);
   assert.deepEqual(keptOut(store), []);
+});
+
+// -- 2.110.0: a card, Display & context, the readout and the marker table ---------------
+
+/** The same elements in the same order (deepEqual walks the parents' circles). */
+const sameNodes = (actual, expected, message) => {
+  assert.equal(actual.length, expected.length, message);
+  actual.forEach((node, i) => assert.equal(node, expected[i], message));
+};
+
+/** What mount does with a stand-in, without a window's page: stand-in in the node's place, node in the window. */
+function mountByHand(win, node, standIn) {
+  if (standIn && node.parentNode) node.parentNode.insertBefore(standIn, node);
+  const body = element('body', win.document);
+  body.append(node);
+  node.ownerDocument = win.document;
+  return body;
+}
+
+await test('a card moves out whole, its stand-in keeps its place, and ↩ puts it back there', () => {
+  opened.length = 0;
+  const { windows, taskbar } = panels();
+  const cards = element('div', pageDoc);
+  const [before, card, after] = [element('div', pageDoc), element('div', pageDoc), element('div', pageDoc)];
+  cards.append(before, card, after);
+  const standIn = element('div', pageDoc);
+  assert.equal(windows.popOut({ id: 'an-density', title: 'Density · Analyses', node: card, standIn }), true);
+  assert.equal(card.parentNode, cards, 'in the page until its window\'s page has loaded');
+  mountByHand(opened[0], card, standIn);
+  sameNodes(cards.children, [before, standIn, after]);
+  assert.equal(taskbar.children[0].dataset.panel, 'an-density');
+  windows.back('an-density');
+  sameNodes(cards.children, [before, card, after], 'back where the stand-in was, the stand-in gone');
+  assert.equal(standIn.parentNode, null);
+});
+
+await test('a card made again for another cell takes the place of the one in the window', () => {
+  opened.length = 0;
+  const { windows } = panels();
+  const cards = element('div', pageDoc);
+  const first = element('div', pageDoc);
+  cards.append(first);
+  const firstStand = element('div', pageDoc);
+  windows.popOut({ id: 'an-links', title: 'Linked neurons · Analyses', node: first, standIn: firstStand });
+  const body = mountByHand(opened[0], first, firstStand);
+  // The tab makes its cards again: the old stand-in goes with the old cards.
+  cards.children.length = 0;
+  firstStand.parentNode = null;
+  const second = element('div', pageDoc);
+  cards.append(second);
+  const secondStand = element('div', pageDoc);
+  assert.equal(windows.swap('an-links', second, { standIn: secondStand }), true);
+  sameNodes(body.children, [second], 'the new card in the window, the old one let go');
+  assert.equal(first.parentNode, null);
+  sameNodes(cards.children, [secondStand], 'its stand-in on the tab');
+  assert.equal(windows.swap('an-links', second), false, 'the same card again changes nothing');
+  // With no such card for this cell, a note: nothing of it goes back to the page.
+  const note = element('div', pageDoc);
+  windows.swap('an-links', note);
+  sameNodes(body.children, [note]);
+  sameNodes(cards.children, [], 'the stand-in went with the card it stood for');
+  windows.back('an-links');
+  sameNodes(cards.children, [], 'a note has no place in the page to go back to');
+  assert.equal(windows.swap('an-links', element('div', pageDoc)), false, 'not out: nothing to swap');
+});
+
+await test('a card swapped before its window\'s page loaded is the one moved in', () => {
+  opened.length = 0;
+  const { windows } = panels();
+  const cards = element('div', pageDoc);
+  const first = element('div', pageDoc);
+  cards.append(first);
+  windows.popOut({ id: 'an-types', title: 'Connectivity by type · Analyses', node: first });
+  const second = element('div', pageDoc);
+  cards.children.length = 0;
+  first.parentNode = null;
+  cards.append(second);
+  const stand = element('div', pageDoc);
+  windows.swap('an-types', second, { standIn: stand });
+  sameNodes(cards.children, [second], 'nothing moves until the window\'s page is there');
+  windows.back('an-types');
+  sameNodes(cards.children, [second], '↩ before then leaves the card where it is');
+});
+
+await test('claim takes back a panel that is not a drawer, once, and front and the id lists say what is out', () => {
+  opened.length = 0;
+  const store = storage();
+  keepOut(store, ['display', 'an-density', 'an-links', 'readout']);
+  const { windows } = panels(store);
+  assert.deepEqual(windows.waitingIds('an-').sort(), ['an-density', 'an-links']);
+  const node = element('div', pageDoc);
+  const home = element('div', pageDoc);
+  home.append(node);
+  const asked = [];
+  const open = (restoring) => { asked.push(restoring); return windows.popOut({ id: 'display', title: 'Display & context', node, restoring }); };
+  assert.equal(windows.claim('display', open), true);
+  assert.deepEqual(asked, [true], 'opened as a window taken back');
+  assert.equal(opened[0].focused, 0, 'and not brought to the front');
+  assert.equal(windows.claim('display', open), false, 'only once');
+  assert.equal(windows.claim('markers', open), false, 'a panel that was not out stays in the page');
+  assert.deepEqual(windows.outIds(), ['display']);
+  assert.deepEqual(windows.outIds('an-'), []);
+  assert.equal(windows.front('display'), true);
+  assert.equal(opened[0].focused, 1);
+  assert.equal(windows.front('readout'), false, 'not out');
+  assert.deepEqual(keptOut(store).sort(), ['an-density', 'an-links', 'display', 'readout'], 'the ones still waiting are kept too');
+});
+
+await test('windowlookup finds an element in a panel\'s window after the page', async () => {
+  opened.length = 0;
+  const { byId } = await import(pathToFileURL(path.join(jsDir, 'windowlookup.js')).href);
+  const { windows } = panels();
+  const here = element('input', pageDoc);
+  pageDoc.byId.set('opt-invert', here);
+  assert.equal(byId('opt-invert'), here);
+  const node = element('div', pageDoc);
+  element('div', pageDoc).append(node);
+  windows.popOut({ id: 'display', title: 'Display & context', node });
+  mountByHand(opened[0], node, null);
+  const there = element('input', opened[0].document);
+  opened[0].document.byId.set('grad-delete', there);
+  assert.equal(byId('grad-delete'), there, 'gradientpanel.js finds its button in the window');
+  assert.equal(byId('nowhere'), null);
+  pageDoc.byId.delete('opt-invert');
 });
 
 if (failures) {

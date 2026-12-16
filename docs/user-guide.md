@@ -31,6 +31,27 @@ status line says so, and ⧉ opens the window again. Which panels were out is ke
 tab: a second tab of the site opens none of them. A window keeps its place and size for the
 next time. The 3D view, Render compare's panes and the Network's graph stay in the page.
 
+Since 2.110.0 the **Analyses cards** and the 3D render's own panels move out too:
+
+- **An Analyses card**: ⧉ at the end of its title moves the whole card into a window. On the
+  tab a dashed box keeps its place, with **⧉ Show** (its window to the front) and **↩ Back
+  here**; the card's button in the index brings its window to the front too. The card in the
+  window follows the cell the tab describes: focus another cell (in the cell list, the Cell
+  box or a click in the view) and the card is made again for it there, even while another
+  tab is shown, as the window is on screen. Only the cards in windows are filled then; the
+  rest are filled when the Analyses tab is shown. With no cell loaded, or a card that needs
+  more (Loaded cells needs two), the window says why and waits.
+- **Display & context**: ⧉ beside its button in the toolbar. While it is out, its button
+  brings the window to the front. ↩ puts it back closed, or open if it was.
+- **The readout**: ⧉ at the end of the readout line. In its window it still names the
+  annotation nearest the pointer as you move over the view, with its Viking place and
+  Location ID to copy (a right click types one, as over the view).
+- **The marker table**: ⧉ on its *Markers* line. In its window it lists the markers in their
+  colors; with nothing selected it says how to select an annotation.
+
+The readout and the marker table keep the 3D view's dark box in their windows, in either
+theme, as the markers' red, yellow and blue are chosen to read on it.
+
 **The size tier.** What fits on a screen depends on the screen's size and on the scaling
 the system and the browser apply: a 4K monitor at 200 % and a laptop at 100 % can both give
 the page 1,920 × 960 CSS px. The page measures its window in CSS px, which counts both,

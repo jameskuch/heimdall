@@ -1,12 +1,14 @@
 // The material editor in Display & context: pick a finish, drag its
 // properties with a live preview on the selected cells, save it to the shared
 // library under a name, apply it to cells.
+import { byId } from './windowlookup.js';
 import {
   DEFAULT_MATERIAL, MATERIAL_COLORS, MATERIAL_FIELDS, completeSpec, isPresetMaterial,
   materialNames, materialSpec, setMaterialLibrary, specForLibrary,
 } from './materials.js';
 
-const $ = (id) => document.getElementById(id);
+// Display & context may be in a window of its own (2.110.0): its controls are looked up there too.
+const $ = byId;
 
 /**
  * @param api      the API client (library, librarySave, libraryDelete)

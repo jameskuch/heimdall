@@ -6,6 +6,7 @@
 // colormaps with a colorbar, a micron scale bar, and the volume context the
 // MATLAB app drew: the fitted INL/GCL boundary sheets and the vasculature.
 
+import { byId } from './windowlookup.js';
 import {
   DEFAULT_COLORMAP, bandColors, colormapNames, colormapSample, isCustomGradient,
   isPreviewGradient, resolveColormap,
@@ -17,7 +18,8 @@ import {
   readPlacement, samePlacement, savedPlacements, scaledChipText, translationOnto, withTranslation,
 } from './placement.js';
 
-const $ = (id) => document.getElementById(id);
+// Display & context may be in a window of its own (2.110.0): its controls are looked up there too.
+const $ = byId;
 
 /** A context request's flattening as one string ('' for none): what a loaded sheet is kept by. */
 export function flatTag(flat) {

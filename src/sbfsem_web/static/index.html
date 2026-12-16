@@ -261,7 +261,7 @@
                selected, a row for each marker: red above the yellow selection,
                blue below it (app.js renderMarkerTable). -->
           <div class="readouts">
-          <div class="picked">
+          <div id="pick-readout" class="picked">
             <span id="pick-text">Point at a cell: the nearest annotation shows here</span>
             <span class="pick-sep" aria-hidden="true">|</span>
             <button id="pick-viking" class="pick-field" type="button"
@@ -272,6 +272,9 @@
             <span id="pick-shift-sep" class="pick-sep" aria-hidden="true" hidden>|</span>
             <span id="pick-shift" class="pick-shift" hidden></span>
             <input id="pick-input" class="pick-input" type="text" spellcheck="false" autocomplete="off" hidden>
+            <button id="pick-pop" class="overlay-pop" type="button"
+                    title="Open the readout in a window of its own: it follows the pointer there"
+                    aria-label="Open the readout in a window of its own">&#10697;</button>
           </div>
           <div id="marker-table" class="marker-table" hidden></div>
           <!-- Moving an annotation by hand (movecontrol.js builds it): where it is,
@@ -559,9 +562,15 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
         </section>
 
         <div id="render-tools" class="viewport-tools">
-          <button id="toggle-display" class="panel-toggle" data-fold="98" aria-expanded="false"
-                  title="Materials, colormaps, scale bar, boundaries, vessels, exact viewpoint and axis limits"><span
-                  class="caret">&#9656;</span> Display &amp; context</button>
+          <!-- Display & context, and since 2.110.0 its ⧉: a window of its own (popout.js). -->
+          <span class="quick-display" data-fold="98">
+            <button id="toggle-display" class="panel-toggle" type="button" aria-expanded="false"
+                    title="Materials, colormaps, scale bar, boundaries, vessels, exact viewpoint and axis limits"><span
+                    class="caret">&#9656;</span> Display &amp; context</button><button
+                    id="pop-display" class="panel-toggle pop-toggle" type="button"
+                    title="Open Display &amp; context in a window of its own"
+                    aria-label="Open Display &amp; context in a window of its own">&#10697;</button>
+          </span>
           <!-- Render options opens like Display & context, its ▸ the same; ⧉ beside
                it opens them in a window of their own (renderdock.js).  The render
                technique is the one setting reached for constantly, so it sits in

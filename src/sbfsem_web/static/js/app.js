@@ -91,7 +91,7 @@ import { fillDensityCard } from './density.js';
 import { fillCompareGroups, readCellGroups, setCellGroup } from './comparegroups.js';
 import { fillNetworkNumbersCard, fillReciprocalCard } from './connections.js';
 import { fillTypeConnectivityCard } from './typeconnectivity.js';
-import { ANALYSES, fillAnalysesHead, groupHeadings } from './analysesindex.js';
+import { ANALYSES, fillAnalysesHead, groupHeadings, indexEntries } from './analysesindex.js';
 import {
   cellsToLoad, csvFilename, labelOptions, matchesCsv, nextSort, sortMatches, typeText, withLabel,
 } from './searchtable.js';
@@ -1854,6 +1854,7 @@ function bindEvents() {
   // Display & context rises from the toolbar, and so do the render options (their
   // toggle is renderdock.js's): one at a time, each closing the other.
   $('toggle-display').addEventListener('click', () => togglePanel('toggle-display', 'panel-display'));
+  $('pop-display').addEventListener('click', () => popDisplay());
   // Neither climbs past the view's top: a toolbar wrapped into rows in a small window
   // leaves the view less than the 72 % of the window they may take, and they covered
   // the tabs (app.css .tool-panels, --panel-room).
@@ -1895,6 +1896,7 @@ function bindEvents() {
   $('clear-all').addEventListener('click', clearAllCells);
   initSidebarResizer();
   initPickReadout();
+  bindOverlayWindows();
   initCellList();
   initFullscreen();
   initToolRows();
@@ -2343,6 +2345,9 @@ async function loadFromSpec(text) {
 // -- state -----------------------------------------------------------------
 let analysesFor = null;   // analysesSignature() of what the Analyses tab shows
 let analysesRun = 0;      // the latest renderAnalyses; an older one stands down
+// Filled only for its cards in windows of their own while the tab was hidden (2.110.0): the
+// tab makes them all again when it is shown.
+let analysesPartial = false;
 // The Analyses tab's cards by fold name, `{ node, fold }`, for its index (2.108.0).
 const analysisCards = new Map();
 let openCompareWhenMade = false;   // Compare groups was asked for before Loaded cells made it
@@ -2368,9 +2373,18 @@ function tableSignature() {
   return `${key}|${record ? dataKey(record) : ''}|${$('table-cellonly').checked}`;
 }
 
+/**
+ * Whether the Analyses cards are to be made again: for the tab while it is shown, or for a
+ * card in a window of its own (2.110.0), which is on screen whatever tab is.
+ */
+function analysesWanted() {
+  if (state.view === 'stats') return analysesPartial || analysesSignature() !== analysesFor;
+  return !!panelWindows?.outIds('an-').length && analysesSignature() !== analysesFor;
+}
+
 /** Redraw what the open tab shows when what it was drawn from has changed. */
 function refreshOpenView() {
-  if (state.view === 'stats' && analysesSignature() !== analysesFor) renderAnalyses();
+  if (analysesWanted()) renderAnalyses();
   if (state.view === 'table' && tableSignature() !== tableFor) drawTable();
 }
 
@@ -7429,6 +7443,7 @@ let markerTableToken = 0;
  */
 /** The marker table folds to a line of its markers' dots (2.90.0); made once, kept per browser. */
 let markerFold = null;
+let markerHead = null;    // the fold's line and ⧉ (2.110.0)
 
 function markerFoldLine(host, slots) {
   if (!markerFold) {
@@ -7437,6 +7452,20 @@ function markerFoldLine(host, slots) {
     button.className = 'mk-fold';
     button.title = 'Fold or open the marker table. The outlined dot is the marker ↑ and ↓ move next.';
     markerFold = new Fold(host, { name: 'marker-table', button, open: 'regular spacious' });
+    // ⧉ (2.110.0): the table in a window of its own.
+    const pop = document.createElement('button');
+    pop.type = 'button';
+    pop.className = 'overlay-pop mk-pop';
+    pop.textContent = '⧉';
+    pop.title = 'Open the marker table in a window of its own';
+    pop.setAttribute('aria-label', pop.title);
+    pop.addEventListener('click', (event) => {
+      event.stopPropagation();
+      popMarkers();
+    });
+    markerHead = document.createElement('div');
+    markerHead.className = 'mk-head';
+    markerHead.append(button, pop);
   }
   const button = markerFold.button;
   const caret = document.createElement('span');
@@ -7452,7 +7481,7 @@ function markerFoldLine(host, slots) {
     return dot;
   });
   button.replaceChildren(caret, document.createTextNode(`Markers ${slots.length}`), ...dots);
-  return button;
+  return markerHead;
 }
 
 async function renderMarkerTable() {
@@ -7461,7 +7490,8 @@ async function renderMarkerTable() {
   const token = ++markerTableToken;
   const rows = markerRows(renderer.selection, renderer.markers);
   if (!rows.length) {
-    host.hidden = true;
+    // In a window of its own it stays, saying how to list one (2.110.0).
+    host.hidden = !panelWindows?.isOut('markers');
     host.replaceChildren();
     return;
   }
@@ -9315,7 +9345,7 @@ function activateView(view, { cell = null } = {}) {
   for (const panel of document.querySelectorAll('.view')) {
     panel.classList.toggle('active', panel.id === `view-${view}`);
   }
-  if (view === 'stats' && analysesSignature() !== analysesFor) renderAnalyses();
+  if (view === 'stats' && analysesWanted()) renderAnalyses();
   if (view === 'compare') fillCompareCells();
   if (view === 'network') { fillNetworkSources(); network.fit(); }
   if (view === 'connectivity') connectivity.loadedChanged(cell?.source ?? null);
@@ -9748,6 +9778,11 @@ function togglePanel(buttonId, panelId) {
 }
 
 function setPanelOpen(buttonId, panelId, open) {
+  // In a window of its own (2.110.0): opening it brings the window to the front.
+  if (panelId === 'panel-display' && panelWindows?.isOut('display')) {
+    if (open) panelWindows.front('display');
+    return;
+  }
   const panel = $(panelId);
   if (panel.hidden === !open) return;
   if (open) renderDock?.hide();
@@ -9758,6 +9793,68 @@ function setPanelOpen(buttonId, panelId, open) {
     display.readCamera();
     display.readLimits();
   }
+}
+
+// -- the 3D render's own panels in windows of their own (2.110.0) ----------------
+// Display & context (its ⧉ in the toolbar), the readout (its ⧉ at its end) and the
+// marker table (⧉ on its line) move into windows as the drawers do (popout.js), and a
+// reload of the page takes each back into its window.  The readout follows the pointer
+// there, and the marker table lists the markers there; both keep the view's dark box.
+
+/** Display & context in a window of its own, or its window brought to the front. */
+function popDisplay(restoring = false) {
+  if (panelWindows.front('display')) return true;
+  const panel = $('panel-display');
+  const wasOpen = !panel.hidden;
+  return panelWindows.popOut({
+    id: 'display', title: 'Display & context · 3D render', node: panel, restoring,
+    // Shown in its window; closed in the page's slot until it is there.
+    onMount: () => { panel.hidden = false; },
+    onChange: (out) => {
+      $('pop-display').setAttribute('aria-pressed', String(out));
+      panel.hidden = true;
+      if (out) {
+        markToggle($('toggle-display'), false);
+        display.readCamera();
+        display.readLimits();
+        return;
+      }
+      // Back as it was: open over the view if it was, the render options then put away.
+      if (wasOpen) setPanelOpen('toggle-display', 'panel-display', true);
+    },
+  });
+}
+
+/** The readout of the annotation nearest the pointer in a window of its own. */
+function popReadout(restoring = false) {
+  if (panelWindows.front('readout')) return true;
+  return panelWindows.popOut({ id: 'readout', title: 'Readout · 3D render', node: $('pick-readout'), restoring });
+}
+
+/** The marker table in a window of its own; it says so there while nothing is selected. */
+function popMarkers(restoring = false) {
+  if (panelWindows.front('markers')) return true;
+  const table = $('marker-table');
+  return panelWindows.popOut({
+    id: 'markers', title: 'Markers · 3D render', node: table, restoring,
+    // In its window it stays shown with nothing selected, and says how to list a marker (app.css).
+    onMount: () => { table.hidden = false; },
+    onChange: (out) => { if (!out) renderMarkerTable().catch(() => {}); },
+  });
+}
+
+function bindOverlayWindows() {
+  $('pick-pop').addEventListener('click', (event) => {
+    event.stopPropagation();
+    popReadout();
+  });
+  // Out when this tab last reloaded: back into their windows.
+  panelWindows.claim('display', popDisplay);
+  panelWindows.claim('readout', popReadout);
+  panelWindows.claim('markers', popMarkers);
+  // An Analyses card waits in its window, saying so, until the cells are read and the
+  // card is made again for the cell the tab describes (renderAnalyses, adoptPoppedCards).
+  for (const name of panelWindows.waitingIds('an-')) panelWindows.claim(name, (restoring) => popCard(name, restoring));
 }
 
 // -- video recording --------------------------------------------------------
@@ -10693,12 +10790,17 @@ async function renderAnalyses() {
   const container = $('analysis-cards');
   const record = selectedRecord();
   analysesFor = analysesSignature();
+  // The tab hidden, made for its cards in windows (2.110.0): only those are filled.
+  const partial = state.view !== 'stats';
+  analysesPartial = partial;
+  const wanted = (node) => !partial || !!panelWindows?.isOut(node.dataset.card);
   stopFollowing?.();
   container.replaceChildren();
   analysisCards.clear();
   drawAnalysesHead(record);
   if (!record) {
     container.innerHTML = '<p class="empty">Load a neuron to run analyses.</p>';
+    adoptPoppedCards();
     return;
   }
 
@@ -10739,6 +10841,7 @@ async function renderAnalyses() {
     branchCard, links, distances, densityCard, composition, reciprocal,
     groupHeading(headings.loaded, 'loaded'), ...(all ? [all] : []), network, byType,
   );
+  adoptPoppedCards();
 
   try {
     await fillAnalyses();
@@ -10749,7 +10852,6 @@ async function renderAnalyses() {
   }
 
   async function fillAnalyses() {
-    start(morphology);
     const fillMorphology = async () => {
       const m = await cellMetrics(record);
       if (superseded()) return;
@@ -10764,25 +10866,30 @@ async function renderAnalyses() {
       }
       morphology.append(howComputed());
     };
-    try { await fillMorphology(); } catch (error) { if (!superseded()) fail(error); }
+    if (wanted(morphology)) {
+      start(morphology);
+      try { await fillMorphology(); } catch (error) { if (!superseded()) fail(error); }
+    }
     if (superseded()) return;
 
-    if (all) {
+    if (all && wanted(all)) {
       start(all);
       fillLoadedCellsCard(all).catch((error) => { if (!superseded()) fail(error); });
     }
 
-    start(diameter);
-    try {
-      const result = await api.dendriteDiameter(record.source, record.id);
-      if (superseded()) return;
-      const holder = document.createElement('div');
-      diameter.append(holder);
-      barChart(holder, result.rows, {
-        xKey: 'distance', yKey: 'mean', binWidth: result.bin_width_um,
-        xLabel: 'Distance from soma (µm)', yLabel: 'Mean diameter (µm)', color: record.color,
-      });
-    } catch (error) { if (!superseded()) fail(error); }
+    if (wanted(diameter)) {
+      start(diameter);
+      try {
+        const result = await api.dendriteDiameter(record.source, record.id);
+        if (superseded()) return;
+        const holder = document.createElement('div');
+        diameter.append(holder);
+        barChart(holder, result.rows, {
+          xKey: 'distance', yKey: 'mean', binWidth: result.bin_width_um,
+          xLabel: 'Distance from soma (µm)', yLabel: 'Mean diameter (µm)', color: record.color,
+        });
+      } catch (error) { if (!superseded()) fail(error); }
+    }
     if (superseded()) return;
 
     // Segments between branch points, their orders, Sholl, the soma and its
@@ -10795,57 +10902,65 @@ async function renderAnalyses() {
       // Directions from the partners' somas need the partners loaded.
       loadPartners: (ids) => loadCells(ids.map((id) => ({ source: record.source, id }))),
     };
-    start(branchCard);
-    await fillBranchesCard(branchCard, record, {
-      api, volumeName,
-      chosenLocation: () => {
-        const chosen = renderer.selection;
-        return chosen?.kind === 'annotation' && chosen.key === record.key ? chosen.locationId : null;
-      },
-      // The Morphology card's field and branching, and the density card, leave the same axon out.
-      onAxonChange: () => {
-        metricsCache.delete(record.key);
-        fillMorphology().catch((error) => { if (!superseded()) fail(error); });
-        if (densityCard.isConnected && !densityCard.classList.contains('queued')) {
-          fillDensityCard(densityCard, record, densityOptions)
-            .catch((error) => { if (!superseded()) fail(error); });
-        }
-      },
-    });
+    if (wanted(branchCard)) {
+      start(branchCard);
+      await fillBranchesCard(branchCard, record, {
+        api, volumeName,
+        chosenLocation: () => {
+          const chosen = renderer.selection;
+          return chosen?.kind === 'annotation' && chosen.key === record.key ? chosen.locationId : null;
+        },
+        // The Morphology card's field and branching, and the density card, leave the same axon out.
+        onAxonChange: () => {
+          metricsCache.delete(record.key);
+          fillMorphology().catch((error) => { if (!superseded()) fail(error); });
+          if (densityCard.isConnected && !densityCard.classList.contains('queued')) {
+            fillDensityCard(densityCard, record, densityOptions)
+              .catch((error) => { if (!superseded()) fail(error); });
+          }
+        },
+      });
+    }
     if (superseded()) return;
 
     // getAllLinkedNeurons: every synapse, its partner, its position — the
     // table the lab exports from MATLAB, with the volume named in the file.
-    start(links);
-    await fillLinkedNeuronsCard(links, record, {
-      api, pick: pickStructure, volumeName, iplMethod: currentIplMethod(),
-      vikingOf: ([x, y, z]) => vikingFromUm({ x, y, z }, pickScale(record)),
-      // ↻ Viking is the row's Update first: the synapses as Viking has them now.
-      updateCell: async () => {
-        await refetchCell(record);
-        return state.neurons.get(record.key) ?? record;
-      },
-    });
+    if (wanted(links)) {
+      start(links);
+      await fillLinkedNeuronsCard(links, record, {
+        api, pick: pickStructure, volumeName, iplMethod: currentIplMethod(),
+        vikingOf: ([x, y, z]) => vikingFromUm({ x, y, z }, pickScale(record)),
+        // ↻ Viking is the row's Update first: the synapses as Viking has them now.
+        updateCell: async () => {
+          await refetchCell(record);
+          return state.neurons.get(record.key) ?? record;
+        },
+      });
+    }
     if (superseded()) return;
 
     // How far each synapse is from the soma, the first branch point or a chosen
     // annotation, by synapse type and partner (2026-12-10, a paper revision).
-    start(distances);
-    await fillSynapseDistanceCard(distances, record, {
-      api, volumeName, iplMethod: currentIplMethod,
-      // The annotation chosen in the 3D view (the red marker), if it is on this cell.
-      chosenLocation: () => {
-        const chosen = renderer.selection;
-        return chosen?.kind === 'annotation' && chosen.key === record.key ? chosen.locationId : null;
-      },
-    });
+    if (wanted(distances)) {
+      start(distances);
+      await fillSynapseDistanceCard(distances, record, {
+        api, volumeName, iplMethod: currentIplMethod,
+        // The annotation chosen in the 3D view (the red marker), if it is on this cell.
+        chosenLocation: () => {
+          const chosen = renderer.selection;
+          return chosen?.kind === 'annotation' && chosen.key === record.key ? chosen.locationId : null;
+        },
+      });
+    }
     if (superseded()) return;
 
     // Synapses per µm of dendrite, by group, path distance and IPL depth, the
     // top-down maps, and each synapse's direction from a soma with the Rayleigh
     // test (2.97.0; the analysis plan's A2 and A6).
-    start(densityCard);
-    await fillDensityCard(densityCard, record, densityOptions);
+    if (wanted(densityCard)) {
+      start(densityCard);
+      await fillDensityCard(densityCard, record, densityOptions);
+    }
     if (superseded()) return;
 
     // What the cell's inputs and outputs connect to, in counts and shares, by
@@ -10853,25 +10968,33 @@ async function renderAnalyses() {
     // review's most reported number), with every loaded cell side by side.
     const loadedCells = () => [...state.neurons.values()]
       .map((r) => ({ source: r.source, id: r.id, label: r.label || '' }));
-    start(composition);
-    await fillCompositionCard(composition, record, {
-      api, volumeName, pick: pickStructure, loadedCells, iplMethod: currentIplMethod,
-    });
+    if (wanted(composition)) {
+      start(composition);
+      await fillCompositionCard(composition, record, {
+        api, volumeName, pick: pickStructure, loadedCells, iplMethod: currentIplMethod,
+      });
+    }
     if (superseded()) return;
 
     // The library's reciprocal synapses (MATLAB's ReciprocalSynapses) and the
     // Network tab's network in numbers, with MATLAB's Pajek file (2.91.0).
-    start(reciprocal);
-    await fillReciprocalCard(reciprocal, record, { api, volumeName, pick: pickStructure });
+    if (wanted(reciprocal)) {
+      start(reciprocal);
+      await fillReciprocalCard(reciprocal, record, { api, volumeName, pick: pickStructure });
+    }
     if (superseded()) return;
-    start(network);
-    await fillNetworkNumbersCard(network, record, { api, volumeName, loadedCells, pick: pickStructure });
+    if (wanted(network)) {
+      start(network);
+      await fillNetworkNumbersCard(network, record, { api, volumeName, loadedCells, pick: pickStructure });
+    }
     if (superseded()) return;
 
     // Type x type connectivity, convergence and divergence, and the partners the
     // loaded cells share (2.107.0; the analysis plan's B1 to B3).
-    start(byType);
-    await fillTypeConnectivityCard(byType, record, { api, volumeName, loadedCells, pick: pickStructure });
+    if (wanted(byType)) {
+      start(byType);
+      await fillTypeConnectivityCard(byType, record, { api, volumeName, loadedCells, pick: pickStructure });
+    }
   }
 }
 
@@ -10935,6 +11058,8 @@ function drawAnalysesHead(record) {
  */
 function goToAnalysis(name) {
   const entry = ANALYSES.find((a) => a.name === name);
+  // A card in a window of its own (2.110.0): its window comes to the front.
+  if (entry && panelWindows?.front(entry.within ?? name)) return;
   const host = entry && analysisCards.get(entry.within ?? name);
   if (!host) return;
   host.fold.set(true);
@@ -11574,9 +11699,100 @@ function card(title, fold = null) {
   node.append(h);
   if (fold) {
     node.dataset.card = fold.name;
+    node.dataset.title = title;
     analysisCards.set(fold.name, { node, fold: foldCard(node, fold) });
+    addCardPop(node, fold.name);
   }
   return node;
+}
+
+// -- Analyses cards in windows of their own (2.110.0) -----------------------------
+// A card's ⧉ moves the whole card into a window; a stand-in keeps its place on the tab,
+// with ⧉ (to the front) and ↩.  The cards are made again for each cell the tab describes:
+// a card in a window is replaced there by the one made for the new cell (`adoptPoppedCards`),
+// or by a note while there is none (no cell, or Loaded cells with one), and it is filled
+// even while the tab is hidden, as it is on screen (analysesWanted).
+
+/** The ⧉ at the end of a card's title. */
+function addCardPop(node, name) {
+  if (!panelWindows) return;
+  const head = node.firstElementChild;
+  head.classList.add('card-head');
+  const pop = document.createElement('button');
+  pop.type = 'button';
+  pop.className = 'card-pop icon-btn';
+  pop.textContent = '⧉';
+  pop.title = 'Open this card in a window of its own: it follows the cell the Analyses tab describes';
+  pop.setAttribute('aria-label', 'Open this card in a window of its own');
+  pop.addEventListener('click', () => popCard(name));
+  head.append(pop);
+}
+
+/** What a card's window is called: the analysis's name and the tab's. */
+const analysisWindowTitle = (name) => `${ANALYSES.find((a) => a.name === name)?.label ?? name} · Analyses`;
+
+/** Card `name` in a window of its own, or its window brought to the front. */
+function popCard(name, restoring = false) {
+  if (panelWindows.front(name)) return true;
+  const made = analysisCards.get(name);
+  return panelWindows.popOut({
+    id: name, title: analysisWindowTitle(name), restoring,
+    node: made?.node ?? analysisNote(name),
+    standIn: made ? cardStandIn(made.node, name) : null,
+  });
+}
+
+/** A card's place on the tab while it is in a window: its title, ⧉ and ↩. */
+function cardStandIn(node, name) {
+  const stand = document.createElement('div');
+  stand.className = 'card card-out';
+  if (node.classList.contains('wide')) stand.classList.add('wide');
+  stand.dataset.cardOut = name;
+  const h = document.createElement('h3');
+  h.textContent = node.dataset.title || analysisWindowTitle(name);
+  const line = document.createElement('div');
+  line.className = 'card-out-line';
+  const note = document.createElement('span');
+  note.className = 'muted';
+  note.textContent = 'In a window of its own';
+  const front = document.createElement('button');
+  front.type = 'button';
+  front.textContent = '⧉ Show';
+  front.title = 'Bring its window to the front';
+  front.addEventListener('click', () => panelWindows.front(name));
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.textContent = '↩ Back here';
+  back.title = 'Put the card back on the tab and close its window';
+  back.addEventListener('click', () => panelWindows.back(name));
+  line.append(note, front, back);
+  stand.append(h, line);
+  return stand;
+}
+
+/** What a card's window shows while the tab has no such card: why, from the index. */
+function analysisNote(name) {
+  const entry = indexEntries(state.neurons.size).find((e) => e.name === name);
+  const node = document.createElement('div');
+  node.className = 'card card-note';
+  const h = document.createElement('h3');
+  h.textContent = entry?.label ?? name;
+  const p = document.createElement('p');
+  p.textContent = !entry || entry.ready
+    ? 'Waiting for the cells: the card is made for the cell the Analyses tab describes.'
+    : `${entry.why}: the card is made for the cell the Analyses tab describes.`;
+  node.append(h, p);
+  return node;
+}
+
+/** The cards just made, put in the windows of those that are out (or a note where none was made). */
+function adoptPoppedCards() {
+  if (!panelWindows) return;
+  for (const name of panelWindows.outIds('an-')) {
+    const made = analysisCards.get(name);
+    if (made) panelWindows.swap(name, made.node, { standIn: cardStandIn(made.node, name) });
+    else panelWindows.swap(name, analysisNote(name));
+  }
 }
 
 /** Key/value rows; a third element is the definition, shown on hover. */

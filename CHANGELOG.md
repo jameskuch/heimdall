@@ -76,6 +76,39 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.110.0 — 2026-12-16
+
+### The Analyses cards and the 3D render's Display & context, readout and marker table in windows of their own
+
+What 2.109.0 left out, at the user's word ("do both").
+
+- **Every Analyses card has a ⧉** at the end of its title: the whole card moves into a window, and a
+  dashed box keeps its place on the tab with **⧉ Show** and **↩ Back here** (its index button brings
+  the window to the front). The tab makes its cards again for each cell it describes; a card in a
+  window is replaced there by the one made for the new cell, so it follows the focus, and it is filled
+  even while another tab is shown, as the window is on screen. Only the cards in windows are filled
+  then; the others wait for the tab to be shown. With no cell, or a card that needs more cells, the
+  window says why and waits.
+- **Display & context**: ⧉ beside its toolbar button; while it is out the button brings the window to
+  the front, and ↩ puts it back as it was (open or closed). Its colormap and material editors work
+  there: `display.js`, `gradientpanel.js` and `materialpanel.js` look their controls up through
+  `windowlookup.js`, which asks the panels' windows after the page.
+- **The readout** (⧉ at its end) and **the marker table** (⧉ on its *Markers* line): the readout
+  follows the pointer from its window, and the table lists the markers there, saying how to select an
+  annotation while nothing is. Both keep the 3D view's dark box in either theme.
+- A reload takes each of them back into its window, as the drawers since 2.109.0; a card's window says
+  it waits until the cells are restored and the card is made again.
+- **Fixed:** in the light theme the marker table's column names sat in white boxes and could hardly be
+  read (the page's table-head color over the view's dark box).
+- `popout.js`: `popOut` takes a `standIn` (a card's place on the tab) and `onMount`, `swap` puts a card
+  made again in its window, `claim` takes back a window after a reload for a panel that is not a
+  drawer. Tests: `tests/js/test_popout.mjs` (14 cases); `tools/check_app.py --only panelcards` (18
+  checks with real windows: Light background ticked in the window, the readout naming the annotation
+  under the pointer, the markers, a card following the focus with the tab hidden, a reload).
+  `panels`, `analysesindex`, `twod`, `sheets`, `volume`, `hold`, `graphapp`, `blind`,
+  `check_contextmenu.py --only markers`, `check_renderdock.py` and `check_renderer.py --only
+  undo,placement` pass unchanged.
+
 ## 2.109.2 — 2026-12-16
 
 ### The finest size the estimate names passes the voxel limit, also when the size asked for fits

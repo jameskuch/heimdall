@@ -20,9 +20,16 @@
 // site opens none of them; each window closes itself if no page takes it back within
 // 30 s, and at once when its tab has closed (panel-window.html).  Its place and size are
 // kept per panel.
+//
+// Since 2.110.0 a panel need not be a drawer: an Analyses card and the 3D render's
+// Display & context, readout and marker table move out too (`popOut` with a `standIn`, the
+// card's place in the page while it is out, and `claim` for the reload).  A card made
+// again for another cell takes the place of the one in the window (`swap`).  Modules
+// whose controls may be in a window find them through windowlookup.js, which asks here.
 
 import { bindHelp, hideHelp } from './helphover.js';
 import { storedGeometry, windowFeatures, windowGeometry } from './renderdock.js';
+import { addFinder } from './windowlookup.js';
 
 export const PANEL_PAGE = '/static/panel-window.html';
 /** A panel window's last place and size, per panel: `sbfsem:panel-window:<id>`. */
@@ -81,11 +88,13 @@ export class PanelWindows {
     this.taskbar = taskbar;
     this.onBlocked = onBlocked;
     this.store = store;
-    this.out = new Map();     // id -> { id, win, node, home, before, title, button, onChange, timer }
+    // id -> { id, win, node, home, before, standIn, title, button, onChange, timer }
+    this.out = new Map();
     // Out when the tab's last page left: each is taken back as its panel is made (attach), for
     // as long as its window waits; a panel made later (a tab not yet opened) opens in the page.
     this.waiting = new Set(keptOut(store));
     this.restoreUntil = Date.now() + restoreMs;
+    addFinder((id) => this.find(id));
     // The page is going (a reload, the server's reload banner, the tab closing): each window
     // is left open for the page that loads next to take back, and says it waits for it.  Its
     // own page closes it when this tab has gone or nobody took it back (panel-window.html).
@@ -112,6 +121,31 @@ export class PanelWindows {
   }
 
   isOut(id) { return this.out.has(id); }
+
+  /** The ids of the panels out now whose id starts `prefix`. */
+  outIds(prefix = '') { return [...this.out.keys()].filter((id) => id.startsWith(prefix)); }
+
+  /** The ids still waiting to be taken back into their windows whose id starts `prefix`. */
+  waitingIds(prefix = '') {
+    return Date.now() < this.restoreUntil ? [...this.waiting].filter((id) => id.startsWith(prefix)) : [];
+  }
+
+  /** Bring panel `id`'s window to the front; false when it is not out. */
+  front(id) {
+    const entry = this.out.get(id);
+    if (!entry) return false;
+    try { entry.win.focus(); } catch { /* closing */ }
+    return true;
+  }
+
+  /**
+   * Take back panel `id`'s window if this tab's last page left it out and it still waits:
+   * `open(true)` moves the panel in (popOut with `restoring`).  False when it does not wait.
+   */
+  claim(id, open) {
+    if (!this.waiting.delete(id) || Date.now() >= this.restoreUntil) return false;
+    return open(true);
+  }
 
   /** The element with `id` in one of the panels' windows (app.js's `$()` looks here last). */
   find(id) {
@@ -144,7 +178,7 @@ export class PanelWindows {
       onChange: (out) => { drawer.markPopped(out); onChange(out); },
     });
     drawer.enablePop({ onPop: () => open(), onBack: () => this.back(id) });
-    if (this.waiting.delete(id) && Date.now() < this.restoreUntil) open(true);
+    this.claim(id, open);
     return drawer;
   }
 
@@ -152,15 +186,21 @@ export class PanelWindows {
    * Move `node` (a drawer's body) into a window titled `title`; `onChange(out)` after it
    * moves either way.  False when the browser refused the window.  A panel already out
    * has its window brought to the front.  `restoring`: the page is taking back a window
-   * its tab had open, as it loads.
+   * its tab had open, as it loads.  `standIn` (an Analyses card's) takes the node's place
+   * in the page while it is out; without one the place stays empty, as a drawer's body's.
+   * A node with no place in the page (a note) is let go when its window closes.
+   * `onMount()` once it is in the window (the page's `[hidden]` is !important, so a panel
+   * hidden in the page is shown there by this).
    */
-  popOut({ id, title, node, onChange = () => {}, restoring = false }) {
+  popOut({ id, title, node, onChange = () => {}, restoring = false, standIn = null, onMount = null }) {
     const had = this.out.get(id);
     if (had) { had.win.focus(); return true; }
     const kept = storedGeometry(read(PANEL_GEOMETRY_KEY + id));
     const rect = node.getBoundingClientRect();
     const first = {
-      width: Math.max(480, Math.round(rect.width) + 32), height: Math.max(360, Math.min(900, Math.round(rect.height) + 80)),
+      // A panel hidden in the page (Display & context closed, a note) has no size to go by.
+      width: Math.max(480, Math.round(rect.width) + 32),
+      height: Math.max(360, Math.min(900, rect.height ? Math.round(rect.height) + 80 : 640)),
       left: Math.round(window.screenX + 60), top: Math.round(window.screenY + 80),
     };
     let win = null;
@@ -176,7 +216,9 @@ export class PanelWindows {
       if (kept) { try { win.resizeTo(kept.width, kept.height); win.moveTo(kept.left, kept.top); } catch { /* refused */ } }
       win.location.replace(PANEL_PAGE);
     }
-    const entry = { id, win, node, home: node.parentNode, before: node.nextSibling, title, onChange, button: null, timer: 0 };
+    const entry = {
+      id, win, node, home: node.parentNode, before: node.nextSibling, standIn, title, onChange, onMount, button: null, timer: 0,
+    };
     this.out.set(id, entry);
     this.remember();
     const started = Date.now();
@@ -212,6 +254,32 @@ export class PanelWindows {
     item.append(front, home);
     this.taskbar.append(item);
     return item;
+  }
+
+  /**
+   * Show `node` in panel `id`'s window in place of what it shows (an Analyses card made
+   * again for another cell, or a note while there is none): `standIn` takes `node`'s place
+   * in the page, and the one before is let go.  False when the panel is not out.
+   */
+  swap(id, node, { standIn = null } = {}) {
+    const entry = this.out.get(id);
+    if (!entry || entry.node === node) return false;
+    const old = entry.node;
+    const mounted = this.mounted(entry);
+    entry.standIn?.remove();
+    Object.assign(entry, { node, standIn, home: null, before: null });
+    // Not in the window yet: its page is still loading, and `mount` moves the new one in.
+    if (mounted && old.parentNode) {
+      if (standIn && node.parentNode) node.parentNode.insertBefore(standIn, node);
+      old.parentNode.insertBefore(node, old);
+      old.remove();
+    }
+    return true;
+  }
+
+  /** Whether the panel is in its window already, not waiting for the window's page. */
+  mounted({ node, win }) {
+    try { return node.ownerDocument === win.document; } catch { return false; }
   }
 
   /** The window closed, or its page loaded: take the panel home, or move it in. */
@@ -267,7 +335,10 @@ export class PanelWindows {
     home.title = 'Put this panel back where it was in the page, and close this window';
     home.addEventListener('click', () => this.back(id));
     head.append(h, home);
+    // An Analyses card leaves its stand-in in the page: its title and the way back.
+    if (entry.standIn && node.parentNode && !entry.standIn.parentNode) node.parentNode.insertBefore(entry.standIn, node);
     doc.body.append(head, node);
+    entry.onMount?.(node);
     bindHelp(win);
     // A window taken back after a reload waits no longer (panel-window.html).
     try { win.pwAdopted?.(); } catch { /* its page is older than 2.109.0 */ }
@@ -285,8 +356,10 @@ export class PanelWindows {
     this.remember();
     clearInterval(entry.timer);
     hideHelp();
-    const { home, before, node, win } = entry;
-    if (home) home.insertBefore(node, before && before.parentNode === home ? before : null);
+    const { home, before, node, win, standIn } = entry;
+    if (standIn?.parentNode) standIn.parentNode.insertBefore(node, standIn);
+    else if (home) home.insertBefore(node, before && before.parentNode === home ? before : null);
+    standIn?.remove();
     entry.button?.remove();
     if (close && win && !win.closed) win.close();
     entry.onChange(false);
