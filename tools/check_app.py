@@ -5022,6 +5022,120 @@ OUTLINE_ROWS = """[...document.querySelectorAll('#correction-log .settings-outli
                     cells: [...tr.children].map((td) => td.textContent) }))"""
 
 
+def panels(c: Chrome, r: Report, ctx):
+    r.start("panels: every drawer can move into a window of its own, with its button and ↩ along the bottom, "
+            "and goes back into it after a reload (2.109.0, the layout audit's stage 5)")
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    count = js(c, """(() => { const all = [...document.querySelectorAll('.view .drawer[data-drawer]')];
+        return { drawers: all.length,
+                 popping: all.filter((d) => d.querySelector(':scope > .drawer-bar > .drawer-pop')).length }; })()""")
+    r.check('every drawer of the page has a ⧉', count['drawers'] >= 8 and count['popping'] == count['drawers'], count)
+
+    # The Stratification statistics: out, the bar along the bottom, ↩ on its tab, and $() finding it.
+    js(c, "document.querySelector('[data-view=strata]').click()")
+    c.settle(1)
+    stats = "document.querySelector('[data-drawer=\"strata-stats\"]')"
+    real_click(c, f"{stats}.querySelector('.drawer-pop')")
+    out = c.wait_for("!document.getElementById('strata-stats-rows')"
+                     " && !!document.querySelector('#taskbar [data-panel=\"strata-stats\"]')", 15)
+    win = "window.open('', 'sbfsem-panel-strata-stats')"
+    inside = js(c, f"""(() => {{ const w = {win}; return {{ path: w.location.pathname, title: w.document.title,
+        rows: !!w.document.getElementById('strata-stats-rows'), back: !!w.document.querySelector('.panel-window-back'),
+        head: w.document.querySelector('.panel-window-head h2')?.textContent }}; }})()""")
+    r.check('⧉ moves the statistics into a window of its own, titled by the panel and its tab, with ↩ in its head',
+            bool(out) and inside['path'] == '/static/panel-window.html' and inside['rows'] and inside['back']
+            and inside['head'] == 'Statistics · Stratification', inside)
+    bar = js(c, f"""(() => {{ const s = {stats}; const vis = (e) => !!e && !e.hidden && e.getClientRects().length > 0;
+        const item = document.querySelector('#taskbar [data-panel="strata-stats"]');
+        return {{ note: vis(s.querySelector('.drawer-out')), back: vis(s.querySelector('.drawer-back')),
+                 buttons: item ? [...item.querySelectorAll('button')].map((b) => b.textContent) : [],
+                 kept: sessionStorage.getItem('sbfsem:panel-windows-out') }}; }})()""")
+    r.check('its bar on the tab says it is in a window of its own and offers ↩; the bottom bar has its title and ↩',
+            bar['note'] and bar['back'] and bar['buttons'] == ['⧉ Statistics · Stratification', '↩']
+            and 'strata-stats' in (bar['kept'] or ''), bar)
+    load(c, ctx.cell, mesh=False)
+    js(c, "document.getElementById('strata-refresh').click()")
+    filled = c.wait_for(f"{win}.document.querySelectorAll('#strata-stats-rows tr').length >= 1", 60)
+    r.check('Compute with a cell loaded fills the table in the window (the page finds its ids there)', bool(filled))
+    real_click(c, f"{stats}.querySelector('.drawer-back')")
+    home = c.wait_for("!!document.getElementById('strata-stats-rows')"
+                      " && !document.querySelector('#taskbar [data-panel]')", 10)
+    r.check('↩ on its tab brings it back, its button gone and nothing kept',
+            bool(home) and not js(c, "sessionStorage.getItem('sbfsem:panel-windows-out')"))
+
+    # The Connectivity query: a control changed in the window is heard by the page.
+    js(c, "document.querySelector('[data-view=connectivity]').click()")
+    c.settle(1)
+    query = "document.querySelector('[data-drawer=\"cx-query\"]')"
+    real_click(c, f"{query}.querySelector('.drawer-pop')")
+    c.wait_for("!document.getElementById('cx-hops')", 15)
+    js(c, """(() => { const h = window.open('', 'sbfsem-panel-cx-query').document.getElementById('cx-hops');
+        h.value = '4'; h.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+    c.settle(1)
+    summary = js(c, f"{query}.querySelector('.drawer-summary').textContent")
+    r.check('the query in its window: a change of hops there is read by the page', '4 hops' in summary, summary)
+    real_click(c, "document.querySelector('#taskbar [data-panel=\"cx-query\"] .taskbar-back')")
+    r.check('↩ along the bottom brings it back', bool(c.wait_for("!!document.getElementById('cx-hops')", 10)))
+
+    # A Settings section, and every one of them, can move out.
+    js(c, "document.querySelector('[data-view=settings]').click()")
+    c.wait_for("document.querySelectorAll('.settings-section').length >= 5", 15)
+    c.settle(1)
+    sec = js(c, """(() => { const all = [...document.querySelectorAll('.settings-section')];
+        return [all.length, all.filter((d) => d.querySelector(':scope > .drawer-bar > .drawer-pop')).length]; })()""")
+    r.check('every Settings section has a ⧉', sec[0] >= 5 and sec[0] == sec[1], sec)
+
+    # Refused: the next page puts a panel the browser will not open again in the page, and says so.
+    # (This headless Chrome opens a window as a page loads, so the refusal is a stand-in.)
+    js(c, "sessionStorage.setItem('sbfsem:panel-windows-out', JSON.stringify(['strata-stats']))")
+    guard = c.send('Page.addScriptToEvaluateOnNewDocument',
+                   source="if (location.pathname === '/') window.open = () => null;")
+    try:
+        boot(c, ctx.url, keep=True)
+        said = c.wait_for("/did not open it again/.test(document.getElementById('status').textContent)", 15)
+        r.check('a panel the browser will not open again after a reload is in the page, and the status line says so',
+                bool(said) and js(c, "!!document.getElementById('strata-stats-rows')")
+                and not js(c, "sessionStorage.getItem('sbfsem:panel-windows-out')"),
+                js(c, "document.getElementById('status').textContent"))
+    finally:
+        with suppress(Exception):
+            c.send('Page.removeScriptToEvaluateOnNewDocument', identifier=(guard or {}).get('identifier'))
+
+    # Allowed: the windows go back to their panels after a reload, Settings' too.
+    a = Chrome(find_chrome(ctx.chrome), 1440, 900,
+               preferences={'profile': {'default_content_setting_values': {'popups': 1}}})
+    try:
+        boot(a, ctx.url)
+        _dismiss_offer(a)
+        js(a, "document.querySelector('[data-view=strata]').click()")
+        a.settle(1)
+        real_click(a, f"{stats}.querySelector('.drawer-pop')")
+        a.wait_for("!document.getElementById('strata-stats-rows')", 15)
+        js(a, "document.querySelector('[data-view=settings]').click()")
+        a.wait_for("!!document.querySelector('[data-drawer=\"settings-server\"] .drawer-pop')", 15)
+        a.settle(2)     # the tab lays out as its sections fill
+        real_click(a, "document.querySelector('[data-drawer=\"settings-server\"] .drawer-pop')")
+        a.wait_for("!document.querySelector('.settings-server-body')", 15)
+        boot(a, ctx.url, keep=True)
+        back = a.wait_for("!document.getElementById('strata-stats-rows') && !document.querySelector('.settings-server-body')"
+                          " && document.querySelectorAll('#taskbar [data-panel]').length === 2", 30)
+        there = js(a, """(() => { const w = window.open('', 'sbfsem-panel-strata-stats');
+            const s = window.open('', 'sbfsem-panel-settings-server');
+            return { rows: !!w.document.getElementById('strata-stats-rows'), waiting: w.document.body.className,
+                     server: (s.document.querySelector('.settings-server-body')?.textContent || '').trim().length }; })()""")
+        r.check('pop-ups allowed: after a reload both panels are back in their windows, Settings\' filled',
+                bool(back) and there['rows'] and there['waiting'] == 'panel-window' and there['server'] > 20, there)
+        js(a, "window.open('', 'sbfsem-panel-settings-server').document.querySelector('.panel-window-back').click()")
+        home = a.wait_for("!!document.querySelector('.settings-server-body')"
+                          " && document.querySelectorAll('#taskbar [data-panel]').length === 1", 10)
+        r.check('↩ in the window\'s own head brings its panel back and closes it',
+                bool(home) and not js(a, "!!document.querySelector('#taskbar [data-panel=\"settings-server\"]')"))
+    finally:
+        a.close()
+
+
 def correctionlog(c: Chrome, r: Report, ctx):
     r.start('correctionlog: the Settings tab says Viking no longer runs the curve fit, a line per cell with its time, '
             'saved as .txt and .csv, in a window of its own')
@@ -5716,11 +5830,9 @@ def locate(c: Chrome, r: Report, ctx):
     status = js(c, "document.getElementById('status').textContent")
     r.check('the status line says what is selected', status.startswith(f'Selected: Annotation {ids[1]} '), status)
 
-    # The cell's annotations hidden: a ring at the annotation's radius, still.
-    js(c, """(() => { const box = [...document.querySelectorAll('.cell-panel label.check')]
-        .find((l) => l.textContent.trim() === 'Show annotations')?.querySelector('input');
-      if (box && box.checked) box.click(); return true; })()""")
-    c.wait_for(f'!window.sbfsem.renderer.discs.has({json.dumps(key)})', 10)
+    # The cell's annotations hidden: a ring at the annotation's radius, still.  (They are shown
+    # on a first load since 2.103.0, so the cell panel's switch is ticked off for this.)
+    hide_annotations(c, key)
     got = typed(c, ids[0])
     sel = js(c, SELECTED)
     r.check('with the cell\'s annotations hidden it is drawn all the same',
@@ -6569,6 +6681,24 @@ SKELETON_COVERED = """((key, limit) => { const R = window.sbfsem.renderer; R.web
   return out; })"""
 
 
+def hide_annotations(c: Chrome, key: str) -> bool:
+    """Untick the cell panel's Show annotations, opening the panel and its sections first.
+
+    A cell's first load shows its annotations since 2.103.0, and a click near a ring names
+    the ring (2.87.0), so a check of what a click on the surface or skeleton names hides them.
+    """
+    if not js(c, "!!document.querySelector('.cell-panel')"):
+        chev = c.center(f'.neuron-item[data-key="{key}"] .chev')
+        c.click(chev[0], chev[1])
+        c.wait_for("!!document.querySelector('.cell-panel')", 10)
+    js(c, """(() => { document.querySelectorAll('.cell-panel .section-head[aria-expanded="false"]')
+        .forEach((e) => e.click());
+      const box = [...document.querySelectorAll('.cell-panel label.check')]
+        .find((l) => l.textContent.trim() === 'Show annotations')?.querySelector('input');
+      if (box && box.checked) box.click(); })()""")
+    return bool(c.wait_for(f'!window.sbfsem.renderer.discs.has({json.dumps(key)})', 10))
+
+
 def skelthrough(c: Chrome, r: Report, ctx):
     r.start("skelthrough: the Skeleton section's Through the surface")
     R = 'window.sbfsem.renderer'
@@ -6585,6 +6715,7 @@ def skelthrough(c: Chrome, r: Report, ctx):
         .forEach((e) => e.click()); const s = %s;
         const b = s && s.querySelector('input[type=checkbox]'); if (b && !b.checked) b.click(); })()""" % section)
     drawn = c.wait_for(f'{R}.skeletons.has({k})', 60)
+    hide_annotations(c, key)
     c.settle(2)
     # The case asked for: the cell 100 % opaque.
     js(c, f"""(() => {{ const rec = {STATE}.neurons.get({k}); rec.opacity = 1;
@@ -7786,6 +7917,7 @@ SECTIONS = {
     'helpmovie': helpmovie,
     'settings': settings,
     'correctionlog': correctionlog,
+    'panels': panels,
     'shiftpulls': shiftpulls,
     'visualizations': visualizations,
     'locate': locate,
@@ -7860,8 +7992,11 @@ def main() -> int:
                 with suppress(Exception):
                     page.emulate('mac', 1440, 900)
         report.start('the page')
-        thrown = [e['params']['exceptionDetails'].get('text', '') for e in page.events
-                  if e.get('method') == 'Runtime.exceptionThrown']
+        details = [e['params']['exceptionDetails'] for e in page.events
+                   if e.get('method') == 'Runtime.exceptionThrown']
+        # What was thrown and where, not only "Uncaught".
+        thrown = [' '.join(filter(None, [d.get('text', ''), (d.get('exception') or {}).get('description', '')[:200],
+                                         d.get('url', ''), str(d.get('lineNumber', ''))])) for d in details]
         report.check('nothing was thrown', not thrown, thrown[:3])
     finally:
         page.close()

@@ -148,7 +148,10 @@ import {
 let renderDock = null;
 /** What the render options' window coming back has to say once the page has started. */
 let dockNote = '';
-const $ = (id) => document.getElementById(id) ?? renderDock?.doc().getElementById(id) ?? null;
+// Panels moved into windows of their own (popout.js): their ids are looked for there last.
+let panelWindows = null;
+const $ = (id) => document.getElementById(id) ?? renderDock?.doc().getElementById(id)
+  ?? panelWindows?.find(id) ?? null;
 const statusEl = $('status');
 // What a Closed curve or Hybrid build would cost, as the server estimates it
 // before building: the cost chip reads it, and every build of an outline method
@@ -280,7 +283,6 @@ let connectivity;
 let settings;     // the Settings tab's debug tools (settings.js)
 let tabStrip = null;   // the tab row on one line, the rest in its » menu (tabstrip.js)
 let statusBar = null;  // the bar along the bottom (statusbar.js)
-let panelWindows = null;   // panels moved into windows of their own (popout.js)
 // The size tier (layout.js), on <html> as data-density before any panel is made, so the
 // panels start open or folded for it (drawer.js `openAt`).  A change of tier opens or
 // folds the panels a person has not set, and says so on the status bar's chip.
@@ -928,6 +930,7 @@ async function boot() {
   network.onHover = (text) => { $('net-hover').textContent = text; };
   connectivity = new ConnectivityView({
     api,
+    lookup: $,
     records: () => [...state.neurons.values()],
     pick: pickStructure,
     fail,
@@ -990,6 +993,8 @@ async function boot() {
     cellList: () => cellsPanel,
     panels: panelWindows,
   });
+  // A Settings section in a window of its own before this tab reloaded goes back into it now.
+  if (panelWindows.awaits('settings-')) settings.prepare().catch(() => {});
 
   try {
     const volumes = await api.volumes();
@@ -6030,7 +6035,9 @@ function stampedUser() {
 function initStatusBar() {
   panelWindows = new PanelWindows({
     taskbar: $('taskbar'),
-    onBlocked: (title) => flareStatus(`The browser did not open a window for ${title}: allow pop-ups for this site`),
+    onBlocked: (title, why) => flareStatus(why === 'restore'
+      ? `${title} was in a window of its own: the browser did not open it again, so it is back in the page (allow pop-ups for this site to keep it there)`
+      : `The browser did not open a window for ${title}: allow pop-ups for this site`),
   });
   statusBar = new StatusBar({
     status: statusEl,
@@ -6040,6 +6047,20 @@ function initStatusBar() {
     onTier: () => { activateView('settings'); settings?.showLayout(); },
   });
   showTier();
+}
+
+/**
+ * Let `drawer` move into a window of its own (2.109.0, the layout audit's stage 5: every
+ * drawer may): its ⧉ and ↩, titled by the drawer and its tab, and taken back into its window
+ * if it was in one when this tab last reloaded.
+ */
+function poppable(drawer) {
+  if (!panelWindows) return drawer;
+  const title = drawer.section.querySelector('.drawer-title')?.textContent.trim() || drawer.name;
+  const view = drawer.section.closest('.view')?.id.replace(/^view-/, '');
+  const tab = view && view !== 'render'
+    ? document.querySelector(`.tab[data-view="${view}"]`)?.firstChild?.textContent.trim() : '';
+  return panelWindows.attach(drawer, tab ? `${title} · ${tab}` : title);
 }
 
 /** The tier's chip: its name, and on hover what the page measured. */
@@ -6134,7 +6155,7 @@ function initToolRows() {
 let foldingPanels = null;
 
 function bindFoldingPanels() {
-  const drawer = (name) => new Drawer(document.querySelector(`[data-drawer="${name}"]`));
+  const drawer = (name) => poppable(new Drawer(document.querySelector(`[data-drawer="${name}"]`)));
   foldingPanels = {
     graph: drawer('graph-tools'),
     shift: drawer('compare-shift'),
@@ -10507,7 +10528,7 @@ let strataPanels = null;
 let strataChartSize = '';   // "width x height" the chart was last drawn at
 
 function bindStrataPanels() {
-  const panel = (name) => new Drawer(document.querySelector(`[data-drawer="${name}"]`));
+  const panel = (name) => poppable(new Drawer(document.querySelector(`[data-drawer="${name}"]`)));
   strataPanels = { stats: panel('strata-stats'), method: panel('strata-method') };
   strataPanels.stats.summary(strataStatsSummary([]));
   // The chart follows its box: the window, the cell list's width, a panel opened or folded.
@@ -10544,7 +10565,7 @@ function drawStrataChart({ force = false } = {}) {
  * once a query has answered, giving its two or three rows to the matrix.
  */
 function bindConnectivityQueryPanel() {
-  const drawer = new Drawer(document.querySelector('[data-drawer="cx-query"]'));
+  const drawer = poppable(new Drawer(document.querySelector('[data-drawer="cx-query"]')));
   const chosen = (id) => $(id).selectedOptions[0]?.textContent.trim() ?? '';
   const update = () => drawer.summary(querySummary({
     volume: chosen('cx-source'),

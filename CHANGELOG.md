@@ -67,6 +67,45 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.109.0 — 2026-12-16
+
+### Every panel that folds can move into a window of its own, and stays there across a reload
+
+The window-size audit's stage 5 (the user's decision D5: every drawer may move out; started at the user's word once
+the day's other sessions had shipped and been consolidated).
+
+- **A ⧉ at the right of every panel's bar**, not only the Correction log's: GraphApp options, Render compare's
+  Position shift, the Network's Link types, Connectivity's Query, Intermediate nodes and Paths, Stratification's
+  Statistics and How depth is measured, and every section of the Settings tab. The panel keeps working in its
+  window: its controls, what the page writes into it, its hover help.
+- **Bringing it back.** While a panel is out, its bar on its tab says *in a window of its own* and offers **↩**; the
+  bar along the bottom has its title, which brings the window to the front, and **↩**; the window has **↩ Back to
+  the page** at the top. Closing the window still brings the panel back.
+- **A reload keeps the windows**, as the render options' window has since 2.69.0: the page leaves them open as it
+  goes (dimmed until taken back), and the page that loads puts each panel back into its window. A Settings
+  section kept out fills as the page starts, though its live updates still wait for the Settings tab to be shown.
+  If the browser will not open a window without a click, the panel stays in the page and the status line says so.
+  Which panels were out is kept per browser tab, so a second tab of the site opens none of them. A window no page
+  takes back within 30 s closes itself.
+- The Connectivity view looked its controls up in the page only, so with the Query in a window a change of path
+  length there threw; it now looks in the panels' windows too.
+- Not in this release: the Analyses cards and the 3D render's own panels (Display & context, the readout, the marker
+  table). The 3D view, Render compare's panes and the Network's graph stay in the page, as the audit said.
+- `static/js/popout.js` (`PanelWindows.attach`, `find`, `keptOut`), `drawer.js` (`Drawer.enablePop`),
+  `static/panel-window.html` (its wait after a reload). Tests: `tests/js/test_popout.mjs` (9 cases);
+  `tools/check_app.py --only panels` (11 checks with real windows in headless Chrome, a second profile with pop-ups
+  allowed for the reload).
+
+### Browser checks out of date since 2.103.0, and the page-error check says what was thrown
+
+- `tools/check_app.py --only locate` (6 of 7) and `--only skelthrough` (5 of 7) assumed a cell's annotations start
+  hidden; since 2.103.0 a first load shows them, so a click near a ring named the ring, and `locate` ticked off
+  Show annotations in a cell panel it had not opened. Both now hide them through the panel: 7 of 7 each.
+- The last check of every run, *nothing was thrown*, now gives each error's message, file and line, not only
+  "Uncaught".
+- Found at the consolidation of 2026-12-16 (`docs/context/state-2026-12-16.md`), with the browser checks of 2.85.0
+  to 2.108.0 run together: `pivot`'s set-up fails as before, and `damaged` sometimes sees the cell asked for twice.
+
 ## 2.108.0 — 2026-12-16
 
 ### The Analyses tab has an index, its cards in two groups, and a Cell box

@@ -90,9 +90,10 @@ export const STORAGE_GROUPS = [
     // render-dock-height: the docked options' height, 2.56.0 to 2.60.0, cleared with the rest.
     // render-window-alive: when the options' window last said it holds them;
     // render-window-here (this tab's session): the options are in this tab's window (2.69.0).
-    // layout-tier, cell-list and the panels' windows: 2.86.0; cell-list-mode: 2.106.0.
+    // layout-tier, cell-list and the panels' windows: 2.86.0; cell-list-mode: 2.106.0;
+    // panel-windows-out (this tab's session): the panels in windows of their own, for its next page (2.109.0).
     keys: ['sbfsem:sidebar-width', 'sbfsem:fullscreen-sidebar', 'sbfsem:render-panel', 'sbfsem:layout-tier',
-      'sbfsem:cell-list', 'sbfsem:cell-list-mode',
+      'sbfsem:cell-list', 'sbfsem:cell-list-mode', 'sbfsem:panel-windows-out',
       'sbfsem:render-window', 'sbfsem:render-window-alive', 'sbfsem:render-window-here',
       'sbfsem:render-dock-height', 'sbfsem:render-level'],
     // drawer.js (2.85.0): each folding panel's open or folded, `sbfsem:drawer:<name>`; since 2.90.0
@@ -1661,8 +1662,24 @@ export class SettingsPanel {
     this._drawLayout();
     this._watchVisibility();
     this._syncPolling();
-    await Promise.all([this._refreshBuild(), this._refreshStorage(), this._refreshVolumes(), this._refreshLog(),
+    await this._readAll();
+  }
+
+  /** Every section read once (not a poll: pollPlan rules only the timers). */
+  _readAll() {
+    return Promise.all([this._refreshBuild(), this._refreshStorage(), this._refreshVolumes(), this._refreshLog(),
       this._refreshServer({ whoami: true }), this._refreshSpeeds()]);
+  }
+
+  /**
+   * A section was in a window of its own when this tab last reloaded (popout.js): the tab is
+   * built now, which takes it back into its window, and read once to fill it.  Its timers
+   * still wait for the tab to be shown (pollPlan).
+   */
+  async prepare() {
+    if (this.built) return;
+    this._build();
+    await this._readAll();
   }
 
   /** Called when another tab is shown: both timers stop, and nothing is asked until it is shown again. */
@@ -1741,10 +1758,10 @@ export class SettingsPanel {
     this._section('speeds', 'Render speeds', this._buildSpeeds(), { open: 'spacious', className: 'settings-speeds',
       parent: left });
     this._section('correction-log', 'Correction log', this._buildLog(),
-      { open: 'spacious', className: 'settings-log-section', id: 'correction-log', popout: !!this.panels, parent: left });
+      { open: 'spacious', className: 'settings-log-section', id: 'correction-log', parent: left });
     // An admin's: hidden until the server says this is one (_drawAccount).
     const activity = this._section('activity', 'Activity', this._buildActivity(),
-      { open: 'true', className: 'settings-activity', id: 'settings-activity', popout: !!this.panels, parent: side });
+      { open: 'true', className: 'settings-activity', id: 'settings-activity', parent: side });
     this._showActivity(!!this.me?.admin);
     activity.onToggle = (open) => { this._syncPolling(); if (open && this.shown) this._refreshActivity(); };
     this._summaries();
@@ -1752,18 +1769,20 @@ export class SettingsPanel {
 
   /**
    * A section that folds to its title and a line saying what is in it (drawer.js), with a tag
-   * at the right of its bar saying whose it is (SCOPES).
+   * at the right of its bar saying whose it is (SCOPES).  Each can move into a window of its
+   * own (popout.js; the Correction log and Activity since 2.86.0, every section since 2.109.0).
    */
-  _section(name, title, children, { open, className, id = null, popout = false, parent = this.root }) {
+  _section(name, title, children, { open, className, id = null, parent = this.root }) {
     const scope = SCOPES[name];
     const { section, body } = makeDrawer(document, {
-      name: `settings-${name}`, title, open, popout, id, className: `card settings-section ${className}`,
+      name: `settings-${name}`, title, open, id, className: `card settings-section ${className}`,
       extra: scope ? [el('span', { class: 'settings-scope', text: scope.text, title: scope.help })] : [],
     });
     body.append(...children);
     parent.append(section);
-    const drawer = new Drawer(section, { onPop: popout ? (d) => this._popOut(d, title) : null });
+    const drawer = new Drawer(section);
     this.drawers[name] = drawer;
+    this.panels?.attach(drawer, `${title} · Settings`, { onChange: () => this._syncPolling() });
     return drawer;
   }
 
@@ -1776,14 +1795,6 @@ export class SettingsPanel {
   }
 
   /** Move a section's body into a window of its own, or bring that window to the front. */
-  _popOut(drawer, title) {
-    const ok = this.panels.popOut({
-      id: drawer.name, title: `${title} · SBFSEM-pytools`, node: drawer.body,
-      onChange: (out) => { drawer.markPopped(out); this._syncPolling(); },
-    });
-    if (!ok) this.logStatus.textContent = 'The browser did not open a window (its pop-up blocker?): allow pop-ups for this site and try again.';
-  }
-
   /** The folded sections' lines. */
   _summaries() {
     const d = this.drawers;

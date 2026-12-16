@@ -2,8 +2,7 @@
 <!--
   The page a panel's window of its own opens on (static/js/popout.js, 2.86.0), before the
   page that opened it moves the panel in and gives it the style sheets.  A real page of
-  this site, not about:blank, for the reasons render-window.html gives.  It closes itself
-  once the tab that opened it has gone.
+  this site, not about:blank, for the reasons render-window.html gives.
 -->
 <html lang="en">
 <head>
@@ -12,11 +11,28 @@
 </head>
 <body class="panel-window">
 <script>
-  setInterval(() => {
-    let gone = true;
-    try { gone = !window.opener || window.opener.closed; } catch { /* gone */ }
-    if (gone) window.close();
-  }, 500);
+  // The window's own watch (2.109.0, as render-window.html's).  A reload of the page that
+  // opened it leaves the window open for the page that loads to take back (popout.js):
+  // until it does, the panel here answers nothing, so it is dimmed, and the window closes
+  // itself if no page has taken it back within 30 s.  It closes at once when that tab has
+  // closed.
+  (() => {
+    const WAIT_MS = 30000;
+    let orphaned = 0;
+    window.pwOrphaned = () => {
+      orphaned = Date.now();
+      document.body.classList.add('pw-waiting');
+    };
+    window.pwAdopted = () => {
+      orphaned = 0;
+      document.body.classList.remove('pw-waiting');
+    };
+    setInterval(() => {
+      let gone = true;
+      try { gone = !window.opener || window.opener.closed; } catch { /* gone */ }
+      if (gone || (orphaned && Date.now() - orphaned > WAIT_MS)) window.close();
+    }, 500);
+  })();
 </script>
 </body>
 </html>

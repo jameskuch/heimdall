@@ -66,6 +66,10 @@ body {
 #status-history[aria-expanded="true"] { border-color: var(--accent); }
 .taskbar { display: flex; gap: 4px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .taskbar-btn { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
+/* A panel in a window of its own: its title brings the window to the front, ↩ brings it back. */
+.taskbar-item { display: inline-flex; flex: 0 1 auto; min-width: 0; }
+.taskbar-item > .taskbar-btn { min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.taskbar-back { padding: 0 5px; margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .tier-chip { color: var(--muted); }
 /* The history: over the page's bottom left, see-through enough to keep the render in view. */
 .status-log {
@@ -607,6 +611,11 @@ kbd {
 .drawer-pop { flex: none; font-size: 13px; }
 .drawer-pop:hover { color: var(--accent); }
 .drawer-pop[aria-pressed="true"] { color: var(--accent); }
+/* While its body is in a window of its own (popout.js, 2.109.0): the bar says so, ↩ brings it back. */
+.drawer-out { flex: none; font-size: 11px; white-space: nowrap; }
+.drawer-back { flex: none; font-size: 13px; }
+.drawer-back:hover { color: var(--accent); }
+.drawer-out[hidden], .drawer-back[hidden] { display: none; }
 .drawer-info:hover, .drawer-info:focus-visible { color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .drawer-head .caret { transition: none; } }
 
@@ -769,7 +778,12 @@ a.button-link:hover { border-color: var(--accent); }
 .settings-log-lines + .settings-log:not(:empty) { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
 /* A panel in a window of its own (popout.js): its body fills the window. */
 body.panel-window { display: block; height: auto; min-height: 100%; padding: 0 14px 14px; overflow: auto; }
-.panel-window-head h2 { font-size: 14px; margin: 10px 0 6px; }
+.panel-window-head { display: flex; align-items: center; gap: 10px; }
+.panel-window-head h2 { flex: 1; min-width: 0; font-size: 14px; margin: 10px 0 6px; }
+.panel-window-back { flex: none; font-size: 12px; padding: 2px 8px; }
+/* Waiting for the page of its tab to take it back after a reload (panel-window.html). */
+body.panel-window.pw-waiting { cursor: progress; }
+body.panel-window.pw-waiting > :not(.panel-window-head) { opacity: 0.5; pointer-events: none; transition: opacity 0.2s 0.3s; }
 body.panel-window .drawer-body { padding: 0; }
 body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .settings-note { font-size: 12px; border-color: var(--accent); }
@@ -3375,7 +3389,7 @@ body.rp-window.rp-waiting .render-panel { opacity: 0.5; pointer-events: none; tr
 .drawer:not(.open) > .drawer-bar > .drawer-open-only { display: none; }
 .drawer.open > .drawer-bar .drawer-summary.drawer-summary-always { display: inline; }
 .drawer-bar > .field, .drawer-bar > .check { margin: 0; font-size: 12px; }
-.drawer-bar > button:not(.drawer-head):not(.drawer-pop) { font-size: 12px; padding: 2px 8px; }
+.drawer-bar > button:not(.drawer-head):not(.drawer-pop):not(.drawer-back) { font-size: 12px; padding: 2px 8px; }
 
 /* Connectivity: Intermediate nodes folds to a strip down the matrix's right side, Paths to
    its line at the foot of the tab. */

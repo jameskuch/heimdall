@@ -183,11 +183,13 @@ export class ConnectivityView {
    * @param {(error) => void} deps.fail   report an error in the status line
    * @param {() => string} deps.defaultSource  the volume to offer first
    * @param {(source) => string} deps.volumeName  display name of a volume
+   * @param {(id) => Element|null} [deps.lookup]  an element by id: app.js's, which also looks in
+   *   the windows the query, Intermediate nodes and Paths can move into (popout.js, 2.109.0)
    */
-  constructor({ api, records, pick, fail, defaultSource, volumeName }) {
+  constructor({ api, records, pick, fail, defaultSource, volumeName, lookup = null }) {
     Object.assign(this, { api, records, pick, fail, defaultSource, volumeName });
     this.onRan = null;   // after a query has answered (app.js folds the query panel)
-    this.$ = (id) => document.getElementById(id);
+    this.$ = lookup ?? ((id) => document.getElementById(id));
     this.result = null;
     this.expanded = { rows: new Set(), cols: new Set(), nodes: new Set() };
     this.selection = null;

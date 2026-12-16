@@ -12,10 +12,24 @@ the same on every tab and in full screen:
   kept once; errors are red). Esc or a click elsewhere closes it.
 - The **status line** says what the page is doing and what it last did. It is one line;
   hover it for the whole message.
-- In the middle, a button for each panel moved into a window of its own (the Correction
-  log's ⧉ in Settings, since 2.86.0): a click brings that window to the front. Closing the
-  window puts the panel back where it was.
+- In the middle, a button for each panel moved into a window of its own: a click brings that
+  window to the front, and the **↩** beside it puts the panel back where it was. Closing the
+  window puts it back too.
 - At the right, the **size tier** the page is laid out for, and **Full screen**.
+
+**Panels in windows of their own** (2.109.0). Every panel that folds to a bar can move into a
+window of its own: its **⧉**, at the right of its bar. That is the GraphApp options, Render
+compare's Position shift, the Network's Link types, Connectivity's Query, Intermediate nodes
+and Paths, Stratification's Statistics and How depth is measured, and every section of the
+Settings tab (the render options have their own ⧉ since 2.56.0). The panel keeps working in
+its window: its controls, what it shows, its hover help. While it is out, its bar on its tab
+says *in a window of its own*; a click on the bar or on ⧉ brings the window to the front, and
+**↩** brings the panel back, as does **↩ Back to the page** at the top of the window. A reload
+of the page keeps each window and puts its panel back in it. If the browser does not let the
+site open windows by itself (its pop-up blocker), the panel opens in the page instead, the
+status line says so, and ⧉ opens the window again. Which panels were out is kept per browser
+tab: a second tab of the site opens none of them. A window keeps its place and size for the
+next time. The 3D view, Render compare's panes and the Network's graph stay in the page.
 
 **The size tier.** What fits on a screen depends on the screen's size and on the scaling
 the system and the browser apply: a 4K monitor at 200 % and a laptop at 100 % can both give
@@ -5606,8 +5620,8 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   copy, and what was found (hover for the whole note). The lines and the tables under them
   scroll in a box you can make taller by its corner. **Save .txt** saves the log as a text
   file (a line per cell with its time in UTC, then every pull and outline); **Save .csv** a
-  row per cell. **⧉** moves the log into a window of its own, with a button in the bar
-  along the bottom; closing the window puts it back. It lists the annotations Viking's section correction (Curve fit, or
+  row per cell. **⧉** moves the log into a window of its own, as it does every section
+  (*Panels in windows of their own*, above). It lists the annotations Viking's section correction (Curve fit, or
   Field + fit) moved toward a much wider annotation linked to them, in every cell loaded on
   the server that you may see. Viking's service stopped running the curve fit on
   2026-10-27, and since 2.42.0 every cell is corrected by the residual field alone, so the

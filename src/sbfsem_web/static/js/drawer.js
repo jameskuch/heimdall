@@ -23,7 +23,9 @@
 // user's decision D3: "spacious" starts folded at Compact and Regular, open at
 // Spacious; layout.js sets the tier).  A person's own choice wins once made.
 // `data-popout` (2.86.0) gives the bar a ⧉ that moves the body into a window of its own
-// (popout.js), through the `onPop` the page passes.
+// (popout.js), through the `onPop` the page passes; since 2.109.0 (the audit's stage 5)
+// `enablePop` gives one to any panel, and while it is out its bar says so and offers ↩,
+// which brings it back (`onBack`).
 
 export const DRAWER_KEY = 'sbfsem:drawer:';
 
@@ -107,8 +109,11 @@ export class Drawer {
    * @param {(open: boolean) => void} [options.onToggle]  after every change
    * @param {string} [options.tier]  the size tier, for a `data-open` that names tiers
    * @param {(drawer: Drawer) => void} [options.onPop]  ⧉, for a panel with `data-popout`
+   * @param {(drawer: Drawer) => void} [options.onBack]  ↩ while it is out, back into the page
    */
-  constructor(section, { store = globalThis.localStorage, onToggle = null, tier = pageTier(), onPop = null } = {}) {
+  constructor(section, {
+    store = globalThis.localStorage, onToggle = null, tier = pageTier(), onPop = null, onBack = null,
+  } = {}) {
     this.section = section;
     this.name = section.dataset.drawer;
     this.head = section.querySelector('.drawer-head');
@@ -116,20 +121,13 @@ export class Drawer {
     this.summaryEl = section.querySelector('.drawer-summary');
     this.store = section.dataset.keep === 'false' ? null : store;
     this.onToggle = onToggle;
-    this.onPop = onPop;
+    this.onPop = null;
+    this.onBack = null;
     this.popped = false;
     this.popButton = null;
-    if (onPop && 'popout' in section.dataset) {
-      const bar = section.querySelector('.drawer-bar');
-      const button = bar.ownerDocument.createElement('button');
-      button.type = 'button';
-      button.className = 'drawer-pop icon-btn';
-      button.textContent = '⧉';
-      button.addEventListener('click', () => onPop(this));
-      bar.append(button);
-      this.popButton = button;
-      this.markPopped(false);
-    }
+    this.backButton = null;
+    this.outNote = null;
+    if (onPop && 'popout' in section.dataset) this.enablePop({ onPop, onBack });
     this.set(keptOpen(this.store, this.name, openAt(section.dataset.open, tier)), { keep: false });
     remember(this);
     this.head.addEventListener('click', () => {
@@ -153,6 +151,39 @@ export class Drawer {
     this.onToggle?.(open);
   }
 
+  /**
+   * Give its bar a ⧉ that moves its body into a window of its own (`onPop(drawer)`,
+   * popout.js), and, shown only while it is out, words that say so and a ↩ that brings it
+   * back into the page (`onBack(drawer)`).  Called again, it takes the new callbacks.
+   */
+  enablePop({ onPop, onBack = null }) {
+    this.onPop = onPop;
+    this.onBack = onBack;
+    if (this.popButton) return this;
+    this.section.dataset.popout = '';
+    const bar = this.section.querySelector('.drawer-bar');
+    const doc = bar.ownerDocument;
+    const note = doc.createElement('span');
+    note.className = 'drawer-out muted';
+    note.textContent = 'in a window of its own';
+    const back = doc.createElement('button');
+    back.type = 'button';
+    back.className = 'drawer-back icon-btn';
+    back.textContent = '↩';
+    back.title = 'Bring it back into the page';
+    back.setAttribute('aria-label', back.title);
+    back.addEventListener('click', () => this.onBack?.(this));
+    const pop = doc.createElement('button');
+    pop.type = 'button';
+    pop.className = 'drawer-pop icon-btn';
+    pop.textContent = '⧉';
+    pop.addEventListener('click', () => this.onPop?.(this));
+    bar.append(note, back, pop);
+    Object.assign(this, { popButton: pop, backButton: back, outNote: note });
+    this.markPopped(this.popped);
+    return this;
+  }
+
   /** Its body went into a window of its own (popout.js), or came back. */
   markPopped(out) {
     this.popped = out;
@@ -163,6 +194,8 @@ export class Drawer {
       this.popButton.setAttribute('aria-label', this.popButton.title);
       this.popButton.setAttribute('aria-pressed', String(out));
     }
+    if (this.backButton) this.backButton.hidden = !out;
+    if (this.outNote) this.outNote.hidden = !out;
   }
 
   /** The line the header shows while folded; also its tooltip, since it may be cut off. */
