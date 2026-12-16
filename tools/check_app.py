@@ -1395,6 +1395,186 @@ def steady(c: Chrome, expr: str, timeout: float = 5.0, interval: float = 0.3) ->
     return False
 
 
+def real_right_click(c: Chrome, expr: str) -> None:
+    """A right click of the mouse on what `expr` names, as `real_click` presses the left button."""
+    js(c, f"({expr}).scrollIntoView({{ block: 'nearest', inline: 'nearest' }})")
+    steady(c, expr, interval=0.15)
+    x, y = js(c, f"(() => {{ const b = ({expr}).getBoundingClientRect(); return [b.left + Math.min(40, b.width / 2), b.top + b.height / 2]; }})()")
+    for kind, b in (('mouseMoved', 0), ('mousePressed', 2), ('mouseReleased', 0)):
+        c.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='right' if b or kind == 'mouseReleased' else 'none',
+               buttons=b, clickCount=1)
+        time.sleep(0.03)
+
+
+def real_hover(c: Chrome, expr: str) -> None:
+    x, y = js(c, f"(() => {{ const b = ({expr}).getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }})()")
+    c.send('Input.dispatchMouseEvent', type='mouseMoved', x=x, y=y, button='none', buttons=0)
+    time.sleep(0.2)
+
+
+# The cells on for each of the list's two states, and each loaded cell's volume and label.
+PICK_STATE = """(() => { const s = window.sbfsem.state; const v = [...s.neurons.values()];
+    return { shown: v.filter((r) => r.visible).map((r) => r.key).sort(),
+             selected: [...s.selection].sort(),
+             cells: v.map((r) => ({ key: r.key, source: r.source, label: r.summary?.label || '' })) }; })()"""
+
+
+def cellpick(c: Chrome, r: Report, ctx):
+    r.start('cellpick: the cell list\'s quick picks on Shown and on Selected, with 60 cells or more (2.166.0)')
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    # The picks are the list's, not the render's: every cell after the first is drawn with the first's
+    # surface, so 60 cells or more load without building 60 surfaces on the Mac (a label load takes a
+    # few cells at a time and waits for their surfaces).
+    js(c, """(() => { const api = window.sbfsem.api; const orig = api.mesh; let first = null;
+        api.mesh = async (...args) => first ?? (first = await orig(...args)); })()""")
+    other = load(c, ctx.cell, source=ctx.source)
+    js(c, """(() => { const v = document.getElementById('volume'); v.value = %s;
+        v.dispatchEvent(new Event('change', { bubbles: true }));
+        document.getElementById('neuron-id').value = %s;
+        document.getElementById('load-form').requestSubmit(); })()""" % (json.dumps(ctx.pick_source),
+                                                                        json.dumps(ctx.pick_label)))
+    # The load goes on a few cells at a time: wait until the list stops growing.
+    end, last, still = time.time() + 600, -1, 0
+    while time.time() < end and still < 3:
+        time.sleep(5)
+        size = js(c, f'{STATE}.neurons.size')
+        still = still + 1 if size == last else 0
+        last = size
+    many = js(c, f'{STATE}.neurons.size') >= 61
+    c.wait_for("!document.getElementById('status').classList.contains('busy')", 120)
+    st = js(c, PICK_STATE)
+    n = len(st['cells'])
+    r.check(f'a label search loads 60 cells or more beside c{ctx.cell} of another volume', many, n)
+    if not many:
+        return
+    # A known start: every cell shown, every cell selected.
+    js(c, f"[...{STATE}.neurons.values()].forEach((x) => {{ x.visible = true; }}); window.sbfsem.state.selection = new Set({STATE}.neurons.keys())")
+    js(c, "document.getElementById('select-all').click()")
+    all_keys = sorted(x['key'] for x in st['cells'])
+
+    r.check('the picks are folded away until More opens them',
+            js(c, "document.getElementById('cell-pick').hidden && document.getElementById('cell-pick-toggle').getAttribute('aria-expanded') === 'false'"))
+    real_click(c, "document.getElementById('cell-pick-toggle')")
+    opened = c.wait_for("!document.getElementById('cell-pick').hidden", 5)
+    r.check('More opens them, and they change Shown to begin with', opened and js(
+        c, "document.querySelector('.cell-pick-target [data-target=shown]').getAttribute('aria-pressed')") == 'true')
+
+    # Shown: invert hides every cell and leaves the boxes alone.
+    real_click(c, "document.getElementById('pick-invert')")
+    c.settle(2)
+    st = js(c, PICK_STATE)
+    r.check('Invert on Shown hides every shown cell, and the boxes stay as they were',
+            st['shown'] == [] and st['selected'] == all_keys, {'shown': len(st['shown']), 'selected': len(st['selected'])})
+    eyes_off = js(c, "document.querySelectorAll('#neuron-list .vis.off').length")
+    r.check('the rows\' eyes say so', eyes_off == n, eyes_off)
+
+    # Selected: invert, by volume.
+    real_click(c, "document.querySelector('.cell-pick-target [data-target=selected]')")
+    c.settle(1)
+    real_click(c, "document.getElementById('pick-invert')")
+    c.settle(2)
+    st = js(c, PICK_STATE)
+    r.check('Invert on Selected clears every box, and no cell is shown again', st['selected'] == [] and st['shown'] == [],
+            {'shown': len(st['shown']), 'selected': len(st['selected'])})
+    options = js(c, "[...document.getElementById('pick-volume').options].map((o) => o.value)")
+    r.check('the Volume list holds the two volumes of the loaded cells', sorted(options) == sorted({ctx.source, ctx.pick_source}), options)
+    js(c, """(() => { const v = document.getElementById('pick-volume'); v.value = %s;
+        v.dispatchEvent(new Event('change', { bubbles: true })); })()""" % json.dumps(ctx.source))
+    real_click(c, "document.querySelector('.cell-pick-how[data-by=volume] [data-how=only]')")
+    c.settle(2)
+    st = js(c, PICK_STATE)
+    r.check(f'Volume {ctx.source}, Only, selects its one cell: the same volume and ID, not an ID of {ctx.pick_source}',
+            st['selected'] == [other] and st['shown'] == [], st['selected'])
+    js(c, """(() => { const v = document.getElementById('pick-volume'); v.value = %s;
+        v.dispatchEvent(new Event('change', { bubbles: true })); })()""" % json.dumps(ctx.pick_source))
+    real_click(c, "document.querySelector('.cell-pick-how[data-by=volume] [data-how=add]')")
+    c.settle(2)
+    st = js(c, PICK_STATE)
+    r.check(f'Volume {ctx.pick_source}, +, selects its cells too', st['selected'] == all_keys, len(st['selected']))
+    selection_count = js(c, "document.getElementById('selection-count').textContent")
+    r.check('the count under the list follows', selection_count.startswith(f'{n} of {n} selected'), selection_count)
+
+    # Shown, by label: a term matched anywhere, ignoring case; − takes them away.
+    real_click(c, "document.querySelector('.cell-pick-target [data-target=shown]')")
+    labels = [x for x in st['cells'] if x['label']]
+    term = ctx.pick_label.split()[-1].lower()
+    wanted = sorted(x['key'] for x in st['cells'] if term in x['label'].lower())
+    js(c, "document.getElementById('pick-label').focus()")
+    type_into(c, "document.getElementById('pick-label')", term)
+    press_key(c, "document.getElementById('pick-label')", 'Enter')
+    c.settle(2)
+    st = js(c, PICK_STATE)
+    r.check(f'Label "{term}" and Enter shows only the cells whose label contains it, the boxes untouched',
+            bool(wanted) and st['shown'] == wanted and st['selected'] == all_keys,
+            {'wanted': len(wanted), 'shown': len(st['shown']), 'labeled': len(labels)})
+    real_click(c, "document.querySelector('.cell-pick-how[data-by=label] [data-how=remove]')")
+    c.settle(2)
+    st = js(c, PICK_STATE)
+    r.check('−, on the same term, hides them again', st['shown'] == [], len(st['shown']))
+    real_click(c, "document.getElementById('pick-all')")
+    c.settle(2)
+    r.check('All shows every cell', js(c, PICK_STATE)['shown'] == all_keys)
+
+    # Isolate from a row's right-click menu: Shown and Selected each, never both.
+    target = all_keys[5]
+    real_right_click(c, row(target, '.neuron-head'))
+    menu = c.wait_for("!!document.getElementById('ctx-menu')", 5)
+    parent = "[...document.querySelectorAll('#ctx-menu .ctx-parent')].find((e) => e.textContent.startsWith('Isolate'))"
+    r.check('a row\'s right-click menu offers Isolate', menu and js(c, f'!!{parent}'))
+    if menu and js(c, f'!!{parent}'):
+        real_hover(c, parent)
+        cid = target.split('/')[-1]
+        real_click(c, f"[...{parent}.querySelectorAll('.ctx-item')].find((e) => e.textContent === 'Show only c{cid}')")
+        c.settle(2)
+        st = js(c, PICK_STATE)
+        r.check(f'Isolate → Show only c{cid}: that cell alone is shown, every box as it was',
+                st['shown'] == [target] and st['selected'] == all_keys,
+                {'shown': st['shown'][:3], 'selected': len(st['selected'])})
+    # Isolate from the picks: the cell open in the list, on Selected.
+    real_click(c, "document.querySelector('.cell-pick-target [data-target=selected]')")
+    js(c, f"{row(other, '.neuron-head')}.click()")
+    c.settle(1)
+    words = js(c, "document.getElementById('pick-isolate').textContent")
+    real_click(c, "document.getElementById('pick-isolate')")
+    c.settle(2)
+    st = js(c, PICK_STATE)
+    r.check(f'Isolate in the picks names the open cell ({words}) and selects only it; the shown cell stays shown',
+            words == f'Isolate c{ctx.cell}' and st['selected'] == [other] and st['shown'] == [target],
+            {'selected': st['selected'], 'shown': st['shown']})
+    kept = js(c, "JSON.parse(localStorage.getItem('sbfsem:cell-pick') || 'null')")
+    r.check('the fold and the switch are kept in the browser', kept == {'open': True, 'target': 'selected'}, kept)
+
+    # Compact (an iPad in landscape): the list over the view; open from its rail, the picks work there too.
+    c.emulate('mac', 1180, 750)
+    c.settle(3)
+    tier = js(c, "document.documentElement.dataset.density")
+    if not js(c, "document.body.classList.contains('cells-overlay')"):
+        # Headless Chrome may keep the tier it started at; the pin puts the list over the view as Auto does.
+        print(f'  note: the tier is {tier} at 1180 x 750; the list is unpinned by its pin', flush=True)
+        real_click(c, "document.getElementById('cells-pin')")
+    overlay = c.wait_for("document.body.classList.contains('cells-overlay')", 10)
+    if overlay and js(c, "document.body.classList.contains('cells-hidden')"):
+        real_click(c, "document.getElementById('cells-show')")
+        c.settle(2)
+    fits = js(c, """(() => { const p = document.getElementById('cell-pick').getBoundingClientRect();
+        const s = document.getElementById('sidebar').getBoundingClientRect();
+        return !document.getElementById('cell-pick').hidden && p.width > 0 && p.left >= s.left - 1 && p.right <= s.right + 1; })()""")
+    r.check('over the view (Compact\'s mode) the list floats, and the open picks fit inside it', overlay and fits,
+            {'tier': tier, 'overlay': overlay, 'fits': fits})
+    real_click(c, "document.querySelector('.cell-pick-target [data-target=shown]')")
+    real_click(c, "document.getElementById('pick-invert')")
+    c.settle(2)
+    st = js(c, PICK_STATE)
+    r.check('over the view, Invert on Shown shows every cell but the one that was shown',
+            len(st['shown']) == n - 1 and target not in st['shown'], len(st['shown']))
+    real_click(c, "document.getElementById('cells-show')")       # fold to the rail
+    c.settle(2)
+    off = js(c, "document.querySelectorAll('#cells-rail .rail-chip.off').length")
+    r.check('the rail\'s chips follow: one chip off', off == 1, off)
+    c.emulate('mac', 1440, 900)
+
+
 def cell_list_overlay(c: Chrome, r: Report, ctx, docked: dict) -> None:
     """The cell list over the view (2.106.0, the layout audit's R3), at 1190 x 620 with two cells loaded and the
     list pinned beside the view: unpinned it floats; a click in the view, Esc and a tab fold it to the rail; a
@@ -1472,6 +1652,37 @@ def cell_list_overlay(c: Chrome, r: Report, ctx, docked: dict) -> None:
     r.check('its eye hides the cell, the list\'s row says so too, and the rail stays folded; again shows it',
             hidden == {'visible': False, 'chip': 'rail-chip primary off', 'row': 'false', 'folded': True}
             and js(c, 'window.sbfsem.state.neurons.get(%s).visible' % json.dumps(second)) is True, hidden)
+    # The rail's ▴ and ▾ (2.165.0): with every chip in sight, none.  With 60 chips (the two cells' and copies of
+    # them) at an iPad's 1180 x 750, ▾ says how many are below; a press shows the next page and ▴ those above.
+    more = "[document.getElementById('cells-up').hidden, document.getElementById('cells-down').hidden]"
+    none_shown = js(c, more)
+    js(c, """(() => {
+        const rail = document.getElementById('cells-rail'); const chips = [...rail.children];
+        for (let i = 0; i < 58; i++) { const copy = chips[i % chips.length].cloneNode(true);
+          copy.classList.add('check-copy'); rail.append(copy); } })()""")
+    c.emulate('mac', 1180, 750, scheme='dark')
+    c.settle(4)
+    seen = js(c, """(() => { const rail = document.getElementById('cells-rail'); const b = rail.getBoundingClientRect();
+        const down = document.getElementById('cells-down');
+        return { chips: rail.children.length, down: down.hidden ? null : down.textContent,
+                 inSight: [...rail.children].filter((li) => { const r = li.getBoundingClientRect();
+                   return (r.top + r.bottom) / 2 >= b.top && (r.top + r.bottom) / 2 <= b.bottom; }).length,
+                 downBottom: down.getBoundingClientRect().bottom, height: innerHeight }; })()""")
+    real_click(c, "document.getElementById('cells-down')")
+    c.settle(2)
+    paged = js(c, """({ top: document.getElementById('cells-rail').scrollTop,
+        up: document.getElementById('cells-up').hidden ? null : document.getElementById('cells-up').textContent,
+        folded: document.body.classList.contains('cells-hidden') })""")
+    r.check('the rail: no ▴ or ▾ with every chip in sight; with 60 at 1180 x 750, ▾ counts those below, in view, '
+            'and a press pages down, ▴ counting those above, the rail still folded',
+            none_shown == [True, True] and seen['chips'] == 60 and seen['down'] == f"▾ {60 - seen['inSight']}"
+            and 0 < seen['inSight'] < 60 and seen['downBottom'] <= seen['height'] + 1
+            and paged['top'] > 0 and (paged['up'] or '').startswith('▴ ') and paged['folded'] is True,
+            [none_shown, seen, paged])
+    js(c, "document.querySelectorAll('#cells-rail .check-copy').forEach((li) => li.remove())")
+    c.emulate('mac', 1190, 620, scheme='dark')
+    c.settle(4)
+    r.check('... and with the copies gone, neither', js(c, more) == [True, True], js(c, more))
     # Settings → Layout: the Cell list choice reads the pin's, and Auto gives the choice back to the tier.
     js(c, "document.querySelector('.tab[data-view=\"settings\"]').click()")
     c.settle(2)
@@ -10803,6 +11014,7 @@ SECTIONS = {
     'alignmentmulti': alignmentmulti,
     'alignmentfull': alignmentfull,
     'settingslayout': settingslayout,
+    'cellpick': cellpick,
 }
 
 
@@ -10823,6 +11035,9 @@ def main() -> int:
                         help='three cells or more of --motif-source connected to each other (RC1 AII cells and a rod '
                              'bipolar cell), one with too few synapses linked for the comparison')
     parser.add_argument('--motif-source', default='RC1')
+    parser.add_argument('--pick-label', default='GAC Aii',
+                        help='cellpick: a label of --pick-source that loads 60 cells or more (RC1 GAC Aii: 74)')
+    parser.add_argument('--pick-source', default='RC1')
     parser.add_argument('--traced', type=int, default=774,
                         help='a small cell of --traced-source with discs and traced outlines')
     parser.add_argument('--traced-source', default='RPC2')

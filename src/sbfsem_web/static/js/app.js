@@ -7,6 +7,7 @@ import {
   state, subscribe, upsertNeuron, removeNeuron, loadGeneration, selectNeuron, selectedRecord,
   selectedRecords, setSelected, selectRange, selectAll, clearSelection,
   isSelected, visibleRecords, setColor, setVisible, setSource, setRenderOptions,
+  setShownKeys, setSelection,
   setDisplay, normalizeRender, normalizeDisplay, effectiveSignature, keyOf,
   DEFAULT_SYNAPSE_SIZE, typeSettings, hasTypeOverride, withTypeOverride,
   DEFAULT_RENDER, PALETTE, dataKey, annotationsMark, savedFallback,
@@ -115,6 +116,10 @@ import { TabStrip } from './tabstrip.js';
 import { ToolRow } from './toolrow.js';
 import { watchTier, sizeText as windowSizeText, tierText, TIER_LABELS } from './layout.js';
 import { CellList, railChips } from './celllist.js';
+import {
+  keptPick, keepPick, onKeys, volumesOf, pickedKeys,
+  inverted, applied, isolated, changes, pickText, pickTitle,
+} from './cellpick.js';
 import { StatusBar } from './statusbar.js';
 import { PanelWindows } from './popout.js';
 import { installColorPicker } from './colorpicker.js';
@@ -2033,6 +2038,7 @@ function bindEvents() {
   initPickReadout();
   bindOverlayWindows();
   initCellList();
+  initCellPick();
   initFullscreen();
   initToolRows();
   bindFoldingPanels();
@@ -2530,7 +2536,10 @@ function refreshOpenView() {
 let focusSeen = null;
 
 function onStateChange(event) {
-  if (event === 'neurons' || event === 'selection' || event === 'style') drawCellRail();
+  if (event === 'neurons' || event === 'selection' || event === 'style') {
+    drawCellRail();
+    drawCellPick();
+  }
   const focusMoved = state.selected !== focusSeen;
   focusSeen = state.selected;
   if (event === 'neurons' || event === 'selection') {
@@ -6776,6 +6785,146 @@ function drawCellRail() {
 }
 
 /**
+ * The list's quick picks (2.166.0, cellpick.js): folded under More in the list's heading.
+ * Each pick changes either the eyes (Shown) or the boxes (Selected), as the switch beside
+ * them says, and never both; Isolate is also each cell's right-click menu (`isolateCell`).
+ */
+let cellPick = null;
+
+function initCellPick() {
+  const box = $('cell-pick');
+  const toggle = $('cell-pick-toggle');
+  if (!box || !toggle) return;
+  cellPick = { ...keptPick(localStorage), box, toggle };
+  const keep = () => keepPick(localStorage, cellPick);
+  const show = () => {
+    box.hidden = !cellPick.open;
+    toggle.setAttribute('aria-expanded', String(cellPick.open));
+    toggle.innerHTML = `More&nbsp;${cellPick.open ? '&#9662;' : '&#9656;'}&#xFE0E;`;
+  };
+  toggle.addEventListener('click', () => {
+    cellPick.open = !cellPick.open;
+    keep();
+    show();
+    drawCellPick();
+  });
+  for (const button of box.querySelectorAll('.cell-pick-target button')) {
+    button.addEventListener('click', () => {
+      cellPick.target = button.dataset.target;
+      keep();
+      drawCellPick();
+    });
+  }
+  const records = () => [...state.neurons.values()];
+  const keys = () => [...state.neurons.keys()];
+  const on = () => onKeys(records(), cellPick.target, state.selection);
+  $('pick-all').addEventListener('click', () => applyCellPick(cellPick.target, new Set(keys())));
+  $('pick-none').addEventListener('click', () => applyCellPick(cellPick.target, new Set()));
+  $('pick-invert').addEventListener('click', () => applyCellPick(cellPick.target, inverted(keys(), on())));
+  $('pick-isolate').addEventListener('click', () => {
+    if (state.selected) isolateCell(state.selected, cellPick.target);
+  });
+  for (const group of box.querySelectorAll('.cell-pick-how')) {
+    const by = group.dataset.by;
+    for (const button of group.querySelectorAll('button')) {
+      button.addEventListener('click', () => {
+        const picked = by === 'volume'
+          ? pickedKeys(records(), { volume: $('pick-volume').value || null })
+          : pickedKeys(records(), { pattern: $('pick-label').value });
+        if (!picked.size) {
+          flareStatus(by === 'volume' ? 'No loaded cell is in that volume'
+            : `No loaded cell's label matches "${$('pick-label').value.trim()}"`);
+          return;
+        }
+        applyCellPick(cellPick.target, applied(on(), picked, button.dataset.how));
+      });
+    }
+  }
+  // Enter in the label box is Only.
+  $('pick-label').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    box.querySelector('.cell-pick-how[data-by="label"] [data-how="only"]').click();
+  });
+  $('pick-label').addEventListener('input', () => drawCellPick());
+  show();
+  drawCellPick();
+}
+
+/** The picks' switch, the volumes of the loaded cells, and the words that follow the target. */
+function drawCellPick() {
+  if (!cellPick || cellPick.box.hidden) return;
+  const { box, target } = cellPick;
+  for (const button of box.querySelectorAll('.cell-pick-target button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.target === target));
+  }
+  const records = [...state.neurons.values()];
+  const none = records.length === 0;
+  const select = $('pick-volume');
+  const was = select.value;
+  const volumes = volumesOf(records);
+  select.replaceChildren(...volumes.map(({ source, count }) => {
+    const option = document.createElement('option');
+    option.value = source;
+    option.textContent = `${volumeLongName(source)} (${count})`;
+    return option;
+  }));
+  if (volumes.some((v) => v.source === was)) select.value = was;
+  const verb = target === 'shown' ? 'Show' : 'Select';
+  const focus = selectedRecord();
+  const say = (id, text, title) => {
+    const b = $(id);
+    b.textContent = text;
+    b.title = title;
+    b.disabled = none;
+  };
+  say('pick-all', 'All', `${verb} every cell`);
+  say('pick-none', 'None', target === 'shown' ? 'Hide every cell' : 'Select no cell');
+  say('pick-invert', 'Invert', target === 'shown'
+    ? 'Show the hidden cells and hide the shown ones'
+    : 'Select the cells not selected, and not the ones that are');
+  say('pick-isolate', focus ? `Isolate c${focus.id}` : 'Isolate',
+    focus ? `${verb} only c${focus.id} (${volumeLongName(focus.source)}), the cell open in the list; `
+      + `every other cell not. Also in each cell's right-click menu` : 'Open a cell in the list first');
+  $('pick-isolate').disabled = !focus;
+  const volumeWords = select.value ? `of ${volumeLongName(select.value)}` : 'of the volume';
+  const label = $('pick-label').value.trim();
+  const labelWords = label ? `labeled "${label}"` : 'whose label matches';
+  for (const group of box.querySelectorAll('.cell-pick-how')) {
+    const what = group.dataset.by === 'volume' ? volumeWords : labelWords;
+    for (const button of group.querySelectorAll('button')) {
+      button.title = pickTitle(what, button.dataset.how, target);
+      button.disabled = none || (group.dataset.by === 'label' && !label);
+    }
+  }
+  select.disabled = none;
+}
+
+/** Make `next` the cells on for `target` ('shown' or 'selected'), touching only those that change. */
+function applyCellPick(target, next) {
+  const records = [...state.neurons.values()];
+  const all = records.map((r) => r.key);
+  const before = onKeys(records, target, state.selection);
+  const changed = changes(all, before, next);
+  if (changed.length) {
+    if (target === 'shown') setShownKeys(next);
+    else setSelection(next);
+    persist();
+    renderNeuronList();
+  }
+  statusEl.textContent = `${pickText(target, next.size, all.length)}`
+    + (changed.length ? '' : ' (no change)');
+  statusEl.className = 'status';
+  holdStatusLine();
+}
+
+/** One cell on for `target`, every other off: the picks' Isolate and the right-click menu's. */
+function isolateCell(key, target) {
+  if (!state.neurons.has(key)) return;
+  applyCellPick(target, isolated([...state.neurons.keys()], key));
+}
+
+/**
  * The toolbars that stay one row (2.90.0, toolrow.js; the layout audit's R5): what does
  * not fit goes into a ⋯ menu at the row's end, the least used first (each item's data-fold).
  */
@@ -7490,6 +7639,13 @@ function contextMenuFor({
 
   item('Update', () => updateCell(record));
   item('Remove', () => unloadCell(record));
+  // Only this cell shown, or only this cell selected (2.166.0): two things, never tied.
+  if (!pane && state.neurons.size > 1) {
+    submenu('Isolate', [
+      [`Show only c${record.id}`, () => isolateCell(record.key, 'shown')],
+      [`Select only c${record.id}`, () => isolateCell(record.key, 'selected')],
+    ]);
+  }
   item('Change Color', () => {
     const input = document.createElement('input');
     input.type = 'color';

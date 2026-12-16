@@ -1128,8 +1128,8 @@ adds a second line with the volume spelled out, the technique the cell is
 rendered with, and its label. The accent rail follows the tree: it runs
 beside the open row's header, steps in beside the section heads, and steps
 in again beside an open section's controls. Beside the **Loaded** heading
-(or just under it, in a narrow sidebar): **Select all**, **Select none**, the
-↻ button (**Refresh all cached renders** — re-fetch every loaded cell from
+(or just under it, in a narrow sidebar): **Select all**, **Select none**,
+**More ▸** (the quick picks, under *Selecting cells*), the ↻ button (**Refresh all cached renders** — re-fetch every loaded cell from
 Viking and rebuild it), and **Clear all cells** (unload everything; Undo
 brings them back). The heading and these controls stay at the top of the
 sidebar while a long list scrolls under them. The selection count sits
@@ -2519,6 +2519,28 @@ Each row carries two controls, at opposite ends so they are never confused:
 - the **sel** box on the right chooses which cells an Apply action affects.
   Shift-click extends from the last one you ticked; **Select all** and **None**
   sit under the list. Newly loaded cells arrive selected.
+
+**Quick picks for many cells** (since 2.166.0). **More ▸** beside **Select all**
+opens them; they stay folded until then, and the browser keeps whether they are
+open. **Change: Shown | Selected** says which of the two controls above they set:
+the eyes or the boxes. A pick sets only that one, so hiding every cell never
+changes what an Apply acts on, and selecting a volume never hides anything.
+
+- **All**, **None** and **Invert** (every cell on goes off, every cell off goes on).
+- **Isolate c…**: only the cell open in the list. Each cell's right-click menu (its
+  row, its rail chip, its surface) has **Isolate ▸ Show only c…** and **Select only c…**.
+- **Volume**: one of the volumes of the loaded cells. A cell is its volume and its
+  ID, so c476 of RC1 and c476 of RC2 are never mixed up.
+- **Label**: a term found anywhere in a cell's label, ignoring case, as Find and
+  Load match it (`CBb3` picks CBb3, CBb3n and CBb3w). `*` and `?` match the whole
+  label (`CBb?` is CBb3 or CBb4, not CBb3n); commas or semicolons separate terms,
+  any of which may match. Enter in the box is **Only**.
+- Volume and Label each have **Only** (those cells, and no other), **+** (those
+  cells too) and **−** (not those cells).
+
+The status line says how many cells are now shown or selected, and Undo takes a
+pick back. With the list over the view (Compact), the picks are in the open
+list, and the rail's chips follow.
 
 **Clicking the row itself only opens or closes it** — it never changes the
 selection. That separation is the point: to copy cell B's settings onto A and

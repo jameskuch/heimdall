@@ -198,10 +198,17 @@ class Chrome:
         if preferences:     # what the profile holds before Chrome first reads it
             (Path(self.profile) / 'Default').mkdir()
             (Path(self.profile) / 'Default' / 'Preferences').write_text(json.dumps(preferences), encoding='utf-8')
+        # --disable-frame-rate-limit: draw frames without waiting for the display's vsync.  With the
+        # Mac's display asleep (after 30 min, by Energy settings) macOS sends none, so headless Chrome
+        # drew no frame at all: requestAnimationFrame never ran, and `resize`, which fires only as a
+        # frame is drawn, fired once and never again, so a size set by setDeviceMetricsOverride left
+        # the page's tier where it was (2026-12-16: layout and narrow failed on main from about 14:00
+        # UTC; measured 0 frames in 0.5 s without the flag, about 30 with it).
         self.proc = subprocess.Popen(
             [chrome, '--headless=new', f'--remote-debugging-port={port}',
              f'--user-data-dir={self.profile}', f'--window-size={width},{height}',
              '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+             '--disable-frame-rate-limit',
              'about:blank'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         page = None
@@ -226,6 +233,14 @@ class Chrome:
         self.send('Page.enable')
         self.send('Runtime.enable')
         self.send('Log.enable')
+        # A browser that draws no frames runs no requestAnimationFrame and fires no `resize`, so
+        # every size-dependent check fails for no fault of the page: say so at once.
+        frames = self.ev('new Promise((resolve) => { let n = 0; const tick = () => { n += 1; '
+                         'requestAnimationFrame(tick); }; requestAnimationFrame(tick); '
+                         'setTimeout(() => resolve(n), 500); })', wait=True)
+        if not frames:
+            print('warning: headless Chrome drew no frames in 0.5 s: resize and requestAnimationFrame '
+                  'will not run, and checks that change the size will fail', file=sys.stderr)
 
     # protocol ------------------------------------------------------------------
     def send(self, method: str, **params):

@@ -559,6 +559,21 @@ export function setVisible(key, visible) {
 }
 
 /**
+ * Show exactly the cells in `keys` and hide the rest, in one event (the list's quick picks,
+ * cellpick.js): 145 eyes at once must not repaint the scene 145 times.
+ */
+export function setShownKeys(keys) {
+  for (const record of state.neurons.values()) record.visible = keys.has(record.key);
+  emit('style');
+}
+
+/** Select exactly the loaded cells in `keys` (the quick picks), in one event; the focus stays. */
+export function setSelection(keys) {
+  state.selection = new Set([...keys].filter((k) => state.neurons.has(k)));
+  emit('selection');
+}
+
+/**
  * Set one neuron's render settings.
  *
  * Returns true when something actually changed, so the caller can skip a

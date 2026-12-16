@@ -1407,6 +1407,25 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .list-actions .refresh-all:disabled { color: var(--muted); }
 .list-actions .clear-all { margin-left: auto; color: var(--danger); }
 .list-actions .clear-all:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+/* Quick picks (2.166.0, cellpick.js): folded under More in the list's heading. */
+.cell-pick {
+  display: flex; flex-direction: column; gap: 4px; margin: -4px 0 8px; padding: 6px;
+  border: 1px solid var(--line); border-radius: 6px; font-size: 12px;
+}
+.cell-pick[hidden] { display: none; }
+.cell-pick-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.cell-pick-row button { font-size: 12px; padding: 2px 7px; }
+.cell-pick-label { color: var(--muted); min-width: 3.6em; }
+.cell-pick-row select, .cell-pick-row input { flex: 1 1 7em; min-width: 5em; font-size: 12px; }
+.cell-pick-target, .cell-pick-how { display: inline-flex; }
+.cell-pick-target button, .cell-pick-how button { border-radius: 0; margin: 0; }
+.cell-pick-target button + button, .cell-pick-how button + button { border-left-width: 0; }
+.cell-pick-target button:first-child, .cell-pick-how button:first-child { border-radius: 4px 0 0 4px; }
+.cell-pick-target button:last-child, .cell-pick-how button:last-child { border-radius: 0 4px 4px 0; }
+.cell-pick-target button[aria-pressed="true"] {
+  background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+}
+.cell-pick-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .selection-count { text-align: center; margin: 4px 0 0; font-size: 12px; line-height: 1.3; }
 .selection-count .linkish { font-size: inherit; padding: 0; }
 #check-viking-wrap[hidden] { display: none; }

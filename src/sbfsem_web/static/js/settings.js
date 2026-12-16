@@ -110,10 +110,11 @@ export const STORAGE_GROUPS = [
     // layout-tier, cell-list and the panels' windows: 2.86.0; cell-list-mode: 2.106.0;
     // panel-windows-out (this tab's session): the panels in windows of their own, for its next page (2.109.0).
     // settings-layout: the Settings tab's sections, their heights and the columns' widths (settingslayout.js).
+    // cell-pick: the cell list's quick picks open or folded, and Shown or Selected (cellpick.js, 2.166.0).
     keys: ['sbfsem:sidebar-width', 'sbfsem:fullscreen-sidebar', 'sbfsem:render-panel', 'sbfsem:layout-tier',
       'sbfsem:cell-list', 'sbfsem:cell-list-mode', 'sbfsem:panel-windows-out',
       'sbfsem:render-window', 'sbfsem:render-window-alive', 'sbfsem:render-window-here',
-      'sbfsem:render-dock-height', 'sbfsem:render-level', 'sbfsem:settings-layout'],
+      'sbfsem:render-dock-height', 'sbfsem:render-level', 'sbfsem:settings-layout', 'sbfsem:cell-pick'],
     // drawer.js (2.85.0): each folding panel's open or folded, `sbfsem:drawer:<name>`; since 2.90.0
     // the Analyses cards, the controls hint and the marker table's too.
     prefixes: ['sbfsem:drawer:', 'sbfsem:panel-window:'],
