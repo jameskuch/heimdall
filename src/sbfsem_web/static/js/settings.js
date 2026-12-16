@@ -127,6 +127,11 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:partner-classes', 'sbfsem:composition'],
   },
   {
+    id: 'axon-starts', label: 'Axon starts and Branches settings',
+    help: 'Where you said each cell\'s axon starts (per volume and cell), left out of the Branches card and the Morphology card\'s field, and the Branches card\'s Sholl choices',
+    keys: ['sbfsem:axon-starts', 'sbfsem:branches'],
+  },
+  {
     id: 'compare-settings', label: 'Render compare settings',
     help: 'Render compare as each person who signed in here last set it up: the panes, every layer and its options, and the toggles',
     keys: ['sbfsem:compare-settings'],

@@ -902,6 +902,17 @@ class HullDTO(BaseModel):
     area_um2: float
     perimeter_um: float
     equivalent_diameter_um: float
+    #: The ellipse with the hull's area moments: its diameters, major over minor,
+    #: and the major axis's angle from +X toward +Y (0 to 180; none for a circle).
+    major_um: float | None = None
+    minor_um: float | None = None
+    elongation: float | None = None
+    orientation_deg: float | None = None
+    #: The axon's annotations left out (``axon`` names where it starts), and the
+    #: starts asked for that are not annotations of this cell.
+    axon: list[int] = Field(default_factory=list)
+    n_left_out: int = 0
+    axon_not_found: list[int] = Field(default_factory=list)
 
 
 class IERatioDTO(BaseModel):
@@ -963,6 +974,117 @@ class MorphometricsDTO(BaseModel):
             return None
         value = float(value)
         return value if math.isfinite(value) else None
+
+
+class BranchSegmentDTO(BaseModel):
+    """One segment of the skeleton: between the soma, branch points and tips."""
+
+    segment_id: int
+    parent_segment_id: int
+    primary_id: int
+    order: int
+    strahler: int
+    start_location_id: int
+    end_location_id: int
+    #: branch, Terminal, OffEdge, open (an untagged tip) or loop.
+    end_kind: str
+    annotations: int
+    length_um: float
+    length_xy_um: float
+    chord_um: float
+    chord_xy_um: float
+    tortuosity: float | None = None
+    tortuosity_3d: float | None = None
+    mean_diameter_um: float | None = None
+    start_path_um: float | None = None
+    axon: bool = False
+
+
+class PrimaryDendriteDTO(BaseModel):
+    """A process leaving the soma, and its diameter just past it."""
+
+    primary_id: int
+    soma_location_id: int
+    first_location_id: int
+    diameter_um: float | None = None
+    samples: int
+    annotations_in_window: int
+    segments: int
+    tips: int
+    cable_um: float
+    max_order: int
+    #: Its whole cable is shorter than the diameter's window: not counted.
+    stub: bool = False
+    axon: bool = False
+
+
+class BranchOrderDTO(BaseModel):
+    order: int
+    segments: int
+    mean_length_um: float
+    median_length_um: float
+    total_length_um: float
+    mean_diameter_um: float | None = None
+
+
+class ShollPointDTO(BaseModel):
+    radius_um: float
+    intersections: int
+
+
+class SomaDTO(BaseModel):
+    """The soma: its largest annotation's shape and the stack it belongs to."""
+
+    location_id: int
+    n_annotations: int
+    n_sections: int
+    center_um: list[float]
+    radius_um: float
+    traced: bool
+    major_um: float | None = None
+    minor_um: float | None = None
+    area_um2: float
+    perimeter_um: float
+    elongation: float | None = None
+    orientation_deg: float | None = None
+    height_um: float
+    volume_um3: float
+
+
+class SynapseFieldDTO(BaseModel):
+    field: str
+    synapses: int
+    area_um2: float
+    equivalent_diameter_um: float
+    elongation: float | None = None
+    of_dendritic_field_pct: float | None = None
+
+
+class BranchesDTO(BaseModel):
+    """Branches, Sholl, the soma, primary dendrites and the field's shape
+    (:mod:`sbfsem.analysis.branches`)."""
+
+    neuron_id: int
+    source: str
+    label: str = ""
+    sholl_mode: str
+    sholl_step_um: float
+    axon: list[int] = Field(default_factory=list)
+    axon_not_found: list[int] = Field(default_factory=list)
+    n_axon_annotations: int = 0
+    #: Numbers for the Morphology card and the Loaded cells table (NaN -> None).
+    summary: dict[str, float | int | None]
+    soma: SomaDTO
+    field: HullDTO
+    synapse_fields: list[SynapseFieldDTO] = Field(default_factory=list)
+    segments: list[BranchSegmentDTO] = Field(default_factory=list)
+    primaries: list[PrimaryDendriteDTO] = Field(default_factory=list)
+    by_order: list[BranchOrderDTO] = Field(default_factory=list)
+    sholl: list[ShollPointDTO] = Field(default_factory=list)
+    #: base64 PNGs, when asked for.
+    sholl_png: str = ""
+    topdown_png: str = ""
+    lengths_png: str = ""
 
 
 class ClosedCurveDTO(BaseModel):

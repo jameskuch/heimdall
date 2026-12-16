@@ -40,6 +40,7 @@ import pandas as pd
 from pydantic import BaseModel, TypeAdapter
 
 from .. import progress
+from ..analysis import branches as branch_analysis
 from ..analysis import composition as composition_analysis
 from ..analysis import dendrite as dendrite_analysis
 from ..analysis import synapse as synapse_analysis
@@ -145,6 +146,9 @@ from .dto import (
     AnnotatorsDTO,
     AreaStatsDTO,
     BinStatsDTO,
+    BranchesDTO,
+    BranchOrderDTO,
+    BranchSegmentDTO,
     ClosedCurveDTO,
     CompositionCellDTO,
     CompositionCompareDTO,
@@ -201,6 +205,7 @@ from .dto import (
     NodeTableDTO,
     NodeTableRowDTO,
     OutlineRuleDTO,
+    PrimaryDendriteDTO,
     ReciprocalDTO,
     ReciprocalPairDTO,
     RegistrationQualityDTO,
@@ -209,9 +214,11 @@ from .dto import (
     SectionCorrectionDTO,
     SegmentDTO,
     ShiftSummaryDTO,
+    ShollPointDTO,
     SkeletonCheckDTO,
     SkeletonDTO,
     SkeletonProblemDTO,
+    SomaDTO,
     StatsDTO,
     StratificationDTO,
     SynapseDistanceGroupDTO,
@@ -219,6 +226,7 @@ from .dto import (
     SynapseDistanceReferenceDTO,
     SynapseDistanceRowDTO,
     SynapseDistancesDTO,
+    SynapseFieldDTO,
     SynapsePointDTO,
     SynapseTypeCountDTO,
     VolumeFactsDTO,
@@ -425,6 +433,34 @@ def _has_boundary(source) -> bool:
         return bool(Volumes.from_str(source).has_boundary)
     except (ValueError, KeyError):
         return False
+
+
+def _finite(value) -> float | None:
+    """A number for JSON: NaN and infinities become ``None``."""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _hull_dto(points, area, perimeter, diameter, shape: dict, **extra) -> HullDTO:
+    return HullDTO(
+        points_um=[[float(x), float(y)] for x, y in points], area_um2=float(area),
+        perimeter_um=float(perimeter), equivalent_diameter_um=float(diameter),
+        major_um=_finite(shape.get("major_um")), minor_um=_finite(shape.get("minor_um")),
+        elongation=_finite(shape.get("elongation")),
+        orientation_deg=_finite(shape.get("orientation_deg")), **extra)
+
+
+def _field_dto(field: dict, tree) -> HullDTO:
+    """A field from :func:`sbfsem.analysis.branches.field_shape` and the arbor whose axon it left out."""
+    return _hull_dto(field["points_um"], field["area_um2"], field["perimeter_um"],
+                     field["equivalent_diameter_um"], field, axon=list(tree.axon_starts),
+                     n_left_out=int(field["n_left_out"]),
+                     axon_not_found=list(tree.axon_not_found))
 
 
 def _shown_reference(refs, at) -> int:
@@ -4704,15 +4740,140 @@ class SbfsemService:
             method=result.meta.get("method", "column"),
         )
 
-    def dendritic_field_hull(self, neuron_id: int, source) -> HullDTO:
+    def dendritic_field_hull(self, neuron_id: int, source, *, axon=()) -> HullDTO:
+        """The dendritic field's convex hull in XY, with the axon left out
+        when ``axon`` names the Location IDs where it starts (everything at
+        and beyond them, away from the soma), and the shape of the ellipse
+        with its area moments."""
         neuron = self.neuron(neuron_id, source)
-        hull = dendrite_analysis.dendritic_field_hull(neuron)
-        return HullDTO(
-            points_um=[[float(x), float(y)] for x, y in hull.points],
-            area_um2=hull.area,
-            perimeter_um=hull.perimeter,
-            equivalent_diameter_um=hull.equivalent_diameter,
+        starts = [int(a) for a in axon or ()]
+        if not starts:
+            hull = dendrite_analysis.dendritic_field_hull(neuron)
+            shape = branch_analysis.ellipse_of(hull.points)
+            return _hull_dto(hull.points, hull.area, hull.perimeter, hull.equivalent_diameter,
+                             shape)
+        tree = branch_analysis.arbor(neuron, axon=starts)
+        return _field_dto(branch_analysis.field_shape(neuron, exclude=tree.axon_ids), tree)
+
+    def _branch_parts(self, neuron_id: int, source, *, axon=(), sholl_step_um: float = 5.0,
+                      sholl_mode: str = "plane"):
+        neuron = self.neuron(neuron_id, source)
+        tree = branch_analysis.arbor(neuron, axon=[int(a) for a in axon or ()])
+        sholl = branch_analysis.sholl(tree, step_um=sholl_step_um, mode=sholl_mode)
+        summary = branch_analysis.branch_summary(tree, sholl)
+        field = branch_analysis.field_shape(neuron, exclude=tree.axon_ids)
+        summary.update({
+            "soma_major_um": tree.soma.major_um, "soma_minor_um": tree.soma.minor_um,
+            "soma_area_um2": tree.soma.area_um2, "soma_volume_um3": tree.soma.volume_um3,
+            "soma_height_um": tree.soma.height_um, "field_area_um2": field["area_um2"],
+            "field_diameter_um": field["equivalent_diameter_um"],
+            "field_elongation": field["elongation"],
+        })
+        synapse_fields = branch_analysis.synapse_fields(neuron, field["area_um2"] or None)
+        return neuron, tree, sholl, summary, field, synapse_fields
+
+    def branches(self, neuron_id: int, source, *, axon=(), sholl_step_um: float = 5.0,
+                 sholl_mode: str = "plane", figures: bool = True,
+                 tables: bool = True) -> BranchesDTO:
+        """Segments, branch orders, Sholl, the soma, primary dendrites and the
+        shape of the dendritic and synapse fields (:mod:`sbfsem.analysis.branches`),
+        for the Analyses tab.  ``tables=False`` leaves out the per-segment,
+        per-primary and Sholl lists (the Morphology card wants only the summary);
+        ``figures`` adds the Sholl curve, the top-down view and the lengths by order
+        as PNG (base64)."""
+        import base64
+
+        neuron, tree, sholl, summary, field, synapse_fields = self._branch_parts(
+            neuron_id, source, axon=axon, sholl_step_um=sholl_step_um, sholl_mode=sholl_mode)
+        pngs = {"sholl": "", "topdown": "", "lengths": ""}
+        if figures:
+            title = f"c{neuron.id} {neuron.label or ''}".strip()
+            for kind in pngs:
+                fig = branch_analysis.branches_plot(tree, kind, sholl_table=sholl, field=field,
+                                                    title=title)
+                pngs[kind] = base64.b64encode(
+                    distance_analysis.figure_bytes(fig, "png", dpi=110)).decode()
+        soma = tree.soma
+        segments, primaries, orders, points = [], [], [], []
+        if tables:
+            segments = [BranchSegmentDTO(
+                segment_id=int(r.SegmentID), parent_segment_id=int(r.ParentSegmentID),
+                primary_id=int(r.PrimaryID), order=int(r.Order), strahler=int(r.Strahler),
+                start_location_id=int(r.StartLocationID), end_location_id=int(r.EndLocationID),
+                end_kind=str(r.EndKind), annotations=int(r.Annotations),
+                length_um=float(r.Length_um), length_xy_um=float(r.LengthXY_um),
+                chord_um=float(r.Chord_um), chord_xy_um=float(r.ChordXY_um),
+                tortuosity=_finite(r.Tortuosity), tortuosity_3d=_finite(r.Tortuosity3D),
+                mean_diameter_um=_finite(r.MeanDiameter_um),
+                start_path_um=_finite(r.StartPath_um), axon=bool(r.Axon),
+            ) for r in tree.segments.itertuples(index=False)]
+            primaries = [PrimaryDendriteDTO(
+                primary_id=int(r.PrimaryID), soma_location_id=int(r.SomaLocationID),
+                first_location_id=int(r.FirstLocationID), diameter_um=_finite(r.Diameter_um),
+                samples=int(r.Samples), annotations_in_window=int(r.AnnotationsInWindow),
+                segments=int(r.Segments), tips=int(r.Tips), cable_um=float(r.Cable_um),
+                max_order=int(r.MaxOrder), stub=bool(r.Stub), axon=bool(r.Axon),
+            ) for r in tree.primaries.itertuples(index=False)]
+            orders = [BranchOrderDTO(
+                order=int(r.Order), segments=int(r.Segments),
+                mean_length_um=float(r.MeanLength_um), median_length_um=float(r.MedianLength_um),
+                total_length_um=float(r.TotalLength_um),
+                mean_diameter_um=_finite(r.MeanDiameter_um),
+            ) for r in branch_analysis.by_order(tree.segments).itertuples(index=False)]
+            points = [ShollPointDTO(radius_um=float(r), intersections=int(n))
+                      for r, n in zip(sholl["Radius_um"], sholl["Intersections"], strict=True)]
+        return BranchesDTO(
+            neuron_id=int(neuron.id), source=str(neuron.source), label=neuron.label or "",
+            sholl_mode=sholl_mode, sholl_step_um=float(sholl_step_um),
+            axon=list(tree.axon_starts), axon_not_found=list(tree.axon_not_found),
+            n_axon_annotations=len(tree.axon_ids),
+            summary={k: (_finite(v) if isinstance(v, float) else v) for k, v in summary.items()},
+            soma=SomaDTO(
+                location_id=soma.location_id, n_annotations=len(soma.location_ids),
+                n_sections=soma.n_sections, center_um=list(soma.center_um),
+                radius_um=soma.radius_um, traced=soma.traced, major_um=_finite(soma.major_um),
+                minor_um=_finite(soma.minor_um), area_um2=soma.area_um2,
+                perimeter_um=soma.perimeter_um, elongation=_finite(soma.elongation),
+                orientation_deg=_finite(soma.orientation_deg), height_um=soma.height_um,
+                volume_um3=soma.volume_um3),
+            field=_field_dto(field, tree),
+            synapse_fields=[SynapseFieldDTO(
+                field=str(r.Field), synapses=int(r.Synapses), area_um2=float(r.Area_um2),
+                equivalent_diameter_um=float(r.EquivalentDiameter_um),
+                elongation=_finite(r.Elongation),
+                of_dendritic_field_pct=_finite(r.OfDendriticField_pct),
+            ) for r in synapse_fields.itertuples(index=False)],
+            segments=segments, primaries=primaries, by_order=orders, sholl=points,
+            sholl_png=pngs["sholl"], topdown_png=pngs["topdown"], lengths_png=pngs["lengths"],
         )
+
+    def branches_file(self, neuron_id: int, source, fmt: str, *, axon=(),
+                      sholl_step_um: float = 5.0, sholl_mode: str = "plane") -> bytes:
+        """The segment table (``csv``), every table (``xlsx``) or a figure
+        (``sholl``, ``topdown`` or ``lengths`` as ``.png``, ``.pdf`` or ``.svg``)."""
+        neuron, tree, sholl, summary, field, synapse_fields = self._branch_parts(
+            neuron_id, source, axon=axon, sholl_step_um=sholl_step_um, sholl_mode=sholl_mode)
+        if fmt == "csv":
+            return branch_analysis.branches_to_csv(tree.segments)
+        if fmt == "xlsx":
+            from .. import __version__
+
+            about = {
+                "Volume": neuron.source, "Cell": f"c{neuron.id}", "Label": str(neuron.label or ""),
+                "Made": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+                "SBFSEM-tools": __version__,
+                "Sholl": f"{'circles in the section plane' if sholl_mode == 'plane' else 'spheres'}"
+                         f", {sholl_step_um:g} µm apart",
+                "Axon starts": ", ".join(str(a) for a in tree.axon_starts) or "none",
+            }
+            return branch_analysis.branches_to_xlsx(tree, sholl, summary, field, synapse_fields,
+                                                    about=about)
+        kind, _, figure_format = fmt.partition(".")
+        if kind not in ("sholl", "topdown", "lengths") or figure_format not in ("png", "pdf", "svg"):
+            raise ValueError("format must be csv, xlsx, or sholl/topdown/lengths .png, .pdf or .svg")
+        title = f"c{neuron.id} {neuron.label or ''}".strip()
+        fig = branch_analysis.branches_plot(tree, kind, sholl_table=sholl, field=field, title=title)
+        return distance_analysis.figure_bytes(fig, figure_format)
 
     def ie_ratio(self, neuron_id: int, source) -> IERatioDTO:
         return IERatioDTO(**synapse_analysis.ie_ratio(self.neuron(neuron_id, source)).as_dict())

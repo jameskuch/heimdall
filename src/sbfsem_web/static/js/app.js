@@ -82,6 +82,7 @@ import {
 import { fillLinkedNeuronsCard, sortableHead, sortRows } from './linkedneurons.js';
 import { fillSynapseDistanceCard } from './synapsedistance.js';
 import { fillCompositionCard } from './composition.js';
+import { axonParam, fillBranchesCard, morphologyNumbers, readAxon } from './branches.js';
 import { fillNetworkNumbersCard, fillReciprocalCard } from './connections.js';
 import {
   cellsToLoad, csvFilename, labelOptions, matchesCsv, nextSort, sortMatches, typeText, withLabel,
@@ -10194,12 +10195,21 @@ async function renderAnalyses() {
 
   const morphology = card(`Morphology — c${record.id}`, { name: 'an-morphology' });
   container.append(morphology);
-  try {
+  const fillMorphology = async () => {
     const m = await cellMetrics(record);
     if (superseded()) return;
+    morphology.replaceChildren(morphology.firstElementChild);
     morphology.append(kvTable(METRIC_ROWS.map(({ label, help, cell }) => [label, cell(m), help])));
+    if (m.axon?.length) {
+      const note = document.createElement('p');
+      note.className = 'muted';
+      note.textContent = `The axon (from Location ${m.axon.join(', ')} on, set on the Branches card) `
+        + 'is left out of the field, the soma\'s processes and the branching.';
+      morphology.append(note);
+    }
     morphology.append(howComputed());
-  } catch (error) { if (!superseded()) fail(error); }
+  };
+  try { await fillMorphology(); } catch (error) { if (!superseded()) fail(error); }
   if (superseded()) return;
 
   // Every loaded cell side by side, whatever volume it came from: the table
@@ -10223,6 +10233,28 @@ async function renderAnalyses() {
       xLabel: 'Distance from soma (µm)', yLabel: 'Mean diameter (µm)', color: record.color,
     });
   } catch (error) { if (!superseded()) fail(error); }
+  if (superseded()) return;
+
+  // Segments between branch points, their orders, Sholl, the soma and its
+  // primary dendrites, and the shape of the dendritic and synapse fields, with
+  // the axon left out where a person says it starts (2.95.0; the analysis
+  // plan's A3, A7 and A8).
+  const branchCard = card(`Branches and field shape — c${record.id} (${volumeName(record.source)})`,
+    { name: 'an-branches', open: 'spacious' });
+  branchCard.classList.add('wide');
+  container.append(branchCard);
+  await fillBranchesCard(branchCard, record, {
+    api, volumeName,
+    chosenLocation: () => {
+      const chosen = renderer.selection;
+      return chosen?.kind === 'annotation' && chosen.key === record.key ? chosen.locationId : null;
+    },
+    // The Morphology card's field and branching leave the same axon out.
+    onAxonChange: () => {
+      metricsCache.delete(record.key);
+      fillMorphology().catch((error) => { if (!superseded()) fail(error); });
+    },
+  });
   if (superseded()) return;
 
   // getAllLinkedNeurons: every synapse, its partner, its position — the
@@ -10294,16 +10326,20 @@ async function renderAnalyses() {
 // the loaded-cells table, so the three cannot drift apart.
 
 const um = (v) => `${fmt(v)} µm`;
+const AXON_OUT = ' Where you set the axon\'s start on the Branches card, the axon is left out.';
 const METRIC_ROWS = [
   { key: 'field_area_um2', label: 'Dendritic field area', csv: 'field_area_um2',
     cell: (m) => `${fmt(m.field_area_um2)} µm²`,
-    help: 'Area of the convex hull around every cell-body annotation, projected onto the section (XY) plane. Synapse annotations are not part of it.' },
+    help: `Area of the convex hull around every cell-body annotation, projected onto the section (XY) plane. Synapse annotations are not part of it.${AXON_OUT}` },
   { key: 'equivalent_diameter_um', label: 'Equivalent diameter', csv: 'equivalent_diameter_um',
     cell: (m) => um(m.equivalent_diameter_um),
     help: 'Diameter of the circle with the same area as the dendritic field hull: 2·√(area/π).' },
   { key: 'perimeter_um', label: 'Field perimeter', csv: 'field_perimeter_um',
     cell: (m) => um(m.perimeter_um),
     help: 'Perimeter of that convex hull.' },
+  { key: 'field_elongation', label: 'Field elongation', csv: 'field_elongation',
+    cell: (m) => fmt(m.field_elongation),
+    help: 'The ellipse with the dendritic field hull\'s area moments: its major diameter over its minor (1 is round). The Branches card gives both diameters.' },
   { key: 'surface_area_um2', label: 'Surface area', csv: 'surface_area_um2',
     cell: (m) => `${fmt(m.surface_area_um2)} µm²`,
     help: 'Each cell-body annotation contributes the side of a disc of its radius, one section thick (2·π·r·Δz), summed. The MATLAB surfaceArea figure; it is not the area of the rendered mesh.' },
@@ -10325,6 +10361,25 @@ const METRIC_ROWS = [
   { key: 'n_branch_points', label: 'Branch points / tips', csv: 'n_branch_points',
     cell: (m) => `${m.n_branch_points} / ${m.n_tips}`,
     help: 'Branch points are annotations linked to more than two others; tips are annotations linked to exactly one other, the soma excluded.' },
+  { key: 'soma_major_um', label: 'Soma', csv: 'soma_major_um',
+    cell: (m) => (m.soma_major_um == null ? '—' : `${fmt(m.soma_major_um)} × ${fmt(m.soma_minor_um)} µm`),
+    help: 'The largest cell-body annotation: its traced outline\'s major and minor diameters (of the ellipse with the same area moments), or twice its radius for a circle.' },
+  { key: 'soma_volume_um3', label: 'Soma volume', csv: 'soma_volume_um3',
+    cell: (m) => (m.soma_volume_um3 == null ? '—' : `${fmt(m.soma_volume_um3)} µm³`),
+    help: 'The stack of annotations linked to the largest whose centers lie within its radius in XY and that are at least a third as wide: each section\'s area (a traced outline\'s, or its circle\'s) times the section thickness.' },
+  { key: 'n_primary_dendrites', label: 'Primary dendrites', csv: 'n_primary_dendrites',
+    cell: (m) => (m.n_primary_dendrites == null ? '—'
+      : `${m.n_primary_dendrites} · ${fmt(m.primary_diameter_um)} µm across`),
+    help: `Processes leaving the soma (one shorter than 1.5 µm in all is a stub, not counted), and the median of their diameters 0.5 to 1.5 µm past the soma (Patterson et al. 2019).${AXON_OUT}` },
+  { key: 'n_segments', label: 'Segments', csv: 'n_segments',
+    cell: (m) => (m.n_segments == null ? '—' : String(m.n_segments)),
+    help: `The skeleton between the soma, branch points and tips, in the soma's shortest-path tree (a loop in Viking is broken; unlinked fragments are in none).${AXON_OUT}` },
+  { key: 'max_branch_order', label: 'Branch order (max)', csv: 'max_branch_order',
+    cell: (m) => (m.max_branch_order == null ? '—' : `${m.max_branch_order} · Strahler ${m.max_strahler}`),
+    help: 'Centrifugal order counts from the soma: 1 for a primary dendrite\'s first segment, one more past each branch point. Strahler counts from the tips: 1 at a tip; a segment ending at a branch takes its children\'s highest, plus 1 when two or more share it.' },
+  { key: 'sholl_peak', label: 'Sholl peak', csv: 'sholl_peak',
+    cell: (m) => (m.sholl_peak ? `${m.sholl_peak} at ${fmt(m.sholl_critical_radius_um)} µm` : '—'),
+    help: `The most crossings of circles in the section plane 5 µm apart around the soma, and the radius where it is first reached. The Branches card draws the curve, and counts spheres or another step.${AXON_OUT}` },
   { key: 'n_components', label: 'Fragments', csv: 'n_fragments',
     cell: (m) => String(m.n_components),
     help: 'Connected pieces of the annotation graph. More than one means Viking holds parts of this cell that are not linked to the rest: the lengths count every piece, but paths from the soma cannot reach them.' },
@@ -10353,6 +10408,9 @@ const METRIC_CSV_EXTRA = [
   ['n_annotations', (m) => m.n_annotations], ['soma_radius_um', (m) => m.soma_radius_um],
   ['extent_x_um', (m) => m.extent_um[0]], ['extent_y_um', (m) => m.extent_um[1]],
   ['extent_z_um', (m) => m.extent_um[2]],
+  ['soma_minor_um', (m) => m.soma_minor_um], ['primary_diameter_um', (m) => m.primary_diameter_um],
+  ['max_strahler', (m) => m.max_strahler], ['sholl_critical_radius_um', (m) => m.sholl_critical_radius_um],
+  ['axon_starts', (m) => (m.axon?.length ? m.axon.join(' ') : '')],
 ];
 
 const metricsCache = new Map();  // key -> { stamp, metrics }
@@ -10365,18 +10423,27 @@ const metricsCache = new Map();  // key -> { stamp, metrics }
  * 895.6.
  */
 async function cellMetrics(record) {
-  const stamp = dataKey(record);
+  // Where the person said the axon starts (the Branches card) changes the field.
+  let axon = [];
+  try { axon = readAxon(localStorage, record.source, record.id); } catch { /* no storage */ }
+  const stamp = `${dataKey(record)}|axon:${axonParam(axon)}`;
   const hit = metricsCache.get(record.key);
   if (hit && hit.stamp === stamp) return hit.metrics;
-  const [hull, area, ie, open, morph] = await Promise.all([
-    api.hull(record.source, record.id),
+  const axonQuery = axon.length ? { axon: axonParam(axon) } : {};
+  const [hull, area, ie, open, morph, branched] = await Promise.all([
+    api.hull(record.source, record.id, axonQuery),
     api.surfaceArea(record.source, record.id),
     api.ieRatio(record.source, record.id),
     api.openEnded(record.source, record.id),
     api.morphometrics(record.source, record.id),
+    // Only the summary: a cell whose skeleton cannot be cut leaves these rows blank.
+    api.branches(record.source, record.id, { ...axonQuery, figures: false, tables: false })
+      .catch(() => null),
   ]);
   const metrics = {
     ...morph,
+    ...morphologyNumbers(branched),
+    axon,
     id: record.id,
     source: record.source,
     volume: volumeName(record.source),
@@ -10384,6 +10451,7 @@ async function cellMetrics(record) {
     field_area_um2: hull.area_um2,
     equivalent_diameter_um: hull.equivalent_diameter_um,
     perimeter_um: hull.perimeter_um,
+    field_elongation: hull.elongation,
     surface_area_um2: area.values[0],
     ie_ratio: ie.ratio,
     inhibitory_fraction: ie.inhibitory_fraction,

@@ -1080,7 +1080,13 @@ export const api = {
     getJSON(`/api/neurons/${source}/${id}/stratification${q(opts)}`, 'stratification…'),
   synapseStratification: (source, id, type, opts = {}) =>
     getJSON(`/api/neurons/${source}/${id}/synapse-stratification/${encodeURIComponent(type)}${q(opts)}`),
-  hull: (source, id) => getJSON(`/api/neurons/${source}/${id}/hull`),
+  /** The dendritic field's hull; `opts.axon` (Location IDs, comma separated) leaves the axon out. */
+  hull: (source, id, opts = {}) => getJSON(`/api/neurons/${source}/${id}/hull${q(opts)}`),
+  /** Segments, orders, Sholl, the soma, primary dendrites and the field's shape (branches.js). */
+  branches: (source, id, opts = {}) =>
+    getJSON(`/api/neurons/${source}/${id}/branches${q(opts)}`, `branches of c${id}…`),
+  branchesFile: (source, id, fmt, opts, filename) =>
+    downloadFile(`/api/neurons/${source}/${id}/branches.${fmt}${q(opts)}`, filename),
   ieRatio: (source, id) => getJSON(`/api/neurons/${source}/${id}/ie-ratio`),
   /** Cable length, longest path, branch points and tips of the traced skeleton. */
   morphometrics: (source, id, opts = {}) =>

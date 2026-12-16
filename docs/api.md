@@ -190,7 +190,8 @@ web process grows by 97 MB for 0.5 s for 1.70 M triangles and 263 MB for
 | GET | `/api/neurons/{source}/{id}/synapse-stratification/{type}?num_bins=&ipl_method=` |
 | POST | `/api/stratification/export.pdf` — the Stratification chart as a vector PDF. Body `{cells: [{source, id, copy_tag?, label?, color?}], num_bins, include_soma, omit_outliers, ipl_margin, tick_pct, ipl_method, statistics, annotations}` (1 to 50 cells; `color` `#rrggbb`; `tick_pct` 1 to 100, 20 by default; `ipl_method` `column`, the default, or `normal`, as the stratification route). Page 1 is the chart (8 × 4.6 in) and a settings line, which names the method; `statistics` adds the statistics and binned counts, `annotations` every annotation's depth (at most 20,000 rows: 400 past it). 404 for a cell not loaded, 403 for a volume the account may not open |
 | POST | `/api/stratification/export.xlsx` — the same chart's data as an Excel workbook (the same body; `statistics` and `annotations` are not read): a Summary sheet (a center and count column per cell by bin number, the statistics in percent, the settings) and a sheet per cell with every annotation's Location ID, section, X/Y/Z, radius, IPL depth (%), depth (µm) from the INL border and the IPL's thickness (µm) through it (since 2.31.0, both measured as `ipl_method` says), and whether it is counted or why not; the settings line, the Summary's settings and each sheet's title name the method |
-| GET | `/api/neurons/{source}/{id}/hull` |
+| GET | `/api/neurons/{source}/{id}/hull` — the dendritic field's convex hull in XY, its area, perimeter, equivalent diameter and moments ellipse (`major_um`, `minor_um`, `elongation`, `orientation_deg`); `?axon=` (Location IDs, commas) leaves the axon out (`n_left_out`, `axon_not_found`) |
+| GET | `/api/neurons/{source}/{id}/branches` — segments, orders, Sholl, the soma, primary dendrites and field shape (see *Branches* below) |
 | GET | `/api/neurons/{source}/{id}/morphometrics` — cable length (3-D and in-plane, total and dendritic), longest path from the soma, branch points, tips, fragments, extent; `?soma_fraction=0.8` |
 | GET | `/api/neurons/{source}/{id}/ie-ratio` — `ratio`, `inhibitory_fraction`, `n_excitatory`, `n_inhibitory`, and of those `n_inferred` (typed from the linked partner) and `n_assumed`; `n_untagged` postsynapses are in neither count |
 | GET | `/api/neurons/{source}/{id}/surface-area` |
@@ -364,6 +365,43 @@ sheet; with `groups`, a Groups sheet and a Colors sheet), `box.png`, `box.pdf`, 
 Since 2.91.0 the GET forms take `ipl_method=column|normal` and the body an
 `ipl_method`: each row carries `ipl_depth_pct`, and the files an
 `IPLDepth_pct` column.
+
+## Branches
+
+| Method | Path |
+|---|---|
+| GET | `/api/neurons/{source}/{id}/branches?axon=&sholl_step_um=5&sholl_mode=plane&figures=true&tables=true` |
+| GET | `/api/neurons/{source}/{id}/branches.{fmt}` (the same query but `figures` and `tables`): `csv`, `xlsx`, or `sholl`, `topdown` or `lengths` as `.png`, `.pdf` or `.svg` |
+
+The cell's skeleton cut into segments between the soma, branch points and tips,
+from the soma's shortest-path tree (`sbfsem.analysis.branches`, 2.95.0).
+`axon` lists where the axon starts (Location IDs, commas; at most 50): each and
+everything beyond it, away from the soma, is marked and left out of the summary,
+Sholl and the field. A start in the soma is a 400; one that is not an annotation
+of the cell comes back in `axon_not_found`. `sholl_mode` is `plane` (circles in
+the section plane) or `sphere`; `sholl_step_um` is 0.5 to 100. `tables=false`
+answers with the summary alone; `figures` adds `sholl_png`, `topdown_png` and
+`lengths_png` (base64).
+
+The answer: `summary` (`n_segments`, `n_primary_dendrites`, `n_primary_stubs`,
+`primary_diameter_um`, `max_branch_order`, `max_strahler`, the tips by kind,
+`mean_tortuosity`, `n_not_reached`, `not_reached_um`, `n_loops`, `sholl_peak`,
+`sholl_critical_radius_um`, `sholl_enclosing_radius_um`, `sholl_sum`,
+`sholl_ramification_index`, and the soma's and field's numbers); `soma`
+(`location_id`, `n_annotations`, `n_sections`, `center_um`, `radius_um`,
+`traced`, `major_um`, `minor_um`, `area_um2`, `perimeter_um`, `elongation`,
+`orientation_deg`, `height_um`, `volume_um3`); `field` (as `/hull`);
+`synapse_fields` (`field`: Inputs, Outputs or a synapse type, `synapses`,
+`area_um2`, `equivalent_diameter_um`, `elongation`, `of_dendritic_field_pct`);
+`segments` (`segment_id`, `parent_segment_id` (0 at the soma), `primary_id`,
+`order`, `strahler`, `start_location_id`, `end_location_id`, `end_kind`
+(`branch`, `Terminal`, `OffEdge`, `open` or `loop`), `annotations`, `length_um`,
+`length_xy_um`, `chord_um`, `chord_xy_um`, `tortuosity` (in the plane),
+`tortuosity_3d`, `mean_diameter_um`, `start_path_um`, `axon`); `primaries`
+(`primary_id`, `soma_location_id`, `first_location_id`, `diameter_um` (the median
+0.5 to 1.5 µm past the soma), `samples`, `annotations_in_window`, `segments`,
+`tips`, `cable_um`, `max_order`, `stub`, `axon`); `by_order`; `sholl`
+(`radius_um`, `intersections`). A number that cannot be had (a NaN) is `null`.
 
 ## Input composition
 

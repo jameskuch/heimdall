@@ -62,6 +62,74 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.95.0 — 2026-12-15
+
+### Branches, Sholl, the soma, primary dendrites and the field's shape
+
+The second release of the analysis plan (`docs/context/analysis-gaps-plan-2026-12-15.md`, items A3, A7
+and A8): branch order, Sholl and segment lengths were among the literature review's six biggest gaps.
+
+- **A new card on the Analyses tab, Branches and field shape.** It cuts the cell's skeleton into
+  segments along the soma's shortest-path tree, the tree the Synapse distance card measures along.
+  - **Segments** run between the soma, branch points and tips. Each has its centrifugal order (1
+    from the soma), its Strahler order (1 at a tip), its 3-D and in-plane length, chord, tortuosity
+    and mean diameter.
+  - **How each ends**: at a branch, at a tip tagged Terminal or OffEdge, at an untagged tip (`open`),
+    or where the tree broke a loop in Viking (`loop`). Fragments the soma cannot reach are counted
+    as *Not reached*, with their cable.
+  - **Sholl**: crossings of circles in the section plane around the soma, 5 µm apart. Spheres and
+    any step from 0.5 to 100 µm are in the card. With it come the peak, the critical and enclosing
+    radii, and the ramification index.
+  - **The soma**: its largest annotation's major and minor diameters (a traced outline's moments
+    ellipse, or the circle), and the volume of the stack around it. That stack is the annotations
+    linked to the largest whose centers lie within its radius and that are at least a third as
+    wide. Measured on four Inferior Monkey cells (c19698, c6219, c21768, c943) against three other
+    rules. A rule of half as wide turned the soma's tapering top and bottom into 3 to 4 µm
+    "dendrites". A footprint that follows each annotation swallowed a bipolar cell's axon (c943:
+    77 annotations, 7.4 µm tall).
+  - **Primary dendrites**: each one's median diameter 0.5 to 1.5 µm past where it leaves the soma
+    (Patterson et al. 2019), its segments, tips and cable. A process shorter than 1.5 µm in all is a
+    stub and is not counted. A soma that tapers into its dendrite gives a wide first reading: c19698's
+    main dendrite leaves the soma's footprint still 7 µm wide. The table names each one's first
+    annotation so it can be checked.
+  - **The field's shape**: the hull's moments ellipse, its major and minor diameters and their ratio,
+    the *elongation*. The **synapse fields** are the hulls of the inputs, the outputs and each
+    synapse type, each as a share of the dendritic field.
+  - **Files and figures**: three figures (the Sholl curve, the skeleton from +Z colored by order with
+    the hull dashed, and segment length by order); the primary dendrites, orders, synapse fields and
+    segments as tables; Segments .csv; Every table .xlsx, with an About sheet that defines each column;
+    the figures as SVG.
+- **Leave the axon out.** Type where the axon starts in **Axon starts at** (a Location ID), or click
+  it in the 3D view and press **Use chosen**.
+  - That annotation and everything beyond it, away from the soma, is left out of the card's numbers
+    and of the Morphology card's field rows. It is drawn gray.
+  - It is kept in this browser per volume and cell (`sbfsem:axon-starts`). **Settings → Browser** lists
+    it with the card's Sholl choices.
+  - P24 left the axon out of its fields; until now there was no way to.
+- **The Morphology card and Loaded cells gain rows and columns**: field elongation, soma (major ×
+  minor), soma volume, primary dendrites and their diameter, segments, the highest branch and
+  Strahler orders, and the Sholl peak. The Loaded cells .csv adds the soma's minor diameter, the
+  primary diameter, the Strahler order, the Sholl critical radius and the axon starts.
+- **API**: `GET /api/neurons/{source}/{id}/branches` (`axon`, `sholl_step_um`, `sholl_mode`,
+  `figures`, `tables`) and `.../branches.{csv,xlsx,sholl|topdown|lengths .png|.pdf|.svg}`.
+  `GET .../hull` takes `axon` and adds the moments ellipse. Library: `sbfsem.analysis.branches`.
+- **Checked against P24** (Patterson et al. 2024, eNeuro; Inferior Monkey).
+  - The five ON parasols' fields are 58.3, 55.4, 58.7, 58.2 and 54.1 µm, 56.9 ± 2.1 µm (P24:
+    57.0 ± 2.1).
+  - The two smooth monostratified cells are 144.0 µm (c7889) and 176.1 µm (c1321). c1321 from the
+    annotations made before 2023-08-01 is 161.8 µm, so the two give 152.9 ± 12.5 µm (P24:
+    153.1 ± 12.6). Annotations added since have widened c1321.
+  - The soma diameters are 14.9 ± 0.8 µm for the parasols (P24: 14.9 ± 0.94) and 14.6 ± 2.1 µm for
+    the smooth cells (P24: 14.5 ± 1.99).
+  - P19's primary dendrite diameters are of horizontal cells it does not name, so they are not
+    checked.
+- Tests: `tests/unit/test_branches.py` (25: a cell worked by hand, with a loop, a fragment, an axon, a
+  stub, the diameter window, a chord crossing a circle twice, every figure and file);
+  `tests/unit/test_web.py` (the routes, the axon, the downloads); `tests/js/test_branches.mjs` (9).
+  `tools/check_app.py --only analysis,settings`: 24 of 24. In the browser on c19698: the card, its
+  figures and tables. Setting Location 553900 as the axon took 172 annotations out of both cards
+  (the field from 538 to 270 µm²).
+
 ## 2.94.0 — 2026-12-15
 
 ### Settings: the Activity section, whose each section is, and the curve fit's retirement said plainly

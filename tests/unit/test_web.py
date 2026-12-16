@@ -1837,3 +1837,61 @@ def test_without_viking_the_organization_is_the_volume_tables(client):
         assert (volumes[name]["organization"], volumes[name]["organization_from"],
                 volumes[name]["lab"]) == (lab, "table", lab), name
     assert (volumes["DemoVolume"]["organization"], volumes["DemoVolume"]["organization_from"]) == (None, None)
+
+
+# -- branches, Sholl, soma and field shape (2.95.0) ---------------------------
+def test_branches_endpoint(client):
+    body = client.get("/api/neurons/i/943/branches").json()
+    assert body["neuron_id"] == 943 and body["source"] == "NeitzInferiorMonkey"
+    assert body["sholl_mode"] == "plane" and body["sholl_step_um"] == 5.0
+    summary = body["summary"]
+    assert summary["n_segments"] == len(body["segments"]) > 0
+    assert summary["max_branch_order"] == max(s["order"] for s in body["segments"])
+    assert summary["sholl_peak"] == max(p["intersections"] for p in body["sholl"])
+    assert body["soma"]["n_annotations"] >= 1 and body["soma"]["volume_um3"] > 0
+    assert body["field"]["area_um2"] == pytest.approx(
+        client.get("/api/neurons/i/943/hull").json()["area_um2"])
+    assert body["field"]["elongation"] >= 1
+    assert body["sholl_png"] and body["topdown_png"] and body["lengths_png"]
+    assert {p["primary_id"] for p in body["primaries"]} == {s["primary_id"] for s in body["segments"]}
+    light = client.get("/api/neurons/i/943/branches?tables=false&figures=false").json()
+    assert light["segments"] == [] and light["sholl"] == [] and light["sholl_png"] == ""
+    assert light["summary"] == summary
+    sphere = client.get("/api/neurons/i/943/branches?sholl_mode=sphere&sholl_step_um=2"
+                        "&figures=false").json()
+    assert sphere["sholl_mode"] == "sphere" and sphere["sholl"][0]["radius_um"] == 2.0
+
+
+def test_branches_leave_out_the_axon_a_person_names(client):
+    body = client.get("/api/neurons/i/943/branches?figures=false").json()
+    biggest = max(body["primaries"], key=lambda p: p["cable_um"])
+    start = biggest["first_location_id"]
+    without = client.get(f"/api/neurons/i/943/branches?figures=false&axon={start},%2099999999").json()
+    assert without["axon"] == [start, 99999999] and without["axon_not_found"] == [99999999]
+    assert without["n_axon_annotations"] > 0
+    assert without["summary"]["n_segments"] == body["summary"]["n_segments"] - biggest["segments"]
+    assert all(s["axon"] for s in without["segments"] if s["primary_id"] == biggest["primary_id"])
+    hull = client.get(f"/api/neurons/i/943/hull?axon={start}").json()
+    assert hull["n_left_out"] == without["n_axon_annotations"]
+    assert hull["area_um2"] == pytest.approx(without["field"]["area_um2"])
+    soma = body["soma"]["location_id"]
+    assert client.get(f"/api/neurons/i/943/branches?axon={soma}").status_code == 400
+    assert client.get("/api/neurons/i/943/branches?axon=12;3").status_code == 422
+    many = ",".join(str(i) for i in range(1, 60))
+    assert client.get(f"/api/neurons/i/943/hull?axon={many}").status_code == 400
+
+
+def test_branches_downloads(client):
+    csv = client.get("/api/neurons/i/943/branches.csv")
+    assert csv.status_code == 200
+    assert 'filename="c943-NeitzInferiorMonkey-branches.csv"' in csv.headers["content-disposition"]
+    assert csv.text.splitlines()[0].startswith("Volume,CellID,SegmentID,ParentSegmentID")
+    xlsx = client.get("/api/neurons/i/943/branches.xlsx")
+    assert xlsx.status_code == 200 and xlsx.content[:2] == b"PK"
+    for kind in ("sholl", "topdown", "lengths"):
+        png = client.get(f"/api/neurons/i/943/branches.{kind}.png")
+        assert png.status_code == 200 and png.content[:4] == b"\x89PNG", kind
+    svg = client.get("/api/neurons/i/943/branches.sholl.svg")
+    assert svg.headers["content-type"].startswith("image/svg+xml")
+    assert client.get("/api/neurons/i/943/branches.box.png").status_code == 400
+    assert client.get("/api/neurons/i/1/branches").status_code == 404

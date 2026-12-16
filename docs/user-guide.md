@@ -4591,7 +4591,8 @@ these are computed** under the card spells them all out. In short:
 
 | Metric | Definition |
 |---|---|
-| Dendritic field area, equivalent diameter, perimeter | Convex hull of the cell-body annotations in the XY plane; the diameter is that of the circle of equal area |
+| Dendritic field area, equivalent diameter, perimeter | Convex hull of the cell-body annotations in the XY plane; the diameter is that of the circle of equal area. The axon is left out once you say where it starts on the Branches card |
+| Field elongation | The ellipse with the hull's area moments: its major diameter over its minor (1 is round) |
 | Surface area | Each cell-body annotation contributes `2·π·r·Δz`, one section of a disc's side (the MATLAB `surfaceArea`; not the mesh's area) |
 | Total cable length | Straight-line distances between every pair of linked cell-body annotations, summed in 3-D: the traced centerline, exactly the skeleton the SWC export writes |
 | Dendritic length | Total cable length minus links between two soma annotations (radius ≥ 80 % of the largest) |
@@ -4603,6 +4604,8 @@ these are computed** under the card spells them all out. In short:
 | Untagged PSDs | Postsynapses whose Viking tags say neither ribbon nor conventional; "inferred" ones took their type from the linked structure and are in the counts above, the rest are in neither |
 | Inhibitory fraction | ConvPost ÷ (ConvPost + RibbonPost), what the MATLAB `ieRatio` actually computed |
 | Unfinished branches | Cell-body annotations with at most one link that are not tagged Terminal in Viking. Off Edge ends count (the branch continues beyond what was traced); a stranded single annotation counts; synapse annotations never do |
+| Soma, soma volume | The largest annotation's major × minor diameters, and the volume of the soma's stack; see *Branches and field shape* below |
+| Primary dendrites, segments, branch order, Sholl peak | From the Branches card, the axon left out |
 
 All lengths follow the centerline as annotated: a broad process traced as
 large overlapping discs across several sections zigzags between their
@@ -4617,6 +4620,101 @@ every volume together — with the Morphology metrics as columns. Headings
 sort, hovering a heading shows the definition, a cell's ID selects it, and
 **Download .csv** writes the table with a few extra columns (tips,
 annotation count, soma radius, XYZ extent) for a spreadsheet or a plot.
+
+### Branches and field shape
+
+Added in 2.95.0. The card cuts the cell's skeleton into **segments** and
+measures them, counts **Sholl** crossings, measures the **soma** and each
+**primary dendrite**, and gives the **shape** of the dendritic field and of
+each kind of synapse's. It works on the soma's shortest-path tree: the tree
+along which the Synapse distance card measures paths.
+
+- **The soma** is the largest cell-body annotation and the stack of
+  annotations linked to it whose centers lie within its radius in XY and that
+  are at least a third as wide. Viking somas are a disc or an outline per
+  section, tapering slowly for about a radius up and down. A process leaving
+  the soma is either outside that footprint or much thinner. This is not the
+  80 % rule of the Morphology card's dendritic length, which keeps only the
+  widest sections and would count the soma's own top and bottom as dendrites.
+  - **Soma**: the largest annotation's major and minor diameters. For a traced
+    outline these are the diameters of the ellipse with the same area moments.
+    For a circle both are twice its radius.
+  - **Soma volume**: each section's area (an outline's, or its circle's) times
+    the section thickness, over the stack.
+- **A segment** runs between the soma, branch points and tips. A primary
+  dendrite's first segment starts where its first link leaves the soma
+  annotation's profile (its circle, or its traced outline), not at its center.
+  A loop in Viking is broken by the tree, and its two ends say `loop`.
+  Unlinked fragments the soma cannot reach are in no segment; the card counts
+  them and their cable as *Not reached*.
+  - **Order** counts from the soma: 1 for a primary dendrite's first segment,
+    one more past each branch point.
+  - **Strahler** counts from the tips: 1 at a tip. A segment ending at a branch
+    takes its children's highest order, plus 1 when two or more share it.
+  - **Ends**: `branch`; `Terminal` or `OffEdge`, as tagged in Viking; `open`, a
+    tip with neither tag (unfinished, or not said to be); or `loop`.
+  - **Tortuosity** is length over chord in the section plane; the .csv also
+    has it in 3-D.
+- **Primary dendrites** are the processes leaving the soma.
+  - **Diameter**: the median of the diameters 0.5 to 1.5 µm past where the
+    process leaves the soma, sampled every 0.1 µm and interpolated between
+    annotations (as Patterson et al. 2019 measured).
+  - **Stub**: a process whose whole cable is shorter than 1.5 µm. It is
+    listed but not counted.
+  - **A soma that tapers into its dendrite gives a wide first reading.** On
+    Inferior Monkey's ON midget c19698, the soma narrows over 40 sections into
+    its main dendrite, which leaves the soma's footprint still 7 µm wide. The
+    table names each one's first annotation to check.
+- **Sholl** counts how often the processes cross circles in the section plane
+  around the soma, 5 µm apart. This is the retina's usual view, en face.
+  Choose **Spheres in 3-D** and another step in the card.
+  - The soma's own links are left out, and a process counts from where it
+    leaves the soma. Fragments are counted where they are.
+  - The card gives the peak, the radius where it is first reached (the
+    critical radius), the last circle crossed, and the ramification index
+    (the peak over the primary dendrites).
+- **Field shape** is the dendritic field's convex hull and the ellipse with
+  its area moments: the major and minor diameters and their ratio, the
+  *elongation*.
+  - **Synapse fields**: the same hull around one point per synapse, for the
+    inputs, the outputs and each synapse type. Each is given as a share of the
+    dendritic field.
+- **The axon.** Type the Location ID of the axon's first annotation past the
+  soma in **Axon starts at**, or click it in the 3D view and press **Use
+  chosen**.
+  - That annotation and everything beyond it, away from the soma, is left out
+    of the summary, Sholl, the field, and the Morphology card's field rows.
+    In the top-down figure it is drawn gray.
+  - It is kept in this browser per volume and cell. **Settings → Browser** lists
+    it as *Axon starts and Branches settings*.
+  - An axon Viking holds as a child structure is not a cell-body annotation,
+    so it is never in any of this.
+
+The card shows a summary, three figures and four tables:
+
+- **Figures**: the Sholl curve; the skeleton seen from +Z, each segment
+  colored by its order, with the field's hull dashed; and segment length by
+  order.
+- **Tables**: the primary dendrites, the segments by order, the synapse
+  fields, and every segment (the first 300).
+
+**Segments .csv** holds every segment, the volume named on each row.
+**Every table .xlsx** has a sheet for each table plus Summary, Soma, Field and
+About; About says what each column means. The figures download as SVG, or
+as PNG and PDF from the API.
+
+From Python:
+
+```python
+from sbfsem.analysis import branches as br
+
+tree = br.arbor(neuron, axon=[553900])          # where the axon starts, if any
+sholl = br.sholl(tree)                          # or mode="sphere", step_um=2
+summary = br.branch_summary(tree, sholl)
+field = br.field_shape(neuron, exclude=tree.axon_ids)
+tree.segments.to_csv("segments.csv"); tree.primaries; tree.soma
+br.branches_plot(tree, "topdown", field=field).savefig("topdown.pdf")
+```
 
 ### Linked neurons
 

@@ -42,6 +42,7 @@ from sbfsem.service.dto import (
     AnalysisResultDTO,
     AnnotationWireDTO,
     AnnotatorsDTO,
+    BranchesDTO,
     ClosedCurveDTO,
     CompositionCompareDTO,
     CompositionDTO,
@@ -1963,12 +1964,88 @@ def synapse_stratification(request: Request, source: str, neuron_id: int,
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+#: Location IDs where a person says a cell's axon starts: digits, commas, spaces.
+_AXON = r"^[\d,\s]*$"
+_MAX_AXON_STARTS = 50
+
+
+def _axon(text: str) -> list[int]:
+    starts = [int(part) for part in re.split(r"[,\s]+", text or "") if part]
+    if len(starts) > _MAX_AXON_STARTS:
+        raise HTTPException(status_code=400,
+                            detail=f"at most {_MAX_AXON_STARTS} axon starts, not {len(starts)}")
+    return starts
+
+
 @router.get("/neurons/{source}/{neuron_id}/hull", response_model=HullDTO)
-def hull(request: Request, source: str, neuron_id: int):
+def hull(request: Request, source: str, neuron_id: int,
+         axon: str = Query("", max_length=1000, pattern=_AXON)):
+    """The dendritic field's convex hull in XY.  ``axon`` lists the Location
+    IDs where the cell's axon starts; it and everything beyond it (away from
+    the soma) is left out."""
     svc = service(request)
     src = _source(source)
     _neuron_or_404(svc, neuron_id, src)
-    return svc.dendritic_field_hull(neuron_id, src)
+    try:
+        return svc.dendritic_field_hull(neuron_id, src, axon=_axon(axon))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+_BRANCH_FILES = {
+    "csv": "text/csv; charset=utf-8",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    **{f"{kind}.{ext}": media for kind in ("sholl", "topdown", "lengths")
+       for ext, media in (("png", "image/png"), ("pdf", "application/pdf"),
+                          ("svg", "image/svg+xml"))},
+}
+
+
+@router.get("/neurons/{source}/{neuron_id}/branches", response_model=BranchesDTO)
+def branches(request: Request, source: str, neuron_id: int,
+             axon: str = Query("", max_length=1000, pattern=_AXON),
+             sholl_step_um: float = Query(5.0, ge=0.5, le=100.0),
+             sholl_mode: str = Query("plane", pattern="^(plane|sphere)$"),
+             figures: bool = True, tables: bool = True):
+    """Segments between branch points, centrifugal and Strahler orders, Sholl's
+    count (circles in the section plane, or spheres, ``sholl_step_um`` apart), the
+    soma's shape and volume, each primary dendrite's diameter, and the shape of
+    the dendritic field and of each kind of synapse's.  ``axon`` lists where
+    the axon starts (Location IDs); it is left out of the summary, Sholl and the
+    field.  ``tables=false`` answers with the summary alone."""
+    svc = service(request)
+    src = _source(source)
+    _neuron_or_404(svc, neuron_id, src)
+    try:
+        return svc.branches(neuron_id, src, axon=_axon(axon), sholl_step_um=sholl_step_um,
+                            sholl_mode=sholl_mode, figures=figures, tables=tables)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/neurons/{source}/{neuron_id}/branches.{fmt}")
+def branches_file(request: Request, source: str, neuron_id: int, fmt: str,
+                  axon: str = Query("", max_length=1000, pattern=_AXON),
+                  sholl_step_um: float = Query(5.0, ge=0.5, le=100.0),
+                  sholl_mode: str = Query("plane", pattern="^(plane|sphere)$")):
+    """The segment table (``csv``), every table (``xlsx``) or a figure
+    (``sholl``, ``topdown`` or ``lengths`` as ``.png``, ``.pdf`` or ``.svg``)."""
+    svc = service(request)
+    src = _source(source)
+    _neuron_or_404(svc, neuron_id, src)
+    media = _BRANCH_FILES.get(fmt)
+    if media is None:
+        raise HTTPException(status_code=400, detail=f"format must be one of {sorted(_BRANCH_FILES)}")
+    try:
+        body = svc.branches_file(neuron_id, src, fmt, axon=_axon(axon),
+                                 sholl_step_um=sholl_step_um, sholl_mode=sholl_mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # The volume travels with the ID (ground rule 11).
+    stem = "branches" if fmt in ("csv", "xlsx") else f"branches-{fmt.partition('.')[0]}"
+    filename = f"c{neuron_id}-{src}-{stem}.{fmt.rpartition('.')[2]}"
+    return Response(content=body, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @router.get("/neurons/{source}/{neuron_id}/ie-ratio", response_model=IERatioDTO)
