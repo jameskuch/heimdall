@@ -65,6 +65,8 @@ from ..analysis.stratification import (
     synapse_stratification,
 )
 from ..core.external import ExternalVolume, NotFromViking, external_volumes
+from ..core.external import lookup as lookup_external
+from ..core.external import register as register_external
 from ..core.frames import TYPECODE_DISC, is_outline
 from ..core.moves import ManualMove, moved_copy, moves_token, normalize_moves
 from ..core.structure import Neuron
@@ -140,6 +142,7 @@ from ..network.paths import (
     path_edges,
     path_nodes,
 )
+from ..sources.outlines import TRACE_VERSION
 from ..util.memory import resident_mb, trim_memory
 from .dto import (
     AnalysisResultDTO,
@@ -792,6 +795,17 @@ def _child_warm() -> float | None:
     return resident_mb()
 
 
+def _adopt_volume(neuron: Neuron) -> None:
+    """Register the volume from outside Viking a cell was handed over with.
+
+    A build-pool worker never read the sources file, and what reads a volume's
+    tables looks it up by name (:func:`~sbfsem.core.volumes.validate_source`).
+    """
+    volume = getattr(neuron, "volume", None)
+    if isinstance(volume, ExternalVolume) and lookup_external(volume.name) is not volume:
+        register_external(volume)
+
+
 def _child_build(neuron: Neuron, method: str, smooth_iterations: int,
                  reduce_fraction: float, pixel_size_um: float, options: dict,
                  progress_token: str | None = None, grid_state: GridState | None = None,
@@ -812,6 +826,7 @@ def _child_build(neuron: Neuron, method: str, smooth_iterations: int,
     :class:`~sbfsem.progress.Stopped`.
     """
     _child_warm()
+    _adopt_volume(neuron)
     listener = None
     queue = _CHILD_PROGRESS
     if progress_token is not None and queue is not None:
@@ -1436,7 +1451,7 @@ class SbfsemService:
             display_defaults={"flip_z": values["flip_z"]},
             note=values["note"],
             kind=volume.kind if isinstance(volume, ExternalVolume) else "viking",
-            surface="source" if isinstance(volume, ExternalVolume) else "annotations",
+            surface="segmentation" if isinstance(volume, ExternalVolume) else "annotations",
             placement=values.get("placement"),
         )
 
@@ -1561,11 +1576,15 @@ class SbfsemService:
 
     def _load_external(self, neuron_id: int, volume: ExternalVolume, *,
                        refresh: bool = False) -> NeuronDetailDTO:
-        """Load a cell of a volume from outside Viking (:mod:`sbfsem.core.external`).
+        """Load a cell of a volume from outside Viking (:mod:`sbfsem.core.external`):
+        its section outlines traced from the source's segmentation
+        (:mod:`sbfsem.sources.outlines`), kept on disk under ``outlines/`` of the
+        cache so the source is read once per cell.
 
         It has no section transforms, no section correction and no manual moves:
         one copy, at the source's own positions (``off.0``).  A held copy is used
-        until ``refresh``; the source has no freshness stamp to compare with.
+        until ``refresh``, which also traces it again; the source has no
+        freshness stamp to compare with.
         """
         key = _Key(volume.source, int(neuron_id))
         tag = copy_tag("off", False)
@@ -1578,9 +1597,11 @@ class SbfsemService:
                 with self._lock:
                     held = None if refresh else self._copies.get(key, {}).get(tag)
                 if held is None:
-                    neuron = _external_loader(volume)(volume, int(neuron_id))
+                    outlines_dir = Path(self._cache_dir) / "outlines" if self._cache_dir else None
+                    neuron = _external_loader(volume)(volume, int(neuron_id), cache_dir=outlines_dir,
+                                                      refresh=refresh, report=progress.report)
                     neuron.loaded_synapses = False
-                    neuron.source_token = _source_token(volume)
+                    neuron.source_token = _source_token(volume, neuron)
                     with self._lock:
                         self._store(key, neuron, tag)
         return self._held(key, tag, neuron_id, volume)
@@ -2034,9 +2055,6 @@ class SbfsemService:
                          hybrid_sheet: tuple[int, int] | None = None) -> float:
         if neuron is None:
             neuron = self.neuron(neuron_id, source)
-        if isinstance(neuron.volume, ExternalVolume):
-            # Read, not built: the reply and its arrays, a few tens of megabytes.
-            return SOURCE_MESH_PEAK_MB
         cells = neuron.get_cell_nodes()
         n = max(1, len(cells))
         method = str(method).lower()
@@ -2532,6 +2550,7 @@ class SbfsemService:
             has_geometry=geometries is not None and len(geometries) > 0,
             n_disc_annotations=n_discs,
             n_curve_annotations=n_curves,
+            traced_um=_traced_um(neuron),
             soma_radius_um=soma_radius,
             soma_xyz_um=soma_xyz,
             bounding_box_um=[float(v) for v in box] if box is not None else None,
@@ -3189,12 +3208,10 @@ class SbfsemService:
         glTF stream and every binary exporter — so a ``.glb`` or ``.stl`` of a
         mesh already on screen is free rather than a second full rebuild.
 
-        A cell of a volume from outside Viking has no annotations to build from:
-        its surface is the source's own (:meth:`_source_mesh`), whatever the
-        technique and options asked for.
+        A cell of a volume from outside Viking is built from its traced outlines
+        like any cell; its key also names what they were traced from
+        (:func:`_external_token`).
         """
-        if isinstance(neuron.volume, ExternalVolume):
-            return self._source_mesh(neuron)
         method = canonical_method(method)
         options = self._mesh_options(**(options or {}))
         # Every option that changes the geometry is part of the key, or two
@@ -3203,7 +3220,8 @@ class SbfsemService:
         # ones applied, not the ones asked for (positions_token).
         token = "|".join(t for t in (positions_token(neuron), _budget_token(method, options),
                                      _hybrid_token(method, options, neuron),
-                                     _poisson_plan_token(method, options))
+                                     _poisson_plan_token(method, options),
+                                     _external_token(neuron))
                          if t) or None
         key = (
             _Key(neuron.source, int(neuron.id)),
@@ -3297,49 +3315,6 @@ class SbfsemService:
             # the arenas back rather than carrying them for the process lifetime.
             # No-op off glibc.
             trim_memory()
-            return mesh
-
-    def _source_mesh(self, neuron: Neuron) -> Mesh:
-        """A cell's surface as its source has it (a webKnossos mesh file), read
-        once and kept like a built one: in memory for this copy of the cell, and
-        on disk under what it was read from (:func:`_source_token`)."""
-        volume = neuron.volume
-        if not isinstance(volume, ExternalVolume):
-            raise TypeError(f"{volume} is a Viking volume: its surfaces are built, not read")
-        disk_key: tuple = ("source-mesh", volume.source, int(neuron.id),
-                           getattr(neuron, "source_token", None) or _source_token(volume),
-                           SOURCE_MESH_VERSION)
-        memo = (*disk_key, getattr(neuron, "load_serial", None))
-        with self._lock:
-            mesh = self._meshes.get(memo)
-            if mesh is not None:
-                self._meshes.move_to_end(memo)
-                return mesh
-        mesh_id = hashlib.sha1(repr(disk_key).encode("utf-8")).hexdigest()[:12]
-        with self._single_flight(disk_key) as flight:
-            with self._lock:
-                mesh = self._meshes.get(memo)
-                if mesh is not None:
-                    return mesh
-            if flight[2] is not None:
-                raise flight[2]
-            if self._disk_meshes is not None:
-                mesh = self._disk_meshes.get(disk_key)
-                if mesh is not None:
-                    mesh.meta.setdefault("technique", "source")
-                    self._name_mesh(mesh, mesh_id)
-                    self._cache_mesh(memo, mesh)
-                    return mesh
-            progress.report(f"reading the surface from {volume.kind}")
-            try:
-                mesh = _external_mesher(volume)(volume, int(neuron.id))
-            except Exception as exc:
-                flight[2] = exc
-                raise
-            self._name_mesh(mesh, mesh_id)
-            self._cache_mesh(memo, mesh)
-            if self._disk_meshes is not None and not mesh.is_empty:
-                self._disk_meshes.put(disk_key, mesh)
             return mesh
 
     @staticmethod
@@ -6792,40 +6767,42 @@ def _closed_curve_dtos(neuron, z_section: int | None,
     return out
 
 
-#: What reading a source's own surface is priced at by the build gate (MB):
-#: the STL reply and the welded arrays of a cell of a few million triangles.
-SOURCE_MESH_PEAK_MB = 64.0
-
-#: The version of how a source's own surface is read (welded, scaled to
-#: microns).  A change in that reading bumps it, as GEOMETRY_VERSION does for
-#: built surfaces, so a surface kept on disk is not served after it.
-SOURCE_MESH_VERSION = 1
-
-
-def _source_token(volume: ExternalVolume) -> str:
-    """What a cell of ``volume`` is read from: its source, dataset, layer,
-    mapping and mesh file.  A surface on disk is kept under it, so one read
-    under another mapping or mesh file is never served for this one."""
+def _source_token(volume: ExternalVolume, neuron: Neuron | None = None) -> str:
+    """What a cell of ``volume`` was read from: its source, dataset, layer and
+    mapping, and the resolution and version its outlines were traced at."""
+    traced = (getattr(neuron, "analysis", None) or {}).get("traced_from") or {}
     return "|".join(str(part) for part in (
         volume.kind, volume.url, volume.dataset, volume.layer, volume.mapping or "",
-        volume.mesh_file or ""))
+        "-".join(str(m) for m in traced.get("mag") or ()), TRACE_VERSION))
+
+
+def _traced_um(neuron: Neuron) -> float | None:
+    """The traced voxel's width (um) of a cell traced from a segmentation, else ``None``."""
+    traced = (getattr(neuron, "analysis", None) or {}).get("traced_from")
+    if not traced or not isinstance(neuron.volume, ExternalVolume):
+        return None
+    mag = traced.get("mag") or (1, 1, 1)
+    return float(min(mag[0] * neuron.volume_scale[0], mag[1] * neuron.volume_scale[1]) / 1e3)
+
+
+def _external_token(neuron: Neuron) -> str | None:
+    """``source:<digest>`` for a cell of a volume from outside Viking: its
+    surfaces are kept under what its outlines were traced from, so one traced
+    under another mapping or resolution is never served for it.  ``None`` for a
+    Viking cell, whose key is unchanged."""
+    volume = getattr(neuron, "volume", None)
+    if not isinstance(volume, ExternalVolume):
+        return None
+    token = getattr(neuron, "source_token", None) or _source_token(volume, neuron)
+    return "source:" + hashlib.sha1(token.encode("utf-8")).hexdigest()[:12]
 
 
 def _external_loader(volume: ExternalVolume):
-    """The function that loads a cell of ``volume`` as a Neuron."""
+    """The function that loads a cell of ``volume`` as a Neuron of traced outlines."""
     if volume.kind == "webknossos":
         from ..sources.webknossos import load_cell
 
         return load_cell
-    raise NotFromViking(f"{volume.display_name}: no reader for {volume.kind} volumes")
-
-
-def _external_mesher(volume: ExternalVolume):
-    """The function that reads a cell's surface (microns) from ``volume``'s source."""
-    if volume.kind == "webknossos":
-        from ..sources.webknossos import client_for
-
-        return lambda vol, segment_id: client_for(vol).mesh(segment_id)
     raise NotFromViking(f"{volume.display_name}: no reader for {volume.kind} volumes")
 
 

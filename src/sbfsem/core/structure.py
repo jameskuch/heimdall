@@ -170,6 +170,9 @@ class Structure:
 
     # -- construction helpers ---------------------------------------------
     def _default_omitted_ids(self) -> np.ndarray:
+        if not isinstance(self.volume, Volumes):
+            # The lists of IDs and sections to leave out are Viking volumes'.
+            return np.zeros(0, dtype=np.int64)
         ids = list(read_omitted_ids(self.id, self.source))
         sections = read_omitted_sections(self.source)
         if sections.size and not self.nodes.empty:

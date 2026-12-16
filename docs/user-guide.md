@@ -105,12 +105,20 @@ swatch, a ↻ that re-fetches it from Viking, and an ✕ to unload it.
 A server can also offer volumes from webKnossos, each to the accounts named for
 it; the **Volume** menu lists them after Viking's to those accounts only. A cell
 there is a segment, or an agglomerate of segments under the dataset's mapping:
-type its ID in the structure box and **Load**. Its surface is the dataset's own
-mesh, read from webKnossos as it is, so the render options do not change it; the
-render panel says so where it lists the annotations. Such a cell has no
-annotations, so there are no rings, outlines, skeleton or synapses to show, and
-what needs Viking (Find, Update from Viking, the network, who annotated it) is
-not offered for it or answers that the volume has none. Its microns are the
+type its ID in the structure box and **Load**. The cell is read from the
+dataset's segmentation, section by section, and each region it fills on a section
+becomes a traced outline, holes kept, linked to the outlines it overlaps on the
+neighboring sections: the cell as a person would trace it in Viking, with no discs.
+The render panel lists them as outlines traced from webKnossos's segmentation, and
+every render technique draws them as it draws traced outlines: the cell starts in
+Closed curve, Hybrid and Screened Poisson draw them as outlines too, and Voxel
+remesh draws each as a disc of its area. The first load of a cell reads its
+voxels from webKnossos (seconds for a soma, under a minute for a cell
+100 µm across); the outlines are kept on the server, so later loads read none.
+**↻** traces it again. The outlines are traced at 40 × 40 nm on every 50 nm
+section, so a process thinner than about 80 nm may break into pieces. What needs
+Viking (Find, Update from Viking, the network, who annotated it, synapses) is not
+offered for such a cell or answers that the volume has none. Its microns are the
 dataset's voxels times its voxel size, as Viking's are.
 
 ### Cells edited in Viking

@@ -673,6 +673,9 @@ test('curvePixelSeed: only an untouched default, only a cell with outlines', () 
   });
   assert.equal(ro.curvePixelFor({ type_id: 3 }), 1);
   assert.equal(ro.curvePixelFor(undefined), 0.25);
+  // A cell traced from a segmentation (2.99.0) holds finer detail.
+  assert.equal(ro.curvePixelFor({ type_id: 1, traced_um: 0.04 }), 0.1);
+  assert.equal(ro.curvePixelFor({ type_id: 1, traced_um: null }), 0.25);
 });
 
 test('estimateBuildSeconds is the old estimate', () => {

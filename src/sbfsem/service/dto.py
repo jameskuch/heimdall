@@ -32,9 +32,10 @@ class VolumeInfoDTO(BaseModel):
     #: Where the volume comes from: ``"viking"``, or another source
     #: (``"webknossos"``, :mod:`sbfsem.core.external`).
     kind: str = "viking"
-    #: Where a cell's surface comes from: ``"annotations"`` (built here from its
-    #: discs and outlines, by the technique asked for) or ``"source"`` (the
-    #: source's own mesh, whatever the technique; the cell has no annotations).
+    #: What a cell's annotations are: ``"annotations"`` (discs and outlines people
+    #: drew in Viking) or ``"segmentation"`` (section outlines traced here from the
+    #: source's segmentation, :mod:`sbfsem.sources.outlines`).  Either way the
+    #: surface is built from them by the technique asked for.
     surface: str = "annotations"
     #: The Viking Identity Server's name for this volume (``RC2``, ``NM``):
     #: what "Open in Viking" and ``/open`` links speak.  ``None`` when the
@@ -236,6 +237,9 @@ class NeuronSummaryDTO(BaseModel):
     #: means a mixed structure, which only the hybrid technique renders in full.
     n_disc_annotations: int = 0
     n_curve_annotations: int = 0
+    #: For a cell traced from a segmentation (2.99.0, :mod:`sbfsem.sources.outlines`):
+    #: the traced voxel's width in microns, the finest detail its outlines hold.
+    traced_um: float | None = None
     soma_radius_um: float | None = None
     soma_xyz_um: list[float] | None = None
     bounding_box_um: list[float] | None = None

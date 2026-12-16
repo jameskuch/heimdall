@@ -948,7 +948,7 @@ async function boot() {
     // Viking's volumes, then those from other sources this account may open
     // (webKnossos: the server lists them only to their readers).
     select.replaceChildren(...volumes
-      .filter((v) => v.is_odata || isSourceSurface(v))
+      .filter((v) => v.is_odata || isTracedVolume(v))
       .map((v) => new Option(v.display_name, v.name)));
     refreshVolumeNotes();
     // The saved session may name a volume this account can no longer open --
@@ -1258,6 +1258,8 @@ async function restoreSession(saved, { workspace = false, automatic = false } = 
       let ok = false;
       let dropped = false;
       try {
+        const traced = tracedSourceName(entry.source);
+        if (traced) cell.stage(`reading its outlines from ${traced} (a first load: up to a minute)`);
         const detail = await api.load({
           id: entry.id,
           source: entry.source,
@@ -2135,6 +2137,10 @@ async function loadCells(entries) {
     let ok = false;
     let dropped = false;
     try {
+      // A cell of a volume traced from a segmentation is read from the source on its
+      // first load, the whole load one request: say so, and how long it can take.
+      const traced = tracedSourceName(source);
+      if (traced) cell.stage(`reading its outlines from ${traced} (a first load: up to a minute)`);
       // Synapses always come along with the cell; whether they are drawn is
       // the per-cell Show synapses toggle, which starts off on a fresh load.
       const detail = await api.load({ id, source, include_synapses: true, check_fresh: false });
@@ -2945,7 +2951,7 @@ function updatePanelHeader() {
   // makes of traced outlines.
   const options = readControls();
   const note = one
-    ? annotationNote(one.summary, options, techniqueLabel(options), { surfaceFrom: surfaceSourceName(one.source) })
+    ? annotationNote(one.summary, options, techniqueLabel(options), { tracedFrom: tracedSourceName(one.source) })
     : { text: '', warn: '' };
   $('rp-annotations').textContent = note.text;
   $('rp-annotations-warn').textContent = note.warn;
@@ -3929,20 +3935,19 @@ function annoWireParams(display) {
 }
 
 /**
- * Whether a volume's cells are drawn from its source's own surface (webKnossos)
- * rather than built here from annotations: they have no annotations, so what is
- * drawn from annotations (rings, outlines, skeleton, synapses) is not asked for.
+ * Whether a volume's cells are section outlines traced from its source's
+ * segmentation (webKnossos, 2.99.0) rather than annotations people drew in Viking.
  * `volume` is an entry of `state.volumes`, or a volume's name.
  */
-function isSourceSurface(volume) {
+function isTracedVolume(volume) {
   const entry = typeof volume === 'string' ? state.volumes?.find((v) => v.name === volume) : volume;
-  return entry?.surface === 'source';
+  return entry?.surface === 'segmentation';
 }
 
-/** The name of the source whose own surface `source`'s cells are drawn with ('webKnossos'), else ''. */
-function surfaceSourceName(source) {
+/** The name of the source whose segmentation `source`'s cells were traced from ('webKnossos'), else ''. */
+function tracedSourceName(source) {
   const entry = state.volumes?.find((v) => v.name === source);
-  if (!isSourceSurface(entry)) return '';
+  if (!isTracedVolume(entry)) return '';
   return { webknossos: 'webKnossos' }[entry.kind] ?? entry.kind;
 }
 

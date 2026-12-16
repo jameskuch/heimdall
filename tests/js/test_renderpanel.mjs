@@ -166,11 +166,17 @@ test('the annotation note says what a disc technique does to traced outlines', (
   assert.deepEqual(rp.annotationNote(null, DEFAULT_RENDER), { text: '', warn: '' });
 });
 
-test('a cell drawn with its source\'s own mesh says so, whatever the technique', () => {
-  const note = rp.annotationNote({ n_disc_annotations: 0 }, DEFAULT_RENDER, 'Voxel remesh',
-    { surfaceFrom: 'webKnossos' });
-  assert.equal(note.text, "none: the surface is webKnossos's own mesh");
-  assert.equal(note.warn, 'The render options do not change it.');
+test('a cell traced from a segmentation says where its outlines came from', () => {
+  const summary = { n_disc_annotations: 0, n_curve_annotations: 1396 };
+  const voxel = rp.annotationNote(summary, DEFAULT_RENDER, 'Voxel remesh', { tracedFrom: 'webKnossos' });
+  assert.equal(voxel.text, "1,396 outlines traced from webKnossos's segmentation");
+  // Voxel remesh still draws them as discs, and still says so.
+  assert.match(voxel.warn, /^Voxel remesh draws each traced outline as a disc/);
+  const curve = rp.annotationNote(summary, { ...DEFAULT_RENDER, method: 'closedcurve', pathway: 'original' },
+    'Closed curve', { tracedFrom: 'webKnossos' });
+  assert.equal(curve.warn, '');
+  assert.equal(rp.annotationNote({ n_curve_annotations: 1 }, DEFAULT_RENDER, '', { tracedFrom: 'webKnossos' }).text,
+    "1 outline traced from webKnossos's segmentation");
 });
 
 test('a render of its own is told from its start, by what the build reads', () => {

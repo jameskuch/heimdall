@@ -2,10 +2,13 @@
 
 A webKnossos cell is a segment of the dataset's segmentation layer, or an
 agglomerate of segments under a mapping (the dataset's ``agglomerate_view_*``).
-Its surface is read from the dataset's precomputed mesh file through the
-datastore's ``meshes/fullMesh.stl``; a segment has no annotations in Viking's
-sense (discs, outlines, links), so a cell loaded from here has a surface and
-no annotation table.
+It is loaded as section outlines traced from the segmentation
+(:mod:`sbfsem.sources.outlines`): the blocks it touches are found in the
+dataset's segment index, read with the mapping applied, and each section's
+regions become polygon annotations, linked where they overlap.  Its surface is
+then built like any traced cell's.  The dataset's precomputed mesh is still
+readable (:meth:`WebKnossosClient.mesh`), but an agglomerate's mesh is its
+supervoxels' surfaces side by side, the walls between them inside the cell.
 
 Raw HTTP to routes pinned by API version, not webKnossos's Python client: the
 client is AGPL-3.0, and this project is MIT.  The routes and what they answer
@@ -19,11 +22,14 @@ never lets a URL that carries it reach a log or an error message.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 import struct
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -31,11 +37,14 @@ import numpy as np
 
 from ..core.external import UNIT_NM, ExternalVolume
 from ..geometry.mesh import Mesh
+from .outlines import BLOCK, TRACE_VERSION, OutlineSet, trace
 
 __all__ = [
     "WebKnossosClient",
     "WebKnossosError",
+    "choose_trace_mag",
     "client_for",
+    "load_cell",
     "parse_stl",
     "scale_from_dataset",
 ]
@@ -44,6 +53,16 @@ log = logging.getLogger(__name__)
 
 #: Seconds a request may take; a whole cell's mesh can be tens of megabytes.
 TIMEOUT_S = 120.0
+
+#: Blocks asked for in one data request: 64 of 32^3 uint32 voxels are 8 MB.
+BLOCKS_PER_REQUEST = 64
+
+#: The finest resolution traced by default has voxels at least this wide (nm):
+#: a traced outline's own precision, finer than Viking's sections are thick.
+TRACE_MIN_NM = 30.0
+
+_ELEMENT_DTYPES = {"uint8": "<u1", "uint16": "<u2", "uint32": "<u4", "uint64": "<u8",
+                   "int8": "<i1", "int16": "<i2", "int32": "<i4", "int64": "<i8"}
 
 
 class WebKnossosError(ValueError):
@@ -215,6 +234,104 @@ class WebKnossosClient:
             return self.volume.scale_nm
         return self.dataset().scale_nm
 
+    def _layer_document(self) -> dict:
+        for layer in (self.dataset().document.get("dataSource") or {}).get("dataLayers") or ():
+            if layer.get("name") == self.volume.layer:
+                return layer
+        return {}
+
+    def layer_mags(self) -> list[tuple[int, int, int]]:
+        """The resolutions the segmentation layer is stored at, finest first."""
+        out = []
+        for entry in self._layer_document().get("mags") or self._layer_document().get("resolutions") or ():
+            mag = entry.get("mag") if isinstance(entry, dict) else entry
+            try:
+                x, y, z = (int(v) for v in mag or ())
+            except (TypeError, ValueError):
+                continue
+            out.append((x, y, z))
+        return sorted(set(out), key=lambda m: (m[0] * m[1] * m[2], m))
+
+    def element_dtype(self) -> np.dtype:
+        """The voxel type of the segmentation layer (``elementClass``)."""
+        name = str(self._layer_document().get("elementClass") or "uint32")
+        if name not in _ELEMENT_DTYPES:
+            raise WebKnossosError(f"the layer's voxels are {name!r}, a type not read here")
+        return np.dtype(_ELEMENT_DTYPES[name])
+
+    def trace_mag(self) -> tuple[int, int, int]:
+        """The resolution a cell's outlines are traced at (:func:`choose_trace_mag`)."""
+        return choose_trace_mag(self.layer_mags(), self.scale_nm(), wanted=self.volume.trace_mag)
+
+    def segment_blocks(self, segment_id: int, mag) -> np.ndarray:
+        """The corners of the 32^3 blocks the cell touches at ``mag``, in that
+        resolution's voxels (x, y, z), from the dataset's segment index; under an
+        agglomerate mapping, every block any of its supervoxels touches."""
+        body: dict[str, Any] = {"mag": [int(m) for m in mag], "cubeSize": [BLOCK] * 3}
+        if self.volume.mapping:
+            body["mappingName"] = self.volume.mapping
+        reply = self._request("POST", self._layer(f"segmentIndex/{int(segment_id)}"),
+                              token_param="token", json_body=body)
+        try:
+            corners = np.asarray(reply.json(), dtype=np.int64).reshape(-1, 3)
+        except (ValueError, TypeError) as exc:
+            raise WebKnossosError("the segment index answer is not a list of positions") from exc
+        return np.unique(corners, axis=0) if len(corners) else corners
+
+    def read_blocks(self, positions: np.ndarray, mag, segment_id: int) -> np.ndarray:
+        """Whether each voxel of each block (corners in ``mag``'s voxels) is the
+        cell, ``[block, z, y, x]``, read with the mapping applied."""
+        dtype = self.element_dtype()
+        mag = [int(m) for m in mag]
+        out = np.zeros((len(positions), BLOCK, BLOCK, BLOCK), dtype=bool)
+        size = BLOCK ** 3 * dtype.itemsize
+        for start in range(0, len(positions), BLOCKS_PER_REQUEST):
+            chunk = positions[start:start + BLOCKS_PER_REQUEST]
+            body = [{"position": [int(c) * m for c, m in zip(corner, mag, strict=True)], "mag": mag,
+                     "cubeSize": BLOCK, "fourBit": False,
+                     **({"applyAgglomerate": self.volume.mapping} if self.volume.mapping else {})}
+                    for corner in chunk]
+            reply = self._request("POST", self._layer("data"), token_param="token",
+                                  json_body=body, accept="application/octet-stream")
+            # Blocks the store has no data for are named in MISSING-BUCKETS and,
+            # depending on the server's version, left out of the reply or sent as zeros.
+            present = list(range(len(chunk)))
+            if len(reply.content) != len(chunk) * size:
+                missing = set(_index_list(reply.headers.get("MISSING-BUCKETS")))
+                present = [i for i in present if i not in missing]
+            if len(reply.content) != len(present) * size:
+                raise WebKnossosError(
+                    f"{len(present)} blocks need {len(present) * size:,} bytes, the reply has {len(reply.content):,}")
+            voxels = np.frombuffer(reply.content, dtype=dtype).reshape(-1, BLOCK, BLOCK, BLOCK)
+            for slot, i in enumerate(present):
+                out[start + i] = voxels[slot] == segment_id
+        return out
+
+    def trace(self, segment_id: int, *, mag=None, report=None) -> OutlineSet:
+        """The cell's section outlines (:func:`sbfsem.sources.outlines.trace`), its
+        blocks read one row (32 slices) at a time."""
+        mag = tuple(int(m) for m in (mag or self.trace_mag()))
+        corners = self.segment_blocks(segment_id, mag)
+        if not len(corners):
+            raise WebKnossosError(f"segment {segment_id} is not in the dataset's segment index", status=404)
+        rows = sorted({int(z) for z in corners[:, 2]})
+        found = [0]
+
+        def slabs():
+            for z in rows:
+                positions = corners[corners[:, 2] == z]
+                masks = self.read_blocks(positions, mag, segment_id)
+                found[0] += int(masks.sum())
+                yield positions, masks
+
+        outlines = trace(slabs(), mag, self.scale_nm(), total=len(rows), report=report)
+        if not found[0]:
+            raise WebKnossosError(
+                f"segment {segment_id}: no voxel of it in its {len(corners)} blocks at "
+                f"{'-'.join(map(str, mag))} (is the mapping applied at that resolution? "
+                "set a finer trace_mag)")
+        return outlines
+
     # -- a cell ------------------------------------------------------------
     def full_mesh_stl(self, segment_id: int, *, lod: int = 0) -> bytes:
         """The cell's whole surface from the mesh file, as webKnossos writes it (binary STL)."""
@@ -279,25 +396,70 @@ def close_clients() -> None:
         _clients.clear()
 
 
-def load_cell(volume: ExternalVolume, segment_id: int, *, client: WebKnossosClient | None = None):
+def choose_trace_mag(mags, voxel_nm, *, wanted=None, min_nm: float = TRACE_MIN_NM) -> tuple[int, int, int]:
+    """The resolution to trace at: ``wanted`` when the layer has it, else the
+    finest whose voxel is at least ``min_nm`` across in x and y, else the coarsest."""
+    mags = [tuple(int(v) for v in m) for m in mags]
+    if wanted is not None:
+        wanted = tuple(int(v) for v in wanted)
+        if mags and wanted not in mags:
+            raise WebKnossosError(
+                f"trace_mag {'-'.join(map(str, wanted))} is not one of the layer's resolutions "
+                f"({', '.join('-'.join(map(str, m)) for m in mags)})")
+        return wanted[0], wanted[1], wanted[2]
+    if not mags:
+        raise WebKnossosError("the segmentation layer lists no resolutions")
+    ordered = sorted(mags, key=lambda m: (m[0] * m[1] * m[2], m))
+    for m in ordered:
+        if min(m[0] * voxel_nm[0], m[1] * voxel_nm[1]) >= min_nm:
+            return m[0], m[1], m[2]
+    last = ordered[-1]
+    return last[0], last[1], last[2]
+
+
+def _index_list(header: str | None) -> list[int]:
+    """A ``MISSING-BUCKETS`` header (``[0, 3]``) as a list of indices."""
+    if not header:
+        return []
+    try:
+        return [int(v) for v in json.loads(header)]
+    except (ValueError, TypeError):
+        return []
+
+
+def outlines_path(cache_dir, volume: ExternalVolume, segment_id: int, mag) -> Path:
+    """Where a cell's traced outlines are kept: under what they were traced from."""
+    what = "|".join(str(v) for v in (volume.kind, volume.url, volume.dataset, volume.layer,
+                                     volume.mapping or "", "-".join(map(str, mag)), TRACE_VERSION))
+    folder = f"{volume.kind}-{hashlib.sha1(what.encode('utf-8')).hexdigest()[:16]}"
+    return Path(cache_dir) / folder / f"{int(segment_id)}.npz"
+
+
+def load_cell(volume: ExternalVolume, segment_id: int, *, client: WebKnossosClient | None = None,
+              cache_dir=None, refresh: bool = False, report=None):
     """A :class:`~sbfsem.core.structure.Neuron` for one segment (or agglomerate):
-    its ID, the volume and its voxel size, and no annotations.
-
-    The dataset is read first (its voxel size, and whether the sharing token
-    opens it), so a load that cannot be drawn fails here rather than at the
-    surface.  Whether the segment exists is learned when its surface is asked for.
-    """
-    from ..core.structure import Neuron
-
+    its section outlines, traced once and kept under ``cache_dir`` (when given)
+    until ``refresh``."""
     segment_id = int(segment_id)
     if segment_id <= 0:
         raise ValueError(f"{segment_id} is not a segment ID")
     client = client or client_for(volume)
-    scale = client.scale_nm()
+    mag = client.trace_mag()
+    path = outlines_path(cache_dir, volume, segment_id, mag) if cache_dir else None
+    outlines = None if (path is None or refresh) else OutlineSet.load(path)
+    if outlines is None:
+        outlines = client.trace(segment_id, mag=mag, report=report)
+        if path is not None:
+            try:
+                outlines.save(path)
+            except OSError as exc:
+                log.warning("could not keep the outlines of %s %s: %s", volume.name, segment_id, exc)
     label = f"Agglomerate {segment_id}" if volume.mapping else f"Segment {segment_id}"
-    return Neuron(
-        segment_id,
-        volume,
-        viking={"ID": segment_id, "TypeID": 1, "Label": label, "Notes": ""},
-        volume_scale=scale,
-    )
+    notes = (f"Traced from {volume.kind} dataset {volume.dataset}, layer {volume.layer}"
+             f"{', mapping ' + volume.mapping if volume.mapping else ''}, at "
+             f"{'-'.join(map(str, outlines.mag))}")
+    neuron = outlines.to_neuron(segment_id, volume, label=label, notes=notes)
+    neuron.analysis["traced_from"] = {"kind": volume.kind, "mag": list(outlines.mag),
+                                      "outlines": len(outlines), "links": int(len(outlines.links)),
+                                      "volume_um3": outlines.volume_um3()}
+    return neuron

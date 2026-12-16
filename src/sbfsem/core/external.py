@@ -81,8 +81,13 @@ class ExternalVolume:
     #: The agglomerate mapping that joins supervoxels into cells; ``None`` reads
     #: the segmentation as it is.
     mapping: str | None = None
-    #: The precomputed mesh file a cell's surface is read from.
+    #: The precomputed mesh file :meth:`WebKnossosClient.mesh` reads a cell's
+    #: surface from (the app draws cells from their traced outlines instead).
     mesh_file: str | None = None
+    #: The resolution (a magnification of the layer, ``(x, y, z)``) a cell's
+    #: section outlines are traced at; ``None``: the finest whose voxel is at
+    #: least 30 nm across (:func:`sbfsem.sources.webknossos.choose_trace_mag`).
+    trace_mag: tuple[int, int, int] | None = None
     animal: str = "unknown"
     lab: str | None = None
     scale_nm: tuple[float, float, float] = (1.0, 1.0, 1.0)
@@ -204,7 +209,7 @@ def load_sources_file(path: str | os.PathLike[str], *,
         {"webknossos": {"url": "https://webknossos.org",
                         "volumes": [{"name": "...", "display_name": "...",
                                      "dataset": "<dataset id>", "mapping": "...",
-                                     "mesh_file": "...", "readers": ["..."],
+                                     "trace_mag": [8, 8, 1], "readers": ["..."],
                                      "token": "<the dataset's sharing token>"}]}}
 
     A volume's ``token`` may instead be ``"env:NAME"``, read from the
@@ -256,6 +261,7 @@ def _volume_from(kind: str, url: str, entry: dict, env, path) -> ExternalVolume:
         layer=str(entry.get("layer") or "segmentation"),
         mapping=entry.get("mapping") or None,
         mesh_file=entry.get("mesh_file") or None,
+        trace_mag=_trace_mag(entry.get("trace_mag"), where),
         animal=str(entry.get("animal") or "unknown"),
         lab=entry.get("lab") or None,
         readers=tuple(r.strip() for r in readers if r.strip()),
@@ -266,3 +272,16 @@ def _volume_from(kind: str, url: str, entry: dict, env, path) -> ExternalVolume:
     if entry.get("scale_nm") is not None:
         volume.set_scale(entry["scale_nm"], source="file")
     return volume
+
+
+def _trace_mag(value, where: str) -> tuple[int, int, int] | None:
+    """A sources entry's ``trace_mag``: three positive integers, or none given."""
+    if value is None:
+        return None
+    try:
+        mag = tuple(int(v) for v in value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{where}: trace_mag must be three integers, not {value!r}") from None
+    if len(mag) != 3 or min(mag) < 1:
+        raise ValueError(f"{where}: trace_mag must be three positive integers, not {value!r}")
+    return mag[0], mag[1], mag[2]

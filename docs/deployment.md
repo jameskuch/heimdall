@@ -694,7 +694,7 @@ volumes (`docs/context/data-sources-plan-2026-12-15.md` §5).
 {"webknossos": {"url": "https://webknossos.org", "volumes": [
   {"name": "WkPrimateRetina", "display_name": "Primate retina (webKnossos)",
    "dataset": "<the dataset's ID, from its URL>", "layer": "segmentation",
-   "mapping": "agglomerate_view_70", "mesh_file": "meshfile_mag_2-2-1",
+   "mapping": "agglomerate_view_70", "trace_mag": [8, 8, 1],
    "animal": "monkey", "lab": "Neitz", "readers": ["jkuchen"],
    "token": "env:SBFSEM_WK_TOKEN_PRIMATE_RETINA"}]}}
 ```
@@ -715,9 +715,21 @@ sudo systemctl restart sbfsem-web
 
 The token never reaches a browser, a log or an error message: it travels in the query
 string webKnossos asks for, and `sbfsem/sources/webknossos.py` keeps URLs that carry it
-out of both. A cell's surface is read from the dataset's mesh file and kept like a built
-render (`SBFSEM_CACHE_DIR/meshes/`), under the dataset, layer, mapping and mesh file it
-was read from.
+out of both. A cell is read as section outlines traced from the segmentation
+(`sbfsem/sources/outlines.py`): the blocks it touches are found in the dataset's segment
+index and read with the mapping applied, at `trace_mag`, a resolution the layer has
+(left out: the finest whose voxel is 30 nm or wider; 8-8-1, 40 × 40 × 50 nm, on a
+5 × 5 × 50 nm dataset). An agglomerate mapping applies only to the finer resolutions
+(to 16-16-2 on the Neitz dataset); a load that finds no voxel of the cell says so and
+names `trace_mag`. The outlines are kept in `SBFSEM_CACHE_DIR/outlines/`, under the
+dataset, layer, mapping and resolution they were traced from, and its surfaces in
+`meshes/` with them, like any built render. A first load asks the datastore for the
+cell's blocks 64 at a time (8 MB a request): 482 blocks and 6 s for a soma 26 µm
+deep, 2,401 blocks and 26 s for a cell 107 µm across. The datastore is shared with
+other labs, so cells are not traced ahead of being asked for. `mesh_file` is still
+read when named, by `WebKnossosClient.mesh`, but the app does not draw it: an
+agglomerate's mesh is its supervoxels' surfaces side by side, the walls between them
+inside the cell (2.5 to 4 times the cell's own area).
 
 ### MeshLab remeshing on the server
 

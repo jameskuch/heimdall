@@ -349,9 +349,17 @@ export function presetOptions(preset) {
  * The closed-curve raster a cell's outlines are seeded at: 1 um for vessels,
  * 0.25 um otherwise.  The 0.05 um default is for a small structure's detail;
  * a whole traced cell at 0.05 runs past the server's voxel limit (RC1 c410:
- * 476M voxels against 300M).
+ * 476M voxels against 300M).  A cell traced from a segmentation (`traced_um`,
+ * 2.99.0) is seeded at 0.1 um: its outlines hold 40 nm detail, and at 0.25 um the
+ * Neitz soma c1311001 lost its lowest 3 um and a 107 um cell 4 % of its volume
+ * (0.1 um: 0.8 um and 0.7 %, 0.5 s and 5 s, 0.27 M and 1.2 M triangles).
  */
-export const curvePixelFor = (summary) => ((summary || {}).type_id === 3 ? 1 : 0.25);
+export const TRACED_CURVE_PIXEL_UM = 0.1;
+export const curvePixelFor = (summary) => {
+  const s = summary || {};
+  if (s.type_id === 3) return 1;
+  return s.traced_um ? TRACED_CURVE_PIXEL_UM : 0.25;
+};
 
 // The methods that rasterize outlines: the ones the Voxel size control shows for,
 // so the schema's rule is the one place the list is written.
