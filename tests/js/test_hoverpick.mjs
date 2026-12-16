@@ -33,9 +33,9 @@ const cell = (key, rows, origin, dir) => ({
   nodes: rows.map(([x, y, z, r, id]) => ({ id, xyz_um: [x, y, z], radius_um: r })),
 });
 /** Orthographic: `scale` microns a pixel everywhere. */
-const ortho = (look = 'render', scale = 0.01) => ({ look, perspective: false, scale, near: -Infinity });
+const ortho = (scale = 0.01) => ({ perspective: false, scale, near: -Infinity });
 /** Perspective: `scale` microns a pixel per micron along the ray, the camera's near plane 0.1 um on. */
-const persp = (look = 'render', scale = 0.001) => ({ look, perspective: true, scale, near: 0.1 });
+const persp = (scale = 0.001) => ({ perspective: true, scale, near: 0.1 });
 const named = (found) => found && found.node.id;
 
 /** Sections 0.09 um apart, z 0 to 0.9, every disc 2 um across about (0, 0): a soma's stack. */
@@ -109,7 +109,7 @@ test('a ray between two linked discs of a process names the process, not a cell 
 test('a ray that meets no disc names the one nearest the pointer on the screen', () => {
   // 1 um a pixel; the ray at x 10 is 9 um off one rim and 6 off the other.
   const rows = [[0, 0, 0, 1, 1], [20, 0, 0, 4, 2]];
-  const found = nearestAnnotation([cell('a', rows, [10, 0, 50], [0, 0, -1])], ortho('render', 1));
+  const found = nearestAnnotation([cell('a', rows, [10, 0, 50], [0, 0, -1])], ortho(1));
   assert.equal(named(found), 2);
   assert.equal(found.hit, false);
   near(found.px, 6, 1e-9);
@@ -151,7 +151,7 @@ test('on a surface, the annotation nearest the point under the pointer is named'
   // Looking down -z from z 50, 0.05 um a pixel: the ray passes 0.2 um off the
   // process's rim (4 px, in its reach), but the surface drawn there is the soma's.
   const solid = { ...cell('a', SOMA, [0.8, 0, 50], [0, 0, -1]), solid: true };
-  const view = { ...ortho('render', 0.05) };
+  const view = { ...ortho(0.05) };
   assert.equal(named(nearestAnnotation([solid], view)), 2, 'by the discs alone the process takes it');
   const found = nearestAnnotation([solid], { ...view, surface: 49 });
   assert.equal(named(found), 1);
@@ -163,45 +163,24 @@ test("a soma's surface swollen past its discs still names the soma", () => {
   // and a process 1.1 um above the ray is nearer it on the screen than the soma.
   const rows = [[0, 0, 0, 6, 1], [0.5, 0, 2.6, 0.2, 2]];
   const solid = { ...cell('a', rows, [0, -50, 1.5], [0, 1, 0]), solid: true };
-  assert.equal(named(nearestAnnotation([solid], ortho('render', 0.05))), 2, 'on the screen the process is nearer');
-  assert.equal(named(nearestAnnotation([solid], { ...ortho('render', 0.05), surface: 44.5 })), 1);
+  assert.equal(named(nearestAnnotation([solid], ortho(0.05))), 2, 'on the screen the process is nearer');
+  assert.equal(named(nearestAnnotation([solid], { ...ortho(0.05), surface: 44.5 })), 1);
 });
 
 test('rings in front of an opaque surface are named; rings behind it are not', () => {
   const surfaceCell = { ...cell('a', [[0, 0, 0, 6, 1]], [0, 0, 50], [0, 0, -1]), solid: true };
   const ringsFront = cell('b', [[0.5, 0, 20, 1, 2]], [0, 0, 50], [0, 0, -1]);
   const ringsBehind = cell('c', [[0.5, 0, -20, 1, 3]], [0, 0, 50], [0, 0, -1]);
-  const view = { ...ortho('render', 0.05), surface: 50 - 0.5 };
+  const view = { ...ortho(0.05), surface: 50 - 0.5 };
   assert.equal(named(nearestAnnotation([surfaceCell, ringsFront, ringsBehind], view)), 2);
   assert.equal(named(nearestAnnotation([surfaceCell, ringsBehind], view)), 1);
 });
 
 test("on a surface, a solid cell's annotation the caller turns down is passed over", () => {
   const solid = { ...cell('a', [[0, 0, 0, 6, 1], [0, 0, -2, 6, 2]], [0, 0, 50], [0, 0, -1]), solid: true };
-  const view = { ...ortho('render', 0.05), surface: 50 };
+  const view = { ...ortho(0.05), surface: 50 };
   assert.equal(named(nearestAnnotation([solid], view)), 1);
   assert.equal(named(nearestAnnotation([solid], view, (c, node) => node.id !== 1)), 2);
-});
-
-// -- GraphApp --------------------------------------------------------------------------
-
-test('GraphApp names the dot nearest the pointer, not the disc the pointer is inside', () => {
-  // A soma's dot 3 um off the ray, nearer the viewer; a dendrite's 0.5 um off it, behind.
-  const rows = [[3, 0, 5, 5, 1], [0.5, 0, -5, 0.3, 2]];
-  const found = nearestAnnotation([cell('a', rows, [0, 0, 50], [0, 0, -1])], ortho('graph', 0.1));
-  assert.equal(named(found), 2);
-  near(found.px, 5, 1e-9);
-  // The 3D render names the soma: the ray goes through its disc first.
-  assert.equal(named(nearestAnnotation([cell('a', rows, [0, 0, 50], [0, 0, -1])], ortho('render', 0.1))), 1);
-});
-
-test('GraphApp: dots within half a pixel of each other go to the one nearer the viewer', () => {
-  const rows = [[0.04, 0, -5, 0.3, 1], [0.0, 0, 5, 0.3, 2], [0.2, 0, 10, 0.3, 3]];
-  // 0.1 um a pixel: 0.4, 0 and 2 px off; the first two tie, and 2 is nearer the camera.
-  const found = nearestAnnotation([cell('a', rows, [0, 0, 50], [0, 0, -1])], ortho('graph', 0.1));
-  assert.equal(named(found), 2);
-  const farther = [[0.04, 0, 5, 0.3, 1], [0.0, 0, -5, 0.3, 2]];
-  assert.equal(named(nearestAnnotation([cell('a', farther, [0, 0, 50], [0, 0, -1])], ortho('graph', 0.1))), 1);
 });
 
 test('nothing loaded, or nothing with a place, names nothing', () => {

@@ -402,6 +402,27 @@ export function spreadOffsets(boxes) {
   return out;
 }
 
+/** A view cube's own size in px, unscaled: its root as viewcube.js draws it, to the top of its caption. */
+export const CUBE_SIZE = Object.freeze({ width: 144, height: 146 });
+
+/**
+ * The column of view cubes beside the drawing, one for each volume (2.155.0): how much to scale them and
+ * in how many columns, for `count` cubes in a view `height` px tall, each with a name `name` px under it.
+ * As large as one column holds, from half size down to a third; when one column cannot hold them all
+ * (six or more in the 440 px view), two or more columns at 0.4, so a face is still easy to hit.
+ */
+export function cubeRail(count, height, { name = 24, gap = 4 } = {}) {
+  const n = Math.max(0, Math.floor(Number(count)) || 0);
+  if (!n) return { scale: 0, cols: 0, rows: 0 };
+  const h = Number.isFinite(height) && height > 0 ? height : 440;
+  const fits = (scale) => Math.max(1, Math.floor((h - gap) / (CUBE_SIZE.height * scale + name + gap)));
+  for (const scale of [0.5, 0.45, 0.4, 0.34]) {
+    if (fits(scale) >= n) return { scale, cols: 1, rows: n };
+  }
+  const rows = fits(0.4);
+  return { scale: 0.4, cols: Math.ceil(n / rows), rows: Math.min(n, rows) };
+}
+
 /** Where this browser keeps the view's switches and each volume's shown and opacity. */
 export const VIEW_KEY = 'sbfsem:alignment-view';
 

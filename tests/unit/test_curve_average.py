@@ -229,6 +229,89 @@ def test_outlines_keep_their_cutouts_and_those_that_cannot_be_linked():
     assert out[-1] is stray, "no Location ID, no chain"
 
 
+def lobed_stack(n=16, radius=3.0, lobes=10, reach=3.0, width=0.04, seed=8, first_id=700,
+                section0=500):
+    """``n`` linked outlines, one a section, the shape of a cell a segmentation traced: a
+    circle with ``lobes`` fingers ``reach`` um long and ``width`` radians wide, each there
+    or not, at random, on every section."""
+    rng = np.random.default_rng(seed)
+    theta = np.linspace(0.0, 2.0 * np.pi, 720, endpoint=False)
+    centers = np.linspace(0.0, 2.0 * np.pi, lobes, endpoint=False)
+    out = []
+    for k in range(n):
+        r = np.full_like(theta, radius)
+        for c in centers[rng.random(lobes) < 0.5]:
+            r += reach * np.exp(-0.5 * (((theta - c + np.pi) % (2.0 * np.pi) - np.pi) / width) ** 2)
+        out.append(ClosedCurveAnnotation(
+            np.column_stack([30.0 + r * np.cos(theta), 30.0 + r * np.sin(theta)]),
+            z_section=section0 + k, z_um=(section0 + k) * DZ, location_id=first_id + k,
+            registered=True))
+    ids = [a.location_id for a in out]
+    return out, list(zip(ids[:-1], ids[1:], strict=True))
+
+
+def staircase_um2(outlines):
+    """The area between each outline and the next, summed (GEOS, exact)."""
+    import shapely
+
+    polygons = [shapely.make_valid(shapely.Polygon(np.asarray(a.rings(20)[0]))) for a in outlines]
+    return sum(float(p.symmetric_difference(q).area) for p, q in zip(polygons[:-1], polygons[1:], strict=True))
+
+
+def test_outlines_whose_lobes_come_and_go_are_kept_as_traced():
+    """webKnossos c5163688 (2.156.0): long, lobed outlines whose lobes come and go between
+    sections, averaged point for point, cut across their own shape, and the steps between
+    sections grow (its surface by 20 %).  Such a chain is kept as traced."""
+    outlines, links = lobed_stack()
+    free = average_outlines(outlines, links, 0.25, spacing_um=0.05, guard=False)
+    assert any(a is not b for a, b in zip(free, outlines, strict=True))
+    assert staircase_um2(free) > 1.2 * staircase_um2(outlines), "unguarded, the steps grow"
+    kept = average_outlines(outlines, links, 0.25, spacing_um=0.05)
+    assert all(a is b for a, b in zip(kept, outlines, strict=True))
+
+
+def test_outlines_whose_averaging_takes_steps_out_are_still_averaged():
+    """Short, wide lobes and a hand-traced wobble are what the averaging is for: the
+    guard leaves them averaged (RPC1 c2628 keeps 3,234 of its 3,270)."""
+    for outlines, links in (lobed_stack(reach=1.0, width=0.1), outline_stack(n=20)):
+        out = average_outlines(outlines, links, 0.25, spacing_um=0.05)
+        assert all(a is not b for a, b in zip(out[1:-1], outlines[1:-1], strict=True))
+        assert staircase_um2(out) < staircase_um2(outlines)
+
+
+def test_the_guard_counts_the_pixels_that_differ_between_neighboring_outlines():
+    import shapely
+
+    from sbfsem.geometry.curve_average import MIN_GUARD_PIXEL_UM, _staircase
+
+    circle = np.column_stack([3.0 * np.cos(THETA), 3.0 * np.sin(THETA)])
+    assert _staircase(np.stack([circle, circle, circle]), 0.05) == 0
+    shifted = circle + (0.7, 0.2)
+    area = shapely.Polygon(circle).symmetric_difference(shapely.Polygon(shifted)).area
+    assert _staircase(np.stack([circle, shifted]), 0.05) * 0.05**2 == pytest.approx(area, rel=0.03)
+    # Apart, the two boxes do not meet: every pixel of both differs.
+    far = circle + (40.0, 0.0)
+    assert _staircase(np.stack([circle, far]), 0.05) * 0.05**2 == pytest.approx(
+        2.0 * shapely.Polygon(circle).area, rel=0.03)
+    # Never finer than the floor, whatever the spacing asked for.
+    assert _staircase(np.stack([circle, shifted]), 1e-4) == _staircase(
+        np.stack([circle, shifted]), MIN_GUARD_PIXEL_UM)
+
+
+def test_only_a_build_that_averages_traced_outlines_changes_its_key(c943, c1178):
+    """The guard (2.156.0) reaches only Smooth outlines on a traced cell: every other surface
+    stored before it keeps its key (CLAUDE.md ground rule 12)."""
+    from sbfsem.service.facade import _outline_guard_token
+
+    on = {"curve_avg_paths": 0.25}
+    for method in ("closedcurve", "hybrid", "poisson"):
+        assert _outline_guard_token(method, on, c1178) == "outline-guard"
+        assert _outline_guard_token(method, {"curve_avg_paths": 0.0}, c1178) is None
+        assert _outline_guard_token(method, {}, c1178) is None
+        assert _outline_guard_token(method, on, c943) is None, "no traced outline, nothing to guard"
+    assert _outline_guard_token("cylinder", on, c1178) is None
+
+
 def test_no_strength_no_links_or_too_few_outlines_is_no_averaging():
     outlines, links = outline_stack(n=6)
     assert all(a is b for a, b in zip(average_outlines(outlines, links, 0.0), outlines, strict=True))

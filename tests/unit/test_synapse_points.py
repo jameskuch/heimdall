@@ -1,4 +1,4 @@
-"""GraphApp's synapse dots: one point a synapse, where the 3D render's markers sit."""
+"""One point a synapse (GraphApp's synapse dots until 2.154.0), where the 3D render's markers sit."""
 
 from __future__ import annotations
 

@@ -76,7 +76,7 @@ test('a row too narrow for anything: every foldable item goes, the rest stays', 
 
 test('an item not shown (0 px) is neither counted nor folded', () => {
   const widths = [...WIDTHS];
-  widths[0] = 0;   // GraphApp: Display & context steps aside
+  widths[0] = 0;   // hidden by its page
   widths[1] = 0;
   const shown = WIDTHS.map((_, i) => i).filter((i) => i > 1);
   assert.deepEqual(fold(span(shown), widths), []);

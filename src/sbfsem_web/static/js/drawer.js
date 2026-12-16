@@ -4,8 +4,8 @@
 // that a folded panel still shows there is more to see.  Whether it is open is kept
 // in the browser per panel (`data-drawer`), unless the panel says `data-keep="false"`.
 // Used for the Stratification tab's statistics and method note, the Connectivity
-// query, the Settings tab's sections, and since 2.90.0 (the audit's stage 3) GraphApp's
-// options, Render compare's Position shift, the Network's link types and Connectivity's
+// query, the Settings tab's sections, and since 2.90.0 (the audit's stage 3) Render
+// compare's Position shift, the Network's link types and Connectivity's
 // Intermediate nodes and Paths.  `Fold` (2.90.0) is the same for a part that is not a
 // panel: an Analyses card (its title), the 3D render's marker table and its controls hint.
 //

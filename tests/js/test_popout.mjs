@@ -291,11 +291,11 @@ await test('$() finds an element in a panel\'s window once the panel is there', 
 await test('a window closed by the person brings the panel home on the next look', () => {
   opened.length = 0;
   const { windows, store } = panels();
-  const one = drawerSection('graph-tools');
-  const drawer = windows.attach(new Drawer(one.section, { store: null }), 'GraphApp options');
+  const one = drawerSection('compare-shift');
+  const drawer = windows.attach(new Drawer(one.section, { store: null }), 'Position shift');
   one.bar.children[3].click();
   opened[0].closed = true;
-  windows.check('graph-tools', Date.now());
+  windows.check('compare-shift', Date.now());
   assert.equal(drawer.popped, false);
   assert.deepEqual(keptOut(store), []);
 });

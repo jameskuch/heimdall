@@ -861,7 +861,8 @@ def neuron_nodes(request: Request, source: str, neuron_id: int, cell_only: bool 
 @router.get("/neurons/{source}/{neuron_id}/synapse-points", response_model=list[SynapsePointDTO])
 def neuron_synapse_points(request: Request, source: str, neuron_id: int):
     """Every synapse of the cell as one point (its structure ID, type, and the
-    annotation it is drawn at), for GraphApp's synapse dots."""
+    annotation that stands for it).  The viewer's GraphApp drew its synapse dots from
+    it until 2.154.0, which took GraphApp out; kept for other clients."""
     svc = service(request)
     src = _source(source)
     _neuron_or_404(svc, neuron_id, src)

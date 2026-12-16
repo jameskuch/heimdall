@@ -368,7 +368,7 @@ fieldset.groupbox legend {
   padding: 6px 10px; background: none; color: var(--muted);
 }
 .tab-more:hover, .tab-more[aria-expanded="true"] { color: var(--ink); border-color: var(--line); }
-/* Every tab, the two of the "3D render | GraphApp" pair too, reads the same way: the
+/* Every tab reads the same way: the
    accent outline under the pointer, the one shown filled with a clear outline, and
    the accent ring only for the keyboard (a clicked tab lets the focus go, app.js). */
 .tab {
@@ -979,7 +979,7 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .parts-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; }
 .parts-note { margin-bottom: 6px; }
 .align-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
-.align-canvas { position: relative; height: 440px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.align-canvas { position: relative; display: flex; height: 440px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 /* Each volume in its color (2.147.0): its button, the edit side's rule and the line naming it, the
    boxes' borders, a flash when another volume comes into the boxes; the view cube outlined in the
    color of the volume in the boxes; each volume's own axes lettered in its color. */
@@ -1026,26 +1026,69 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .align-volume-link { border: none; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer;
   text-decoration: underline dotted; }
 .align-volume-link .align-swatch { background: var(--volume-color); }
-/* The view cubes (2.147.0): one for the edited volume at full size, or one for each volume shown,
-   half size, in columns down the view's right side.  Each stands in a slot as big as it is drawn
-   (viewcube.js hits a scaled cube in its own pixels); the edited volume's is ringed in its color. */
+/* The view cubes (2.147.0): one for the edited volume at full size in the drawing's corner, or one
+   for each volume shown.  Since 2.155.0 those stand in a column (or two) beside the drawing, never
+   over it, as large as the column holds (alignment.js cubeRail sets --cube-scale and --cube-cols).
+   Each stands in a slot as big as it is drawn (viewcube.js hits a scaled cube in its own pixels);
+   the edited volume's is ringed in its color. */
+.align-drawing { position: relative; flex: 1 1 auto; min-width: 0; height: 100%; }
 .align-cubes {
-  --cube-scale: 1;
-  position: absolute; top: 2px; right: 4px; bottom: 2px; z-index: 3;
-  display: flex; flex-direction: column; flex-wrap: wrap-reverse; align-content: flex-start; gap: 2px 6px;
+  --cube-scale: 1; --cube-cols: 1;
+  position: absolute; top: 2px; right: 4px; z-index: 3;
   pointer-events: none;
 }
 .align-cubes[hidden] { display: none; }
-.align-cubes.many { --cube-scale: 0.5; }
+.align-cubes.many {
+  position: static; flex: none; display: grid; grid-template-columns: repeat(var(--cube-cols), auto);
+  align-content: start; gap: 4px 6px; padding: 4px 6px; overflow-y: auto;
+  border-left: 1px solid var(--line); background: color-mix(in srgb, var(--line) 18%, transparent);
+}
 .align-cube-slot {
   position: relative; width: calc(144px * var(--cube-scale)); height: calc(146px * var(--cube-scale) + 16px);
   border-radius: 6px; pointer-events: none;
 }
+.align-cubes.many .align-cube-slot { height: calc(146px * var(--cube-scale) + 24px); }
+/* Full screen (2.155.0, alignpanel.js setFull): the section over the whole page (and the screen, when
+   the browser allows), its settings and the volumes in view in a column down the left, the view as large
+   as what is left.  #view-settings stops being a size container meanwhile: a container is the box a
+   fixed element is placed in, which would keep the section inside the Settings tab. */
+.align-full-page #view-settings { container-type: normal; }
+.settings-section.align-full {
+  position: fixed; inset: 0; z-index: 45; margin: 0; border-radius: 0; max-width: none;
+  display: flex; flex-direction: column;
+}
+.settings-section.align-full > .drawer-body {
+  height: auto !important; max-height: none !important; flex: 1 1 auto; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 10px;
+}
+.settings-section.align-full > .settings-resize, .settings-section.align-full .settings-grip,
+.settings-section.align-full .align-intro { display: none; }
+.drawer-bar > .align-full-btn { flex: none; }
+.drawer-bar > .align-full-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.align-full .align-layout {
+  flex: 1 1 auto; min-height: 0; display: grid; gap: 14px; align-items: stretch;
+  grid-template-columns: clamp(330px, 30vw, 480px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+}
+.align-full .align-side { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
+.align-full .align-side > .align-edit { flex: none; }
+.align-full .align-legend-box { flex: none; overflow-x: auto; }
+.align-full .align-view { min-height: 0; }
+.align-view-tools { display: flex; flex-direction: column; gap: 6px; }
+.align-full .align-cells { max-height: 96px; overflow-y: auto; }
+.align-full .align-canvas { flex: 1 1 auto; height: auto; min-height: 280px; }
+/* A narrow window: one column, the view first in height, the page scrolling. */
+@media (max-width: 760px) {
+  .settings-section.align-full > .drawer-body { overflow-y: auto; }
+  .align-full .align-layout { display: flex; flex-direction: column-reverse; }
+  .align-full .align-side { overflow: visible; }
+  .align-full .align-canvas { flex: none; height: 70vh; }
+}
 .align-cube-slot .viewcube { top: 0; left: 0; right: auto; transform: scale(var(--cube-scale)); transform-origin: 0 0; }
 .align-cubes.many .vc-caption, .align-cubes.many .vc-tip { display: none; }
 .align-cube-slot .align-cube-name { position: absolute; left: -24px; right: -24px; bottom: 0; }
-.align-cubes.many .align-cube-name { left: -6px; right: -6px; font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
-.align-cubes.many { gap: 2px 14px; }
+.align-cubes.many .align-cube-name {
+  left: -2px; right: -2px; font-size: 9.5px; line-height: 1.15; white-space: normal; overflow: hidden; max-height: 2.35em;
+}
 .align-cube-slot.edited { box-shadow: 0 0 0 2px var(--volume-color); background: color-mix(in srgb, var(--volume-color) 12%, transparent); }
 .align-cube-slot.edited .align-cube-name { text-decoration: underline; }
 /* The rows of switches over the view and the volumes in view, a row each. */
@@ -2240,7 +2283,7 @@ table.files-table tr.empty:hover { background: none; }
 /* The pivot point (pivot.js): while turns pivot about a chosen point, a ring on it
    (render3d.js places it every frame) and a label under the view cube that says so
    and turns it off when clicked.  Drawn over the canvas, so never in a snapshot or
-   a video.  Amber: no marker (red, yellow, blue), no axis and no GraphApp color. */
+   a video.  Amber: no marker (red, yellow, blue) and no axis. */
 .pivot-mark {
   position: absolute; z-index: 2; box-sizing: border-box; width: 18px; height: 18px; margin: -9px 0 0 -9px;
   border: 2px solid #ffb02e; border-radius: 50%;
@@ -3450,42 +3493,6 @@ select[aria-expanded="true"] { border-color: var(--accent); }
 #panel-render .field .numchoice select.numchoice-menu,
 #panel-compare-options .field .numchoice select.numchoice-menu { width: 24px; }
 
-/* -- GraphApp (graphapp.js): the 3D view's second look ------------------------ */
-/* "3D render" and "GraphApp" are two tabs drawn as one, side by side. */
-/* "3D render" and "GraphApp" read as one tab with two buttons: a faint frame round
-   both, never filled, and each button a tab like the rest (.tab): only the look shown
-   is filled.  The frame took the fill too while either was shown, so both read as
-   chosen (2026-10-22).  Vertical padding 3 + border 1 inside the frame's 2 + 1 keeps
-   the pair as tall as a lone tab. */
-.tab-pair {
-  display: inline-flex; align-items: stretch; gap: 2px; padding: 2px;
-  border: 1px solid var(--line); border-bottom: none; border-radius: 6px 6px 0 0;
-}
-.tab-pair .tab { border-bottom: 1px solid transparent; border-radius: 4px; padding: 3px 10px; }
-.tab-pair .tab.active { border-color: var(--tab-edge); }
-.tab-pair .tab.active:hover { border-color: var(--accent); }
-/* While GraphApp is shown, the 3D render's own controls step aside. */
-#view-render.graph-on .quick-display,
-#view-render.graph-on .quick-render,
-#view-render.graph-on .tool-panels,
-#view-render.graph-on #render-scope,
-#view-render.graph-on #shift-chip,
-#view-render.graph-on #colorbar,
-#view-render.graph-on #render-notice { display: none !important; }
-/* The hint names the look's selection gesture: a triple click, or in GraphApp one click. */
-.hint .sel-graph,
-#view-render.graph-on .hint .sel-render { display: none; }
-#view-render.graph-on .hint .sel-graph { display: inline; }
-.graph-tools { flex-wrap: wrap; align-items: center; }
-.graph-tools .field input[type="text"] { width: 150px; flex: none; }
-.graph-tools .flag-dot {
-  display: inline-block; width: 9px; height: 9px; border-radius: 50%;
-  margin: 0 4px 0 2px; vertical-align: middle;
-}
-.flag-dot.flag-unfinished { background: #ff5c5c; }
-.flag-dot.flag-terminals { background: #4aa8ff; }
-.flag-dot.flag-offedges { background: #a99bff; }
-
 /* -- the render options (2.56.0): beside the cell list (2.61.0), or a window -- */
 /* Layout A of the render audit (docs/context/render-audit-2026-12-11.md): a header
    naming whose settings these are, four levels that each only add rows, the steps
@@ -3640,16 +3647,11 @@ body.rp-window.rp-waiting .render-panel { opacity: 0.5; pointer-events: none; tr
 }
 .tool-menu .view-presets button:hover { border-color: var(--accent); background: var(--panel); }
 
-/* Panels that fold to a line of what is on (drawer.js): GraphApp's options, Render compare's
-   Position shift, the Network's link types.  Each hides with what it holds. */
-.graph-drawer, .compare-shift-drawer, .net-legend-drawer {
+/* Panels that fold to a line of what is on (drawer.js): Render compare's Position shift,
+   the Network's link types.  Each hides with what it holds. */
+.compare-shift-drawer, .net-legend-drawer {
   flex: none; min-height: 0; background: var(--panel); border-top: 1px solid var(--line);
 }
-.graph-drawer .drawer-body.graph-tools {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 2px 12px 8px;
-  overflow: visible;
-}
-.graph-drawer .drawer-body.graph-tools .check, .graph-drawer .drawer-body.graph-tools .field { margin: 0; }
 .compare-shift-drawer:has(#compare-shifts[hidden]) { display: none; }
 .compare-shift-drawer .compare-shifts { border-top: none; padding-top: 2px; }
 .compare-shift-drawer .shift-strip-title { display: none; }

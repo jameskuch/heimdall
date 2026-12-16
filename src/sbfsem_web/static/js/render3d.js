@@ -330,8 +330,6 @@ void main() {
 }`;
 /** The most rings of a z-slice drawn as just chosen, settling; a bigger one is drawn settled. */
 const SLICE_PULSE_MAX = 60;
-/** The least a highlighted annotation's GraphApp dot is across, CSS px, before its glow. */
-const DOT_HIGHLIGHT_MIN_PX = 6;
 /** The slots a selection has: the yellow, the red above it, the blue below. */
 const SLOTS = ['primary', 'above', 'below'];
 /** Slack, in microns, so a point on the very edge of the crop box is not taken for outside it. */
@@ -445,12 +443,6 @@ export class Renderer3D {
     this.errorPins = new Map();     // key -> an error map's worst spots as numbered pins (setErrorPins)
     this.errorWhiskers = new Map(); // key -> an error map's rim error as lines, exaggerated (setErrorWhiskers)
     this._quietCells = new Set(); // keys whose rings and annotation wireframe are put away (setQuiet)
-    // key -> the cell as GraphApp draws it (setGraphCell): one group of the skeleton,
-    // rings, a dot per annotation, the flagged annotations and the synapses.
-    this.graphs = new Map();
-    // Which look the view shows: 'render' (the 3D render) or 'graph' (GraphApp).
-    this.look = 'render';
-    this.graphSettings = null;
     this._nudges = new Map();  // marker slot -> [dx, dy, dz] um: a move not yet applied, drawn ahead
     // source -> its placement in the world frame (setPlacement, placement.js): the numbers,
     // the 4 x 4 matrix and its inverse.  None is the identity.
@@ -601,14 +593,9 @@ export class Renderer3D {
 
     this.group = new THREE.Group();
     this.scene.add(this.group);
-    // The two looks of the view (setLook): every cell's 3D render objects in one
-    // group, its GraphApp objects in the other, so switching shows one and hides
-    // the other and builds nothing.  Both inside the group: Flip Z and the volume
-    // offsets are the same for both.
+    // Every cell's objects, inside the group: Flip Z and the volume offsets apply to them all.
     this.renderLayer = new THREE.Group();
-    this.graphLayer = new THREE.Group();
-    this.graphLayer.visible = false;
-    this.group.add(this.renderLayer, this.graphLayer);
+    this.group.add(this.renderLayer);
     // Selection highlights: inside the group so Flip Z mirrors them with the
     // scene, but in no content map, so bounds, picks and styles ignore them.
     this.highlightGroup = new THREE.Group();
@@ -646,12 +633,9 @@ export class Renderer3D {
     // a skeleton branch, a wireframe, a synapse type; on a cell's surface or
     // wireframe, the annotation the readout names there, drawn or not (2.87.0;
     // never the surface itself).  The app decides what to do with several
-    // candidates (it asks).  In GraphApp a single click does (`gcX`, `gcY`:
-    // where its last click was).
+    // candidates (it asks).
     let tcX = 0;
     let tcY = 0;
-    let gcX = NaN;
-    let gcY = NaN;
     this.webgl.domElement.addEventListener('pointerdown', (e) => {
       if (e.button === 0) { tcX = e.clientX; tcY = e.clientY; }
     }, { signal });
@@ -679,19 +663,6 @@ export class Renderer3D {
           if (e.detail <= 1) this.onErrorPinClick(pin.key, pin.index);
           return;
         }
-      }
-      // In GraphApp ONE click selects, as MATLAB's GraphApp named the node a click
-      // landed on (2026-10-22); the clicks after it in a double or triple click on the
-      // same spot do nothing more.  A click on nothing lets go, as below.
-      if (this.look === 'graph') {
-        const fresh = e.detail <= 1 || Math.hypot(e.clientX - gcX, e.clientY - gcY) > 5;
-        gcX = e.clientX;
-        gcY = e.clientY;
-        if (!fresh) return;
-        const candidates = this.candidatesAt(e.clientX, e.clientY);
-        if (!candidates.length) this.clearSelection();
-        else this.onSelectRequest?.({ candidates, clientX: e.clientX, clientY: e.clientY, look: 'graph' });
-        return;
       }
       // A plain click on empty space lets go of the selection, as it does in
       // every other 3D program; a drag from there still only orbits.  A ring
@@ -1346,12 +1317,12 @@ export class Renderer3D {
   }
 
   /**
-   * The rings and outline bands of a cell's annotations as one mesh (setDiscs'
-   * and GraphApp's), with what selection needs kept on it (`rings`, `bands`,
+   * The rings and outline bands of a cell's annotations as one mesh (setDiscs'),
+   * with what selection needs kept on it (`rings`, `bands`,
    * `stroke`); null when there is nothing to draw.  Not placed or added.
    *
-   * `lines` draws each ring and outline as a line in place of a band (GraphApp's,
-   * 2026-10-22): no width in X and Y and no depth in Z, yet one pixel on the
+   * `lines` draws each ring and outline as a line in place of a band (2026-10-22;
+   * Render compare's annotations): no width in X and Y and no depth in Z, yet one pixel on the
    * screen at any zoom and from any side, where a band thinner than a pixel
    * breaks up zoomed out and a flat one vanishes edge-on.  `stroke`, `depth` and
    * `flat` are then not used, and `stroke` is kept as 0.
@@ -2736,8 +2707,7 @@ export class Renderer3D {
    */
   showsCell(key) {
     const box = new THREE.Box3();
-    for (const map of [this.meshes, this.skeletons, this.discs, this.annoWires, this.lines, this.points,
-      this.graphs]) {
+    for (const map of [this.meshes, this.skeletons, this.discs, this.annoWires, this.lines, this.points]) {
       const object = map.get(key);
       if (!object || !object.visible || object.parent?.visible === false) continue;
       if (!box.setFromObject(object).isEmpty()) return true;
@@ -2816,7 +2786,7 @@ export class Renderer3D {
   _cellLayers() {
     return [this.meshes, this.skeletons, this.synapses, this.discs, this.annoWires,
       this.shifts, this.points, this.lines, this.moveArrows, this.moveSets, this.damaged, this.errorRibbons,
-      this.errorWhiskers, this.errorPins, this.graphs];
+      this.errorWhiskers, this.errorPins];
   }
 
   removeAll(key) {
@@ -2835,7 +2805,6 @@ export class Renderer3D {
     this._quietCells.delete(key);
     this.removePoints(key);
     this.removeLines(key);
-    this.removeGraphCell(key);
     this.zHide.delete(key);
     this._hiddenCells.delete(key);
     if (this.selection?.key === key) this.clearSelection();
@@ -2848,8 +2817,7 @@ export class Renderer3D {
     const object = map.get(key);
     if (!object) return;
     // A highlight never outlives the layer it was drawn from.
-    if (this.selection?.key === key && (this._layerOf(this.selection.kind) === map
-        || (map === this.graphs && this.look === 'graph'))) {
+    if (this.selection?.key === key && this._layerOf(this.selection.kind) === map) {
       this.clearSelection();
     } else if (map === this.discs) {
       this._dropMarkersOf(key);
@@ -2874,15 +2842,15 @@ export class Renderer3D {
   /**
    * Re-measure the scene when a layer that counts in its bounds came or went
    * (`_recomputeBounds`): a surface or skeleton; any layer while no surface or
-   * skeleton is in the scene; and a cell's rings, annotation wireframe or
-   * GraphApp drawing while it shows no surface or skeleton of its own.  A
+   * skeleton is in the scene; and a cell's rings or annotation wireframe
+   * while it shows no surface or skeleton of its own.  A
    * cell's rings changing beside its own surface never move the bounds the
    * surface set.
    */
   _refreshBounds(map, key) {
     const own = (layer) => layer.get(key)?.visible;
     if (map === this.meshes || map === this.skeletons || (!this.meshes.size && !this.skeletons.size)
-        || ([this.discs, this.annoWires, this.graphs].includes(map)
+        || ([this.discs, this.annoWires].includes(map)
           && !own(this.meshes) && !own(this.skeletons))) {
       this._recomputeBounds();
     }
@@ -3784,15 +3752,15 @@ export class Renderer3D {
       }
     }
     // A cell that shows no surface or skeleton of its own (its build made no
-    // surface) counts by its shown rings, annotation wireframe or GraphApp
-    // drawing.  Left out, Reset view framed the cells beside it that had a
+    // surface) counts by its shown rings or annotation wireframe.
+    // Left out, Reset view framed the cells beside it that had a
     // surface, shown or hidden, and not this one: c10912 built empty beside c943
     // and c21768 stayed out of view (2026-10-22).  A scene with no surface or
     // skeleton at all (a Render compare pane showing only its annotations, a
     // load whose mesh has not arrived) counts its lines and points too.
     // Without this, Reset view and the viewpoint buttons did nothing for it.
     const bare = !this.meshes.size && !this.skeletons.size;
-    const layers = [this.discs, this.annoWires, this.graphs];
+    const layers = [this.discs, this.annoWires];
     if (bare) layers.push(this.lines, this.points);
     for (const map of layers) {
       for (const [key, object] of map) {
@@ -3802,7 +3770,7 @@ export class Renderer3D {
     // Nothing shown: the hidden surfaces and skeletons, and failing those the
     // hidden rings, lines and points.
     for (const maps of [[this.meshes, this.skeletons],
-      [this.discs, this.annoWires, this.lines, this.points, this.graphs]]) {
+      [this.discs, this.annoWires, this.lines, this.points]]) {
       if (!this.bounds.isEmpty()) break;
       for (const map of maps) {
         for (const object of map.values()) this.bounds.expandByObject(object);
@@ -3837,10 +3805,8 @@ export class Renderer3D {
     const frustum = new THREE.Frustum().setFromProjectionMatrix(
       new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
     const box = new THREE.Box3();
-    for (const map of [this.meshes, this.skeletons, this.discs, this.annoWires, this.lines, this.points,
-      this.graphs]) {
+    for (const map of [this.meshes, this.skeletons, this.discs, this.annoWires, this.lines, this.points]) {
       for (const object of map.values()) {
-        // A layer the look does not show (GraphApp's, or the 3D render's) is not seen either.
         if (!object.visible || object.parent?.visible === false) continue;
         box.setFromObject(object);
         if (!box.isEmpty() && frustum.intersectsBox(box)) return true;
@@ -3993,7 +3959,7 @@ export class Renderer3D {
   _applyZHide(key) {
     const planes = this._zPlanes(key);
     const slice = this._slicePlanes(key);
-    // The shift layer colors its own marks (setShiftSliceTint); GraphApp, the points and
+    // The shift layer colors its own marks (setShiftSliceTint); the points and
     // lines layers and the manual moves are not the cell's annotations.
     const faded = slice
       ? new Set([this.meshes, this.skeletons, this.synapses, this.discs, this.annoWires]) : null;
@@ -4117,323 +4083,11 @@ export class Renderer3D {
     return back;
   }
 
-  // -- GraphApp --------------------------------------------------------------
-  // MATLAB SBFSEM-tools' GraphApp as a second look of the view (graphapp.js):
-  // each cell's skeleton, a dot at every annotation, its rings, the unfinished,
-  // terminal and off-edge annotations and its synapses, on black.  Each cell's
-  // GraphApp objects are one group in `graphs`, under `graphLayer`; setLook
-  // shows that layer or the 3D render's, so neither is rebuilt to switch.
-
-  /** Show the 3D render ('render') or GraphApp ('graph'); the camera stays as it is. */
-  setLook(look) {
-    const graph = look === 'graph';
-    if ((this.look === 'graph') === graph) return;
-    this.look = graph ? 'graph' : 'render';
-    this.renderLayer.visible = !graph;
-    this.graphLayer.visible = graph;
-    // The context sheets and vasculature are the 3D render's, a highlighted annotation's dot GraphApp's.
-    if (this.contextGroup) this.contextGroup.visible = !graph;
-    for (const object of this.highlightGroup.children) {
-      for (const child of object.children) if (child.userData.graphOnly) child.visible = graph;
-    }
-    this._applyBackground();
-    // A selection only one look draws (a synapse type's markers, a wireframe edge) goes.
-    if (this.selection && ['synapse', 'wireframe'].includes(this.selection.kind)) this.clearSelection();
-    this._reachDirty = true;
-    this._recomputeBounds();
-  }
-
-  /** The background the look and the inversion ask for: GraphApp's is black. */
+  /** The background the inversion asks for. */
   _applyBackground() {
-    const graph = this.look === 'graph';
-    this.scene.background = new THREE.Color(graph ? 0x000000 : (this.inverted ? 0xf6f7f9 : 0x101418));
-    // What is drawn over the view takes the dark style on GraphApp's black.
-    this.container.classList.toggle('inverted', !!this.inverted && !graph);
-    this.container.classList.toggle('graph-look', graph);
-  }
-
-  /** A round dot, for GraphApp's points (made once). */
-  _dotTexture() {
-    if (this._dot) return this._dot;
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 64;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(32, 32, 30, 0, Math.PI * 2);
-    ctx.fill();
-    this._dot = new THREE.CanvasTexture(canvas);
-    return this._dot;
-  }
-
-  /** Points at `xyz` (micron triples) in `colors` (one THREE.Color each), `px` CSS pixels across. */
-  _dots(xyz, colors, px, { over = false } = {}) {
-    const positions = new Float32Array(xyz.length * 3);
-    const rgb = new Float32Array(xyz.length * 3);
-    xyz.forEach((p, i) => {
-      positions.set(p, i * 3);
-      rgb.set([colors[i].r, colors[i].g, colors[i].b], i * 3);
-    });
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
-    const object = new THREE.Points(geometry, new THREE.PointsMaterial({
-      size: px * this.webgl.getPixelRatio(), sizeAttenuation: false, vertexColors: true,
-      map: this._dotTexture(), alphaTest: 0.5, depthTest: !over, depthWrite: !over,
-    }));
-    object.userData.px = px;
-    object.raycast = () => {};
-    // The flagged annotations over everything, as GraphApp's markers were.
-    object.renderOrder = over ? 6 : 3;
-    return object;
-  }
-
-  /** The skeleton as lines with a color per vertex, and which segment each vertex is of. */
-  _graphSkeleton(skeleton, color) {
-    const positions = [];
-    const segOf = [];
-    skeleton.segments.forEach((segment, index) => {
-      const pts = segment.points_um || [];
-      for (let i = 0; i < pts.length - 1; i += 1) {
-        positions.push(...pts[i], ...pts[i + 1]);
-        segOf.push(index, index);
-      }
-    });
-    if (!positions.length) return null;
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    const rgb = new Float32Array(segOf.length * 3);
-    for (let i = 0; i < segOf.length; i += 1) rgb.set([color.r, color.g, color.b], i * 3);
-    geometry.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
-    const object = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ vertexColors: true }));
-    object.userData.segOf = Uint32Array.from(segOf);
-    object.raycast = () => {};
-    return object;
-  }
-
-  /**
-   * Draw a cell as GraphApp does.  `data`: `{ nodes, outlines, skeleton, unfinished,
-   * synapses, synapseColors }` -- the cell's own annotations (`/nodes`), its traced
-   * outlines, its skeleton (`/skeleton`), the Set of unfinished Location IDs
-   * (graphapp.unfinishedIds), its synapses (`/synapse-points`) and a CSS color per
-   * synapse type; `colors`: `{ annotation, skeleton }` (graphapp.graphColors).  The
-   * flag colors and dot sizes are `look`'s (graphapp.js).  Drawn by the current
-   * GraphApp settings (setGraphSettings), shown when GraphApp is and the cell is.
-   */
-  setGraphCell(key, data, colors, look) {
-    this.removeGraphCell(key);
-    const nodes = data.nodes || [];
-    const root = new THREE.Group();
-    root.name = key;
-    root.userData.colors = colors;
-    root.userData.look = look;
-    const annotation = new THREE.Color(colors.annotation);
-    if (data.skeleton?.segments?.length) {
-      const skeleton = this._graphSkeleton(data.skeleton, new THREE.Color(colors.skeleton));
-      if (skeleton) {
-        skeleton.userData.part = 'skeleton';
-        skeleton.userData.skeleton = data.skeleton;
-        root.add(skeleton);
-      }
-    }
-    // The rings as lines: as thin as anything drawn, and still a pixel on the screen (2026-10-22).
-    const rings = this._ringMesh(key, nodes, {
-      color: colors.annotation, opacity: 0.9, lines: true, outlines: data.outlines || [], through: false,
-    });
-    if (rings) {
-      rings.userData.part = 'discs';
-      root.add(rings);
-    }
-    if (nodes.length) {
-      const dots = this._dots(nodes.map((n) => n.xyz_um), nodes.map(() => annotation), look.markerPx.medium);
-      dots.userData.part = 'nodes';
-      dots.userData.nodes = nodes;
-      // Each annotation's segment, for "Color segments": the first that lists it.
-      const segmentOf = new Map();
-      (data.skeleton?.segments || []).forEach((segment, index) => {
-        for (const id of segment.location_ids || []) if (!segmentOf.has(id)) segmentOf.set(id, index);
-      });
-      dots.userData.segmentOf = nodes.map((n) => segmentOf.get(n.id) ?? -1);
-      root.add(dots);
-    }
-    const flags = [
-      ['unfinished', (n) => data.unfinished?.has(n.id)],
-      ['terminals', (n) => n.terminal],
-      ['offEdges', (n) => n.off_edge],
-    ];
-    for (const [part, test] of flags) {
-      const chosen = nodes.filter(test);
-      if (!chosen.length) continue;
-      const color = new THREE.Color(look.flagColors[part]);
-      const dots = this._dots(chosen.map((n) => n.xyz_um), chosen.map(() => color), look.flagPx, { over: true });
-      dots.userData.part = part;
-      dots.userData.nodes = chosen;
-      root.add(dots);
-    }
-    const synapses = data.synapses || [];
-    if (synapses.length) {
-      const dots = this._dots(synapses.map((x) => x.xyz_um),
-        synapses.map((x) => new THREE.Color(data.synapseColors?.[x.type] || '#bbbbbb')), look.synapsePx);
-      dots.userData.part = 'synapses';
-      dots.userData.synapses = synapses;
-      root.add(dots);
-    }
-    if (!root.children.length) return;
-    this._place(root, this._sourceOf(key));
-    root.visible = !this._hiddenCells.has(key);
-    this.graphLayer.add(root);
-    this.graphs.set(key, root);
-    this._styleGraph(root);
-    this._dotHighlights(key);
-    this._reachDirty = true;
-    this._applyZHide(key);
-    this._refreshBounds(this.graphs, key);
-  }
-
-  removeGraphCell(key) { this._dispose(this.graphs, key); }
-
-  /**
-   * GraphApp's controls (graphapp.normalizeGraphSettings) for every cell:
-   * which parts show, the dot size, and "Color segments" with `segmentColor(t)`,
-   * the colormap's sRGB triple at t (0 to 1), for each segment's place
-   * (graphapp.segmentPositions, by `positions(count)`).
-   */
-  setGraphSettings(settings, { segmentColor = null, positions = null } = {}) {
-    this.graphSettings = { settings, segmentColor, positions };
-    for (const root of this.graphs.values()) this._styleGraph(root);
-    // A highlighted annotation's dot is sized by the dots it stands out from.
-    for (const object of this.highlightGroup.children) {
-      const dot = object.children.find((c) => c.userData.graphOnly);
-      if (!dot) continue;
-      dot.userData.base = this._dotBase(object.userData.key, dot.userData.corePx);
-      if (!object.userData.settle) this._sizeHighlightDot(dot, highlightLook(1, 'annotation'));
-    }
-  }
-
-  _styleGraph(root) {
-    const held = this.graphSettings;
-    if (!held) return;
-    const { settings, segmentColor, positions } = held;
-    const look = root.userData.look;
-    const dpr = this.webgl.getPixelRatio();
-    const shows = { discs: settings.discs, synapses: settings.synapses, unfinished: settings.unfinished,
-      terminals: settings.terminals, offEdges: settings.offEdges };
-    const skeleton = root.children.find((c) => c.userData.part === 'skeleton');
-    const segments = skeleton?.userData.skeleton.segments.length || 0;
-    const colored = settings.colorSegments && segmentColor && positions && segments
-      ? positions(segments).map((t) => new THREE.Color().setRGB(...segmentColor(t), THREE.SRGBColorSpace))
-      : null;
-    for (const part of root.children) {
-      const name = part.userData.part;
-      if (name in shows) part.visible = !!shows[name];
-      if (name === 'nodes') {
-        part.material.size = (look.markerPx[settings.markerSize] ?? look.markerPx.medium) * dpr;
-        part.userData.px = part.material.size / dpr;
-        const rgb = part.geometry.getAttribute('color');
-        const base = new THREE.Color(root.userData.colors.annotation);
-        part.userData.segmentOf.forEach((seg, i) => {
-          const c = colored && seg >= 0 ? colored[seg] : base;
-          rgb.setXYZ(i, c.r, c.g, c.b);
-        });
-        rgb.needsUpdate = true;
-      }
-      if (name === 'skeleton') {
-        const rgb = part.geometry.getAttribute('color');
-        const base = new THREE.Color(root.userData.colors.skeleton);
-        part.userData.segOf.forEach((seg, i) => {
-          const c = colored ? colored[seg] : base;
-          rgb.setXYZ(i, c.r, c.g, c.b);
-        });
-        rgb.needsUpdate = true;
-      }
-    }
-  }
-
-  /** The rings a highlight is drawn on in the look shown. */
-  _ringsOf(key) {
-    if (this.look === 'graph') return this.graphs.get(key)?.children.find((c) => c.userData.part === 'discs');
-    return this.discs.get(key);
-  }
-
-  /** The skeleton a highlight is drawn along in the look shown. */
-  _skeletonOf(key) {
-    if (this.look === 'graph') return this.graphs.get(key)?.children.find((c) => c.userData.part === 'skeleton');
-    return this.skeletons.get(key);
-  }
-
-  /** `[key, part]` for every cell's GraphApp part named `name`. */
-  * _graphParts(name) {
-    for (const [key, root] of this.graphs) {
-      const part = root.children.find((c) => c.userData.part === name);
-      if (part) yield [key, part];
-    }
-  }
-
-  /** The annotation GraphApp draws a dot at for Location `locationId` of `key`, or null. */
-  _graphNode(key, locationId) {
-    const dots = this.graphs.get(key)?.children.find((c) => c.userData.part === 'nodes');
-    if (!dots || locationId == null) return null;
-    if (!dots.userData.byId) dots.userData.byId = new Map(dots.userData.nodes.map((n) => [n.id, n]));
-    return dots.userData.byId.get(locationId) ?? null;
-  }
-
-  /** A highlight dot's size at a look's core 1, CSS px: as wide as the ring's tube, twice a dot. */
-  _dotBase(key, corePx) {
-    const dots = this.graphs.get(key)?.children.find((c) => c.userData.part === 'nodes');
-    return Math.max(2 * (corePx || 0), 2 * (dots?.userData.px || 0), DOT_HIGHLIGHT_MIN_PX);
-  }
-
-  /**
-   * GraphApp's dot of a highlighted annotation, in the highlight's color `tint`: a
-   * solid dot in a wider additive glow, as the ring is a tube in one, at
-   * `look` (highlight.js `highlightLook`), which the settling then carries on.
-   * `corePx`: the ring's tube radius on screen.  Only GraphApp shows it (`setLook`);
-   * null when the cell has no GraphApp dot for the annotation.
-   */
-  _highlightDot(item, tint, corePx, look) {
-    const node = this._graphNode(item.key, item.locationId);
-    if (!node) return null;
-    const group = new THREE.Group();
-    group.userData.graphOnly = true;
-    group.userData.corePx = corePx;
-    group.userData.base = this._dotBase(item.key, corePx);
-    group.visible = this.look === 'graph';
-    for (const [role, order, blending] of [['core', 22, THREE.NormalBlending], ['glow', 20, THREE.AdditiveBlending]]) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(node.xyz_um, 3));
-      const points = new THREE.Points(geometry, new THREE.PointsMaterial({
-        color: tint, map: this._dotTexture(), size: 1, sizeAttenuation: false,
-        transparent: true, depthTest: false, depthWrite: false, blending,
-      }));
-      points.userData.role = role;
-      points.renderOrder = order;
-      points.raycast = () => {};
-      group.add(points);
-    }
-    this._sizeHighlightDot(group, look);
-    return group;
-  }
-
-  /** A highlight dot at `look`: its core and glow as wide as the ring's, the glow as faint. */
-  _sizeHighlightDot(group, look) {
-    const dpr = this.webgl.getPixelRatio();
-    for (const points of group.children) {
-      const glow = points.userData.role === 'glow';
-      points.material.size = group.userData.base * (glow ? look.glow : look.core) * dpr;
-      if (glow) points.material.opacity = look.alpha;
-    }
-  }
-
-  /** The highlights of `key` drawn before its GraphApp dots were take theirs, settled. */
-  _dotHighlights(key) {
-    for (const object of this.highlightGroup.children) {
-      const item = object.userData.item;
-      if (object.userData.key !== key || item?.kind !== 'annotation' || !object.userData.tint) continue;
-      if (object.children.some((c) => c.userData.graphOnly)) continue;
-      const dot = this._highlightDot(item, object.userData.tint, object.userData.corePx,
-        highlightLook(1, 'annotation'));
-      if (dot) object.add(dot);
-    }
+    this.scene.background = new THREE.Color(this.inverted ? 0xf6f7f9 : 0x101418);
+    // What is drawn over the view takes the light style on the inverted background.
+    this.container.classList.toggle('inverted', !!this.inverted);
   }
 
   // -- selection ------------------------------------------------------------
@@ -4478,7 +4132,7 @@ export class Renderer3D {
    */
   candidatesAt(clientX, clientY, { context = false, select = false } = {}) {
     // The readout's answer first: it aims the ray itself, and draws its one pixel.
-    const readout = this.look === 'render' && this.pickCells
+    const readout = this.pickCells
       ? this._readout(clientX, clientY, this.pickCells(), { select }) : null;
     const back = this._aim(clientX, clientY);
     this.group.updateMatrixWorld(true);
@@ -4568,7 +4222,7 @@ export class Renderer3D {
     }
 
     const world = new THREE.Vector3();
-    for (const [key, object] of [...this.skeletons, ...this._graphParts('skeleton')]) {
+    for (const [key, object] of this.skeletons) {
       const segments = object.userData.skeleton?.segments;
       if (!shown(object) || !segments) continue;
       const half = (object.userData.skeletonWidth || 0) / 2;
@@ -4598,55 +4252,7 @@ export class Renderer3D {
       });
     }
 
-    out.push(...this._ringCandidates([...this.discs, ...this._graphParts('discs')], { px, py, project }));
-
-    // GraphApp's dots: an annotation's (and a flagged one's) names the annotation, a
-    // synapse's the synapse and the annotation it is drawn at.
-    for (const [key, root] of this.graphs) {
-      if (!shown(root)) continue;
-      const source = this._sourceOf(key);
-      for (const part of root.children) {
-        const name = part.userData.part;
-        const items = part.userData.synapses || part.userData.nodes;
-        if (!items || !part.visible) continue;
-        const reach = SELECT_PX + (part.userData.px || 0) / 2;
-        for (const it of items) {
-          const here = project(world.set(...it.xyz_um).applyMatrix4(part.matrixWorld));
-          if (!here) continue;
-          const d = Math.hypot(here[0] - px, here[1] - py);
-          if (d > reach || !this._shown(key, this.toWorld(it.xyz_um, source))) continue;
-          if (name === 'synapses') {
-            out.push({
-              kind: 'synapse', key, px: d, depth: here[2], through: true, type: it.type,
-              synapseId: it.synapse_id, locationId: it.location_id, section: it.z_section,
-              point: [...it.xyz_um], radiusUm: 0.35,
-            });
-          } else {
-            out.push({
-              kind: 'annotation', key, px: d, depth: here[2], through: part.material.depthTest === false,
-              locationId: it.id, section: it.z_section, zUm: it.xyz_um[2], point: [...it.xyz_um],
-              radiusUm: it.radius_um,
-            });
-          }
-        }
-      }
-    }
-    if (this.graphs.size) {
-      // A ring, its dot and a flag on it are one annotation: the nearest stands for it.
-      const best = new Map();
-      for (const c of out) {
-        if (c.kind !== 'annotation' && !(c.kind === 'synapse' && c.synapseId)) continue;
-        const id = `${c.kind}|${c.key}|${c.locationId}`;
-        const held = best.get(id);
-        if (!held || c.px < held.px) best.set(id, c);
-      }
-      for (let i = out.length - 1; i >= 0; i -= 1) {
-        const c = out[i];
-        if (c.kind !== 'annotation' && !(c.kind === 'synapse' && c.synapseId)) continue;
-        if (best.get(`${c.kind}|${c.key}|${c.locationId}`) !== c) out.splice(i, 1);
-      }
-    }
-
+    out.push(...this._ringCandidates([...this.discs], { px, py, project }));
     if (context) this._cellCandidates(out, missed, { px, py, rect, shown });
     if (readout) this._readoutCandidates(out, readout, { context, select });
 
@@ -4774,10 +4380,10 @@ export class Renderer3D {
   /**
    * The annotation the pick readout names with the pointer at a screen point
    * (hoverpick.js): in the 3D render the annotation nearest the surface drawn under
-   * the pointer (`_opaqueSurface`), or a ring in front of it, else the nearest on the screen;
-   * in GraphApp the nearest dot.  `cells` is the app's `{ key, nodes }` for each
+   * the pointer (`_opaqueSurface`), or a ring in front of it, else the nearest on the screen.
+   * `cells` is the app's `{ key, nodes }` for each
    * loaded cell, its annotations as /nodes lists them in the volume's frame; only
-   * cells the look draws count, and only annotations the crop and the cell's Z range
+   * cells drawn count, and only annotations the crop and the cell's Z range
    * leave.  `{ key, node, hit, px }`, or null.  Draws nothing on screen: what is
    * chosen is shown by selecting it.
    */
@@ -4825,9 +4431,9 @@ export class Renderer3D {
       const source = this._sourceOf(c.key);
       const o = this.toVolume(from, source);
       const d = this.toVolume(tip, source);
-      const solid = this.look === 'render' ? this._opaqueSurface(c.key) : null;
+      const solid = this._opaqueSurface(c.key);
       if (solid) solids.set(c.key, solid);
-      const t = !solid && select && this.look === 'render' ? this._seeThroughHit(c.key) : null;
+      const t = !solid && select ? this._seeThroughHit(c.key) : null;
       if (t !== null) meshT = meshT === null ? t : Math.min(meshT, t);
       drawn.push({
         ...c, source, solid: !!solid || t !== null, origin: o, dir: [d[0] - o[0], d[1] - o[1], d[2] - o[2]],
@@ -4836,7 +4442,7 @@ export class Renderer3D {
     const surface = solids.size ? this._surfaceDepth(clientX, clientY, [...solids.values()]) : null;
     // The see-through surface reads only the annotation nearest it: it hides no ring (`deep` below).
     const onto = surface === null ? meshT : meshT === null ? surface : Math.min(surface, meshT);
-    const found = nearestOnRay(drawn, { look: this.look, perspective, scale, near: cam.near, surface: onto },
+    const found = nearestOnRay(drawn, { perspective, scale, near: cam.near, surface: onto },
       (c, node) => this._shown(c.key, this.toWorld(node.xyz_um, c.source)));
     // A distance along the ray from its start -> a depth along the view.
     const cos = direction.dot(cam.getWorldDirection(new THREE.Vector3()));
@@ -4854,7 +4460,7 @@ export class Renderer3D {
       }
       return owned.get(key);
     };
-    const chosen = this.look === 'render' ? this._chosenUnder(clientX, clientY) : null;
+    const chosen = this._chosenUnder(clientX, clientY);
     if (chosen) {
       const { item } = chosen;
       const cell = drawn.find((c) => c.key === item.key) || { key: item.key };
@@ -4863,7 +4469,7 @@ export class Renderer3D {
       };
       return { found: { cell, node, hit: true, px: 0, depth: chosen.depth, chosen: chosen.slot }, surface: deep };
     }
-    const ring = this.look === 'render' && this.discs.size
+    const ring = this.discs.size
       ? ringUnder(this._ringCandidates([...this.discs], this._screenAt(clientX, clientY)), deep, owns) : null;
     const cell = ring && drawn.find((c) => c.key === ring.key);
     const node = cell?.nodes.find((n) => n.id === ring.locationId);
@@ -5076,10 +4682,9 @@ export class Renderer3D {
     return ((r * down + (g * down) / 256 + (b * down) / 65536 + a / 16777216) / 255) * span;
   }
 
-  /** Whether the look on show draws any part of the cell `key`. */
+  /** Whether any part of the cell `key` is drawn. */
   _cellDrawn(key) {
-    const maps = this.look === 'graph' ? [this.graphs]
-      : [this.meshes, this.skeletons, this.discs, this.annoWires, this.lines, this.points];
+    const maps = [this.meshes, this.skeletons, this.discs, this.annoWires, this.lines, this.points];
     return maps.some((map) => {
       let node = map.get(key);
       if (!node) return false;
@@ -5421,7 +5026,7 @@ export class Renderer3D {
       object.add(lines);
       object.userData.borrowed = true;
       object.userData.clipped = true;
-    } else if (item.kind === 'synapse' && !item.synapseId) {
+    } else if (item.kind === 'synapse') {
       const group = this.synapses.get(item.key);
       const child = group?.children.find((c) => c.userData.typeName === item.type);
       if (!child) return;
@@ -5443,8 +5048,8 @@ export class Renderer3D {
       if (!paths.length) return;
       const umpp = this.umPerPixelAt(this.toWorld(item.point, source));
       const core = Math.max(2 * umpp, item.kind === 'skeleton'
-        ? ((this._skeletonOf(item.key)?.userData.skeletonWidth || 0) / 2) * 1.3
-        : (this._ringsOf(item.key)?.userData.stroke ?? 0.1) * 0.75);
+        ? ((this.skeletons.get(item.key)?.userData.skeletonWidth || 0) / 2) * 1.3
+        : (this.discs.get(item.key)?.userData.stroke ?? 0.1) * 0.75);
       // A ring just chosen starts at full strength and settles; the rest are drawn settled.
       const settling = pulse && pulses(item.kind) && !prefersReducedMotion();
       const start = highlightLook(settling ? 0 : 1, item.kind);
@@ -5466,16 +5071,11 @@ export class Renderer3D {
           if (settling) parts.push({ role, mesh: tube, ...tubeAnchors(geometry, curve, steps, 8, closed) });
         }
       }
-      // GraphApp's dot of the annotation, in the same color and chosen and settling
-      // with its ring (2026-10-22); shown while GraphApp is.
-      const dot = item.kind === 'annotation' ? this._highlightDot(item, tint, core / umpp, start) : null;
-      if (dot) object.add(dot);
       if (parts.length) {
-        object.userData.settle = { t0: performance.now(), kind: item.kind, from: start, parts, dot };
+        object.userData.settle = { t0: performance.now(), kind: item.kind, from: start, parts };
       }
-      object.userData.tint = tint;
-      object.userData.corePx = core / umpp;
       // What a click on the tube is measured against (`_chosenUnder`).
+      object.userData.corePx = core / umpp;
       object.userData.paths = paths;
       object.userData.umpp = umpp;
     }
@@ -5509,7 +5109,7 @@ export class Renderer3D {
       ];
     }
     if (item.kind === 'skeleton') {
-      const segment = this._skeletonOf(item.key)?.userData.skeleton?.segments?.[item.segment];
+      const segment = this.skeletons.get(item.key)?.userData.skeleton?.segments?.[item.segment];
       return segment ? [{
         points: segment.points_um.map((p) => new THREE.Vector3(p[0], p[1], p[2])), closed: false,
       }] : [];
@@ -5522,7 +5122,7 @@ export class Renderer3D {
       }
       return [{ points, closed: true }];
     };
-    const discs = item.kind === 'annotation' ? this._ringsOf(item.key) : null;
+    const discs = item.kind === 'annotation' ? this.discs.get(item.key) : null;
     const ring = (discs?.userData.rings || []).find((n) => n.id === item.locationId);
     if (ring) return circle(ring.xyz_um, ring.radius_um);
     const bands = (discs?.userData.bands || []).filter((b) => b.id === item.locationId).map((b) => ({
@@ -5559,11 +5159,9 @@ export class Renderer3D {
     return this._highlightColor(key);
   }
 
-  /** The color a cell is seen in: its GraphApp color in GraphApp, its surface's in the 3D render. */
+  /** The color a cell is seen in: its surface's. */
   _hueOf(key) {
     const hsl = { h: 0, s: 0, l: 0 };
-    const graph = this.look === 'graph' && key ? this.graphs.get(key)?.userData.colors?.annotation : null;
-    if (graph) return new THREE.Color(graph).getHSL(hsl);
     const solid = key ? this._meshPart(key, 'surface') : null;
     solid?.material?.color?.getHSL(hsl);
     return hsl;
@@ -5598,7 +5196,6 @@ export class Renderer3D {
         position.needsUpdate = true;
         if (part.role === 'glow') part.mesh.material.opacity = look.alpha;
       }
-      if (settle.dot) this._sizeHighlightDot(settle.dot, look);
       if (progress >= 1) delete object.userData.settle;
     }
   }
@@ -5775,7 +5372,7 @@ export class Renderer3D {
     // An annotation ring under the pointer is named, so the app can tell a click on the
     // yellow or on a marker (what the arrow keys then act on).
     this.onPick?.({ point: this._pickInVolume(), key: this.pickedKey,
-      locationId: hit.kind === 'annotation' || hit.synapse ? hit.locationId : null, synapse: hit.synapse });
+      locationId: hit.kind === 'annotation' ? hit.locationId : null });
   }
 
   /**
@@ -5797,7 +5394,6 @@ export class Renderer3D {
     const world = new THREE.Vector3(...this.toWorld(top.point, this._sourceOf(top.key)));
     return {
       key: top.key, kind: top.kind, world, locationId: top.locationId ?? null,
-      synapse: top.synapseId ? { id: top.synapseId, type: top.type, section: top.section } : null,
     };
   }
 

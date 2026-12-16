@@ -983,8 +983,6 @@ export const api = {
   /** The cell's soma, thick and thin annotations by Location ID (2.129.0). */
   parts: (source, id, params = {}) =>
     getJSON(`/api/neurons/${source}/${id}/parts${q(params)}`, 'parts…'),
-  /** Every synapse of a cell as one point (GraphApp's synapse dots). */
-  synapsePoints: (source, id) => getJSON(`/api/neurons/${source}/${id}/synapse-points`, 'synapses…'),
   /** The annotations as an averaged wireframe: rings, lines along, ties. */
   annotationWire: (source, id, params = {}) =>
     getJSON(`/api/neurons/${source}/${id}/annotation-wire${q(params)}`, 'annotation wireframe…'),

@@ -745,10 +745,15 @@ stays 6:
   near the traced size on average. Read only by the disc methods
   (`facade.READ_ONLY_BY`).
 
-### 5.16 GraphApp is a look of the 3D view
+### 5.16 GraphApp was a look of the 3D view (2.28.0 to 2.154.0)
+
+**Taken out in 2.154.0**, at the user's word: the viewer has no GraphApp, to be
+replaced by quick-change visualizations. The library and the
+API keep what it read (`SbfsemService.synapse_points`, `GET .../synapse-points`).
+What follows is what it was.
 
 MATLAB's `GraphApp` (`views/GraphApp.m`) opened a figure of its own for one
-neuron. Since 2.28.0 it is the 3D view's second look, the GraphApp button
+neuron. From 2.28.0 it was the 3D view's second look, the GraphApp button
 beside 3D render (`graphapp.js`): the same cells, camera and zoom, so it holds
 several cells and switching keeps the view. What it draws, and how it differs:
 
@@ -873,7 +878,7 @@ boundary markers is drawn flattened, with its skeleton, synapse markers (centers
 flattened, shapes unbent), the INL and GCL sheets (flat at 0 and at the thickness)
 and the vessels; rings, outlines, the annotation wireframe, the Position shift
 layer, manual moves, markers and a cell's Z range are drawn in section coordinates
-and are not drawn while flattened, and GraphApp turns it off. The pick readout shows
+and are not drawn while flattened. The pick readout shows
 the depth in µm from the INL. Every figure and file says what it was scaled by: the
 panel's note, a snapshot's caption, an export's file name
 (`c16137-NeitzInferiorMonkey-ipl-flat-27.6566um.obj`) and, where the format has

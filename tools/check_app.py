@@ -43,11 +43,6 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
   the session stored in the browser leaves it out, a reload starts with it off before and after Restore,
   and a session stored with it ticked (as builds before 2.30.2 stored one) restores with it off, so a
   cell loaded into a view that shows nothing is framed (Temporal c162392, 2026-10-22).
-* ``graphapp`` -- GraphApp, the 3D view's second look: drawn in the background, switched both ways in
-  a frame with the camera and the shown cells kept, black, the 3D render's controls out of the way,
-  the cell list's GraphApp colors and sections, the controls, one click selecting an annotation at its
-  dot with the dot lit in the ring's color, a synapse's readout, Find ID, Isolate from GraphApp's right
-  click, and Open in GraphApp from the 3D render's, each giving visibility back.
 * ``blind`` -- a surface landing in a view that shows no cell frames it (a load into a list that
   already held a row did not, 2026-10-21); a view that shows a cell, or one Held, stays; ``m``
   resets the view with the focus on the Load button, not only after a click in the canvas; a build
@@ -197,7 +192,7 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
   the bit, and the rings are not drawn; a click on the surface writes its depth from the INL and no Viking place;
   Export → OBJ asks for ``ipl_flatten=true`` and its ``ipl_method`` and names the file ``-ipl-flat-<µm>um.obj``
   (``api.download`` caught: nothing is fetched or saved); unticked, every Z comes back to the bit and the rings with
-  them; opening GraphApp turns it off; ticked by hand it is kept for the volume, so a reload starts it ticked, before
+  them; ticked by hand it is kept for the volume, so a reload starts it ticked, before
   and after Restore (2.124.0; unticked before), and unticked it is kept off; in Cped the box is greyed.
 * ``annodepth`` -- annotations seen edge-on in Orthographic view stay in view by default (2026-10-27), on a dark
   and a light page: with Show annotations ticked, the page's Orthographic box and XZ1 button, the rings and
@@ -658,10 +653,21 @@ def save(c: Chrome, r: Report, ctx):
         r.check('the Save dialog opens', False)
         return
     try:
+        # New folder with its box empty once did nothing at all (2.154.0): it says where the
+        # name goes and puts the cursor there.
+        js(c, """(() => { document.getElementById('save-new-folder').value = '';
+            document.getElementById('save-create-folder').click(); })()""")
+        asked = c.wait_for("!document.getElementById('save-error').hidden", 5)
+        said = js(c, "document.getElementById('save-error').textContent")
+        r.check('New folder with no name says where to type one', asked and 'name' in (said or ''), said)
+        r.check('and puts the cursor in that box',
+                js(c, "document.activeElement === document.getElementById('save-new-folder')"))
         js(c, """(() => { document.getElementById('save-new-folder').value = %s;
             document.getElementById('save-create-folder').click(); })()""" % json.dumps(folder))
         # A new folder is opened (2.98.0): the window shows what is inside it.
         c.wait_for("document.getElementById('save-dialog').dataset.path === %s" % json.dumps(folder), 10)
+        r.check('a folder made with a name is opened, the message gone',
+                js(c, "document.getElementById('save-error').hidden") is True)
         time.sleep(0.5)
         js(c, "document.getElementById('save-name').value = 'one'")
         # A press, its key repeat, and another press while the first is still being written.
@@ -1502,7 +1508,7 @@ def layout(c: Chrome, r: Report, ctx):
             c.emulate('mac', width, height, scheme=scheme)
             c.settle(4)
             m = js(c, LAYOUT)
-            # The pair 3D render | GraphApp sits 3 px lower in its frame; a second row would be 30 px down.
+            # A second row would be 30 px down.
             one_row = max(m['tabTops']) - min(m['tabTops']) < 12 and m['tabs']['height'] <= 44
             chart = m['chart']
             in_view = (chart is not None and chart['height'] >= 120 and m['chartBox'] is not None
@@ -1543,7 +1549,9 @@ def layout(c: Chrome, r: Report, ctx):
             m['overlay'] and m['folded'] == [] and not m['more'] and m['rail'] is not None,
             {k: m[k] for k in ('overlay', 'folded', 'more', 'rail')})
     # Into Compact by a resize, it is folded to its rail; ▶ opens it.  The pin docks it, kept; then (2.90.0)
-    # at 1190 px with the list shown, Settings alone folds.
+    # with the list shown, Settings alone folds: at 1190 px until 2.154.0, whose 3D render tab (no longer
+    # the pair 3D render | GraphApp) is 91 px instead of 182, so the eight tabs take 801 px of the 864 left
+    # there.  At 1104 px they have 778: Settings folds, and with the » the rest take 753.  Back to 1190 after.
     folded_at_resize = js(c, "document.body.classList.contains('cells-hidden')")
     real_click(c, "document.getElementById('cells-show')")
     c.settle(2)
@@ -1551,8 +1559,11 @@ def layout(c: Chrome, r: Report, ctx):
             folded_at_resize is True and js(c, "document.body.classList.contains('cells-hidden')") is False)
     real_click(c, "document.getElementById('cells-pin')")
     c.settle(3)
+    c.emulate('mac', 1104, 620, scheme='dark')
+    c.settle(4)
     m = js(c, LAYOUT)
-    r.check('the pin docks it beside the view, kept, and the row folds Settings into the » menu, and only it',
+    r.check('the pin docks it beside the view, kept, and at 1104 px the row folds Settings into the » menu, '
+            'and only it',
             not m['overlay'] and m['sidebar'] is not None and m['more'] and m['folded'] == ['settings']
             and js(c, "localStorage.getItem('sbfsem:cell-list-mode')") == 'docked'
             and js(c, "document.getElementById('cells-pin').getAttribute('aria-pressed')") == 'true',
@@ -1568,6 +1579,8 @@ def layout(c: Chrome, r: Report, ctx):
     r.check('choosing it shows Settings, in the row, with the tabs on one line',
             shown == 'settings' and 'settings' not in m['folded'] and max(m['tabTops']) - min(m['tabTops']) < 12,
             {'shown': shown, 'folded': m['folded']})
+    c.emulate('mac', 1190, 620, scheme='dark')
+    c.settle(4)
 
     # The statistics start folded below Spacious (D3, 2.86.0), to a line of medians; opened, they take the
     # chart's room; folded again, the fold is kept.
@@ -1681,21 +1694,12 @@ def layout(c: Chrome, r: Report, ctx):
     c.settle(1)
     r.check('XY1 in it turns the view and closes the menu',
             js(c, "[...document.querySelectorAll('.tool-menu')].every((m) => m.hidden)") is True)
-    # The hint starts as its ? below Spacious; GraphApp's options as their line.
+    # The hint starts as its ? below Spacious.
     hint = js(c, """({ open: document.getElementById('nav-hint').classList.contains('open'),
         shown: document.getElementById('nav-hint').getClientRects().length > 0,
         expanded: document.getElementById('hint-toggle').getAttribute('aria-expanded') })""")
     r.check('at Compact the controls hint starts folded into its ?', hint == {'open': False, 'shown': False,
                                                                              'expanded': 'false'}, hint)
-    js(c, "document.querySelectorAll('.tab-pair .tab')[1].click()")
-    c.settle(3)
-    graph = js(c, """(() => { const g = document.getElementById('graph-tools');
-        return { open: g.classList.contains('open'), height: Math.round(g.getBoundingClientRect().height),
-                 line: document.getElementById('graph-tools-summary').textContent }; })()""")
-    r.check('GraphApp\'s options start as one line saying what is on', graph['open'] is False
-            and graph['height'] <= 32 and 'marker' in graph['line'], graph)
-    js(c, "document.querySelectorAll('.tab-pair .tab')[0].click()")
-    c.settle(2)
     # Analyses and Settings: Fold all and Open all.
     js(c, "document.querySelector('.tab[data-view=\"stats\"]').click()")
     c.wait_for("document.querySelectorAll('#analysis-cards .fold-card').length >= 4", 60)
@@ -2014,310 +2018,6 @@ def hold(c: Chrome, r: Report, ctx):
     load(c, ctx.second)
     c.settle(2)
     r.check('so a cell loaded into a view that shows nothing is framed', js(c, sees) is True)
-
-
-# -- graphapp ---------------------------------------------------------------------------------
-
-def graphapp(c: Chrome, r: Report, ctx):
-    r.start('graphapp: the 3D view\'s second look')
-    R = 'window.sbfsem.renderer'
-    shown_js = f"[...{STATE}.neurons.values()].map((x) => [x.id, x.visible])"
-
-    def shown():
-        return [list(x) for x in js(c, shown_js)]
-    boot(c, ctx.url)
-    first = load(c, ctx.cell)
-    second = load(c, ctx.second)
-    r.check('both cells are drawn for GraphApp in the background, before it is opened',
-            c.wait_for(f'{R}.graphs.size === 2', 60), js(c, f'{R}.graphs.size'))
-    before = js(c, f'JSON.stringify({R}.cameraState())')
-    js(c, "document.querySelector('.tab[data-look=\"graph\"]').click()")
-    c.settle(2)
-    r.check('GraphApp is shown, its tab lit', js(c, f'{R}.look') == 'graph'
-            and js(c, "document.querySelector('.tab.active').textContent") == 'GraphApp')
-    r.check('on black', js(c, f'{R}.scene.background.getHex()') == 0)
-    r.check('the camera is where it was', js(c, f'JSON.stringify({R}.cameraState())') == before)
-
-    # The tabs, the pair's two too, read one way (2026-10-22): the pair's frame took the shown
-    # look's fill, so both of its tabs read as chosen; a clicked tab kept the focus, and the
-    # browser drew its white ring round it at a later key press or return to the window.
-    def tab_box(selector: str) -> list[float]:
-        return js(c, f"""(() => {{ const b = document.querySelector('{selector}').getBoundingClientRect();
-            return [b.left + b.width / 2, b.top + b.height / 2]; }})()""")
-
-    def tab_look(selector: str) -> dict:
-        return js(c, f"""(() => {{ const s = getComputedStyle(document.querySelector('{selector}'));
-            return {{ bg: s.backgroundColor, edge: s.borderTopColor }}; }})()""")
-    graph_tab, render_tab = '.tab[data-look=\"graph\"]', '.tab[data-view=\"render\"]:not([data-look])'
-    js(c, f"document.querySelector('{render_tab}').click()")
-    c.settle(1)
-    x, y = tab_box(graph_tab)
-    c.click(x, y)
-    c.settle(2)
-    r.check('a tab clicked with the mouse lets the focus go', js(c, 'document.activeElement === document.body'),
-            js(c, 'document.activeElement.outerHTML.slice(0, 80)'))
-    clear = 'rgba(0, 0, 0, 0)'
-    pair = js(c, "getComputedStyle(document.querySelector('.tab-pair')).backgroundColor")
-    lit_tab, other = tab_look(graph_tab), tab_look(render_tab)
-    r.check('only the look shown is filled: not its partner, nor the pair\'s frame',
-            lit_tab['bg'] != clear and other['bg'] == clear and pair == clear, (lit_tab, other, pair))
-    x, y = tab_box(render_tab)
-    c.move(x, y)
-    c.settle(2)
-    accent = js(c, "(() => { const p = document.createElement('i'); p.style.color = 'var(--accent)';"
-                   " document.body.append(p); const v = getComputedStyle(p).color; p.remove(); return v; })()")
-    hovered = tab_look(render_tab)['edge']
-    x, y = tab_box('.tab[data-view=\"network\"]')
-    c.move(x, y)
-    c.settle(2)
-    r.check('the pair\'s tab under the pointer takes the accent outline, as every other tab does',
-            hovered == accent and tab_look('.tab[data-view=\"network\"]')['edge'] == accent, (hovered, accent))
-    c.move(x, y + 300)
-    # The markers in GraphApp judge a cell by its GraphApp color: yellow on a cell drawn yellow in
-    # the 3D render, where the 3D render turns it cyan.
-    tints = js(c, f"""(() => {{ const R = {R}; const k = {json.dumps(first)};
-        const m = R._meshPart(k, 'surface').material; const was = m.color.getHex(); m.color.set('#ffe14d');
-        const graph = R._tint('primary', k).getHexString(); R.setLook('render');
-        const render = R._tint('primary', k).getHexString(); R.setLook('graph'); m.color.setHex(was);
-        return {{ graph, render }}; }})()""")
-    r.check('GraphApp keeps the yellow marker on a cell yellow only in the 3D render',
-            tints == {'graph': 'ffe14d', 'render': '38e1ff'}, tints)
-    r.check('GraphApp\'s controls shown, the 3D render\'s technique and Display panel stepped aside',
-            js(c, "!document.getElementById('graph-tools').hidden")
-            and js(c, "document.getElementById('toggle-display').offsetParent === null")
-            and js(c, "document.getElementById('quick-technique').offsetParent === null"))
-    parts = js(c, f"""[...{R}.graphs.get({json.dumps(second)}).children].map((p) => p.userData.part)""")
-    r.check('a cell is its skeleton, rings and a dot per annotation', {'skeleton', 'discs', 'nodes'} <= set(parts), parts)
-    # The rings as lines, a pixel at any zoom and from the side, where the 3D render keeps its bands (2026-10-22).
-    kinds = js(c, f"""(() => {{ const g = [...{R}.graphs.get({json.dumps(first)}).children]
-        .find((p) => p.userData.part === 'discs'); const d = {R}.discs.get({json.dumps(first)});
-        return {{ graph: g ? g.type : null, render: d ? d.type : null,
-          closed: g ? g.geometry.index.count === 2 * g.geometry.getAttribute('position').count : null }}; }})()""")
-    r.check('GraphApp draws the rings as lines, every one closed; the 3D render\'s are still bands',
-            kinds.get('graph') == 'LineSegments' and kinds.get('closed') is True
-            and kinds.get('render') in (None, 'Mesh'), kinds)
-    hue = js(c, f"""(() => {{ const c = {R}.graphs.get({json.dumps(first)}).userData.colors.annotation;
-        const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255);
-        const max = Math.max(r, g, b); const d = max - Math.min(r, g, b);
-        const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-        return (h * 60 + 360) % 360; }})()""")
-    r.check('the first cell\'s GraphApp color is not the blue marker\'s (hue 205)',
-            hue is not None and min(abs(hue - 205), 360 - abs(hue - 205)) >= 45, hue)
-    dot = js(c, f"{row(first, '.row-dot')}.style.background")
-    r.check('the list\'s dot is the cell\'s GraphApp color, not its 3D render color',
-            dot and dot != js(c, f"{STATE}.neurons.get({json.dumps(first)}).color"), dot)
-    js(c, f"{row(first, '.neuron-head')}.click()")
-    c.settle(2)
-    sections = js(c, f"""[...{row(first)}.parentElement.querySelectorAll('.cell-section .sec-name')]
-        .map((e) => e.textContent)""") or js(c, """[...document.querySelectorAll('.cell-panel .sec-name')]
-        .map((e) => e.textContent)""")
-    r.check('the cell panel keeps only what GraphApp uses', sorted(sections) == ['Registration', 'Skeleton check'],
-            sections)
-    js(c, f"{row(first, '.neuron-head')}.click()")
-    # The controls: a box shows its part at once, and is kept.
-    js(c, "document.getElementById('graph-unfinished').click()")
-    c.settle(1)
-    on = js(c, f"""[...{R}.graphs.values()].flatMap((g) => g.children)
-        .filter((p) => p.userData.part === 'unfinished').every((p) => p.visible)""")
-    r.check('Show unfinished draws the unfinished annotations', on)
-    r.check('and is kept in this browser', '"unfinished":true' in (js(c, "localStorage.getItem('sbfsem:graphapp')") or ''))
-    js(c, "document.getElementById('graph-segments').click()")
-    c.settle(1)
-    colors = js(c, f"""(() => {{ const s = [...{R}.graphs.get({json.dumps(second)}).children]
-        .find((p) => p.userData.part === 'skeleton'); const a = s.geometry.getAttribute('color').array;
-        const seen = new Set(); for (let i = 0; i < a.length; i += 3) seen.add(a.slice(i, i + 3).join());
-        return seen.size; }})()""")
-    r.check('Color segments gives the segments colors of their own', colors > 3, colors)
-
-    # One click selects in GraphApp, as MATLAB's Data Cursor named the node clicked (2026-10-22): the
-    # nearest dot, not the branch it lies on, and the annotation's dot is drawn in its ring's color.
-    def clicks(x: float, y: float, n: int) -> None:
-        c.move(x, y)
-        for count in range(1, n + 1):
-            c.send('Input.dispatchMouseEvent', type='mousePressed', x=x, y=y, button='left', buttons=1,
-                   clickCount=count)
-            c.send('Input.dispatchMouseEvent', type='mouseReleased', x=x, y=y, button='left', buttons=0,
-                   clickCount=count)
-
-    def lit() -> dict:
-        return js(c, f"""(() => {{ const R = {R}; const o = R.highlightGroup.children
-            .find((h) => h.userData.slot === 'primary' && !h.userData.extra);
-          const d = o?.children.find((k) => k.userData.graphOnly);
-          return {{ id: R.selection?.locationId ?? null,
-            menu: [...document.querySelectorAll('#ctx-menu .ctx-title, #ctx-menu .ctx-item')].map((b) => b.textContent),
-            status: document.querySelector('.status').textContent,
-            dot: d ? {{ visible: d.visible, color: d.children[0].material.color.getHex(),
-              ring: o.children.find((k) => k.isMesh).material.color.getHex() }} : null }}; }})()""")
-    js(c, f'{R}.clearSelection()')
-    spot = js(c, f"""(() => {{ const R = {R}; R.resetView(); R.webgl.render(R.scene, R.camera);
-        R.group.updateMatrixWorld(true);
-        const dots = [...R.graphs.get({json.dumps(second)}).children].find((p) => p.userData.part === 'nodes');
-        const canvas = R.webgl.domElement;
-        const rect = canvas.getBoundingClientRect();
-        for (const n of dots.userData.nodes) {{
-          const v = R.camera.position.clone().set(...n.xyz_um).applyMatrix4(dots.matrixWorld).project(R.camera);
-          const x = rect.left + (v.x + 1) / 2 * rect.width;
-          const y = rect.top + (1 - v.y) / 2 * rect.height;
-          if (document.elementFromPoint(x, y) !== canvas) continue;
-          const under = R.candidatesAt(x, y);
-          const rings = under.filter((k) => k.kind === 'annotation');
-          if (rings[0]?.locationId === n.id && rings.filter((k) => k.px <= rings[0].px + 1.5).length === 1
-              && under.some((k) => k.kind === 'skeleton')) {{
-            return {{ x, y, id: n.id, under: under.map((k) => `${{k.kind}} ${{k.key}} ${{k.locationId ?? k.segment ?? ''}} ${{k.px.toFixed(2)}}`) }};
-          }}
-        }}
-        return null; }})()""")
-    if spot:
-        c.click(spot['x'], spot['y'])
-        c.settle(1)
-        got = lit()
-        r.check('one click on a dot selects its annotation, not asking about the branch it lies on',
-                got['id'] == spot['id'] and not got['menu'], [got, spot['under']])
-        r.check('the selected annotation\'s dot is drawn in its ring\'s color',
-                bool(got['dot']) and got['dot']['visible'] and got['dot']['color'] == got['dot']['ring'], got)
-        js(c, "document.querySelector('.tab[data-view=\"render\"]:not([data-look])').click()")
-        hidden = lit()
-        js(c, "document.querySelector('.tab[data-look=\"graph\"]').click()")
-        r.check('the dot is GraphApp\'s: the 3D render hides it and GraphApp shows it again',
-                bool(hidden['dot']) and not hidden['dot']['visible'] and lit()['dot']['visible'], hidden)
-        # Found with the selection's overlays up: the marker table covers the top of the view.
-        empty = js(c, f"""(() => {{ const R = {R}; const canvas = R.webgl.domElement;
-            const rect = canvas.getBoundingClientRect();
-            for (let y = rect.bottom - 20; y > rect.top + 20; y -= 15) {{
-              for (let x = rect.left + 20; x < rect.right - 20; x += 15) {{
-                if (document.elementFromPoint(x, y) === canvas && !R.candidatesAt(x, y, {{ context: true }}).length) {{
-                  return {{ x, y }};
-                }}
-              }}
-            }}
-            return null; }})()""")
-        if empty:
-            c.click(empty['x'], empty['y'])
-            c.settle(1)
-            r.check('a click on nothing lets go of it', lit()['id'] is None)
-        else:
-            r.skip('a click on nothing lets go of it', 'no empty spot on the canvas')
-        clicks(spot['x'], spot['y'], 3)
-        c.settle(1)
-        got = lit()
-        # 2.87.0: the status line names the yellow annotation and what ↑ and ↓ do from it.
-        r.check('a triple click there selects it once, as one click does',
-                got['id'] == spot['id'] and not got['menu']
-                and got['status'].startswith(('Selected:', f"Yellow annotation {spot['id']}")), got)
-        js(c, f'{R}.clearSelection()')
-    else:
-        r.skip('one click on a dot selects its annotation', 'no lone annotation dot on screen')
-
-    # A synapse's dot names the synapse, its type and the cell it links to.
-    js(c, "document.getElementById('graph-synapses').click()")
-    c.settle(1)
-    hit = js(c, f"""(() => {{ const R = {R}; R.resetView(); R.webgl.render(R.scene, R.camera);
-        const syn = [...R.graphs.get({json.dumps(second)}).children].find((p) => p.userData.part === 'synapses');
-        const rect = R.webgl.domElement.getBoundingClientRect();
-        for (const s of syn.userData.synapses) {{
-          const w = R.toWorld(s.xyz_um, {json.dumps(ctx.source)});
-          const v = R.camera.position.clone().set(w[0] ?? w.x, w[1] ?? w.y, w[2] ?? w.z).project(R.camera);
-          const x = rect.left + (v.x + 1) / 2 * rect.width;
-          const y = rect.top + (1 - v.y) / 2 * rect.height;
-          if (R.pickAt(x, y)?.synapse?.id === s.synapse_id) return {{ x, y, id: s.synapse_id }};
-        }}
-        return null; }})()""")
-    if hit:
-        c.click(hit['x'], hit['y'])
-        c.wait_for("document.getElementById('pick-text').textContent.includes('link')", 30)
-        text = js(c, "document.getElementById('pick-text').textContent")
-        r.check('a click on a synapse names it, its type and what it links to',
-                f"synapse {hit['id']}" in text and 'link' in text, text)
-        js(c, "(() => { const f = document.getElementById('graph-find'); f.value = '%d';"
-              " f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()" % hit['id'])
-        c.wait_for(f'{R}.selection?.synapseId === {hit["id"]}', 30)
-        r.check('Find ID takes a synapse ID to it, ringed', js(c, f'{R}.selection?.synapseId') == hit['id'])
-    else:
-        r.skip('a click on a synapse names it, its type and what it links to', 'no synapse dot on screen')
-
-    # Isolate, from GraphApp's own right click, and back.
-    r.check('GraphApp\'s right click isolates a cell', menu_item(c, first, f'Isolate c{ctx.cell}'))
-    c.settle(1)
-    r.check('every other cell hidden', shown() == ([[ctx.cell, True], [ctx.second, False]]),
-            shown())
-    js(c, "document.querySelector('.tab[data-view=\"render\"]:not([data-look])').click()")
-    c.settle(2)
-    r.check('3D render gives the visibility back, its camera unchanged',
-            shown() == ([[ctx.cell, True], [ctx.second, True]])
-            and js(c, f'{R}.look') == 'render', shown())
-
-    # Open in GraphApp from the 3D render: that cell alone; the eye still works; back gives it all back.
-    js(c, f"{STATE}.neurons.get({json.dumps(first)}) && null")
-    r.check('the 3D render\'s right click has Open in GraphApp', menu_item(c, second, 'Open in GraphApp'))
-    c.settle(2)
-    r.check('it shows GraphApp with that cell alone',
-            js(c, f'{R}.look') == 'graph' and shown() == ([[ctx.cell, False], [ctx.second, True]]),
-            shown())
-    js(c, f"{row(first, '.vis')}.click()")
-    c.settle(1)
-    r.check('a hidden cell can be shown again in GraphApp', shown() == ([[ctx.cell, True], [ctx.second, True]]))
-    js(c, f"{row(first, '.vis')}.click()")
-    js(c, "document.querySelector('.tab[data-view=\"render\"]:not([data-look])').click()")
-    c.settle(2)
-    r.check('and 3D render gives back what was shown before', shown() == ([[ctx.cell, True], [ctx.second, True]]),
-            shown())
-
-    # Orthographic: a cell shown or hidden keeps the scale and where the others are; it used to
-    # follow the shown cells' bounds, so hiding one zoomed in about the pair and threw the other
-    # off screen (c943 beside c21768: 8x, 2026-10-22).  Reset view takes a wheel zoom back.
-    view = f"""(() => {{ const R = {R}; const h = R.container.clientHeight;
-        const b = new (R.bounds.constructor)().setFromObject(R.meshes.get({json.dumps(first)}));
-        const p = b.getCenter(R.camera.position.clone()).project(R.camera);
-        return {{ umpp: (R.camera.top - R.camera.bottom) / R.camera.zoom / h,
-          at: [Math.round((p.x + 1) / 2 * R.container.clientWidth), Math.round((1 - p.y) / 2 * h)] }}; }})()"""
-    js(c, f'{R}.setOrthographic(true); {R}.resetView()')
-    c.settle(2)
-    framed = js(c, view)
-    js(c, f"{row(second, '.vis')}.click()")
-    c.settle(2)
-    alone = js(c, view)
-    js(c, f"{row(second, '.vis')}.click()")
-    c.settle(2)
-    r.check('orthographic: hiding a cell keeps the scale and where the other is drawn',
-            abs(alone['umpp'] / framed['umpp'] - 1) < 1e-6 and alone['at'] == framed['at'], (framed, alone))
-    js(c, f'(() => {{ for (let i = 0; i < 10; i += 1) {R}._zoom(0.8); {R}.resetView(); }})()')
-    c.settle(2)
-    reset = js(c, view)
-    r.check('orthographic: Reset view takes a zoom back', abs(reset['umpp'] / framed['umpp'] - 1) < 1e-6,
-            (framed, reset))
-    js(c, f'{R}.setOrthographic(false); {R}.resetView()')
-    c.settle(30)
-
-    # Open in GraphApp on a cell the view does not show frames it, as Reset view would; one in view stays.
-    camera = f'(() => {{ const s = {R}.cameraState(); return [...s.position, ...s.target, s.zoom]; }})()'
-    before = js(c, camera)
-    r.check('Open in GraphApp on a cell in view', menu_item(c, second, 'Open in GraphApp'))
-    c.settle(2)
-    after = js(c, camera)
-    # The controls' own update moves it by 1e-13 um; a framing moves it by the cell's size.
-    r.check('keeps the camera where it was', max(abs(a - b) for a, b in zip(after, before, strict=True)) < 1e-6,
-            (before, after))
-    js(c, "document.querySelector('.tab[data-view=\"render\"]:not([data-look])').click()")
-    c.settle(2)
-    js(c, f"""(() => {{ const R = {R}; R.camera.position.set(9e5, 9e5, 9e5);
-        R.controls.target.set(9e5 + 1, 9e5, 9e5); R.controls.update(); }})()""")
-    c.settle(1)
-    blind = js(c, f'{R}.seesAnything()')
-    r.check('Open in GraphApp on a cell the view does not show', menu_item(c, second, 'Open in GraphApp'))
-    c.settle(2)
-    r.check('frames it: GraphApp shows the cell, not an empty view',
-            blind is False and js(c, f'{R}.look') == 'graph' and js(c, f'{R}.seesAnything()') is True,
-            (blind, js(c, f'{R}.seesAnything()')))
-    js(c, "document.querySelector('.tab[data-view=\"render\"]:not([data-look])').click()")
-    c.settle(2)
-
-    # The switch itself: a flip of two layers.
-    took = js(c, f"""(() => {{ const R = {R}; const g = document.querySelector('.tab[data-look="graph"]');
-        const d = document.querySelector('.tab[data-view="render"]:not([data-look])'); const t = [];
-        for (let i = 0; i < 4; i += 1) {{ for (const b of [g, d]) {{ const t0 = performance.now(); b.click();
-          R.webgl.render(R.scene, R.camera); t.push(performance.now() - t0); }} }}
-        return Math.max(...t.slice(2)); }})()""")
-    r.check('switching either way, a frame included, takes under 50 ms', took < 50, f'{took:.1f} ms')
 
 
 # -- blind ------------------------------------------------------------------------------------
@@ -6841,7 +6541,21 @@ def vikingcheck(c: Chrome, r: Report, ctx):
         return [u for u in urls if not u.endswith('/api/neurons/freshness') and '/render-estimate' not in u]
 
     r.check('with no cells there is nothing to check', js(c, "document.getElementById('check-viking-wrap').hidden") is True)
+    # One wrapper from before the load on: it records every request, answers the freshness batch with
+    # `__answer` when one is set, and counts the real batches still out.  The load asks the batch itself
+    # once its cells are drawn (app.js checkFreshness), after load() here has returned; an answer of that
+    # one arriving after a stubbed answer set the cell back (the oversight session's run of 2.153.0).
+    js(c, """window.__asked = []; window.__answer = null; window.__fresh = { started: 0, pending: 0 };
+        window.__real = window.fetch;
+        window.fetch = (u, o) => { const url = String(u); window.__asked.push(url);
+            if (!url.includes('/api/neurons/freshness')) return window.__real(u, o);
+            if (window.__answer) return Promise.resolve(window.__answer(o));
+            window.__fresh.started += 1; window.__fresh.pending += 1;
+            return window.__real(u, o).finally(() => { window.__fresh.pending -= 1; }); }""")
     key = load(c, 943, source='NeitzInferiorMonkey')
+    settled = "window.__fresh.started >= %d && window.__fresh.pending === 0"
+    r.check("the load asks Viking once itself, after its cells are drawn", c.wait_for(settled % 1, 60),
+            js(c, "window.__fresh"))
     look = """(() => { const b = document.getElementById('check-viking');
         const top = (id) => document.getElementById(id).getBoundingClientRect().top;
         return { shown: !document.getElementById('check-viking-wrap').hidden && b.getClientRects().length > 0,
@@ -6855,14 +6569,11 @@ def vikingcheck(c: Chrome, r: Report, ctx):
     r.check('a loaded cell shows Check Viking after its count, and the buttons above keep one row',
             bool(first) and first['shown'] and first['oneRow'] and first['line'].endswith('· Check Viking'), first)
     # Count what pressing it asks of the server: the freshness batch once, no cell or surface again.
-    stub = """window.__asked = []; window.__real = window.__real || window.fetch;
-        window.__answer = %s;
-        window.fetch = (u, o) => { const url = String(u); window.__asked.push(url);
-            if (window.__answer && url.includes('/api/neurons/freshness')) return Promise.resolve(window.__answer(o));
-            return window.__real(u, o); }"""
+    stub = "window.__asked = []; window.__answer = %s;"
     js(c, stub % 'null')
     js(c, "document.getElementById('check-viking').click()")
     c.wait_for("/edited in Viking since loaded|no answer|Could not ask/.test(document.getElementById('status').textContent)", 30)
+    c.wait_for(settled % 2, 30)
     c.settle(2)
     real = js(c, look)
     asked = js(c, "window.__asked")
@@ -6899,6 +6610,8 @@ def vikingcheck(c: Chrome, r: Report, ctx):
     down = js(c, look)
     r.check('a failure says so in red and leaves the mark as it was',
             bool(down) and down['error'] and 'Viking query failed: timed out' in down['status'] and down['stale'], down)
+    r.check('no real answer came back over the stubbed ones', js(c, "window.__fresh.pending") == 0
+            and js(c, "window.__fresh.started") == 2, js(c, "window.__fresh"))
     js(c, "window.fetch = window.__real")
 
 
@@ -8194,9 +7907,8 @@ READOUT = r"""(() => { const m = document.getElementById('pick-location').textCo
 #: In the page: points of the canvas over the cell `key`, each with the annotations an independent measure
 #: accepts there.  3D render: the first surface a ray meets (`_hitsAt`, rings passed over; points it meets none
 #: are left out) and
-#: the annotations whose discs come within 1 um of the nearest to that point.  GraphApp: every dot projected
-#: with three.js, and those within 0.6 px of the nearest (hoverpick.js ties at 0.5 px, measured along its ray).
-HOVER_SPOTS = """(async (key, look) => {
+#: the annotations whose discs come within 1 um of the nearest to that point.
+HOVER_SPOTS = """(async (key) => {
   const R = window.sbfsem.renderer; const V = R.camera.position.constructor;
   R.webgl.render(R.scene, R.camera); R.group.updateMatrixWorld(true);
   const source = key.split('/')[0];
@@ -8211,38 +7923,27 @@ HOVER_SPOTS = """(async (key, look) => {
     const s = screen[(i * 97) % screen.length];
     const x = Math.round(s.x + ((i * 7) % 5) - 2); const y = Math.round(s.y + ((i * 11) % 5) - 2);
     if (x < rect.left + 4 || y < rect.top + 140 || x > rect.right - 140 || y > rect.bottom - 4) continue;
-    let ok;
-    if (look === 'graph') {
-      const px = screen.map((t) => Math.hypot(t.x - x, t.y - y));
-      const least = Math.min(...px);
-      ok = screen.filter((t, k) => px[k] <= least + 0.6).map((t) => t.n.id);
-    } else {
-      const hit = R._hitsAt(x, y).find((h) => h.object.userData.part === 'surface');
-      if (!hit) continue;
-      const p = R.toVolume(hit.point, source);
-      const d = nodes.map((n) => disc(n, p));
-      const least = Math.min(...d);
-      ok = nodes.filter((n, k) => d[k] <= least + 1).map((n) => n.id);
-    }
+    const hit = R._hitsAt(x, y).find((h) => h.object.userData.part === 'surface');
+    if (!hit) continue;
+    const p = R.toVolume(hit.point, source);
+    const d = nodes.map((n) => disc(n, p));
+    const least = Math.min(...d);
+    const ok = nodes.filter((n, k) => d[k] <= least + 1).map((n) => n.id);
     out.push({ x, y, ok });
   }
   return out; })"""
 
 
 def hover(c: Chrome, r: Report, ctx):
-    r.start('hover: the pick readout follows the pointer, in the 3D render and in GraphApp')
+    r.start('hover: the pick readout follows the pointer in the 3D render')
     R = 'window.sbfsem.renderer'
     boot(c, ctx.url)
     key = load(c, ctx.cell)
     js(c, f'{R}.resetView()')
     c.settle(3)
     marks = js(c, f'{R}.highlightGroup.children.length')
-    for look, word in (('render', '3D render'), ('graph', 'GraphApp')):
-        if look == 'graph':
-            js(c, "document.querySelector('.tab[data-look=\"graph\"]').click()")
-            c.wait_for(f'{R}.graphs.has({json.dumps(key)})', 60)
-            c.settle(3)
-        spots = js(c, f'({HOVER_SPOTS})({json.dumps(key)}, {json.dumps(look)})', wait=True) or []
+    for look, word in (('render', '3D render'),):
+        spots = js(c, f'({HOVER_SPOTS})({json.dumps(key)})', wait=True) or []
         if spots:
             # The first time over the view the cell's annotations may still be on their way.
             c.move(spots[0]['x'], spots[0]['y'])
@@ -8259,7 +7960,7 @@ def hover(c: Chrome, r: Report, ctx):
         r.check(f'{word}: over {len(spots)} points of the cell the readout changes with the pointer, '
                 'with no click', len(spots) >= 6 and len(named - {None}) >= 3, sorted(n for n in named if n))
         r.check(f'{word}: each time it names the annotation under the pointer (on a surface, the one nearest '
-                'the surface point; in GraphApp the nearest dot)', not wrong, wrong[:3])
+                'the surface point)', not wrong, wrong[:3])
         r.check(f'{word}: with its cell and its Viking X Y Z', cells == {True}, cells)
         r.check(f'{word}: and nothing is drawn or selected to show which',
                 js(c, f'{R}.selection') is None and js(c, f'{R}.highlightGroup.children.length') == marks)
@@ -8640,17 +8341,6 @@ def flatten(c: Chrome, r: Report, ctx):
     r.check('and Export → OBJ asks for the cell as Viking has it again',
             again is not None and again['filename'] == f'c{ctx.cell}.obj' and 'ipl_flatten' not in again['query'],
             again)
-
-    # GraphApp draws the annotations where they are: opening it turns flattening off.
-    flat_to(True)
-    r.check('flattened again', js(c, f'{box}.checked') is True and moved(span('surface'), before['surface']))
-    turned = flat_to(False, "document.querySelector('.tab[data-look=\"graph\"]').click()")
-    r.check('opening GraphApp turns Flatten IPL off', turned and js(c, f'{box}.checked') is False,
-            js(c, status))
-    r.check('and the cell is drawn in its own Z again', span('surface') == before['surface'])
-    js(c, "document.querySelector('.tab[data-view=\"render\"]:not([data-look])').click()")
-    c.settle(3)
-    r.check('back in the 3D render, its rings are drawn', rings_drawn())
 
     # A reload (2.124.0): Flatten IPL is kept per volume, as Flip Z is, so a page reloaded
     # flattened comes back flattened, Restore included.  Off at every load before 2.122.0.
@@ -10138,19 +9828,28 @@ def alignmentmulti(c: Chrome, r: Report, ctx):
     slots = js(c, """(() => [...document.querySelectorAll('.align-cube-slot')].map((e) => ({ source: e.dataset.source,
         edited: e.classList.contains('edited'), name: e.querySelector('.align-cube-name').textContent,
         scale: e.querySelector('.vc-stage').getBoundingClientRect().width / e.querySelector('.vc-stage').offsetWidth })))()""")
-    r.check('View cube, Each volume: a half-size cube for each, named, the edited one (RPC2) ringed',
-            sorted(x['source'] for x in slots) == ['RC1', 'RPC2'] and all(abs(x['scale'] - 0.5) < 0.02 for x in slots)
-            and [x['source'] for x in slots if x['edited']] == ['RPC2'] and all(x['name'] for x in slots), slots)
+    rail = js(c, """(async () => { const A = await import('/static/js/alignment.js');
+        const d = document.querySelector('.align-drawing').getBoundingClientRect();
+        const k = document.querySelector('.align-cubes').getBoundingClientRect();
+        const canvas = document.querySelector('.align-drawing canvas').getBoundingClientRect();
+        return { want: A.cubeRail(2, document.getElementById('align-canvas').clientHeight).scale,
+          drawing: [d.left, d.right], cubes: [k.left, k.right], canvas: [canvas.left, canvas.right] }; })()""", wait=True)
+    r.check('View cube, Each volume: a cube for each, as large as the column holds, named, the edited one (RPC2) ringed',
+            sorted(x['source'] for x in slots) == ['RC1', 'RPC2'] and all(abs(x['scale'] - rail['want']) < 0.02 for x in slots)
+            and [x['source'] for x in slots if x['edited']] == ['RPC2'] and all(x['name'] for x in slots), {'slots': slots, 'rail': rail})
+    r.check('the cubes stand in a column beside the drawing, never over it: the drawing ends where they start',
+            rail['cubes'][0] >= rail['drawing'][1] - 0.5 and rail['canvas'][1] <= rail['cubes'][0] + 0.5, rail)
     stage = "document.querySelector('.align-cube-slot[data-source=RC1] .vc-stage')"
     js(c, "document.getElementById('align-canvas').scrollIntoView({ block: 'center' })")
     steady(c, stage, interval=0.2)
     middle = js(c, f"(() => {{ const b = {stage}.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }})()")
-    # A hover 12 screen px right of the middle is 24 of the cube's own: it is drawn at half size.
+    # A hover 12 screen px right of the middle is 12 / scale of the cube's own pixels.
     c.send('Input.dispatchMouseEvent', type='mouseMoved', x=middle[0] + 12, y=middle[1], button='none', buttons=0)
     c.settle(1)
     pointer = js(c, "window.sbfsem.alignment.view.cubes.get('RC1').cube._pointer")
-    r.check('a small cube is hit in its own pixels (12 px on screen is 24 of the cube\'s)',
-            pointer and abs(pointer[0] - 24) < 1.5 and abs(pointer[1]) < 1.5, pointer)
+    own = 12 / rail['want']
+    r.check(f'a small cube is hit in its own pixels (12 px on screen is {own:.0f} of the cube\'s)',
+            pointer and abs(pointer[0] - own) < 1.5 and abs(pointer[1]) < 1.5, pointer)
     for count in (1, 2):
         for kind, b in (('mousePressed', 1), ('mouseReleased', 0)):
             c.send('Input.dispatchMouseEvent', type=kind, x=middle[0], y=middle[1], button='left', buttons=b, clickCount=count)
@@ -10259,6 +9958,115 @@ def alignmentmulti(c: Chrome, r: Report, ctx):
             and now['cubes'] == 'each' and now['ortho'] and now['rc1'] == '0.4', {'kept': kept, 'now': now})
     js(c, "[...document.querySelectorAll('.align-cell .align-remove')].forEach((b) => b.click())")
     js(c, "localStorage.setItem('sbfsem:alignment-cells', '[]'); localStorage.removeItem('sbfsem:alignment-view')")
+
+def alignmentfull(c: Chrome, r: Report, ctx):
+    """Settings → Volume alignment over the whole screen (2.155.0), on RPC2 c2 and RC1 c3679: a real click on
+    ⛶ Full screen in the section's bar puts the section over the whole page (and asks the browser's full
+    screen for the page's root, so what opens over the page still shows), its settings, cells, switches and
+    volumes in view down the left, the view as large as the rest of the screen and drawn at that size, its
+    cubes in one column beside it; Esc (a real key) puts every part back where it was built and leaves the
+    browser's full screen; folding the section and leaving the tab come back too.  Saves nothing."""
+    r.start('alignmentfull: Settings → Volume alignment in full screen (2.155.0)')
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    js(c, "localStorage.setItem('sbfsem:alignment-cells', %s); localStorage.removeItem('sbfsem:alignment-view')"
+       % json.dumps(json.dumps([{'source': 'RPC2', 'id': 2}, {'source': 'RC1', 'id': 3679}])))
+    boot(c, ctx.url, keep=True)
+    _dismiss_offer(c)
+    section = "document.getElementById('settings-alignment')"
+
+    def open_section():
+        js(c, "document.querySelector('[data-view=settings]').click()")
+        c.wait_for("!!document.getElementById('settings-alignment')"
+                   " && document.querySelectorAll('#align-volume [data-source]').length > 1", 20)
+        js(c, """(() => { const s = document.getElementById('settings-alignment');
+            if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
+        c.settle(2)
+
+    open_section()
+    drawn = c.wait_for("document.querySelectorAll('.align-cell').length === 2"
+                       " && [...document.querySelectorAll('.align-cell')].every((e) => /drawn/.test(e.className))", 400)
+    r.check('RPC2 c2 and RC1 c3679 are built and drawn', drawn,
+            js(c, "[...document.querySelectorAll('.align-cell')].map((e) => e.className)"))
+
+    measure = """(async () => { const A = await import('/static/js/alignment.js');
+        const box = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; };
+        const s = %s, canvas = document.getElementById('align-canvas'), drawing = document.querySelector('.align-drawing');
+        const gl = drawing.querySelector('canvas'), cubes = document.querySelector('.align-cubes');
+        const where = (e) => e.closest('.align-side') ? 'side' : e.closest('.align-view') ? 'view' : 'none';
+        const c = canvas.getBoundingClientRect(), hit = document.elementFromPoint(c.left + c.width / 3, c.top + c.height / 2);
+        const bar = s.querySelector(':scope > .drawer-bar').getBoundingClientRect();
+        return { full: s.classList.contains('align-full'), page: document.documentElement.classList.contains('align-full-page'),
+          section: box(s), canvas: box(canvas), drawing: box(drawing), gl: [gl.clientWidth, gl.clientHeight],
+          cubes: box(cubes), scale: Number(cubes.style.getPropertyValue('--cube-scale')),
+          cols: cubes.style.getPropertyValue('--cube-cols'), want: A.cubeRail(2, canvas.clientHeight),
+          side: box(document.querySelector('.align-side')), bar: bar.bottom,
+          edit: where(document.querySelector('.align-edit')), tools: where(document.querySelector('.align-view-tools')),
+          legend: where(document.getElementById('align-legend')),
+          order: [...document.querySelector('.align-view').children].map((e) => e.className.split(' ')[0]),
+          hit: !!hit && drawing.contains(hit), fs: document.fullscreenElement === document.documentElement,
+          button: document.getElementById('align-full').textContent,
+          pressed: document.getElementById('align-full').getAttribute('aria-pressed'),
+          vw: innerWidth, vh: innerHeight }; })()""" % section
+    before = js(c, measure, wait=True)
+    r.check('the section bar has ⛶ Full screen; the view starts 440 px tall with the cells and switches above it',
+            before['button'] == '⛶ Full screen' and abs(before['canvas'][3] - 440) < 1.5 and before['tools'] == 'view'
+            and before['legend'] == 'view' and not before['full'], before)
+
+    real_click(c, "document.getElementById('align-full')")
+    c.settle(4)
+    c.wait_for("Math.abs(document.querySelector('.align-drawing canvas').clientHeight"
+               " - document.querySelector('.align-drawing').clientHeight) < 1.5", 5)
+    after = js(c, measure, wait=True)
+    vw, vh = after['vw'], after['vh']
+    r.check('a real click puts the section over the whole page, the button now Exit full screen',
+            after['full'] and after['page'] and all(abs(a - b) < 1.5 for a, b in zip(after['section'], [0, 0, vw, vh], strict=True))
+            and after['hit'] and after['button'] == '✕ Exit full screen' and after['pressed'] == 'true', after)
+    r.check("the browser's full screen is asked for the page's root (what opens over the page still shows)",
+            after['fs'], after['fs'])
+    r.check('the view as large as the rest of the screen: over 60 % of its width and 85 % of its height under the bar, '
+            'larger than before both ways',
+            after['canvas'][2] >= 0.6 * vw and after['canvas'][3] >= 0.85 * (vh - after['bar'])
+            and after['canvas'][2] > before['canvas'][2] and after['canvas'][3] > before['canvas'][3] * 1.4,
+            {'before': before['canvas'], 'after': after['canvas'], 'vw': vw, 'vh': vh})
+    r.check('drawn at that size, its cubes in one column beside it at the size the column holds',
+            abs(after['gl'][0] - after['drawing'][2]) < 1.5 and abs(after['gl'][1] - after['drawing'][3]) < 1.5
+            and after['cubes'][0] >= after['drawing'][0] + after['drawing'][2] - 0.5
+            and abs(after['scale'] - after['want']['scale']) < 0.01 and after['cols'] == str(after['want']['cols']),
+            after)
+    r.check('its settings, cells, switches and volumes in view in a column down the left, beside the view',
+            after['edit'] == after['tools'] == after['legend'] == 'side' and after['side']
+            and after['side'][0] + after['side'][2] <= after['canvas'][0] + 0.5 and after['order'][0] == 'align-canvas',
+            after)
+
+    c.key('Escape')
+    c.settle(4)
+    back = js(c, measure, wait=True)
+    r.check('Esc (a real key) puts every part back where it was built and leaves the browser\'s full screen',
+            not back['full'] and not back['page'] and not back['fs'] and back['order'] == before['order']
+            and back['tools'] == back['legend'] == 'view' and abs(back['canvas'][3] - 440) < 1.5
+            and back['button'] == '⛶ Full screen' and back['pressed'] == 'false'
+            and abs(back['scale'] - before['scale']) < 0.01 and back['cols'] == before['cols'], back)
+
+    real_click(c, "document.getElementById('align-full')")
+    c.settle(3)
+    js(c, "%s.querySelector(':scope > .drawer-bar .drawer-head').click()" % section)
+    c.settle(3)
+    folded = js(c, measure, wait=True)
+    r.check('folding the section comes back too', not folded['full'] and not folded['page'] and not folded['fs'],
+            folded)
+    open_section()
+    real_click(c, "document.getElementById('align-full')")
+    c.settle(3)
+    js(c, "document.querySelector('.tab[data-view=render]').click()")
+    c.settle(3)
+    js(c, "document.querySelector('[data-view=settings]').click()")
+    c.settle(3)
+    left = js(c, measure, wait=True)
+    r.check('leaving the tab comes back too: the section is in its place in Settings again',
+            not left['full'] and not left['page'] and not left['fs'] and left['order'] == before['order'], left)
+
 
 def settingslayout(c: Chrome, r: Report, ctx):
     """The Settings tab arranged by the person (2.147.0): a section dragged by its grip with a real mouse
@@ -10677,7 +10485,6 @@ SECTIONS = {
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
     'layout': layout, 'twod': twod, 'sheets': sheets, 'volume': volume,
     'hold': hold,
-    'graphapp': graphapp,
     'blind': blind,
     'orbit': orbit,
     'keys': keys,
@@ -10738,6 +10545,7 @@ SECTIONS = {
     'alignmentgrid': alignmentgrid,
     'alignmentcolors': alignmentcolors,
     'alignmentmulti': alignmentmulti,
+    'alignmentfull': alignmentfull,
     'settingslayout': settingslayout,
 }
 

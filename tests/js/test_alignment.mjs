@@ -20,6 +20,7 @@ const {
   removeCell, sourcesOf, FLATTEN_WAYS, flattenText, cleanFlatten, volumeColorOf, DEFAULT_CELLS, defaultCells,
   cubeFrame, rotateOut, rotateIn, ownAxesLength, ownAxesSegments, DEFAULT_CELL_NOTES, defaultCellNote, defaultIdsText,
   extentSegments, FADED, volumeOpacity, spreadOffsets, VIEW_KEY, VIEW_DEFAULTS, cleanView, readView, writeView,
+  CUBE_SIZE, cubeRail,
 } = await load('alignment.js');
 const { applyPlacement, linearMatrix, normalizePlacement } = await load('placement.js');
 
@@ -286,6 +287,24 @@ test('side by side: a row along X in the order given, the first in place, a gap 
   assert.equal(narrow.B, 15);
   assert.deepEqual(spreadOffsets([]), {});
   assert.deepEqual(spreadOffsets([{ source: 'A', min: [NaN, 0, 0], max: [1, 1, 1] }]), {});
+});
+
+test('the cubes\' column: one column as large as it holds, two or more at 0.4 past that, all of them fitting', () => {
+  assert.deepEqual(cubeRail(0, 440), { scale: 0, cols: 0, rows: 0 });
+  assert.deepEqual(cubeRail(1, 440), { scale: 0.5, cols: 1, rows: 1 });
+  assert.deepEqual(cubeRail(4, 440), { scale: 0.5, cols: 1, rows: 4 });
+  assert.equal(cubeRail(5, 440).cols, 1);
+  // Viking's eight in the 440 px view: two columns of four at 0.4.
+  assert.deepEqual(cubeRail(8, 440), { scale: 0.4, cols: 2, rows: 5 });
+  for (const n of [1, 2, 3, 5, 8, 10, 12]) {
+    for (const h of [300, 440, 700]) {
+      const { scale, cols, rows } = cubeRail(n, h);
+      assert.ok(cols * rows >= n, `${n} in ${h}`);
+      assert.ok(rows * (CUBE_SIZE.height * scale + 24 + 4) <= h || rows === 1, `${n} cubes fit ${h} px`);
+      assert.ok(scale >= 0.34 && scale <= 0.5);
+    }
+  }
+  assert.deepEqual(cubeRail(3, NaN), cubeRail(3, 440), 'no height: the view\'s');
 });
 
 test('the view\'s switches are kept cleaned: bad values dropped, opacity 1 not kept, defaults for the rest', () => {

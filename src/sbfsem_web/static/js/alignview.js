@@ -38,7 +38,7 @@ import { flatQuery } from './renderoptions.js';
 import { normalizePlacement } from './placement.js';
 import {
   VIEW_DEFAULTS, cleanView, cubeFrame, extentSegments, ownAxesLength, ownAxesSegments, rotateIn, rotateOut,
-  sourcesOf, spreadOffsets, volumeColor, volumeOpacity,
+  sourcesOf, spreadOffsets, volumeColor, volumeOpacity, cubeRail,
 } from './alignment.js';
 import { OFFSET_MAX_UM, applyGrid, closedGap, roundUm, sheetPoints, sheetSegments, withOffset } from './flatgrid.js';
 
@@ -137,18 +137,28 @@ export class AlignView {
   /** The renderer, made the first time it is needed (a WebGL context costs, and most never open this). */
   _view() {
     if (!this.renderer) {
-      this.renderer = new Renderer3D(this.container);
+      // The drawing has a box of its own, so the column of cubes (Each volume) stands beside it and
+      // the renderer, which sizes itself to its box, never draws under them (2.155.0).
+      this.drawing = this.container.ownerDocument.createElement('div');
+      this.drawing.className = 'align-drawing';
+      this.container.append(this.drawing);
+      this.renderer = new Renderer3D(this.drawing);
       this.renderer.setAxesVisible(this.axes);
       for (const [source, placement] of this.placements) this.renderer.setPlacement(source, placement);
       this._listen();
       if (this.ortho) this.renderer.setOrthographic(true);
       this.tipLayer = this.container.ownerDocument.createElement('div');
       this.tipLayer.className = 'align-axis-tips';
-      this.container.append(this.tipLayer);
+      this.drawing.append(this.tipLayer);
       this.cubeBox = this.container.ownerDocument.createElement('div');
       this.cubeBox.className = 'align-cubes';
       this.container.append(this.cubeBox);
       this._syncCubes();
+      // The cubes' column follows the view's height (full screen, a section or window resized).
+      if (typeof ResizeObserver === 'function') {
+        this._sizeWatch = new ResizeObserver(() => this._layoutCubes());
+        this._sizeWatch.observe(this.container);
+      }
       this.renderer.onFrame = () => this._onFrame();
     }
     return this.renderer;
@@ -227,9 +237,22 @@ export class AlignView {
       }
       this.cubeBox.append(this.cubes.get(key).slot);
     }
-    this.cubeBox.classList.toggle('many', this.cubeMode === 'each');
     this.cubeBox.hidden = !want.length;
+    this._layoutCubes();
     this._tintCube();
+  }
+
+  /** Each volume: a column beside the drawing, the cubes as large as it holds (alignment.js cubeRail). */
+  _layoutCubes() {
+    if (!this.cubeBox) return;
+    const many = this.cubeMode === 'each';
+    this.cubeBox.classList.toggle('many', many);
+    const rail = many ? cubeRail(this.cubes.size, this.container.clientHeight) : null;
+    for (const [name, value] of [['--cube-scale', rail?.scale], ['--cube-cols', rail?.cols]]) {
+      const now = this.cubeBox.style.getPropertyValue(name);
+      if (rail?.scale) { if (now !== String(value)) this.cubeBox.style.setProperty(name, String(value)); }
+      else if (now) this.cubeBox.style.removeProperty(name);
+    }
   }
 
   /** Each cube outlined in its volume's color and named under it; the edited volume's marked. */
@@ -249,7 +272,8 @@ export class AlignView {
       // One for each volume, small: its name alone (the full words in its tip).
       const words = name ? `${name}’s axes` : 'The shared axes';
       entry.name.textContent = this.cubeMode === 'each' && name ? name : words;
-      entry.name.title = source && source !== this.editing ? `${words}. Click to edit ${name}: put it in the boxes` : '';
+      entry.name.title = !source ? '' : source !== this.editing ? `${words}. Click to edit ${name}: put it in the boxes`
+        : `${words}: the volume in the boxes`;
       entry.name.style.color = color || '';
       entry.cube._matrix = '';
       entry.cube._flip = null;
@@ -278,7 +302,7 @@ export class AlignView {
   _onFrame() {
     for (const entry of this.cubes.values()) entry.cube.update();
     if (!this.tips.size || !this.renderer) return;
-    const box = this.container.getBoundingClientRect();
+    const box = this.drawing.getBoundingClientRect();
     for (const [source, entry] of this.tips) {
       const screen = this.renderer.projectPoints(ownAxesKey(source), entry.tips.flat());
       entry.spans.forEach((span, k) => {
@@ -819,6 +843,8 @@ export class AlignView {
     this.bare.clear();
     this._listening?.abort();
     this._listening = null;
+    this._sizeWatch?.disconnect();
+    this._sizeWatch = null;
     for (const entry of this.cubes.values()) entry.cube.dispose();
     this.cubes.clear();
     this.cubeBox?.remove();
@@ -832,6 +858,8 @@ export class AlignView {
     this._frame = 0;
     this.renderer?.dispose();
     this.renderer = null;
+    this.drawing?.remove();
+    this.drawing = null;
   }
 
   // -- the grid (stage 3) ----------------------------------------------------------------------

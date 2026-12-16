@@ -235,7 +235,7 @@ export function sharedRequest(pending, key, gen, send) {
 export function extrasKey(record, name) {
   const summary = record?.summary;
   if (!summary?.data_stamp) return null;
-  // viking_token: the synapses and links as well (GraphApp's synapse points are kept here).
+  // viking_token: the synapses and links as well.
   return [record.key, name, summary.data_stamp, summary.last_modified ?? '', summary.n_nodes ?? '',
     summary.viking_token ?? '', summary.positions ?? ''].join('|');
 }

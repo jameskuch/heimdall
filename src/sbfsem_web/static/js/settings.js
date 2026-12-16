@@ -131,11 +131,6 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:correction-log-ratio'],
   },
   {
-    id: 'graphapp', label: 'GraphApp controls',
-    help: 'What GraphApp shows (rings, synapses, the flagged annotations), its marker size and Color segments',
-    keys: ['sbfsem:graphapp'],
-  },
-  {
     id: 'strata', label: 'Stratification chart',
     help: 'The Stratification tab’s gridline step and what its PDF includes, as last chosen',
     keys: ['sbfsem:strata-ticks', 'sbfsem:strata-pdf'],
@@ -1871,6 +1866,7 @@ export class SettingsPanel {
   /** Called when another tab is shown: both timers stop, and nothing is asked until it is shown again. */
   hide() {
     this.shown = false;
+    this.alignment?.setFull(false);
     this.alignment?.view?.setPaused(true);
     this._syncPolling();
   }
@@ -1959,6 +1955,7 @@ export class SettingsPanel {
     const alignment = this._section('alignment', 'Volume alignment', this.alignment.build(),
       { open: 'false', className: 'settings-alignment', id: 'settings-alignment', parent: left, popout: false });
     alignment.onToggle = (open) => this.alignment.opened(open && this.shown);
+    this.alignment.mount(alignment);
     this._section('speeds', 'Render speeds', this._buildSpeeds(), { open: 'spacious', className: 'settings-speeds',
       parent: left });
     this._section('correction-log', 'Correction log', this._buildLog(),

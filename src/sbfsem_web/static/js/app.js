@@ -14,7 +14,7 @@ import {
 } from './state.js';
 import { parseStructureSpec } from './ids.js';
 import {
-  activeSlot, choosable, dotChoices, hideLevels, inSlice, leadOf, markerReadout, markerReadoutText, markerRows,
+  activeSlot, choosable, hideLevels, inSlice, leadOf, markerReadout, markerReadoutText, markerRows,
   placeChoice, sameAnnotation, signed, SLICE_SCOPES, sliceStep, SLOT_NAMES, SLOTS, stepAnchor, stepMarker,
   sideOf,
 } from './markers.js';
@@ -76,7 +76,7 @@ import {
 } from './materials.js';
 import { bindMaterialsPanel } from './materialpanel.js';
 import { bindGradientsPanel } from './gradientpanel.js';
-import { setGradientLibrary, colormapSample, colormapNames } from './colormaps.js';
+import { setGradientLibrary } from './colormaps.js';
 import { ViewRecorder, supportedFormats } from './video.js';
 import { NetworkView, SYNAPSE_COLORS } from './network.js';
 import { ConnectivityView, querySummary } from './connectivity.js';
@@ -107,10 +107,6 @@ import {
   sortMatches, typeText, typesText, withLabel,
 } from './searchtable.js';
 import { stratificationChart, barChart, STRATA_TICK_PCT } from './charts.js';
-import {
-  GRAPH_SETTINGS_KEY, MARKER_SIZES, FLAG_PX, SYNAPSE_PX, FLAG_COLORS, graphColors, unfinishedIds,
-  segmentPositions, normalizeGraphSettings, findId, isolate, restoreVisibility,
-} from './graphapp.js';
 import * as session from './session.js';
 import { browserShortcut, toggleFullscreen, watchFullscreen } from './fullscreen.js';
 import { Drawer, Fold, foldCard, retierDrawers, setAllIn } from './drawer.js';
@@ -330,7 +326,7 @@ const meshCache = new MeshCache();
 // (askKept).  Let go of with the surfaces after a redeploy.
 const keptExtras = new MeshCache(KEPT_EXTRAS_LIMIT, extrasWeight);
 const skeletonCache = new Map();
-/** key -> { method, data }: a cell's skeleton on the flattened IPL (the 3D render's; GraphApp's is the other). */
+/** key -> { method, data }: a cell's skeleton on the flattened IPL. */
 const flatSkeletonCache = new Map();
 // The newest draw of each cell: an older one still waiting on a build stands down.
 const draws = new DrawTokens();
@@ -426,8 +422,7 @@ function volumeFlattenWanted(source) {
  */
 async function applyVolumeFlatten(source) {
   const want = volumeFlattenWanted(source);
-  // GraphApp draws the annotations where they are: a volume's default never flattens it.
-  if (want === iplFlat || (want && graphOn)) return;
+  if (want === iplFlat) return;
   const name = volumeLongName(source);
   await setIplFlat(want, { why: want
     ? `IPL flattened, as ${name} is set (${flattenWayOf(source)}; Display → Flatten IPL)`
@@ -506,9 +501,6 @@ function uiFlags() {
     // Materials, colormap, scale bar, context surfaces, crop: view state, so
     // it belongs in the session and in the undo history like everything else.
     display: display ? display.snapshot() : undefined,
-    // GraphApp, and the visibility an isolation would give back (only a session
-    // restore reads it: Undo does not change the look).
-    graph: graphOn ? { on: true, saved: graphSaved ? [...graphSaved] : null, isolated: graphIsolated } : undefined,
   };
 }
 
@@ -844,9 +836,6 @@ async function boot() {
       } else {
         await showPick(pick);
       }
-      // A synapse's dot in GraphApp: which synapse, and what it links to.
-      const record = pick.synapse ? state.neurons.get(pick.key) : null;
-      if (record) await showSynapsePick(record, pick.synapse, pick.locationId);
     },
   });
   errorMap = new RenderErrorMap({
@@ -1585,11 +1574,11 @@ async function restoreSession(saved, { workspace = false, automatic = false } = 
     // Render compare as it was, from this browser (2.98.0): not for a workspace opened.
     if (!workspace) await restoreKeptCompare(saved);
     if (saved.view && saved.view !== 'render') activateView(saved.view);
-    const graph = saved.ui?.graph;
-    if (graph?.on) {
-      graphSaved = Array.isArray(graph.saved) ? new Map(graph.saved) : null;
-      graphIsolated = graph.saved ? graph.isolated ?? null : null;
-      setGraphLook(true);
+    // A session or workspace saved in GraphApp (2.28.0 to 2.154.0, which took it out) with a
+    // cell isolated there: the cells shown as they were before isolating, as leaving it did.
+    const isolation = saved.ui?.graph?.saved;
+    if (Array.isArray(isolation)) {
+      for (const [key, shown] of isolation) if (state.neurons.has(key)) setVisible(key, !!shown);
     }
 
     renderNeuronList();
@@ -2065,11 +2054,8 @@ function bindEvents() {
       // then (2026-10-22).  Enter or Space (detail 0) keeps it, for the keyboard ring.
       if (event.detail > 0) tab.blur();
       activateView(tab.dataset.view);
-      // "3D render" and "GraphApp" are one view in two looks.
-      if (tab.dataset.view === 'render') await setGraphLook(tab.dataset.look === 'graph');
     });
   }
-  bindGraphTools();
 
   $('net-refresh').addEventListener('click', buildNetwork);
   $('net-source').addEventListener('change', buildNetwork);
@@ -3720,7 +3706,7 @@ async function iplMethodChanged() {
 
 /**
  * Flatten IPL turned on or off (the Display panel, or `why` when the page turned it
- * off itself: GraphApp draws in section coordinates).  Every cell is drawn again,
+ * on or off itself, as a volume is set).  Every cell is drawn again,
  * flattened where its volume has IPL boundary markers, the context sheets with
  * them, and the view framed again unless Held: the cells' Z moves by tens of µm.
  * Turning it on lets go of the selection and the markers, drawn in section
@@ -4021,7 +4007,6 @@ async function drawToScene(record, {
       }
     }
     persist();
-    debounced('graph-sync', () => syncGraph().catch(() => {}), 800);
     return 'hidden';
   };
 
@@ -4222,8 +4207,6 @@ async function drawToScene(record, {
     // either of which would otherwise throw away the user's camera.
     if (frame && renderer.meshes.size === 1 && !display?.holdLimits) renderer.resetView();
     persist();
-    // GraphApp's drawing of the cell, once the draws settle (it reads this load's data).
-    debounced('graph-sync', () => syncGraph().catch(() => {}), 800);
     return mesh.n_faces ? 'drawn' : 'failed';
   } catch (error) {
     // The user unloaded the cell mid-build, or a newer draw took over: their
@@ -5077,8 +5060,8 @@ async function showPick({ point, key, copied }) {
 }
 
 /**
- * The readout follows the pointer (asked for 2026-10-22): over the 3D render or
- * GraphApp it names the annotation nearest the pointer (`Renderer3D.nearestAnnotation`,
+ * The readout follows the pointer (asked for 2026-10-22): over the 3D render
+ * it names the annotation nearest the pointer (`Renderer3D.nearestAnnotation`,
  * hoverpick.js), its cell, Viking X Y Z and Location ID, and nothing is drawn to
  * show which -- selecting is for that.  It is written again only when that
  * annotation changes, so what a click wrote (a selection, a synapse) stays until
@@ -5631,11 +5614,7 @@ function toggleSection(key, id) {
  * inside it -- otherwise collapsing turns the panel into a row of unlabeled
  * triangles.
  */
-/** The cell panel's sections GraphApp has a use for; the rest are the 3D render's. */
-const GRAPH_SECTIONS = new Set(['skeleton-check', 'registration']);
-
 function section(parent, record, id, title, summary, build) {
-  if (graphOn && !GRAPH_SECTIONS.has(id)) return null;
   const open = sectionOpen(record.key, id);
   const wrap = document.createElement('div');
   wrap.className = `cell-section${open ? ' open' : ''}`;
@@ -5867,8 +5846,7 @@ function neuronRow(record) {
 
   const swatch = document.createElement('span');
   swatch.className = 'row-dot';
-  swatch.style.background = graphOn ? graphColorsOf(record).annotation : record.color;
-  if (graphOn) swatch.title = `GraphApp draws c${record.id} in this color; the 3D render keeps its own`;
+  swatch.style.background = record.color;
 
   const chevron = document.createElement('span');
   chevron.className = 'chev';
@@ -6721,7 +6699,7 @@ function initCellList() {
 function drawCellRail() {
   cellsPanel?.setChips(railChips(state.neurons.values(), {
     selected: state.selected,
-    colorOf: (r) => (graphOn ? graphColorsOf(r).annotation : r.color),
+    colorOf: (r) => r.color,
     volumeOf: (r) => volumeLongName(r.source),
   }));
 }
@@ -6747,8 +6725,8 @@ function initToolRows() {
 }
 
 /**
- * The panels that fold to a line (2.90.0, drawer.js; the layout audit's R4): GraphApp's
- * options, Render compare's Position shift, the Network's link types, Connectivity's
+ * The panels that fold to a line (2.90.0, drawer.js; the layout audit's R4): Render
+ * compare's Position shift, the Network's link types, Connectivity's
  * Intermediate nodes and Paths.  Each starts open at the Spacious size tier only, and a
  * person's own choice is kept.
  */
@@ -6757,14 +6735,11 @@ let foldingPanels = null;
 function bindFoldingPanels() {
   const drawer = (name) => poppable(new Drawer(document.querySelector(`[data-drawer="${name}"]`)));
   foldingPanels = {
-    graph: drawer('graph-tools'),
     shift: drawer('compare-shift'),
     legend: drawer('net-legend'),
     nodes: drawer('cx-nodes'),
     paths: drawer('cx-paths'),
   };
-  $('graph-tools-body').addEventListener('change', updateGraphToolsSummary);
-  updateGraphToolsSummary();
 
   // Render compare's Position shift: the pair it draws and what the strip's chip says.
   const shiftHost = $('compare-shifts');
@@ -6792,17 +6767,6 @@ function bindFoldingPanels() {
   $('settings-reset-layout').addEventListener('click', () => settings?.resetLayout());
 }
 
-/** GraphApp's options folded: the line says what is on. */
-function updateGraphToolsSummary() {
-  if (!foldingPanels) return;
-  const on = [['graph-discs', 'Rings'], ['graph-synapses', 'Synapses'], ['graph-unfinished', 'Unfinished'],
-    ['graph-terminals', 'Terminals'], ['graph-offedges', 'Off edges']]
-    .filter(([id]) => $(id)?.checked).map(([, words]) => words);
-  const marker = $('graph-marker')?.selectedOptions[0]?.textContent.trim().toLowerCase();
-  if (marker) on.push(`marker ${marker}`);
-  if ($('graph-segments')?.checked) on.push(`segments in ${$('graph-colormap')?.value || 'color'}`);
-  foldingPanels.graph.summary(on.join(' · '));
-}
 
 let fullscreenNoticeShown = false;
 let fullscreenNotice = '';   // the line said on entering full screen, taken back on leaving it
@@ -7369,14 +7333,6 @@ function contextMenuFor({
     }
   };
 
-  // GraphApp's right click is short: isolate the cell, Viking, deselect.
-  if (graphOn && !pane) {
-    if (record) graphMenuItems(record, context, item);
-    else if (renderer.selection) item('Deselect', () => renderer.clearSelection()).title = 'Also Esc';
-    pivotItem();
-    placeContextMenu(menu, at?.x ?? clientX, at?.y ?? clientY);
-    return;
-  }
 
   // Off every cell -- the surface hidden, only rings under the pointer -- the
   // markers still say which cell they are on.
@@ -7557,10 +7513,6 @@ function contextMenuFor({
   // These act on the cell the menu was opened on: it is made the focused cell
   // first (the Analyses and Annotations tabs describe the focused cell, which
   // was whichever one the list last showed), not whatever was focused before.
-  item('Open in GraphApp', () => openInGraphApp(record)).title =
-    `Show c${record.id} alone as MATLAB's GraphApp drew it: skeleton, a dot at every annotation, rings, `
-    + 'and the unfinished, terminal and off-edge annotations and synapses on request. The 3D render button '
-    + 'comes back to this view with every cell shown as it was';
   submenu('Analysis', [
     ['Connectivity (Graffinity)', () => showViewFor(record, 'connectivity')],
     ['Stratification', () => showViewFor(record, 'strata')],
@@ -7683,7 +7635,7 @@ function placeContextMenu(menu, clientX, clientY) {
   menu.style.top = `${top}px`;
 }
 
-// -- selection (left triple click; a click in GraphApp) and the Z range ----
+// -- selection (left triple click) and the Z range ----
 
 function hasZHide(record) {
   const d = normalizeDisplay(record.display);
@@ -7847,14 +7799,13 @@ function choose(chosen) {
 }
 
 /** One candidate is selected outright; several are offered in a chooser whose
- * rows light the item up as the mouse passes over them.  `look` 'graph': a
- * GraphApp click, which takes the nearest dot (markers.js `dotChoices`). */
-function onSelectRequest({ candidates: under, clientX, clientY, look = 'render' }) {
+ * rows light the item up as the mouse passes over them. */
+function onSelectRequest({ candidates: under, clientX, clientY }) {
   hideContextMenu();
   // The rings about as near as the nearest one, not its neighbors a few pixels off.  A
   // flattened cell has no annotation to choose: its Z is depth, not a section.
   const unflat = iplFlat ? under.filter((c) => !flatFor(state.neurons.get(c.key))) : under;
-  const candidates = look === 'graph' ? dotChoices(unflat) : choosable(unflat);
+  const candidates = choosable(unflat);
   if (!candidates.length) {
     renderer.clearSelection();
     statusEl.textContent = under.length && !unflat.length
@@ -8935,7 +8886,7 @@ document.addEventListener('keydown', (event) => {
   if (!preset || event.repeat || event.defaultPrevented) return;
   const target = event.target;
   if (isTypingTarget(target) || target?.closest?.('select, [role="listbox"], [role="combobox"], [role="menu"], dialog')) return;
-  if (state.view !== 'render' || !renderer || graphOn || moves?.active) return;
+  if (state.view !== 'render' || !renderer || moves?.active) return;
   event.preventDefault();
   applyShowPreset(preset);
 });
@@ -9677,8 +9628,7 @@ function cellPanel(record) {
     hue.touched = true;
   });
   actions.append(actionsTitle, actionsRow, hueRow);
-  // A cell's visualization is the 3D render's look.
-  if (!graphOn) panel.append(actions);
+  panel.append(actions);
   return panel;
 }
 
@@ -10271,288 +10221,14 @@ function showViewFor(record, view) {
   activateView(view, { cell: record });
 }
 
-// -- GraphApp ------------------------------------------------------------------
-// MATLAB SBFSEM-tools' GraphApp as the 3D view's second look (graphapp.js): the
-// tab row's GraphApp button beside 3D render shows the same cells, camera and
-// zoom as GraphApp drew a neuron, on black.  The 3D render is left as it was,
-// and each cell's GraphApp objects are drawn once per load (in the background
-// after a load too), so switching either way is a flip of two layers.
-// Right-click "Open in GraphApp" goes there with only that cell shown; the
-// visibility it hid is given back on the way out, as GraphApp's own right-click
-// "Isolate" gives it back when unticked.
-
-let graphOn = false;            // the 3D view shows GraphApp
-let graphSaved = null;          // Map(key -> shown) an isolation keeps to give back
-let graphIsolated = null;       // the key isolated, while it is
-const graphDrawn = new Map();   // key -> the load its GraphApp objects were drawn from
-const graphHue = new Map();     // key -> its place in GraphApp's palette, first come first served
-let graphHueNext = 0;
-let graphSettings = normalizeGraphSettings(storedJSON(GRAPH_SETTINGS_KEY));
-
-/** The sizes and flag colors GraphApp draws with (graphapp.js). */
-const GRAPH_LOOK = { markerPx: MARKER_SIZES, flagPx: FLAG_PX, synapsePx: SYNAPSE_PX, flagColors: FLAG_COLORS };
-
-/** A cell's GraphApp colors, its palette place kept for as long as the tab lives. */
-function graphColorsOf(record) {
-  if (!graphHue.has(record.key)) graphHue.set(record.key, graphHueNext++);
-  return graphColors(graphHue.get(record.key));
-}
-
-/** A cell's synapses as GraphApp draws them (`/synapse-points`), kept per load. */
-function askSynapsePoints(record) {
-  return askKept(record, 'synapsePoints', () => api.synapsePoints(record.source, record.id));
-}
-
-/** Draw `record` as GraphApp does, unless it is drawn from this very load already. */
-async function drawGraphCell(record) {
-  const drawnFrom = `${record.loadGen}|${dataKey(record)}`;
-  if (graphDrawn.get(record.key) === drawnFrom && renderer.graphs.has(record.key)) return;
-  const curves = (record.summary?.n_curve_annotations || 0) > 0;
-  const [nodes, adjacency, skeleton, synapses, outlines] = await Promise.all([
-    nodesFor(record), adjacencyFor(record), askSkeleton(record),
-    askSynapsePoints(record).catch(() => []), curves ? askOutlines(record).catch(() => []) : [],
-  ]);
-  // Loaded again or let go while those were on their way: that load draws it.
-  if (state.neurons.get(record.key) !== record) return;
-  const edges = [];
-  for (const [a, ns] of adjacency) for (const b of ns) edges.push({ a, b });
-  const synapseColors = {};
-  for (const entry of record.synapseCounts || []) {
-    synapseColors[entry.local_name] = SYNAPSE_COLORS[entry.local_name] || rgbCss(entry.color);
-  }
-  renderer.setGraphCell(record.key, {
-    nodes, outlines, skeleton, unfinished: unfinishedIds(nodes, edges), synapses, synapseColors,
-  }, graphColorsOf(record), GRAPH_LOOK);
-  graphDrawn.set(record.key, drawnFrom);
-}
-
-/**
- * Every loaded cell drawn as GraphApp does: while GraphApp is shown, and in the
- * background once loads settle, so the switch to it finds them drawn.  Two at a
- * time, the shown cells first.
- */
-async function syncGraph() {
-  const records = [...state.neurons.values()].sort((a, b) => Number(b.visible) - Number(a.visible));
-  const missing = records.filter((r) => graphDrawn.get(r.key) !== `${r.loadGen}|${dataKey(r)}`
-    || !renderer.graphs.has(r.key));
-  if (!missing.length) return;
-  if (graphOn) {
-    statusEl.textContent = `Drawing ${missing.length} cell(s) for GraphApp…`;
-    statusEl.className = 'status busy';
-  }
-  let failed = 0;
-  await inParallel(missing, 2, async (record) => {
-    try { await drawGraphCell(record); } catch (error) {
-      failed += 1;
-      console.warn(`GraphApp could not draw c${record.id}:`, error);
-    }
-  });
-  if (graphOn) {
-    statusEl.textContent = failed ? `GraphApp could not draw ${failed} cell(s)` : 'GraphApp ready';
-    statusEl.className = failed ? 'status error' : 'status';
-  }
-}
-
-/** GraphApp's controls into the renderer (and the boxes that show them). */
-function applyGraphSettings() {
-  renderer.setGraphSettings(graphSettings, {
-    segmentColor: (t) => colormapSample(graphSettings.colormap, t),
-    positions: segmentPositions,
-  });
-}
-
-/**
- * Show GraphApp (`on`) or the 3D render.  `isolateKey` goes to GraphApp with only
- * that cell shown (right-click "Open in GraphApp"); leaving gives back the
- * visibility an isolation hid.  The camera, the cells and the list stay.
- */
-async function setGraphLook(on, { isolateKey = null } = {}) {
-  if (on) {
-    if (iplFlat) await setIplFlat(false, { why: 'IPL no longer flattened: GraphApp draws the annotations where they are' });
-    const entering = !graphOn;
-    graphOn = true;
-    renderer.setLook('graph');
-    applyGraphSettings();
-    if (isolateKey) isolateCell(isolateKey);
-    if (entering) {
-      $('view-render').classList.add('graph-on');
-      $('graph-tools').hidden = false;
-      updateGraphToolsSummary();
-      toolRows.render?.later();   // its own controls stepped aside: more of the rest fits
-      markTabs();
-      renderNeuronList();
-      persist();
-    }
-    await syncGraph();
-    return;
-  }
-  if (!graphOn) return;
-  graphOn = false;
-  renderer.setLook('render');
-  unisolate();
-  $('view-render').classList.remove('graph-on');
-  $('graph-tools').hidden = true;
-  toolRows.render?.later();
-  markTabs();
-  renderNeuronList();
-  persist();
-}
-
-/** Show only `key`, keeping what every cell showed to give back. */
-function isolateCell(key) {
-  const shown = new Map([...state.neurons.values()].map((r) => [r.key, r.visible]));
-  const { saved, show } = isolate(shown, key, graphSaved);
-  graphSaved = saved;
-  graphIsolated = key;
-  for (const [k, visible] of show) setVisible(k, visible);
-  renderNeuronList();
-  persist();
-}
-
-/** Give back what an isolation hid (the cells loaded since keep what they show). */
-function unisolate() {
-  if (!graphSaved) return;
-  const shown = new Map([...state.neurons.values()].map((r) => [r.key, r.visible]));
-  for (const [k, visible] of restoreVisibility(shown, graphSaved)) setVisible(k, visible);
-  graphSaved = null;
-  graphIsolated = null;
-  renderNeuronList();
-  persist();
-}
-
-/** Right-click "Open in GraphApp": GraphApp with only this cell shown. */
-async function openInGraphApp(record) {
-  selectNeuron(record.key);
-  if (state.view !== 'render') activateView('render');
-  await setGraphLook(true, { isolateKey: record.key });
-  // The cell alone in a view that held only the others shows nothing: framed, as Reset
-  // view would, unless Held (Temporal c5885 beside c16137, 2026-10-22).
-  if (!display?.holdLimits && renderer.seesAnything() === false) renderer.resetView();
-}
-
-/** The tab row: "3D render" or "GraphApp" lit by the look, the other tabs by the view. */
+/** The tab row: the tab of the view shown lit. */
 function markTabs() {
   for (const tab of document.querySelectorAll('.tab')) {
-    const active = tab.dataset.view === state.view
-      && (state.view !== 'render' || (tab.dataset.look === 'graph') === graphOn);
+    const active = tab.dataset.view === state.view;
     tab.classList.toggle('active', active);
     tab.setAttribute('aria-selected', String(active));
   }
   tabStrip?.fit();
-}
-
-/** The menu GraphApp's right click opens: isolate, Viking, deselect -- no more. */
-function graphMenuItems(record, context, item) {
-  const isolated = graphIsolated === record.key;
-  item(`Isolate c${record.id}`, () => (isolated ? unisolate() : isolateCell(record.key)), { checked: isolated })
-    .title = isolated
-      ? 'Untick: show the cells again as they were before isolating'
-      : 'Hide every other cell; untick to show them again as they were (leaving GraphApp does too)';
-  if (state.volumes.find((v) => v.name === record.source)?.viking_name && context?.locationId) {
-    item('Open in Viking', () => openLocationInViking(record, context.locationId)).title =
-      `Opens this volume in Viking at annotation ${context.locationId}`;
-  }
-  if (renderer.selection) item('Deselect', () => renderer.clearSelection()).title = 'Also Esc';
-}
-
-/**
- * A synapse picked in GraphApp: the readout says which, and what it links to.
- * The partners are asked of Viking for the cell at most every LINKED_PARTNERS_MS:
- * a link made in Viking changes nothing in the cell, so it was not seen until the
- * page was reloaded while they were kept for good (2026-11-20).
- */
-const LINKED_PARTNERS_MS = 20_000;
-const linkedPartners = new Map();   // key@dataKey -> { at, partners: Map(synapse ID -> partner ID or null) }
-async function showSynapsePick(record, synapse, locationId) {
-  const text = $('pick-text');
-  const said = `synapse ${synapse.id} ${synapse.type}`;
-  text.textContent = `${volumeLongName(record.source)} c${record.id} · ${said}`;
-  writeLocationField($('pick-location'), locationId, record.source);
-  if (lastPick) {
-    lastPick.locationId = locationId;
-    lastPick.locationSource = record.source;
-  }
-  const cacheKey = `${record.key}@${dataKey(record)}`;
-  const kept = linkedPartners.get(cacheKey);
-  let partners = kept && Date.now() - kept.at < LINKED_PARTNERS_MS ? kept.partners : null;
-  if (!partners) {
-    try {
-      const report = await api.linkedNeurons(record.source, record.id);
-      partners = new Map(report.rows.map((row) => [row.synapse_id, row.neuron_id ?? null]));
-      for (const key of [...linkedPartners.keys()]) {
-        if (key.startsWith(`${record.key}@`)) linkedPartners.delete(key);   // an earlier load's
-      }
-      linkedPartners.set(cacheKey, { at: Date.now(), partners });
-    } catch {
-      return;
-    }
-  }
-  if (lastPick?.locationId !== locationId) return;
-  const partner = partners.get(synapse.id);
-  text.textContent = `${volumeLongName(record.source)} c${record.id} · ${said} · `
-    + (partner ? `link c${partner}` : 'link none');
-}
-
-/** GraphApp's Find ID: a Location ID, else a synapse structure ID, among this volume's loaded cells. */
-async function graphFindId(text) {
-  const cells = await Promise.all([...state.neurons.values()].filter((r) => r.source === state.source)
-    .map(async (r) => ({
-      key: r.key, nodes: await nodesFor(r).catch(() => []), synapses: await askSynapsePoints(r).catch(() => []),
-    })));
-  const found = findId(text, cells);
-  if (!found) throw new Error('Enter a Location ID or a synapse ID (a positive integer)');
-  if (found.kind === 'unknown' || (found.kind === 'location' && !found.synapse)) {
-    await gotoLocationId(String(found.id ?? found.locationId));
-    return;
-  }
-  // A synapse, or a synapse's annotation: flown to and ringed in yellow.
-  const record = state.neurons.get(found.key);
-  const distance = renderer.camera.position.distanceTo(renderer.controls.target);
-  await renderer.flyTo(renderer.toWorld(found.xyz_um, record.source), { distance });
-  renderer.select({
-    kind: 'synapse', key: record.key, px: 0, depth: 0, through: true, type: found.synapse.type,
-    synapseId: found.synapse.synapse_id, locationId: found.locationId, section: found.section,
-    point: [...found.xyz_um], radiusUm: 0.35,
-  });
-  const point = { x: found.xyz_um[0], y: found.xyz_um[1], z: found.xyz_um[2] };
-  await showPick({ point, key: record.key });
-  await showSynapsePick(record, { id: found.synapse.synapse_id, type: found.synapse.type }, found.locationId);
-  statusEl.textContent = `Synapse ${found.synapse.synapse_id} of c${record.id}, at annotation ${found.locationId}`;
-  statusEl.className = 'status';
-}
-
-/** GraphApp's controls: kept in this browser, drawn at once. */
-function bindGraphTools() {
-  const boxes = {
-    'graph-discs': 'discs', 'graph-synapses': 'synapses', 'graph-unfinished': 'unfinished',
-    'graph-terminals': 'terminals', 'graph-offedges': 'offEdges', 'graph-segments': 'colorSegments',
-  };
-  const maps = $('graph-colormap');
-  maps.replaceChildren(...colormapNames().map((n) => new Option(n, n)));
-  const show = () => {
-    for (const [id, field] of Object.entries(boxes)) $(id).checked = !!graphSettings[field];
-    $('graph-marker').value = graphSettings.markerSize;
-    maps.value = graphSettings.colormap;
-    if (maps.value !== graphSettings.colormap) maps.value = 'Parula';
-  };
-  const changed = () => {
-    graphSettings = normalizeGraphSettings({
-      ...Object.fromEntries(Object.entries(boxes).map(([id, field]) => [field, $(id).checked])),
-      markerSize: $('graph-marker').value, colormap: maps.value,
-    });
-    storeValue(GRAPH_SETTINGS_KEY, graphSettings);
-    applyGraphSettings();
-  };
-  show();
-  for (const id of [...Object.keys(boxes), 'graph-marker', 'graph-colormap']) $(id).addEventListener('change', changed);
-  const find = $('graph-find');
-  find.addEventListener('keydown', async (event) => {
-    event.stopPropagation();          // the view's keys stay out of the box
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    try { await graphFindId(find.value); } catch (error) { fail(error); }
-  });
-  applyGraphSettings();
 }
 
 // -- the technique pickers ----------------------------------------------------
@@ -12569,7 +12245,7 @@ function applyVolumeDisplay(source, keys = null) {
 // -- placements (2.89.0, placement.js) ------------------------------------------
 // A volume's placement in the world frame: this person's, set by hand in the Volumes
 // group (kept in this browser, every tab), else the volume's own for everyone
-// (/api/volumes), else the identity.  The 3D render, GraphApp and Render compare's
+// (/api/volumes), else the identity.  The 3D render and Render compare's
 // panes draw the same one; nothing is built again.
 
 /**
@@ -13215,8 +12891,16 @@ function bindSaveDialogs() {
   // Once at a time too: the second of two Enters is answered "already exists",
   // which would sit in the dialog beside a folder that was created.
   $('save-create-folder').addEventListener('click', singleFlight(async () => {
-    const name = $('save-new-folder').value.trim();
-    if (!name) return;
+    const box = $('save-new-folder');
+    const name = box.value.trim();
+    // With the box empty the button once did nothing at all, which read as a button that
+    // does not work (2.154.0): it now says where the name goes and puts the cursor there.
+    if (!name) {
+      box.focus();
+      dialogError('save-error', new Error('Type the new folder\'s name in the box beside New folder, '
+        + 'then press Enter or New folder'));
+      return;
+    }
     const problem = nameProblem(name, 'Folder name');
     if (problem) { dialogError('save-error', new Error(problem)); return; }
     try {

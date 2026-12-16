@@ -231,14 +231,9 @@ test('the annotation the readout names comes first, before a ring a pixel nearer
 
 const naming = { cell: 'c1178', volume: 'Inferior Monkey' };
 
-test('a GraphApp synapse is that one synapse, not its type', () => {
-  const naming = { cell: 'c21768', volume: 'Inferior Monkey' };
-  const one = { kind: 'synapse', key: 'k', type: 'RibbonPre', synapseId: 9329, section: 734 };
-  const other = { ...one, synapseId: 9330 };
-  assert.equal(describeCandidate(one, naming), 'Synapse 9329 (RibbonPre) of c21768 (Inferior Monkey) · section 734');
-  assert.equal(contextTitle(one, naming), 'c21768 · synapse 9329 (RibbonPre)');
-  assert.ok(!sameCandidate(one, other), 'two synapses of one type are two things');
+test('a synapse is its type\'s markers', () => {
   assert.ok(sameCandidate({ kind: 'synapse', key: 'k', type: 'RibbonPre' }, { kind: 'synapse', key: 'k', type: 'RibbonPre' }));
+  assert.ok(!sameCandidate({ kind: 'synapse', key: 'k', type: 'RibbonPre' }, { kind: 'synapse', key: 'k', type: 'Conventional' }));
 });
 
 test('the names the Select menu has always used are unchanged, byte for byte', () => {

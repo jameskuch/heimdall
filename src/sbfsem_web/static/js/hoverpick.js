@@ -38,11 +38,6 @@
 // the pointer on 1097's ring).  Where two rings are within a pixel of the pointer, the
 // surface rule decides between them as before.
 //
-// GraphApp names the dot nearest the pointer, as its click does (markers.js
-// `dotChoices`): there is no surface, and what is drawn at an annotation is its
-// dot.  Dots within half a pixel of the nearest are equally near; the one nearer
-// the viewer, drawn over the others, is named.
-//
 // `cells` is a list of `{ origin, dir, nodes, solid, ... }`: the ray's origin and
 // its unit direction in the cell's own frame (microns), the cell's annotations as
 // the server's /nodes lists them (`xyz_um`, `radius_um`), and whether the cell is
@@ -50,7 +45,6 @@
 // its origin, the same for every cell (a volume's frame is the drawn one moved and
 // perhaps mirrored, never scaled).  `view`:
 //
-//   look         'render' or 'graph'
 //   perspective  true for a perspective camera
 //   scale        microns per screen pixel: per micron along the ray (perspective),
 //                or the same everywhere (orthographic)
@@ -231,8 +225,7 @@ export function ringUnder(rings, surface = null, owns = null) {
 export function nearestAnnotation(cells, view, accept = () => true) {
   const { perspective, scale } = view;
   const near = perspective ? view.near : -Infinity;
-  const graph = view.look === 'graph';
-  const surface = !graph && Number.isFinite(view.surface) ? view.surface : null;
+  const surface = Number.isFinite(view.surface) ? view.surface : null;
   const reachUm = view.reachUm ?? HOVER_REACH_UM;
   const reachZUm = view.reachZUm ?? HOVER_REACH_Z_UM;
   const reachPx = view.reachPx ?? HOVER_REACH_PX;
@@ -259,16 +252,12 @@ export function nearestAnnotation(cells, view, accept = () => true) {
         continue;
       }
       const t = cx * dx + cy * dy + cz * dz;       // nearest the center along the ray
-      if (t + (graph ? 0 : r) <= near) continue;   // behind the camera
+      if (t + r <= near) continue;   // behind the camera
       const umpp = pxAt(t);
       const ex = cx - t * dx;
       const ey = cy - t * dy;
       const ez = cz - t * dz;
       const off = Math.sqrt(ex * ex + ey * ey + ez * ez);   // the ray's distance from the center
-      if (graph) {
-        if (t > near) screen.offer(off / umpp, HOVER_TIE_PX, t, cell, node);
-        continue;
-      }
       const reach = Math.max(reachUm, reachPx * umpp);
       const reachZ = Math.max(reachZUm, reachPx * umpp);
       // The widened disc is inside the ball about its center that reaches its rim's

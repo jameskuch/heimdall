@@ -3,10 +3,11 @@
 // cell list open, Settings (pushed to the far end) went to a second row on its own and
 // the row took 76 px instead of 40.  Now the tabs that do not fit go into a » menu at
 // the end of the row: Settings first, then the work tabs from the last one back.  The
-// pair 3D render | GraphApp and the tab being shown are never folded.
+// 3D render's tab (`tab-keep`; until 2.154.0 the pair 3D render | GraphApp) and the tab
+// being shown are never folded.
 
 /**
- * Which of the row's units to fold into the » menu.  A unit is a tab, or the pair.
+ * Which of the row's units to fold into the » menu.  A unit is a tab.
  *
  * @param {object} o
  * @param {number[]} o.widths   each unit's width in px, in row order
@@ -55,7 +56,7 @@ export class TabStrip {
   constructor(nav) {
     this.nav = nav;
     const doc = nav.ownerDocument;
-    this.units = [...nav.children].filter((el) => el.matches('.tab, .tab-pair'));
+    this.units = [...nav.children].filter((el) => el.matches('.tab'));
     this.more = doc.createElement('button');
     Object.assign(this.more, { type: 'button', className: 'tab-more', textContent: '»', hidden: true });
     this.more.title = 'The tabs that do not fit in this row';
@@ -79,7 +80,7 @@ export class TabStrip {
       const item = event.target.closest('button');
       if (!item) return;
       this.setMenu(false);
-      this.units.flatMap((u) => (u.matches('.tab') ? [u] : [...u.querySelectorAll('.tab')]))[Number(item.dataset.index)]?.click();
+      this.units[Number(item.dataset.index)]?.click();
     });
     this.outside = (event) => {
       if (!this.menu.contains(event.target) && event.target !== this.more) this.setMenu(false);
@@ -112,16 +113,16 @@ export class TabStrip {
       + (el.classList.contains('status') ? STATUS_ROOM_PX : el.getBoundingClientRect().width), 0);
     const available = nav.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - reserve;
     const widths = this.units.map((u) => u.getBoundingClientRect().width);
-    const active = this.units.findIndex((u) => u.matches('.tab.active') || !!u.querySelector('.tab.active'));
-    const pair = this.units.findIndex((u) => u.matches('.tab-pair'));
+    const active = this.units.findIndex((u) => u.matches('.tab.active'));
+    const kept = this.units.findIndex((u) => u.matches('.tab-keep'));
     const end = this.units.findIndex((u) => u.classList.contains('tab-end'));
     this.folded = tabsToFold({
       widths,
-      order: foldOrder(this.units.length, { end, never: [pair] }),
+      order: foldOrder(this.units.length, { end, never: [kept] }),
       available,
       more: this.more.getBoundingClientRect().width,
       gap,
-      keep: new Set([active, pair].filter((i) => i >= 0)),
+      keep: new Set([active, kept].filter((i) => i >= 0)),
     });
     this.units.forEach((unit, i) => unit.classList.toggle('tab-folded', this.folded.has(i)));
     this.more.hidden = this.folded.size === 0;
@@ -130,7 +131,7 @@ export class TabStrip {
   }
 
   fillMenu() {
-    const tabs = this.units.flatMap((u) => (u.matches('.tab') ? [u] : [...u.querySelectorAll('.tab')]));
+    const tabs = this.units;
     const doc = this.nav.ownerDocument;
     this.menu.replaceChildren(...tabs.flatMap((tab, index) => {
       if (!tab.classList.contains('tab-folded') && !tab.closest('.tab-folded')) return [];

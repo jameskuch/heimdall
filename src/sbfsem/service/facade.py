@@ -885,6 +885,23 @@ def _poisson_plan_token(method: str, options: dict) -> str | None:
     return "poisson-plan:area"
 
 
+def _outline_guard_token(method: str, options: dict, neuron: Neuron | None) -> str | None:
+    """``outline-guard`` for a build that averages traced outlines (Smooth outlines
+    over 0 under Closed curve, Hybrid or Screened Poisson, on a cell with traced
+    outlines): since 2.156.0 a chain whose averaging adds steps between its sections
+    stays as traced (``curve_average.STAIRCASE_TOLERANCE``), and a surface on disk
+    under the same options may be the old one.  Every other surface keeps its key,
+    so no surface but these is built again (CLAUDE.md ground rule 12, as
+    :func:`_budget_token`)."""
+    if canonical_method(method) not in ("closedcurve", "hybrid", "poisson"):
+        return None
+    if float(options.get("curve_avg_paths") or 0.0) <= 0:
+        return None
+    if neuron is not None and not getattr(neuron, "has_closed_curves", False):
+        return None
+    return "outline-guard"
+
+
 def curve_averaging(method: str, options: Mapping[str, Any]) -> bool:
     """Whether a build averages a closed-curve raster (its labels and passes, which the
     build gate prices): Closed curve for either strength, Hybrid for Path avg alone (its
@@ -3082,7 +3099,7 @@ class SbfsemService:
     def synapse_points(self, neuron_id: int, source) -> list[SynapsePointDTO]:
         """Every synapse of this copy of the cell, one point each: the annotation
         ``get_synapse_xyz`` draws it at (``Unique``), with its structure ID and
-        type, for GraphApp's synapse dots and their readout."""
+        type (GraphApp's synapse dots until 2.154.0)."""
         neuron = self.neuron(neuron_id, source)
         synapses = neuron.synapses
         if synapses is None or synapses.empty or "LocalName" not in synapses.columns:
@@ -3847,6 +3864,7 @@ class SbfsemService:
         token = "|".join(t for t in (positions_token(neuron), _budget_token(method, options),
                                      _hybrid_token(method, options, neuron),
                                      _poisson_plan_token(method, options),
+                                     _outline_guard_token(method, options, neuron),
                                      _external_token(neuron))
                          if t) or None
         key = (

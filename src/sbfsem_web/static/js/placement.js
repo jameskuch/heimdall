@@ -10,7 +10,7 @@
 // tests/fixtures/placement_cases.json, written by tests/unit/test_placement.py, holds the two
 // to the same numbers (tests/js/test_placement.mjs).
 //
-// A placement is drawn, never built: the 3D render, GraphApp and Render compare's panes put
+// A placement is drawn, never built: the 3D render and Render compare's panes put
 // one matrix on each volume's objects (Renderer3D.setPlacement), and every mesh, mesh key and
 // measurement stays in the volume's own µm.  Before 2.89.0 the Display panel's volume offsets
 // were the translation alone; an offset is a placement with only `t`, drawn exactly as before.

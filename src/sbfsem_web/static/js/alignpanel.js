@@ -53,6 +53,15 @@ export const ALIGN_HELP = 'Where each volume is drawn for everyone, in the frame
   + 'no surface is built again, and every measurement stays in the volume’s own µm. Only a site admin may '
   + 'place a volume.';
 
+/** The full-screen button's words and help, in and out (2.155.0). */
+export const FULL_SCREEN = Object.freeze({
+  enter: '⛶ Full screen',
+  exit: '✕ Exit full screen',
+  enterHelp: 'Volume alignment over the whole screen: its settings, cells and switches down the left, the view '
+    + 'as large as the rest of the screen (Esc, or this button again, to come back)',
+  exitHelp: 'Back to the Settings tab (Esc)',
+});
+
 /** Flatten's choices: the value kept (null for Off), its words and its help. */
 export const FLATTEN_CHOICES = Object.freeze([
   ['', 'Off', 'Flatten IPL starts off for this volume, and warps when a person turns it on (as before 2.124.0)'],
@@ -110,6 +119,11 @@ export class AlignmentPanel {
     this.prefilled = '';                  // what the add row's ID box was filled with
     this.states = [];
     this.saving = false;
+    this.full = false;         // over the whole page (and the screen, when the browser allows): setFull
+    this.section = null;       // the Settings section it is in, and its drawer (mount)
+    this.drawer = null;
+    this._ownFullscreen = false; // the browser's full screen was asked for by setFull, so it leaves it too
+    this._fullListen = null;
   }
 
   /** The folded section's line (alignment.js alignmentSummary). */
@@ -328,7 +342,13 @@ export class AlignmentPanel {
       el(d, 'div', { class: 'settings-scroll' }, table),
     ]);
     const edit = this.edit;
-    const view = el(d, 'div', { class: 'align-view' }, [
+    this.fullButton = el(d, 'button', { type: 'button', id: 'align-full', class: 'align-full-btn',
+      text: FULL_SCREEN.enter, title: FULL_SCREEN.enterHelp, 'aria-pressed': 'false',
+      onclick: () => this.setFull(!this.full) });
+    // The volumes in view: under the view, or down the left in full screen, where it may scroll sideways.
+    this.legendBox = el(d, 'div', { class: 'align-legend-box' }, [this.legend]);
+    // The cells and the view's switches: above the view, or down the left in full screen.
+    this.viewTools = el(d, 'div', { class: 'align-view-tools' }, [
       el(d, 'div', { class: 'row' }, [this.cellVolume, this.cellIds, this.addButton, this.defaultsButton]),
       this.chips,
       el(d, 'div', { class: 'row align-view-row' }, [
@@ -360,13 +380,16 @@ export class AlignmentPanel {
           + '(preview) lays it flat: the INL’s orange, the GCL’s blue. Click one to choose it; drag it up or down' },
         [this.handles, ' Grid handles']),
       ]),
+    ]);
+    const view = this.viewBox = el(d, 'div', { class: 'align-view' }, [
+      this.viewTools,
       this.canvas,
-      this.legend,
+      this.legendBox,
       this.viewNote,
     ]);
     this.root = el(d, 'div', { class: 'align-layout' }, [edit, view]);
     return [
-      el(d, 'p', { class: 'settings-text', text: `${ALIGN_HELP} A draft is drawn on the view at once and `
+      el(d, 'p', { class: 'settings-text align-intro', text: `${ALIGN_HELP} A draft is drawn on the view at once and `
         + 'reaches everyone only by Save; every save is listed in Volumes, with your name.' }),
       this.root,
     ];
@@ -671,6 +694,7 @@ export class AlignmentPanel {
 
   /** The section was opened or folded: the view is made the first time, and draws only while open. */
   opened(open) {
+    if (!open && this.full) this.setFull(false);
     if (open && !this.view && this.makeView) {
       this.view = this.makeView(this.canvas, {
         onChange: (states) => { this.states = states; this._draw(); },
@@ -701,6 +725,79 @@ export class AlignmentPanel {
     if (this.viewNote) {
       this.viewNote.textContent = this.view || !open ? `Surfaces at the Fast render speed, one color per volume; `
         + 'the cells are kept in this browser.' : 'This browser cannot draw the view.';
+    }
+  }
+
+  // -- full screen (2.155.0) -------------------------------------------------------------------
+
+  /** In the Settings section `drawer` (drawer.js): the full-screen button goes in its bar. */
+  mount(drawer) {
+    this.drawer = drawer;
+    this.section = drawer.section;
+    const bar = this.section.querySelector(':scope > .drawer-bar');
+    const scope = bar?.querySelector(':scope > .settings-scope');
+    if (scope) bar.insertBefore(this.fullButton, scope);
+    else bar?.append(this.fullButton);
+  }
+
+  /**
+   * Volume alignment over the whole page, and the whole screen when the browser allows (on), or back
+   * in the Settings tab: its settings and the volumes in view in a column down the left, the view as
+   * large as what is left, its cubes in a column beside it.  The browser's full screen is asked for
+   * only when it is not on already, and left only when this asked for it.  Esc, the button, leaving
+   * the browser's full screen, folding the section or leaving the tab comes back.
+   */
+  setFull(on) {
+    on = !!on;
+    if (!this.section || on === this.full) return;
+    const doc = this.section.ownerDocument;
+    if (on && !this.drawer?.isOpen) this.drawer?.set(true);
+    this.full = on;
+    this.section.classList.toggle('align-full', on);
+    doc.documentElement.classList.toggle('align-full-page', on);
+    this._placeForFull(on);
+    this.fullButton.textContent = on ? FULL_SCREEN.exit : FULL_SCREEN.enter;
+    this.fullButton.title = on ? FULL_SCREEN.exitHelp : FULL_SCREEN.enterHelp;
+    this.fullButton.setAttribute('aria-pressed', String(on));
+    if (!on) {
+      this._fullListen?.abort();
+      this._fullListen = null;
+      if (this._ownFullscreen && doc.fullscreenElement) doc.exitFullscreen?.()?.catch?.(() => {});
+      this._ownFullscreen = false;
+      return;
+    }
+    const listen = new AbortController();
+    this._fullListen = listen;
+    doc.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) this.setFull(false);
+    }, { signal: listen.signal });
+    doc.addEventListener('fullscreenchange', () => {
+      if (this._ownFullscreen && !doc.fullscreenElement) this.setFull(false);
+    }, { signal: listen.signal });
+    // The page's root, not the section: what opens over the page (a hover's help, a select's list, the
+    // color picker) is drawn only inside the element that has the screen.
+    const root = doc.documentElement;
+    if (!doc.fullscreenElement && typeof root.requestFullscreen === 'function') {
+      this._ownFullscreen = true;
+      root.requestFullscreen({ navigationUI: 'hide' }).catch(() => { this._ownFullscreen = false; });
+    }
+  }
+
+  /**
+   * Full screen: the settings, the cells, the view's switches and the volumes in view in one column down
+   * the left, so the view has the rest of the screen; back again, as built.
+   */
+  _placeForFull(on) {
+    if (!this.root) return;
+    if (on) {
+      this.side ??= el(this.root.ownerDocument, 'div', { class: 'align-side' });
+      this.root.prepend(this.side);
+      this.side.append(this.edit, this.viewTools, this.legendBox);
+    } else if (this.side?.isConnected) {
+      this.root.prepend(this.edit);
+      this.viewBox.prepend(this.viewTools);
+      this.canvas.after(this.legendBox);
+      this.side.remove();
     }
   }
 

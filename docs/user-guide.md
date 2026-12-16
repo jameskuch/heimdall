@@ -29,7 +29,7 @@ through it but on its buttons. While the page has nothing to say (*ready*) it is
 The count of selected cells (*2 of 2 selected*) stays at the foot of the cell list.
 
 **Panels in windows of their own** (2.109.0). Every panel that folds to a bar can move into a
-window of its own: its **⧉**, at the right of its bar. That is the GraphApp options, Render
+window of its own: its **⧉**, at the right of its bar. That is Render
 compare's Position shift, the Network's Link types, Connectivity's Query, Intermediate nodes
 and Paths, Stratification's Statistics and How depth is measured, and every section of the
 Settings tab (the render options have their own ⧉ since 2.56.0). The panel keeps working in
@@ -116,7 +116,6 @@ left it:
 - the **controls hint** over the 3D view, to its **?**;
 - the **marker table** under the pick readout, to *Markers* with a dot of each marker's
   color, the one the arrows move next outlined (folded at Compact only);
-- **GraphApp options**, to what is on (*Rings · marker medium*);
 - Render compare's **Position shift** row, to the pair it draws;
 - the Network's **Link types** legend, to how many types are drawn and left out;
 - Connectivity's **Intermediate nodes**, to a strip down the right edge, and **Paths**, to
@@ -905,8 +904,7 @@ own IPL is thinner or thicker than the median it is squeezed or stretched by tha
 ratio. The boundary sheets lie flat at 0 and at the thickness, and the skeleton,
 synapse markers and vessels follow. Rings, outlines, the annotation wireframe,
 the Position shift arrows, manual moves, markers and a cell's Z range belong to
-sections, so they are not drawn while the view is flattened, and GraphApp turns
-it off. Monkey volumes have their GCL at smaller Z than their INL, so a monkey
+sections, so they are not drawn while the view is flattened. Monkey volumes have their GCL at smaller Z than their INL, so a monkey
 cell is drawn the other way up when flattened (Flip Z turns it back). The note
 under the box gives each volume's thickness; a Snapshot carries the same lines
 under the picture; an export of a flattened cell is flattened too, its file name
@@ -1965,6 +1963,18 @@ surface this method always made, vertex for vertex.
   or 90 nm, and a length means the same in every volume: 0.25 µm is three or
   four sections of 70 nm. Under Hybrid it averages the outline half; Smooth discs
   averages the discs there, before their tubes are built.
+  Since 2.156.0 a chain whose averaging would make the steps between its sections
+  larger stays as traced (the pixels that differ between each outline and the next,
+  counted at the build's Outline detail; more than 5 % more keeps the chain). Point
+  for point is right for a hand-traced outline, which differs from its neighbors by
+  the annotator's wobble. It is wrong for the long, lobed outlines a segmentation
+  traces (webKnossos), where a lobe comes or goes from one section to the next: the
+  points of one outline then pair with another part of the next, and the average cuts
+  across the shape. On webKnossos c5163688 at 0.25 µm and Outline detail 0.2 µm the
+  area between neighboring outlines doubled and the surface came out 20 % larger
+  (14,481 → 17,439 µm²); with the guard 9,889 of its 13,205 averaged outlines keep
+  their averaging and the surface is 14,463 µm². RPC1 c2628 keeps 3,234 of 3,270, and
+  Inferior c1178 all 126, with the same surfaces as before.
 
 The finished surface is then smoothed over the same length (Taubin smoothing,
 so the cell does not shrink): each vertex takes the passes its own annotation
@@ -2467,7 +2477,7 @@ a view that shows no cell, is framed on them.
 
 Since 2.31.1 **Reset view** (and `m`, and a viewpoint button on a view not yet framed) frames such
 a cell too. A cell that shows no surface or skeleton of its own counts by its shown rings,
-annotation wireframe or GraphApp drawing, beside other cells' surfaces or with them hidden. Before,
+annotation wireframe, beside other cells' surfaces or with them hidden. Before,
 the scene's extent left it out whenever any cell had a surface, so Reset view framed the others and
 left it out of sight. A cell with a surface is still framed on that surface alone: its rings never
 widen the view.
@@ -3108,7 +3118,7 @@ Position shift stay as each cell has them, so do its colors and widths, and a hi
 cell stays hidden. Each press is one step for Undo. The same five are in a cell's
 right-click menu under **Show, every cell**, the one every cell shows now ticked.
 The keys work in the 3D render only, and not while you type in a box, with a list or
-menu open, in GraphApp, or in move mode, where `1` to `7` choose the axis.
+menu open, or in move mode, where `1` to `7` choose the axis.
 
 They draw at once because what they show is fetched ahead: a second after the last
 cell is drawn, each cell's skeleton, and its annotations when they are off, is asked
@@ -3268,16 +3278,13 @@ and undoing a Hide above/below restores the cell's Z range. The shortcuts work w
 a checkbox, slider or dropdown has the focus (not in a text box, where they undo
 typing), take one step per key press, and wait for a step that is still being applied.
 
-**The pick readout** at the top left of the render follows the pointer, in the
-3D render and in GraphApp alike: as the pointer moves over the view it names the
+**The pick readout** at the top left of the render follows the pointer: as the pointer moves over the view it names the
 annotation nearest it, and changes as soon as another one is nearer. Nothing is
 drawn to show which annotation that is; selecting (below) is for that. In the 3D
 render it is the annotation nearest the point of the surface under the pointer (a
 surface at least half opaque; the surfaces are opaque by default, 0.92 before 2.103.0), or a ring drawn in
 front of that surface, of a cell shown as rings or a skeleton; over no cell, the
-annotation nearest the pointer on the screen. In GraphApp it is the dot nearest the
-pointer, the one a click there selects (of dots within half a pixel of each other,
-the one nearest you). A cell's annotations are fetched the first time the pointer
+annotation nearest the pointer on the screen. A cell's annotations are fetched the first time the pointer
 crosses the view with that cell shown. The readout names the cell and the
 annotation's position in microns, then, after a separator, **Viking X Y Z
 downsample** — the annotation's pixel and section coordinates as Viking stores it
@@ -3454,7 +3461,7 @@ orbit.
 
 **The right-click menu.** Right-click a cell in the render, or its row in the
 Loaded list, for that cell's menu: Update, Remove, colors, *Hide above / below*,
-the annotators, *Copy Location ID* and *Copy X Y Z*, *Open in Viking*, *Open GraphApp*,
+the annotators, *Copy Location ID* and *Copy X Y Z*, *Open in Viking*,
 the analyses and the exports.
 In the render it opens **when you let go of the button**, and only if the pointer
 has not moved more than 8 pixels since you pressed: a right-drag is the pan, and
@@ -3679,7 +3686,7 @@ A tab you cleared (*Clear all cells*, or the last cell removed) comes back
 empty: no banner, and nobody else's cells.
 
 **The tab you were on, fully (2.98.0).** The page opens on the tab you last used
-(Render compare, GraphApp, Analyses, Settings …) whether or not you have pressed
+(Render compare, Analyses, Settings …) whether or not you have pressed
 Restore yet. Render compare is kept whole in the browser's own database a few
 seconds after it changes and when you leave the page: its panes, every layer's
 settings, the surfaces built, the error maps and Differences, and each pane's
@@ -3742,68 +3749,19 @@ await sbfsem.api.stratification('i', 943) // any API call, as JSON
 Useful for scripted figure passes: set a camera angle, hide everything but one
 neuron, snapshot, repeat.
 
-## GraphApp
+## GraphApp (2.28.0 to 2.154.0)
 
-The tab row's first tab has two buttons, **3D render** and **GraphApp** (since
-2.28.0). GraphApp shows the same cells, with the same camera and zoom, as MATLAB
-SBFSEM-tools' GraphApp drew a neuron: on black, with no surface, each cell's
-skeleton in a near-white, a dot at every annotation and the annotations' rings
-(each in its own section plane) in a pastel of the same hue. Each cell takes the
-next hue of GraphApp's own palette, and the list's dot shows it; the 3D render's
-colors are left alone. No cell takes a selection marker's color: the palette
-(green, peach, magenta, lavender, pink, mint, violet, lime, then again) has no
-blue, yellow or red, and the markers stay the yellow, red and blue they are
-everywhere else (since 2.32.1; until then a blue, a yellow and a red were among its
-ten, the blue as near the blue marker as two shades of one color, and a cell drawn
-yellow in the 3D render turned GraphApp's yellow marker cyan). The first hue, the
-one a lone cell takes, is green. The two buttons look and behave as every other tab
-does: the accent outline under the pointer, only the look shown filled. The rings
-are lines, as thin as anything
-drawn: one pixel at any zoom, and still one from the side, where each is a short
-line at its section. Switching either way takes a frame: each cell's GraphApp
-drawing is made in the background once its 3D render is drawn, and the 3D render
-is never rebuilt, so going back shows it exactly as it was.
+From 2.28.0 the tab row's first tab had a second button, **GraphApp**: the same
+cells, camera and zoom drawn as MATLAB SBFSEM-tools' GraphApp drew a neuron, on
+black with no surface, with its own options under the view and *Open in GraphApp*
+in the 3D render's right-click menu. It was taken out in 2.154.0, at the user's
+word, to be replaced by quick-change visualizations. The
+skeleton, the rings, the selection and the readout are all the 3D render's.
 
-The cells shown are the list's: the eyes work in both. The cell panel keeps only
-**Skeleton check** and **Registration** in GraphApp; the 3D render's display
-sections, the render technique, the Display panel, the context sheets, the vessels
-and the Position shift arrows step aside.
-
-The controls under the view are GraphApp's, each with its hover help and kept in
-this browser:
-
-| Control | What it does |
-|---|---|
-| **Rings** | each annotation's ring in its section plane, a line one pixel wide at any zoom and from any side (on by default) |
-| **Show synapses** | a dot at each synapse in its type's color |
-| **Show unfinished** | red: linked to exactly one other annotation and marked neither terminal nor off-edge, an end still to trace |
-| **Show terminals** | blue: marked Terminal in Viking |
-| **Show off edges** | violet (MATLAB's navy, lightened for black): marked Off Edge |
-| **Marker size** | Minimal, Medium or Large dots (MATLAB's 2, 7 and 10 pt "." markers) |
-| **Color segments** | each unbranched segment, and its dots, in a color of its own from **Colormap**: a branch reads as one color, and an unexpected change of color shows a break in the links |
-| **Find ID** | a Location ID, or a synapse's structure ID, of a cell loaded in this volume; Enter flies there and rings it in yellow |
-
-**One click selects** in GraphApp, as MATLAB's GraphApp named the node a click
-landed on (since 2.29.0; the 3D render keeps its triple click). It selects what is
-under the pointer and names it: an annotation (its Location ID, section and Viking
-position, as in the 3D render) or a synapse (its ID, type and the cell it links
-to, read from Viking once per cell). It takes the dot nearest the pointer, as
-MATLAB's Data Cursor snapped to the nearest node, and asks which only when dots lie
-on top of each other on screen (half a pixel apart, as down a process seen end-on);
-a click on the line between dots selects the branch, and a click on nothing lets go. The selected annotation's ring **and its
-dot** are drawn yellow, at full strength and then settling, and so are the red and
-blue markers' (a click on another annotation of the volume, above or below the
-yellow one, as a triple click does in the 3D render) and a z-slice's. The right-click menu is short:
-**Isolate cN** hides every other cell, and unticking it shows them again as they
-were; **Open in Viking** for an annotation; **Deselect**. The 3D render's own right
-click has **Open in GraphApp**, which goes to GraphApp with that cell alone; any cell
-can be shown again from the list while there, and **3D render** gives back the
-visibility from before. The GraphApp button itself keeps what is shown. When the view
-showed only the other cells, so that the cell alone would be off screen, Open in
-GraphApp frames it as Reset view would (since 2.30.1; Hold in Display keeps the view
-as it is); a view that shows any of it is left where it is.
-
-The differences from MATLAB's GraphApp are in DEVIATIONS.md (5.16).
+A session or workspace saved while GraphApp showed a cell alone (its *Isolate* or
+*Open in GraphApp*) opens with every cell shown as it was before, as leaving
+GraphApp did. GraphApp's options, kept in this browser, are listed under Settings →
+this browser's saved items → *Other* until cleared.
 
 ## Render compare
 
@@ -4919,7 +4877,8 @@ Render compare goes to the Render compare tab.
 
 **The Save and Open windows (2.98.0).** Folders nest, up to eight deep: the bar
 at the top shows where you are (*Saves › Lab › RC2*), each name in it goes back
-up, ↑ goes up one, and **New folder** makes one inside the folder shown. One
+up, ↑ goes up one, and **New folder** makes one inside the folder shown: type its
+name in the box beside the button first (with the box empty, the button says so). One
 list shows the folder's folders first and then its documents, workspaces and
 Render compares together, with when each was **Created** (and by whom, on hover),
 when it was last **Modified**, and its **Size**. Click a column's head to sort by
@@ -5986,7 +5945,7 @@ selects it in the 3D view (a synapse's is ringed where it is) and flies there.
 The last tab, set apart at the far end of the tab row. When the window is too narrow for
 every tab (since 2.85.0), the row stays one line and the tabs that do not fit go into a
 **»** menu at its end: Settings first, then the work tabs from the last one back. The tab
-being shown, and the pair 3D render | GraphApp, are never in it.
+being shown, and 3D render, are never in it.
 
 Since 2.86.0 the tab is in sections that fold to their title and a line saying what is in
 them: **This server** at the top right (first, where the tab is narrow), **Your settings**
@@ -6173,6 +6132,15 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   none of its cells in the view adds its three, and *Default cells* beside *Add* adds every
   one not there yet, up to the view's 24.
 
+  **Full screen** (since 2.155.0). *⛶ Full screen* in the section's bar puts Volume
+  alignment over the whole page, and over the whole screen where the browser allows (a
+  browser that refuses, or the app's own pane, keeps its window): the boxes, the volumes
+  table, the cells, the view's switches and the volumes in view in a column down the left,
+  and the view as large as the rest, its cubes in one column beside it (on a 1440 × 900
+  screen, about 970 × 820 px, from 650 × 440). Esc, *✕ Exit full screen*, folding the
+  section or leaving the tab brings everything back where it was. A window narrower than
+  760 px puts the view on top and the rest under it.
+
   **Many volumes at once** (since 2.147.0). Under the view, a row for each volume in it: its
   name (click to edit it), *Show*, *Opacity*, *Only* (that volume alone; *Show all* over the
   view brings the rest back), *Frame* (the view turned about its cells), how many of its
@@ -6181,8 +6149,10 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   - *Bounds* draws each volume's extent as a wire box in its color, made from every
     annotation in it and placed with the volume. A volume with no IPL or OPL boundary
     markers (Cped, RPC1, RPC2) has its box drawn in place of the sheets under *IPL sheets*.
-  - *View cube*: *Each volume* (the default) is a smaller cube for every volume shown, in its color and named under it, the edited one
-    ringed; *Edited volume* is one cube, full size, for the volume in the boxes. Every cube
+  - *View cube*: *Each volume* (the default) is a smaller cube for every volume shown, in its
+    color and named under it, the edited one ringed. Since 2.155.0 they stand in a column (two
+    for six or more volumes) beside the drawing, never over it, as large as the column holds;
+    *Edited volume* is one cube, full size, in the drawing's corner, for the volume in the boxes. Every cube
     works as the one cube does: double-click a face, edge or corner to
     look down that direction of its volume, drag to turn the view, use its arrows and its
     house; click a cube's name to edit its volume.

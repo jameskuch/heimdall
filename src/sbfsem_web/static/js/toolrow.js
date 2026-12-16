@@ -129,7 +129,7 @@ export class ToolRow {
       requestAnimationFrame(() => { queued = false; this.fit(); });
     };
     new ResizeObserver(this.later).observe(row);
-    // An item shown or hidden by its page (Clear selection, a GraphApp control) changes
+    // An item shown or hidden by its page (Clear selection) changes
     // what fits.  The ⋯ button's own coming and going is not news.
     new MutationObserver((records) => {
       if (records.some((r) => r.target !== this.more)) this.later();

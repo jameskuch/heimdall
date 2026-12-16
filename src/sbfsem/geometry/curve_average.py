@@ -50,6 +50,7 @@ from .annotation_wire import (
 )
 from .closed_curve import ClosedCurveAnnotation, decode_labels
 from .mesh import Mesh
+from .rasterize import polygon_mask
 from .spline import close_spline
 
 __all__ = [
@@ -71,6 +72,27 @@ __all__ = [
 #: at ``DEFAULT_BREAK_RATIO``, so a soma never averages in the dendrite
 #: that leaves it.
 SIZE_TOLERANCE = 1.0
+
+#: Smooth outlines keeps a chain as traced when averaging leaves more of a
+#: step between its neighboring outlines than the tracing did, by more than
+#: this share (2.156.0, :func:`_staircase`).  Averaging point for point pairs
+#: like with like on a hand-traced chain, whose outlines differ by the
+#: annotator's wobble: RPC1 c2628's linked outlines overlap more after it
+#: (mean IoU 0.50 to 0.57).  On a long, lobed outline traced from a
+#: segmentation (webKnossos c5163688, rings over 20 um round) a lobe comes or
+#: goes from one section to the next, point *i* of one ring lands on another
+#: part of the next (7.1 times as far apart as the rings are), and the fit
+#: cuts across the shape: the area between sections doubled (9,214 to 18,228
+#: um^2) and the surface grew 20 % at 0.2 um (14,481 to 17,439 um^2).  With
+#: the guard it is 14,463 um^2, 9,889 of its 13,205 averaged outlines kept;
+#: c2628 keeps 3,234 of 3,270 and its surface (3,009 um^2) does not change.
+#: The 5 % is room for the pixels: at 0 a near tie went either way.
+STAIRCASE_TOLERANCE = 0.05
+
+#: The guard counts pixels no finer than this, in microns: twice the floor of
+#: the facade's sampling (0.02 um), so a call with a finer spacing still
+#: fills a ring's own box in a few million pixels (an 80 um outline: 4 M).
+MIN_GUARD_PIXEL_UM = 0.04
 
 #: An averaged disc keeps its radius within this multiple of what was traced,
 #: both ways: a window across a taper must not carry a fit past what it was
@@ -162,10 +184,44 @@ def average_disc_nodes(nodes: pd.DataFrame, links, gain: float, *,
     return out
 
 
+def _staircase(rings: np.ndarray, pixel_um: float) -> int:
+    """The pixels that differ between each ring of a chain and the next,
+    summed: the treads between sections the raster will have there.
+    ``rings`` is ``(k, n, 2)`` in microns.  Each ring is filled as the build
+    fills it (:func:`~sbfsem.geometry.rasterize.polygon_mask`) in its own box
+    on one grid, so memory goes as the largest ring, not the chain's reach.
+    The exact area between them (GEOS's symmetric difference) took 15 s on
+    c5163688's chains, ten of them 482 rings of 1,024 points, and can raise on
+    rings that nearly coincide; rings thinned to fewer points hid the lobes
+    the guard is there to see (the surface came back 20 % too large)."""
+    rings = np.asarray(rings, dtype=float)
+    pixel = max(float(pixel_um), MIN_GUARD_PIXEL_UM)
+    px = (rings - rings.reshape(-1, 2).min(axis=0)) / pixel + 1.0
+    total, last = 0, None
+    for ring in px:
+        c0, r0 = np.floor(ring.min(axis=0)).astype(int)
+        c1, r1 = np.ceil(ring.max(axis=0)).astype(int)
+        mask = polygon_mask(ring - (c0, r0), (r1 - r0 + 1, c1 - c0 + 1))
+        here = (r0, c0, mask, int(np.count_nonzero(mask)))
+        if last is not None:
+            lr0, lc0, lmask, lcount = last
+            top, left = max(r0, lr0), max(c0, lc0)
+            bottom = min(r0 + mask.shape[0], lr0 + lmask.shape[0])
+            right = min(c0 + mask.shape[1], lc0 + lmask.shape[1])
+            both = 0
+            if bottom > top and right > left:
+                both = int(np.count_nonzero(mask[top - r0:bottom - r0, left - c0:right - c0]
+                                            & lmask[top - lr0:bottom - lr0, left - lc0:right - lc0]))
+            total += here[3] + lcount - 2 * both
+        last = here
+    return total
+
+
 def average_outlines(annotations, links, sigma_um: float, *, spacing_um: float = 0.05,
                      spline_points: int = 20,
                      break_ratio: float = DEFAULT_BREAK_RATIO,
-                     fit: str = "quadratic") -> list[ClosedCurveAnnotation]:
+                     fit: str = "quadratic",
+                     guard: bool = True) -> list[ClosedCurveAnnotation]:
     """The traced outlines in ``annotations``, each averaged along its chain of links.
 
     A chain is a run of outlines each linked to the next -- Viking's links
@@ -177,9 +233,15 @@ def average_outlines(annotations, links, sigma_um: float, *, spacing_um: float =
     the chain (the Z step between sections, plus the sideways travel past
     the outline's own size).  The window never reaches past the chain's ends,
     so its first and last outline, and any with no chain of three, come back
-    as the same objects.  Cut-outs are kept as traced (splined, where the
-    outline was).  Annotations without a Location ID, or with an outline that
-    is not a polygon, cannot be linked and are returned as they were.
+    as the same objects.  So does every outline of a chain whose averaging
+    leaves more of a step between its neighboring outlines than the tracing
+    did, counted in pixels of twice ``spacing_um`` (the facade samples at half
+    its pixel; ``guard``, :data:`STAIRCASE_TOLERANCE`): the averaging is there
+    to take the steps between sections out, and where point-for-point pairing
+    cannot follow the shape it puts them in.  Cut-outs are kept as traced (splined,
+    where the outline was).  Annotations without a Location ID, or with an
+    outline that is not a polygon, cannot be linked and are returned as they
+    were.
     """
     annotations = list(annotations)
     if sigma_um <= 0 or not links or len(annotations) < 3:
@@ -216,6 +278,10 @@ def average_outlines(annotations, links, sigma_um: float, *, spacing_um: float =
         positions = _chain_positions(members)
         window = np.full(len(members), float(sigma_um))
         smoothed, sigma = _average(np.stack(raw), positions, window, 1.0, SIZE_TOLERANCE, FITS[fit])
+        if guard and (sigma > 1e-9).any() and (
+                _staircase(smoothed, 2.0 * spacing_um)
+                > (1.0 + STAIRCASE_TOLERANCE) * _staircase(np.stack(raw), 2.0 * spacing_um)):
+            continue                                       # averaging adds steps: as traced
         for member, ring, used in zip(members, smoothed, sigma, strict=True):
             if used <= 1e-9:
                 continue                                   # a chain's end: as traced

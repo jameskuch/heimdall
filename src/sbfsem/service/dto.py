@@ -375,10 +375,10 @@ class LocationDTO(BaseModel):
 
 
 class SynapsePointDTO(BaseModel):
-    """One synapse of a cell where GraphApp draws it: its structure ID, its type
-    (``StructureTypes`` value, the name the synapse counts carry), and the one
-    annotation that stands for it (``Unique``, nearest the synapse's median
-    section): its Location ID, place and section."""
+    """One synapse of a cell as one point (GraphApp drew it there until 2.154.0):
+    its structure ID, its type (``StructureTypes`` value, the name the synapse
+    counts carry), and the one annotation that stands for it (``Unique``, nearest
+    the synapse's median section): its Location ID, place and section."""
 
     synapse_id: int
     type: str
