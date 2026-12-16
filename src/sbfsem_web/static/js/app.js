@@ -134,7 +134,7 @@ import { movesBody } from './manualmoves.js';
 import { applied as visualizationLook, lookPlacement, normalizeScene } from './visualizations.js';
 import { dismissApplyAll, visualizationItems, visualizationSelect } from './vismenu.js';
 import { deleteNamed, namedRenders, renameNamed, renderChoices, saveNamed } from './namedrenders.js';
-import { ServerCopy } from './personalsync.js';
+import { ServerCopy, isCopyKey } from './personalsync.js';
 import { renderItems, renderSelect } from './rendermenu.js';
 import { SHOW_PRESETS, presetChanges, presetForKey, presetShown, presetStatus } from './showpresets.js';
 import { THICK_MAX_UM, THICK_MIN_UM, partColors, partsLegend, thickAsked, thickNote } from './cellparts.js';
@@ -1109,6 +1109,11 @@ async function boot() {
   serverCopy.start();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') serverCopy.refresh();
+  });
+  // Another tab of this browser saved, renamed or deleted one (2.142.0): the menus here follow at
+  // once, not at their next redraw.
+  window.addEventListener('storage', (event) => {
+    if (isCopyKey(event.key)) renderNeuronListWhenIdle();
   });
 
   try {

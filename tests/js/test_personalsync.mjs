@@ -390,6 +390,104 @@ test('the three-way merge: a change on either side kept, a delete on either side
     { x: { v: 5 }, y: { v: 2 } });
 });
 
+// -- two tabs of one browser: one store, one record, two pages sending -------------------------
+/** A gate a tab's request or reply waits at until it is opened. */
+function gate() {
+  let open;
+  const wait = new Promise((resolve) => { open = resolve; });
+  return { wait, open };
+}
+/** Let every pending promise and timer of the stand-ins run. */
+const flush = async (n = 5) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setImmediate(r)); };
+/** A tab's own fetch: PUTs refused (`fail`), held before reaching the server (`before`) or after (`after`). */
+function tabFetch(srv, ctl) {
+  return async (url, init = {}) => {
+    if (init.method === 'PUT') {
+      if (ctl.fail) throw new TypeError('Failed to fetch');
+      if (ctl.before) await ctl.before.wait;
+      const reply = await srv.fetch(url, init);
+      if (ctl.after) await ctl.after.wait;
+      return reply;
+    }
+    return srv.fetch(url, init);
+  };
+}
+const sorted = (list) => [...list].sort();
+/** Two tabs over one browser's store, both started and in step with the server. */
+async function twoTabs(srv) {
+  const storage = browser();
+  const ctlA = {};
+  const ctlB = {};
+  const a = new ps.ServerCopy({ storage, fetch: tabFetch(srv, ctlA) });
+  const b = new ps.ServerCopy({ storage, fetch: tabFetch(srv, ctlB) });
+  await a.start();
+  a.change('named-renders', save('keep', 0.1));
+  a.change('named-renders', save('drop', 0.2));
+  await a.settled();
+  await b.start();
+  return { storage, a, b, ctlA, ctlB };
+}
+
+test('two tabs: a delete one tab could not send survives the other tab\'s send, and is sent at the next start', async () => {
+  const srv = server();
+  const { storage, a, b, ctlA, ctlB } = await twoTabs(srv);
+  ctlB.after = gate();
+  b.change('named-renders', save('from b', 0.3));          // on its way; the server keeps it
+  await flush();
+  ctlA.fail = true;
+  a.change('named-renders', (store) => nr.deleteNamed(store, 'RC2', 1178, 'drop'));
+  await a.settled();
+  ctlB.after.open();
+  await b.settled();
+  assert.deepEqual(sorted(names(storage)), ['from b', 'keep'], 'the delete stays in this browser');
+  assert.deepEqual(sorted(onServer(srv)), ['drop', 'from b', 'keep']);
+  const again = new ps.ServerCopy({ storage, fetch: srv.fetch });
+  await again.start(); await again.settled();
+  assert.deepEqual(sorted(onServer(srv)), ['from b', 'keep'], 'and is sent at the next start');
+  assert.deepEqual(sorted(names(storage)), ['from b', 'keep']);
+});
+
+test('two tabs: a save in one tab is not lost when the other tab\'s send ends first', async () => {
+  const srv = server();
+  const { storage, a, b, ctlA, ctlB } = await twoTabs(srv);
+  ctlA.before = gate();
+  ctlB.before = gate();
+  a.change('named-renders', save('from a', 0.4));          // made from the copy before b's save
+  await flush();
+  b.change('named-renders', save('from b', 0.3));
+  await flush();
+  ctlA.before.open();                                      // a's lands first and its send ends
+  await a.settled();
+  ctlB.before.open();                                      // b's meets a 409 and is made again
+  await b.settled();
+  assert.deepEqual(sorted(onServer(srv)), ['drop', 'from a', 'from b', 'keep'], 'both are kept on the server');
+  assert.deepEqual(sorted(names(storage)), ['drop', 'from a', 'from b', 'keep'], 'and in the browser');
+  assert.equal(JSON.parse(storage.getItem(ps.copyKey('named-renders'))).pending, false);
+});
+
+test('two tabs: a reply that comes late never sets the copy back to an older revision', async () => {
+  const srv = server();
+  const { storage, a, b, ctlA } = await twoTabs(srv);
+  ctlA.after = gate();
+  a.change('named-renders', save('from a', 0.4));          // kept on the server; the reply is late
+  await flush();
+  b.change('named-renders', save('from b', 0.3));          // 409, made again, kept after it
+  await b.settled();
+  ctlA.after.open();
+  await a.settled();
+  assert.deepEqual(sorted(onServer(srv)), ['drop', 'from a', 'from b', 'keep']);
+  assert.deepEqual(sorted(names(storage)), ['drop', 'from a', 'from b', 'keep'], 'the later revision stands');
+});
+
+test('the copies\' keys, for the storage event another tab\'s change raises', () => {
+  assert.equal(ps.isCopyKey(nr.NAMED_KEY), true);
+  assert.equal(ps.isCopyKey(vis.STORE_KEY), true);
+  assert.equal(ps.isCopyKey(rp.REMEMBER_KEY), true);
+  assert.equal(ps.isCopyKey(null), true, 'the whole store cleared');
+  assert.equal(ps.isCopyKey(ps.copyKey('looks')), false);
+  assert.equal(ps.isCopyKey('sbfsem:layout'), false);
+});
+
 test('the merges: a name once, what is not a render or a look left out', () => {
   const server = { 'RC2:1': [{ name: 'a', options: {}, saved: '2026-12-01' }, { bad: true }] };
   const local = { 'RC2:1': [{ name: 'A', options: { x: 1 }, saved: '2026-11-01' }, { name: 'b', options: {} }], 'RC2:2': 'no' };

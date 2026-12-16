@@ -26,8 +26,14 @@
 //   loads with the render remembered on another.
 //
 // `sbfsem:server-copy:<kind>` records whose copy this browser holds, whether a change is waiting
-// to be sent, and from the first such change until the server has them all, `base`: the
-// server's document they were made on.  The Settings tab clears it with the copy.  Pure but the fetch and the
+// to be sent, the server's revision the copy was last in step with (`rev`), and from the first
+// such change until the server has them all, `base`: the server's document they were made on.
+// The Settings tab clears it with the copy.
+//
+// Two tabs of one browser share the copy and the record, so neither may set the copy to the
+// server's when its sends end: the other may hold a change not yet sent.  A tab whose sends end
+// merges the server's document into the copy three ways against `base` instead (`_drained`, 2.142.0),
+// and a tab whose reply comes after the other tab's newer one leaves the copy alone (`rev`).  Pure but the fetch and the
 // storage it is given: node tests it (tests/js/test_personalsync.mjs).
 
 import { MAX_PER_CELL, NAMED_KEY, cleanName, mergeNamed } from './namedrenders.js';
@@ -85,7 +91,8 @@ export function mergeThree(kind, base, mine, theirs) {
     const here = m.get(id);
     const there = t.get(id);
     let keep;
-    if (key(here) === key(there) || key(there) === was) keep = here;  // the same, or changed here only
+    if (key(here) === key(there)) keep = there;                        // the same (a Look's id: the server's)
+    else if (key(there) === was) keep = here;                          // changed or deleted here only
     else if (key(here) === was) keep = there;                          // changed or deleted there only
     else if (here === undefined) keep = there;                         // deleted here, changed there
     else if (there === undefined) keep = here;                         // changed here, deleted there
@@ -102,6 +109,9 @@ export const KINDS = Object.freeze({
   // Remembered renders (2.125.0): the one render each cell loads with.
   'cell-renders': Object.freeze({ key: REMEMBER_KEY, empty: () => ({}), ok: isObject, merge: mergeRemembered }),
 });
+
+/** Whether a browser store's key is one of the copies: another tab changed it, so the menus follow. */
+export const isCopyKey = (key) => key === null || Object.values(KINDS).some((k) => k.key === key);
 
 /** What each kind is called in the status line. */
 const KIND_WORDS = Object.freeze({
@@ -226,9 +236,16 @@ export class ServerCopy {
     try { return JSON.parse(this.storage?.getItem(copyKey(kind)) || 'null'); } catch { return null; }
   }
 
-  /** Record whose copy this is and whether a change waits; while one waits, `base` stays. */
-  _mark(kind, pending, base = pending ? this._copy(kind)?.base : undefined) {
-    const record = { who: this.me, pending };
+  /**
+   * Record whose copy this is and whether a change waits.  `set.rev`, `set.base`: what to record;
+   * left out, the record's own stay (`base` only while a change waits).
+   */
+  _mark(kind, pending, set = {}) {
+    const was = isObject(this._copy(kind)) ? this._copy(kind) : {};
+    const record = { who: this.me ?? was.who ?? null, pending };
+    const rev = 'rev' in set ? set.rev : was.rev;
+    if (Number.isInteger(rev)) record.rev = rev;
+    const base = 'base' in set ? set.base : was.base;
     if (pending && base !== undefined) record.base = base;
     try { this.storage?.setItem(copyKey(kind), JSON.stringify(record)); } catch { /* not kept */ }
   }
@@ -246,7 +263,7 @@ export class ServerCopy {
     let base;
     try { base = before ? JSON.parse(before) : null; } catch { base = null; }
     if (!KINDS[kind].ok(base)) base = KINDS[kind].empty();
-    try { this.storage?.setItem(copyKey(kind), JSON.stringify({ who, pending: true, base })); } catch { /* not kept */ }
+    this._mark(kind, true, { base });
   }
 
   _text(kind) {
@@ -292,7 +309,7 @@ export class ServerCopy {
       const { value, push, three } = reconcile(kind, { server, local, copy, me: this.me });
       if (this._write(kind, value)) changed = true;
       // What is sent is made from the server's document of now: the base until it is kept.
-      this._mark(kind, push, push ? server.value : undefined);
+      this._mark(kind, push, push ? { rev: server.rev, base: server.value } : { rev: server.rev });
       if (push) {
         const text = JSON.stringify(local);
         const base = three ? JSON.stringify(copy.base) : null;
@@ -376,15 +393,31 @@ export class ServerCopy {
     return done;
   }
 
-  /** Every change of `kind` is answered: the copy is the server's, unless one was not taken. */
+  /**
+   * Every change of `kind` this tab made is answered.  The copy becomes the server's document with
+   * what the copy holds that the server does not (another tab's change on its way or not taken, made
+   * since `base`) merged in three ways; it is the server's when nothing is left.  A copy another tab
+   * has brought to a later revision stands.  After a change this tab could not send, all is left.
+   */
   _drained(kind) {
     delete this.queues[kind];
     if (this.failed[kind]) {
       delete this.failed[kind];
       return;
     }
-    this._mark(kind, false);
-    if (this._write(kind, this.server[kind].value)) this.onChange();
+    const kept = this.server[kind];
+    const record = this._copy(kind);
+    const was = isObject(record) ? record : {};
+    if (Number.isInteger(was.rev) && was.rev > kept.rev) return;
+    const { ok, empty } = KINDS[kind];
+    let value = kept.value;
+    if ('base' in was && ok(was.base)) {
+      const mine = this._read(kind);
+      value = mergeThree(kind, was.base, ok(mine) ? mine : empty(), kept.value);
+    }
+    const left = jsonOf(value) !== jsonOf(kept.value);
+    this._mark(kind, left, left ? { rev: kept.rev, base: kept.value } : { rev: kept.rev });
+    if (this._write(kind, value)) this.onChange();
   }
 
   /**
@@ -395,10 +428,11 @@ export class ServerCopy {
    */
   async _put(kind, fn) {
     const { key, ok, empty } = KINDS[kind];
-    const record = this._copy(kind);
-    const since = isObject(record) && 'base' in record && ok(record.base) ? record.base : null;
     let base = this.server[kind] ?? { value: empty(), rev: 0 };
     for (let tries = 0; tries < MAX_TRIES; tries += 1) {
+      // Read at each try: another tab's ended sends may have moved it on.
+      const record = this._copy(kind);
+      const since = isObject(record) && 'base' in record && ok(record.base) ? record.base : null;
       let value;
       if (since !== null) {
         const mine = this._read(kind);

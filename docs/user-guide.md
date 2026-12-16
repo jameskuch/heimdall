@@ -598,7 +598,9 @@ the next start that reaches the server under your sign-in, merged with what your
 computers changed meanwhile. Since 2.131.0 a render deleted that way stays deleted
 rather than coming back; one changed on another computer meanwhile keeps that change,
 and one deleted there stays deleted unless you changed it here. The same holds for
-Looks and Remembered renders. The browser keeps a copy (Settings → this browser's saved items
+Looks and Remembered renders. Since 2.142.0 two tabs of one browser keep each other's
+changes too: a render saved, renamed or deleted in one tab is in the other's lists at
+once, and neither tab's send undoes a change the other has not sent yet. The browser keeps a copy (Settings → this browser's saved items
 lists it as *Named renders*; cleared, it comes back from the server at the next
 start). The first time a browser meets your sign-in, the renders it kept before
 2.119.0 join those on the server, a name once (the later save when both have it).

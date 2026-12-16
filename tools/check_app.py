@@ -6618,6 +6618,49 @@ def remembered(c: Chrome, r: Report, ctx):
             [js(c, f'{rec}.render.voxel2_um'), gone])
 
 
+
+def twotabs(c: Chrome, r: Report, ctx):
+    """Two tabs of one browser (2.142.0): a named render saved, then deleted, in another tab is in, then
+    out of, this page's Render list at once, with nothing done here.  The other tab is a same-origin
+    about:blank frame with a sync of its own: it shares the browser's store, and its writes raise the
+    storage event here as another tab's do."""
+    r.start('twotabs: another tab\'s named render reaches this page\'s Render list at once')
+    boot(c, ctx.url)
+    js(c, RESET_PERSONAL, wait=True)
+    # Drawn first, so nothing else (a build ending) redraws the list while the other tab acts.
+    key = load(c, ctx.cell, source=ctx.source)
+    rec = f'{STATE}.neurons.get({json.dumps(key)})'
+    js(c, """(() => { const li = [...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s);
+        if (!li.classList.contains('expanded')) li.querySelector('.neuron-head').click(); })()""" % json.dumps(key))
+    c.wait_for("!document.getElementById('status').classList.contains('busy')", 30)
+    time.sleep(2)
+    labels = ("[...(document.querySelector('.neuron-item.expanded .render-select')?.options || [])]"
+              ".map((o) => o.textContent)")
+    other = js(c, """(async () => {
+        const frame = document.createElement('iframe');
+        frame.id = 'other-tab'; frame.style.display = 'none';
+        document.body.appendChild(frame);
+        const w = frame.contentWindow, at = location.origin + '/static/js/';
+        const [ps, nr] = await Promise.all([w.eval(`import('${at}personalsync.js')`), w.eval(`import('${at}namedrenders.js')`)]);
+        w.__nr = nr;
+        w.__copy = new ps.ServerCopy({ storage: w.localStorage, fetch: w.fetch.bind(w) });
+        return await w.__copy.start(); })()""", wait=True)
+    r.check('the other tab follows the server too', other is True, other)
+    before = js(c, labels)
+    js(c, """(async () => { const w = document.getElementById('other-tab').contentWindow, n = %s;
+        w.__copy.change('named-renders', (store) => w.__nr.saveNamed(store, n.source, n.id, 'from the other tab', n.render));
+        await w.__copy.settled(); })()""" % rec, wait=True)
+    shown = c.wait_for(f"{labels}.includes('from the other tab')", 10)
+    r.check('a render saved in the other tab is in this page\'s Render list at once',
+            bool(shown) and 'from the other tab' not in (before or []), [before, js(c, labels)])
+    js(c, """(async () => { const w = document.getElementById('other-tab').contentWindow, n = %s;
+        w.__copy.change('named-renders', (store) => w.__nr.deleteNamed(store, n.source, n.id, 'from the other tab'));
+        await w.__copy.settled(); })()""" % rec, wait=True)
+    gone = c.wait_for(f"!{labels}.includes('from the other tab')", 10)
+    kept = js(c, "fetch('/api/personal').then((r) => r.json()).then((d) => d.items['named-renders'].value)", wait=True)
+    r.check('and deleted there, it leaves the list here and the server', bool(gone) and kept == {}, [js(c, labels), kept])
+    js(c, "document.getElementById('other-tab')?.remove()")
+
 def showpresets(c: Chrome, r: Report, ctx):
     """Show presets (2.126.0): keys 1 to 5 switch what every cell shows of its surface,
     annotations and skeleton, drawn from the layers fetched ahead once a cell is drawn; one
@@ -9700,6 +9743,7 @@ SECTIONS = {
     'visualizations': visualizations,
     'namedrenders': namedrenders,
     'remembered': remembered,
+    'twotabs': twotabs,
     'showpresets': showpresets,
     'cellparts': cellparts,
     'locate': locate,
