@@ -183,6 +183,10 @@ what the service did for this cell, read from the cell's own status. With
 annotation, outline and synapse moves by the field at its own place on its own
 section, on top of the current transforms, and nothing moves where the field
 has no support; untick it to see the cell where the transforms alone put it.
+Since 2.94.0 the chip beside the switch names what it applied, such as
+*residual field · 2,427 moved*, and the Registration line ends *+ residual
+field*: the switch is the residual field only, never the retired curve fit
+below.
 
 Until 2.42.0 a **Correction** dropdown under the switch also offered **Curve
 fit** (a fit along each of the cell's own traced processes; the default for the
@@ -5007,9 +5011,21 @@ being shown, and the pair 3D render | GraphApp, are never in it.
 
 Since 2.86.0 the tab is in sections that fold to their title and a line saying what is in
 them: **This server** at the top right (first, where the tab is narrow), **Your settings**
-and **This browser** beside it, **Volumes** and the **Correction log** under them. Each
-opens or folds with a click on its title, and stays as you leave it. Below Spacious (*The
-page's frame*) only This server and Your settings start open.
+and **This browser** beside it, **Volumes** and the **Correction log** under them, and for a
+site admin **Activity** under the first two (since 2.94.0). Each opens or folds with a click
+on its title, and stays as you leave it. Below Spacious (*The page's frame*) only This
+server, Your settings and Activity start open.
+
+Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for more:
+
+| Section | Tag | Whose |
+|---|---|---|
+| This server | everyone | the server everyone shares; its tools are an admin's and act for everyone |
+| Your settings | you | your account, and your choices kept in this browser |
+| This browser | this browser | what this browser cached and saved of the site |
+| Volumes | everyone | the same for everyone who may open a volume; which volumes are listed is your account's, and Flip Z and Placement may also be set for yourself in Display & context |
+| Correction log | everyone's cells | every cell loaded on the server, by anyone, in the volumes you may open; its ratio is yours |
+| Activity | everyone · admin | everyone's requests and builds; only a site admin sees it |
 
 - **Your settings**
   - *Account*: who is signed in, with **Sign out** (in the title bar until 2.86.0), or that
@@ -5076,6 +5092,24 @@ page's frame*) only This server and Your settings start open.
   a volume's note. *Every parameter: JSON · CSV* opens the list of every parameter of a
   volume: what it means, its unit, where it comes from, and whether it can be changed here.
   That list is open without a sign-in, for Viking's developers to read.
+- **Activity** (since 2.94.0; a site admin's, the names in `SBFSEM_ADMIN_USERS`) shows who
+  is asking the server what, as it happens, asked every 2 s while it is open (*Pause* stops
+  that, *Refresh* asks once). *People* has a line per person seen since the server started,
+  the latest first: when last seen, their requests in the last five minutes (polls not
+  counted), how many wait for an answer now, the builds they asked for that are running or
+  waiting, the cells they asked about, and their last request; hover for their totals and
+  how many were refused (4xx) or failed (5xx), and click a name to list only theirs.
+  *Builds* lists every render, error map, difference, move grid and report running or
+  waiting, oldest first, then the last 100 that ended: who asked (a build two people asked
+  for is one build, naming both), what it is, its stage, what it waits for or how it ended,
+  how long it ran or waited and its estimated peak memory. *Requests* lists those waiting
+  for their answer, then the latest 300, newest first, with the time, who, the status, how
+  long the server took to start answering, and the method, path and query. *Requests of*
+  picks one person; *Show polls* adds what pages ask again on a timer (a build's progress,
+  the build stamp, this tab's own). It is held in the server's memory only and starts again
+  with each restart or deploy; a query value whose name says it is a secret shows as
+  `(hidden)`. The build stamp and the sign-in pages need no sign-in, so they count as *not
+  signed in*; the server's own machine (the deploy scripts) is *this machine*.
 - **Correction log** (since 2.86.0) has a line for each copy of a cell loaded on the
   server that you may see, oldest first: the time this server corrected it (local; hover
   for UTC; a copy corrected before 2.86.0 shows —), its volume and cell, the correction and
@@ -5088,7 +5122,8 @@ page's frame*) only This server and Your settings start open.
   the server that you may see. Viking's service stopped running the curve fit on
   2026-10-27, and since 2.42.0 every cell is corrected by the residual field alone, so the
   log says that and lists no cell loaded now: only a cell read from a file saved under the
-  fit before then is checked. Viking's curve fit (service 1.2.0) takes a soma's or a large
+  fit before then is checked. A ticked *Viking's section correction* in a cell's
+  Registration section is that residual field, not the fit (its chip says so since 2.94.0). Viking's curve fit (service 1.2.0) takes a soma's or a large
   outline's center as a point of the process, so a thin process leaving a soma is pulled
   about halfway to the soma's center: Inferior Monkey c1178's 1328721 (radius 0.74 µm)
   moved 10.6 µm toward the soma disc 1557441, 0.5 of the way. Each row gives the
@@ -5101,8 +5136,10 @@ page's frame*) only This server and Your settings start open.
   they are not (RC1 c410's 1567770 went 0.31 of the way to a soma two sections away). A
   Location ID selects that annotation in the 3D view (a cell this tab has not loaded goes
   to the Structure ID box instead, with its volume), and ↗ shows it in Viking. *Wider by at least* (default 4×, kept in this browser)
-  sets which pulls are listed; it does not change Viking's correction, which takes no such
-  setting yet. A pull is listed when the move points at the wider annotation, is longer
+  sets which pulls are listed: a pull is listed only when the annotation it moved toward is
+  at least that many times as wide as the one it moved. It does not change Viking's
+  correction, which takes no such setting, and since 2.94.0 it is greyed out while no cell
+  corrected with the curve fit is loaded. A pull is listed when the move points at the wider annotation, is longer
   than the annotation's diameter (and than 1 µm), and does not carry it past the wider one
   (since 2.22.1: of five such rows on production at 4×, four were tips beside a thin
   neighbor under 0.7 µm away and one a point drawn inside an outline, none this bug).

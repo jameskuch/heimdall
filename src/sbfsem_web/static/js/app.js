@@ -8479,7 +8479,8 @@ function cellPanel(record) {
 function registrationSummary(record) {
   const lr = record.summary?.live_registration;
   const sc = record.summary?.section_correction;
-  const what = { curvefit: 'fit', all: 'field + fit' }[sc?.mode] || 'field';
+  // The residual field by name (2.94.0): "+ field" was read as the retired curve fit.
+  const what = { curvefit: 'curve fit (retired)', all: 'field + fit (retired)' }[sc?.mode] || 'residual field';
   // A volume whose transforms are not read here: the correction is all there is to say.
   if (!volumeHasTransforms(record.source)) {
     if (sc?.applied) return `${what}, ${(sc.n_moved ?? 0).toLocaleString('en-US')} moved`;
