@@ -1221,6 +1221,24 @@ function el(tag, props = {}, children = []) {
 const NOTE_KEY = 'sbfsem.settings.note';
 /** How often the server is asked while the tab is shown, and how many answers the memory line keeps (5 min). */
 export const SERVER_POLL_MS = 5000;
+
+/**
+ * Which of the tab's two timers run (2.99.1, the user's rule of 2026-12-15: "only update the
+ * Settings tab if it's currently selected and open; otherwise, do not poll the server to
+ * update that behind the scenes").  A timer runs only while the Settings tab is the one
+ * shown, the page is visible (not a background browser tab, not minimized), and its section
+ * is open or in a window of its own; otherwise it is stopped, not left ticking.  This server
+ * every SERVER_POLL_MS; Activity every ACTIVITY_POLL_MS, an admin's, and not while paused
+ * or showing a past day.  Reading the tab when it is chosen, or a section when it is
+ * opened, is not a poll and is not ruled by this.
+ */
+export function pollPlan({ shown, visible, serverOpen, activityOpen, admin, paused = false, pastDay = false }) {
+  const live = !!(shown && visible);
+  return {
+    server: live && !!serverOpen,
+    activity: live && !!activityOpen && !!admin && !paused && !pastDay,
+  };
+}
 export const SERVER_SERIES = 60;
 
 /**
@@ -1517,45 +1535,64 @@ export class SettingsPanel {
     this.built = false;
   }
 
-  /** Called when the tab is shown: every section is read again, and the server's every few seconds. */
+  /**
+   * Called when the tab is shown: every section is read once, and the open ones are asked
+   * again on a timer while the tab stays shown and the page visible (pollPlan).
+   */
   async show() {
     if (!this.built) this._build();
     this.shown = true;
     this._drawLayout();
-    this._startPolling();
+    this._watchVisibility();
+    this._syncPolling();
     await Promise.all([this._refreshBuild(), this._refreshStorage(), this._refreshVolumes(), this._refreshLog(),
       this._refreshServer({ whoami: true }), this._refreshSpeeds()]);
   }
 
-  /** Called when another tab is shown: the server is no longer asked. */
+  /** Called when another tab is shown: both timers stop, and nothing is asked until it is shown again. */
   hide() {
     this.shown = false;
-    clearInterval(this.pollTimer);
-    this.pollTimer = 0;
-    clearInterval(this.activityTimer);
-    this.activityTimer = 0;
+    this._syncPolling();
   }
 
-  _startPolling() {
-    if (!this.activityTimer) {
-      // The Activity section's own, faster: only while it is open (or in its window) and the server
-      // says this is an admin.
-      this.activityTimer = setInterval(() => {
-        if (!this.shown || document.hidden || this.activityAsking || this.activityPaused) return;
-        if (this.activityDay?.value) return; // a past day: asked once
-        if (this._activityVisible()) this._refreshActivity();
-      }, ACTIVITY_POLL_MS);
+  /** Whether a section can be seen: open, or in a window of its own, and not hidden. */
+  _sectionVisible(name) {
+    const d = this.drawers?.[name];
+    return !!(d && !d.section.hidden && (d.isOpen || d.popped));
+  }
+
+  /** Start the timers pollPlan wants and stop the others; called on every change it depends on. */
+  _syncPolling() {
+    const plan = pollPlan({
+      shown: this.shown, visible: document.visibilityState === 'visible',
+      serverOpen: this._sectionVisible('server'), activityOpen: this._sectionVisible('activity'),
+      admin: this.me?.admin, paused: this.activityPaused, pastDay: !!this.activityDay?.value,
+    });
+    if (plan.server && !this.pollTimer) {
+      this.pollTimer = setInterval(() => { if (!this.polling) this._refreshServer(); }, SERVER_POLL_MS);
+    } else if (!plan.server && this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = 0;
     }
-    if (this.pollTimer) return;
-    this.pollTimer = setInterval(() => {
-      // Not while the browser's tab is hidden, nor while a server call is still out.
-      if (!this.shown || document.hidden || this.polling) return;
-      this._refreshServer();
-    }, SERVER_POLL_MS);
-    if (!this.onVisible) {
-      this.onVisible = () => { if (this.shown && !document.hidden) this._refreshServer(); };
-      document.addEventListener('visibilitychange', this.onVisible);
+    if (plan.activity && !this.activityTimer) {
+      this.activityTimer = setInterval(() => { if (!this.activityAsking) this._refreshActivity(); }, ACTIVITY_POLL_MS);
+    } else if (!plan.activity && this.activityTimer) {
+      clearInterval(this.activityTimer);
+      this.activityTimer = 0;
     }
+    return plan;
+  }
+
+  /** The page hidden: the timers stop; visible again: they start, and what is open is read at once. */
+  _watchVisibility() {
+    if (this.onVisible) return;
+    this.onVisible = () => {
+      const plan = this._syncPolling();
+      if (document.visibilityState !== 'visible' || !this.shown) return;
+      if (plan.server && !this.polling) this._refreshServer();
+      if (plan.activity) this._refreshActivity();
+    };
+    document.addEventListener('visibilitychange', this.onVisible);
   }
 
   _build() {
@@ -1566,23 +1603,34 @@ export class SettingsPanel {
     if (note) this.root.append(el('div', { class: 'card settings-note', role: 'status', text: note }));
     // The server's at the top right (first, when the tab is one column wide); the
     // person's own settings and this browser's beside it; the volumes and the log under.
+    // For an admin (2.99.1, the user's layout of 2026-12-15) the right column is This
+    // server with Activity under it, one width, and every other section is in the left
+    // one: `.settings-side` and `.settings-left`, which are `display: contents` (the
+    // sections in the panel's own grid, as before) until the panel has `with-activity`.
+    const side = el('div', { class: 'settings-side' });
+    const left = el('div', { class: 'settings-left' });
+    this.root.append(side, left);
     this.serverBody = el('div', { class: 'settings-server-body' });
-    this._section('server', 'This server', [this.serverBody], { open: 'true', className: 'settings-server' });
+    const server = this._section('server', 'This server', [this.serverBody],
+      { open: 'true', className: 'settings-server', parent: side });
+    server.onToggle = (open) => { this._syncPolling(); if (open && this.shown && !this.polling) this._refreshServer(); };
     const main = el('div', { class: 'settings-main' });
-    this.root.append(main);
+    left.append(main);
     this._section('you', 'Your settings', [...this._buildAccount(), ...this._buildRendering(), ...this._buildLayout()],
       { open: 'true', className: 'settings-you', parent: main });
     this._section('browser', 'This browser', this._buildBrowser(), { open: 'spacious', className: 'settings-browser',
       parent: main });
-    this._section('volumes', 'Volumes', this._buildVolumes(), { open: 'spacious', className: 'settings-volumes' });
-    this._section('speeds', 'Render speeds', this._buildSpeeds(), { open: 'spacious', className: 'settings-speeds' });
+    this._section('volumes', 'Volumes', this._buildVolumes(), { open: 'spacious', className: 'settings-volumes',
+      parent: left });
+    this._section('speeds', 'Render speeds', this._buildSpeeds(), { open: 'spacious', className: 'settings-speeds',
+      parent: left });
     this._section('correction-log', 'Correction log', this._buildLog(),
-      { open: 'spacious', className: 'settings-log-section', id: 'correction-log', popout: !!this.panels });
+      { open: 'spacious', className: 'settings-log-section', id: 'correction-log', popout: !!this.panels, parent: left });
     // An admin's: hidden until the server says this is one (_drawAccount).
     const activity = this._section('activity', 'Activity', this._buildActivity(),
-      { open: 'true', className: 'settings-activity', id: 'settings-activity', popout: !!this.panels });
-    activity.section.hidden = !this.me?.admin;
-    activity.onToggle = (open) => { if (open && this.shown) this._refreshActivity(); };
+      { open: 'true', className: 'settings-activity', id: 'settings-activity', popout: !!this.panels, parent: side });
+    this._showActivity(!!this.me?.admin);
+    activity.onToggle = (open) => { this._syncPolling(); if (open && this.shown) this._refreshActivity(); };
     this._summaries();
   }
 
@@ -1603,11 +1651,19 @@ export class SettingsPanel {
     return drawer;
   }
 
+  /** Activity shown (an admin) or hidden, and the panel's two columns with it. */
+  _showActivity(on) {
+    const activity = this.drawers?.activity;
+    if (!activity) return;
+    activity.section.hidden = !on;
+    this.root.classList.toggle('with-activity', on);
+  }
+
   /** Move a section's body into a window of its own, or bring that window to the front. */
   _popOut(drawer, title) {
     const ok = this.panels.popOut({
       id: drawer.name, title: `${title} · SBFSEM-pytools`, node: drawer.body,
-      onChange: (out) => drawer.markPopped(out),
+      onChange: (out) => { drawer.markPopped(out); this._syncPolling(); },
     });
     if (!ok) this.logStatus.textContent = 'The browser did not open a window (its pop-up blocker?): allow pop-ups for this site and try again.';
   }
@@ -2184,14 +2240,14 @@ export class SettingsPanel {
 
   /** Whether the Activity section can be seen: an admin's, open or in a window of its own. */
   _activityVisible() {
-    const d = this.drawers?.activity;
-    return !!(this.me?.admin && d && !d.section.hidden && (d.isOpen || d.popped));
+    return !!this.me?.admin && this._sectionVisible('activity');
   }
 
   /** Live, or a past day: a past day is asked once, and the live asking stops until Live. */
   _activityDayChanged() {
     const past = !!this.activityDay.value;
     this.activityPause.disabled = past;
+    this._syncPolling();
     this._refreshActivity();
   }
 
@@ -2204,6 +2260,7 @@ export class SettingsPanel {
     this.activityPaused = !this.activityPaused;
     this.activityPause.textContent = this.activityPaused ? 'Resume' : 'Pause';
     this.activityPause.setAttribute('aria-pressed', String(this.activityPaused));
+    this._syncPolling();
     if (!this.activityPaused) this._refreshActivity();
     else this.activityLive.textContent = `Paused at ${new Date().toLocaleTimeString('en-US', { hour12: false })}: `
       + 'Resume to ask again.';
@@ -2265,7 +2322,7 @@ export class SettingsPanel {
       el('td', { class: 'num', text: String(p.recent) }),
       el('td', { class: 'num', text: String(p.inFlight) }),
       el('td', { text: p.builds }),
-      el('td', { text: p.cells, title: p.cellsTitle }),
+      el('td', { class: 'settings-activity-long', text: p.cells, title: p.cellsTitle }),
       el('td', { class: 'settings-activity-path', text: p.last }),
     ])) : [el('tr', {}, el('td', { colspan: 7, class: 'muted',
       text: past ? 'Nobody asked anything that day.' : 'Nobody has asked anything yet.' }))]));
@@ -2273,7 +2330,8 @@ export class SettingsPanel {
     this.activityBuildBody.replaceChildren(...(builds.length ? builds.map((b) => el('tr', {
       class: `settings-job ${b.status}${b.ended ? ' ended' : ''}`, title: b.title, 'data-job': b.id,
     }, [
-      el('td', { text: b.when }), el('td', { text: b.who }), el('td', { text: b.what }), el('td', { text: b.kind }),
+      el('td', { text: b.when }), el('td', { text: b.who }), el('td', { class: 'settings-activity-long', text: b.what }),
+      el('td', { text: b.kind }),
       el('td', { text: b.state }), el('td', { class: 'num', text: b.time }), el('td', { class: 'num', text: b.mb }),
     ])) : [el('tr', {}, el('td', { colspan: 7, class: 'muted',
       text: past ? 'No build ended that day.' : 'No build kept yet.' }))]));
@@ -2668,7 +2726,7 @@ export class SettingsPanel {
   /**
    * Ask the server how it is, and draw it.  `whoami`: ask who this is first (when the tab
    * is shown); otherwise the answer from then stands.  Called every few seconds while the
-   * tab is shown (SERVER_POLL_MS).
+   * tab is shown, the page visible and This server open (SERVER_POLL_MS, pollPlan).
    */
   async _refreshServer({ whoami = false } = {}) {
     this.polling = true;
@@ -2681,11 +2739,9 @@ export class SettingsPanel {
           return;
         }
         this._drawAccount();
-        const activity = this.drawers?.activity;
-        if (activity) {
-          activity.section.hidden = !this.me.admin;
-          if (this.me.admin && this._activityVisible()) this._refreshActivity();
-        }
+        this._showActivity(!!this.me.admin);
+        this._syncPolling();
+        if (this.me.admin && this._activityVisible()) this._refreshActivity();
       }
       const asked = performance.now();
       let status;
@@ -2768,7 +2824,7 @@ export class SettingsPanel {
     ];
     this.serverRowsBody.replaceChildren(...rows.map(([name, value]) =>
       el('tr', {}, [el('th', { text: name }), el('td', { text: value })])));
-    this.serverLive.textContent = `Live: asked every ${SERVER_POLL_MS / 1000} s while this tab is shown · `
+    this.serverLive.textContent = `Live: asked every ${SERVER_POLL_MS / 1000} s while this tab is shown and this section open · `
       + `last ${new Date().toLocaleTimeString('en-US', { hour12: false })}, answered in ${ms} ms`;
     this.drawers?.server.summary(admin ? serverSummary(status) : `${status.version} · ${status.instance}`);
     if (!admin) return;

@@ -5197,9 +5197,21 @@ being shown, and the pair 3D render | GraphApp, are never in it.
 Since 2.86.0 the tab is in sections that fold to their title and a line saying what is in
 them: **This server** at the top right (first, where the tab is narrow), **Your settings**
 and **This browser** beside it, **Volumes**, **Render speeds** (since 2.97.0) and the **Correction log** under them, and for a
-site admin **Activity** under the first two (since 2.94.0). Each opens or folds with a click
-on its title, and stays as you leave it. Below Spacious (*The page's frame*) only This
-server, Your settings and Activity start open.
+site admin **Activity** (since 2.94.0). For an admin (since 2.99.1) the page is two columns
+that stack on their own: This server with Activity under it on the right, at the same width,
+and every other section on the left, as wide as that leaves; Activity's tables, lines and
+buttons are smaller there and wrap to fit (in a window of its own, ⧉, it has the room). Each
+opens or folds with a click on its title, and stays as you leave it. Below Spacious (*The
+page's frame*) only This server, Your settings and Activity start open.
+
+**The tab asks the server again only for what is on screen** (since 2.99.1): This server
+every 5 s and Activity every 2 s, each only while the Settings tab is the one shown, the
+page is visible (not a background browser tab or a minimized window) and that section is
+open or in a window of its own. Fold a section, choose another tab or leave the page, and
+its timer stops; open it or come back and it is read at once, then asked again on its timer.
+Choosing the tab reads each section once, folded ones too, for their one-line summaries.
+(The page as a whole still asks the server's version every 20 s, on every tab, to offer a
+reload after a deploy.)
 
 Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for more:
 
@@ -5361,9 +5373,9 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   A cell's own pulls are also listed in its panel's
   [Position shift](#position-shift-where-each-annotation-was-and-where-it-is-drawn) section,
   at this ratio.
-- **This server** (at the top right) is asked again every 5 s while the tab is shown, and
-  not while another tab or another browser tab is; its first line says when it last
-  answered and how long it took. To an admin (the server lists them in
+- **This server** (at the top right) is asked again every 5 s while the tab is shown and
+  this section open, and not while it is folded, another tab is chosen or the browser tab
+  is hidden; its first line says when it last answered and how long it took. To an admin (the server lists them in
   `SBFSEM_ADMIN_USERS`; on a local checkout everyone is one) it shows the version, when it
   started and how long it has been up, its memory (with a line of the last 5 minutes), the
   machine (cores, load, free memory), the cells and surfaces it holds, its disk cache, its

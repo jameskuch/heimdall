@@ -28,7 +28,7 @@ const {
   IPL_METHOD_KEY, IPL_METHOD_CHOICES, IPL_METHOD_DEFAULT, IPL_METHOD_HELP, iplMethod, setIplMethod,
   VOLUME_COLUMNS, volumeRows, organizationCell, damagedCell, iplCell, VOLUME_EDITS, settingText, changedTitle, historyRows,
   NO_FIT_NOW, RATIO_HELP, SCOPES, whoText, agoText, clockText, activityPeople, activityBuilds, activityRequests,
-  activitySummary, dayRange, dayLabel, historyDays, historyText, dateTimeText,
+  activitySummary, dayRange, dayLabel, historyDays, historyText, dateTimeText, pollPlan,
   SPEED_KEYS, speedFromPanel, speedWords, speedRows, speedHistoryRows,
 } = await load('settings.js');
 
@@ -912,6 +912,20 @@ test('the speeds table is a row per kind, a box per speed, and says who changed 
   assert.match(history[0].from, /^Closed curve/);
   assert.match(history[0].to, /^Screened Poisson/);
   assert.deepEqual(speedHistoryRows(undefined), []);
+});
+
+test('the tab asks the server on a timer only while it is shown, the page visible and the section open', () => {
+  const open = { shown: true, visible: true, serverOpen: true, activityOpen: true, admin: true };
+  assert.deepEqual(pollPlan(open), { server: true, activity: true });
+  // The user's rule of 2026-12-15: nothing behind the scenes.
+  assert.deepEqual(pollPlan({ ...open, shown: false }), { server: false, activity: false }, 'another tab chosen');
+  assert.deepEqual(pollPlan({ ...open, visible: false }), { server: false, activity: false }, 'a background browser tab');
+  assert.deepEqual(pollPlan({ ...open, serverOpen: false }), { server: false, activity: true }, 'This server folded');
+  assert.deepEqual(pollPlan({ ...open, activityOpen: false }), { server: true, activity: false }, 'Activity folded');
+  assert.deepEqual(pollPlan({ ...open, admin: false }), { server: true, activity: false }, 'not an admin');
+  assert.deepEqual(pollPlan({ ...open, admin: undefined }), { server: true, activity: false }, 'not known yet');
+  assert.deepEqual(pollPlan({ ...open, paused: true }), { server: true, activity: false });
+  assert.deepEqual(pollPlan({ ...open, pastDay: true }), { server: true, activity: false }, 'a past day is asked once');
 });
 
 let failed = 0;

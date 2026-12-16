@@ -4580,13 +4580,24 @@ def settings(c: Chrome, r: Report, ctx):
                        " && !!document.querySelector('.settings-server table')", 15)
     r.check('it shows its five sections, the server\'s with its tools (an open server: everyone is an admin)', shown)
     # 2.86.0: the server's at the top right, beside Your settings; one column, the server's first, when narrow.
+    # 2.99.1, an admin's (an open server makes everyone one): Activity under This server at its width,
+    # and every other section in the left column, under Your settings.
     place = """(() => { const b = (s) => document.querySelector(s).getBoundingClientRect();
         const server = b('.settings-server'), you = b('.settings-you'), volumes = b('.settings-volumes');
+        const act = b('.settings-activity');
         return { right: server.left > you.right, top: Math.round(server.top - you.top),
-                 first: server.bottom <= you.top + 1, under: volumes.top >= Math.max(server.bottom, you.bottom) }; })()"""
+                 first: server.bottom <= you.top + 1,
+                 left: Math.abs(volumes.left - you.left) <= 1 && volumes.right <= server.left && volumes.top >= you.bottom,
+                 activity: Math.abs(act.left - server.left) <= 1 && Math.abs(act.width - server.width) <= 1
+                   && act.top >= server.bottom && act.top - server.bottom <= 16,
+                 fits: document.querySelector('.settings-activity').scrollWidth
+                   <= document.querySelector('.settings-activity').clientWidth,
+                 panel: document.getElementById('settings-panel').classList.contains('with-activity') }; })()"""
     wide = js(c, place)
-    r.check('This server is at the top right, beside Your settings, the volumes under both',
-            wide['right'] and abs(wide['top']) <= 1 and wide['under'], wide)
+    r.check('This server is at the top right, beside Your settings, with Activity under it at its width; '
+            'the volumes and the other sections in the left column; nothing in Activity wider than it',
+            wide['right'] and abs(wide['top']) <= 1 and wide['left'] and wide['activity'] and wide['fits']
+            and wide['panel'], wide)
     c.emulate('mac', 1000, 800)
     c.settle(2)
     narrow = js(c, place)
@@ -4601,8 +4612,8 @@ def settings(c: Chrome, r: Report, ctx):
     meant = {'settings-server', 'settings-you', 'settings-activity'}
     r.check('at 1440 x 900 (Regular) This server and Your settings are open, the rest folded to a line, '
             'and an admin\'s Activity open',
-            [x['name'] for x in sections[:2]] == ['settings-server', 'settings-you']
-            and {'settings-browser', 'settings-volumes', 'settings-activity'} <= {x['name'] for x in sections}
+            sections[0]['name'] == 'settings-server'
+            and {'settings-you', 'settings-browser', 'settings-volumes', 'settings-activity'} <= {x['name'] for x in sections}
             and all(x['open'] == (x['name'] in meant) for x in sections)
             and all(x['summary'] for x in sections if not x['open']), sections)
     account = js(c, "document.getElementById('settings-account').textContent")
@@ -4626,6 +4637,19 @@ def settings(c: Chrome, r: Report, ctx):
     js(c, "window.fetch = window.__fetch; document.querySelector('[data-view=settings]').click()")
     c.settle(2)
     r.check('… and not asked while another tab is shown', asked == 0, asked)
+    # 2.99.1: nor while This server is folded (the user's rule: only what is on screen is asked again).
+    js(c, """window.__asked = 0;
+        window.fetch = (u, ...a) => { if (String(u).includes('/api/admin/status')) window.__asked += 1;
+                                      return window.__fetch(u, ...a); };
+        document.querySelector('.settings-server > .drawer-bar .drawer-head').click();""")
+    time.sleep(11)
+    folded = js(c, "window.__asked")
+    js(c, "document.querySelector('.settings-server > .drawer-bar .drawer-head').click()")
+    c.settle(1)
+    reopened = js(c, "window.__asked")
+    js(c, "window.fetch = window.__fetch")
+    r.check('… nor while This server is folded, and read at once when it is opened again',
+            folded == 0 and reopened >= 1, {'folded': folded, 'reopened': reopened})
     # Rendering: a restore with default renders, and for every cell; what to do with an unbuildable cell.
     js(c, "document.getElementById('restore-defaults').click()")
     own = js(c, "[localStorage.getItem('sbfsem:restore-defaults'), document.getElementById('restore-defaults-all').disabled]")
