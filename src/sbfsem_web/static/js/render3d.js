@@ -667,6 +667,45 @@ export class Renderer3D {
     // one more set each time a Render compare grid was rebuilt, each holding
     // the renderer and so its scene.
     const { signal } = (this._abort = new AbortController());
+    // A box over the view (armBox): armed, the next left drag draws a rectangle instead of
+    // turning the view, an Alt drag too.  First of the capture listeners, so the roll and the
+    // single-axis drags below never see it; the click it ends with is swallowed.
+    this._box = null;
+    this._boxEl = null;
+    this._swallowClick = false;
+    this.webgl.domElement.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !this._box || this._box.from) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.controls.enabled = false;
+      this._box.from = { x: e.clientX, y: e.clientY };
+      this._box.remove = e.altKey;
+      this._drawBox(e.clientX, e.clientY);
+    }, { capture: true, signal });
+    window.addEventListener('pointermove', (e) => {
+      if (this._box?.from) {
+        this._box.remove = e.altKey;
+        this._drawBox(e.clientX, e.clientY);
+      }
+    }, { signal });
+    window.addEventListener('pointerup', (e) => {
+      if (!this._box?.from) return;
+      const { from, done } = this._box;
+      const remove = this._box.remove || e.altKey;
+      this.disarmBox({ finished: true });
+      // The click a drag on the canvas ends with selects nothing and lets go of nothing.
+      this._swallowClick = true;
+      setTimeout(() => { this._swallowClick = false; }, 0);
+      done?.({ from, to: { x: e.clientX, y: e.clientY }, remove });
+    }, { signal });
+    window.addEventListener('pointercancel', () => {
+      if (this._box?.from) this.disarmBox();
+    }, { signal });
+    this.webgl.domElement.addEventListener('click', (e) => {
+      if (!this._swallowClick) return;
+      this._swallowClick = false;
+      e.stopImmediatePropagation();
+    }, { capture: true, signal });
     this.webgl.domElement.addEventListener('pointerdown', (e) => this._pick(e), { signal });
     // Zoom and pan are scaled by the distance to what the pointer is over
     // (_anchorDepth).  Capture phase, so the depth is set before
@@ -686,9 +725,12 @@ export class Renderer3D {
     // candidates (it asks).
     let tcX = 0;
     let tcY = 0;
+    // Capture, ahead of the roll and single-axis drags below: they stop the press of a
+    // Shift, Ctrl or ⌘ drag from going further, and a ⌘-click (Ctrl-click) was measured
+    // from the last plain press, so it was never a click (2.176.0).
     this.webgl.domElement.addEventListener('pointerdown', (e) => {
       if (e.button === 0) { tcX = e.clientX; tcY = e.clientY; }
-    }, { signal });
+    }, { capture: true, signal });
     this.webgl.domElement.addEventListener('click', (e) => {
       if (e.button !== 0) return;
       // Armed by the toolbar's Pivot box (armPivot): a click, not a drag, says where
@@ -699,9 +741,11 @@ export class Renderer3D {
       }
       // ⌘-click (Ctrl-click on Windows) on a ring, without a drag: the app adds it to a set
       // or takes it out (moving annotations by hand).  A drag with the key still turns the view.
+      // The annotation a triple click would choose there: on a surface, the one the readout
+      // names, drawn or not.
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && this.onAdditiveClick
           && Math.hypot(e.clientX - tcX, e.clientY - tcY) <= 5) {
-        const ring = this.candidatesAt(e.clientX, e.clientY).find((c) => c.kind === 'annotation');
+        const ring = this.candidatesAt(e.clientX, e.clientY, { select: true }).find((c) => c.kind === 'annotation');
         if (ring && this.onAdditiveClick(ring)) return;
       }
       if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -2070,6 +2114,79 @@ export class Renderer3D {
   }
 
   removeMoveArrows(key) { this._dispose(this.moveArrows, key); }
+
+  /**
+   * Arm a box over the view (moving annotations by hand, 2.176.0): the next left drag
+   * draws a rectangle instead of turning the view, and `done({ from, to, remove })` hears
+   * its corners in client pixels when it is let go, `remove` true for an Alt drag.  Once:
+   * the drag after it turns the view again.  `color` is the rectangle's; `cancel()` is
+   * heard when it goes without a box (disarmBox, a cancelled pointer, another armBox).
+   */
+  armBox(done, { color = null, cancel = null } = {}) {
+    this.disarmBox();
+    this._box = { done, cancel, from: null, remove: false, color };
+    this.container.classList.add('box-armed');
+  }
+
+  /** Whether a box is armed (or being drawn). */
+  get boxArmed() { return !!this._box; }
+
+  /**
+   * Let go of an armed box, and of the rectangle if one is being drawn (the view did not
+   * move: no undo step).  `cancel` is heard unless `finished` (a drag let go).
+   */
+  disarmBox({ finished = false } = {}) {
+    const was = this._box;
+    this._box = null;
+    this.container.classList.remove('box-armed');
+    this._boxEl?.remove();
+    this._boxEl = null;
+    if (was?.from) this.controls.enabled = true;
+    if (was && !finished) was.cancel?.();
+  }
+
+  /** The rectangle from the press to (x, y), over the canvas (never in a snapshot). */
+  _drawBox(x, y) {
+    const box = this._box;
+    if (!box?.from) return;
+    if (!this._boxEl) {
+      this._boxEl = document.createElement('div');
+      this._boxEl.className = 'move-box';
+      if (box.color) this._boxEl.style.setProperty('--box', box.color);
+      this.container.appendChild(this._boxEl);
+    }
+    const rect = this.container.getBoundingClientRect();
+    const left = Math.min(box.from.x, x) - rect.left;
+    const top = Math.min(box.from.y, y) - rect.top;
+    Object.assign(this._boxEl.style, {
+      left: `${left}px`, top: `${top}px`,
+      width: `${Math.abs(x - box.from.x)}px`, height: `${Math.abs(y - box.from.y)}px`,
+    });
+    this._boxEl.classList.toggle('remove', !!box.remove);
+  }
+
+  /**
+   * Where points of cell `key` are on the screen: `points` is `[{ id, xyz }]` in its
+   * volume's frame (um); returns `[{ id, x, y }]` in client pixels, for those the cell
+   * shows -- drawn at all, in its Z range and the crop, in front of the camera.  Behind a
+   * surface counts: a box is aimed at a run of annotations, which the cell's own surface
+   * in front of some of them must not break up.
+   */
+  screenPoints(key, points) {
+    if (!this._cellDrawn(key)) return [];
+    this.group.updateMatrixWorld(true);
+    const { rect, project } = this._screenAt(0, 0);
+    const source = this._sourceOf(key);
+    const world = new THREE.Vector3();
+    const out = [];
+    for (const { id, xyz } of points || []) {
+      const w = this.toWorld(xyz, source);
+      if (!this._shown(key, w)) continue;
+      const s = project(world.fromArray(w));
+      if (s) out.push({ id, x: s[0] + rect.left, y: s[1] + rect.top });
+    }
+    return out;
+  }
 
   /**
    * The rings of what a manual step moves (a section, a run of sections, the annotations

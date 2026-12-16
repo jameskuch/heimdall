@@ -14,9 +14,9 @@
 // again from the moved copy.
 
 import {
-  AXES, AXIS_KEYS, MAX_MOVE_SECTIONS, MAX_MOVE_UM, STEPS, STEP_DEFAULT, axisNote, baseTag, deleteMoves,
-  membersOf, moveCounts, moveRows, movesOf, normalizeStore, pendingDeltas, resetMoves, signedMove, stepSet,
-  tagWords,
+  AXES, AXIS_KEYS, MAX_MOVE_SECTIONS, MAX_MOVE_UM, STEPS, STEP_DEFAULT, axisNote, baseTag, boxFrom, deleteMoves,
+  editPick, idsInBox, membersOf, moveCounts, moveRows, movesOf, normalizeStore, pendingDeltas, resetMoves,
+  signedMove, stepSet, tagWords,
 } from './manualmoves.js';
 import { correctedXyz, pairEnds } from './shifts.js';
 
@@ -102,11 +102,12 @@ export class MoveController {
     this.axis = 'x';
     this.step = STEP_DEFAULT;
     this.applying = null;
-    // What a step moves (manualmoves.js SCOPES): the chosen annotation (and the ones
-    // ⌘/Ctrl-clicked in), its whole section, or the sections `range` (inclusive).
+    // What a step moves (manualmoves.js SCOPES): the chosen annotation, its whole section,
+    // or the sections `range` (inclusive); and the annotations added or taken out by hand
+    // (⌘/Ctrl-click, a box: `editPick`).
     this.scope = 'one';
     this.range = null;
-    this.extra = new Map();     // cell key -> Set of Location IDs added by hand
+    this.picks = new Map();     // cell key -> { extra, omit }: Sets of Location IDs
     this._build();
     // The panel's gizmo follows the camera while move mode is on.
     renderer.controls?.addEventListener?.('change', () => { if (this.active) this._drawGizmo(); });
@@ -163,14 +164,14 @@ export class MoveController {
     this.active = true;
     this.scope = 'one';
     this.range = null;
-    this.extra = new Map();
+    this.picks = new Map();
     // The server keeps the cell's whole-cell grid from here, so Apply contours again
     // only the blocks its moves touch (asked once, quietly: nothing waits on it).
     this.hooks.prepare?.(t.record);
     await this.nodesFor(t.record).catch((error) => this.hooks.fail(error));
     this.update();
     this.hooks.status(`Moving annotation ${t.item.locationId}: ←/→ move along ${this._axisLabel()} · 1–7 axis `
-      + '· Enter applies · Esc done');
+      + '· ⌘/Ctrl-click or b (a box) picks more · Enter applies · Esc done');
     return true;
   }
 
@@ -178,7 +179,8 @@ export class MoveController {
   async stop({ apply = true } = {}) {
     if (!this.active) return;
     this.active = false;
-    this.extra = new Map();
+    this.renderer.disarmBox?.();
+    this.picks = new Map();
     this.update();
     if (apply) await this.applyPending();
   }
@@ -186,8 +188,9 @@ export class MoveController {
   /**
    * The keyboard, while move mode is on (Renderer3D.onMoveKey): Left and Right move the
    * annotation along the axis (Shift ten steps, Alt a tenth), 1 to 7 choose the axis,
-   * Enter applies, Esc leaves.  `g` starts it with an annotation selected.  True when
-   * the key was this one's.
+   * b arms a box over the view (again: lets go of it), Enter applies, Esc lets go of an
+   * armed box, else leaves.  `g` starts it with an annotation selected.  True when the
+   * key was this one's.
    */
   onKey(event) {
     if (event.metaKey || event.ctrlKey) return false;
@@ -208,8 +211,16 @@ export class MoveController {
       this.setAxis(AXIS_KEYS[digit - 1]);
       return true;
     }
+    if ((event.key === 'b' || event.key === 'B') && !event.altKey) {
+      this.boxSelect();
+      return true;
+    }
     if (event.key === 'Enter') { this.applyPending(); return true; }
-    if (event.key === 'Escape') { this.stop(); return true; }
+    if (event.key === 'Escape') {
+      if (this.renderer.boxArmed) this.renderer.disarmBox();
+      else this.stop();
+      return true;
+    }
     return false;
   }
 
@@ -261,7 +272,10 @@ export class MoveController {
     return { from: s, to: s };
   }
 
-  /** Add an annotation of the chosen one's cell to what a step moves, or take it out (⌘/Ctrl-click). */
+  /**
+   * Add an annotation of the chosen one's cell to what a step moves, or take it out
+   * (⌘/Ctrl-click): one its section or run moves comes out too.
+   */
   toggleMember(key, locationId) {
     const t = this.target();
     if (!this.active || !t || locationId == null) return false;
@@ -269,12 +283,95 @@ export class MoveController {
       this.hooks.flare(`Only annotations of c${t.record.id} move with annotation ${t.item.locationId}`);
       return true;
     }
-    if (locationId === t.item.locationId) return true;
-    if (!this.extra.has(key)) this.extra.set(key, new Set());
-    const set = this.extra.get(key);
-    if (set.has(locationId)) set.delete(locationId); else set.add(locationId);
-    this.update();
+    if (locationId === t.item.locationId) {
+      this.hooks.flare(`Annotation ${locationId} is the one the panel moves: it always moves`);
+      return true;
+    }
+    this._edit(t, [locationId], 'toggle');
     return true;
+  }
+
+  /** The cell's hand-picked changes: `{ extra, omit }`, Sets of Location IDs (never null). */
+  pickOf(key) {
+    return this.picks.get(key) ?? { extra: new Set(), omit: new Set() };
+  }
+
+  /** What the scope moves on its own, before anything added or taken out by hand. */
+  _scoped(t) {
+    const nodes = this.cachedNodes(t.record);
+    return nodes ? membersOf(nodes, {
+      scope: this.scope, target: t.item.locationId, from: this.range?.from, to: this.range?.to,
+    }) : [t.item.locationId];
+  }
+
+  /** `ids` added, taken out or toggled (`editPick`), and drawn again; its counts. */
+  _edit(t, ids, how) {
+    const scoped = this._scoped(t);
+    const result = editPick(this.pickOf(t.item.key), ids, { scoped, target: t.item.locationId, how });
+    this.picks.set(t.item.key, { extra: result.extra, omit: result.omit });
+    this.update();
+    return result;
+  }
+
+  /** Take back every annotation added or taken out by hand (Clear). */
+  clearPicks() {
+    const t = this.target();
+    if (t) this.picks.delete(t.item.key);
+    this.update();
+  }
+
+  /**
+   * Arm a box over the view (b, or Box): the next drag draws a rectangle, and every
+   * annotation of the chosen one's cell inside it joins what a step moves -- through the
+   * surface, as the move set's rings are drawn; an Alt drag takes them out.  Pressed
+   * again while armed, it lets go.
+   */
+  boxSelect() {
+    const t = this.active ? this.target() : null;
+    if (!t || !this.renderer.armBox) return;
+    if (this.renderer.boxArmed) {
+      this.renderer.disarmBox();
+      return;
+    }
+    this.renderer.armBox((box) => this._boxed(box), {
+      color: this.renderer.markerColor?.(t.slot) ?? null,
+      cancel: () => this.update(),
+    });
+    this.hooks.status(`Drag a box: the annotations of c${t.record.id} in it move too (Alt: take out) · Esc lets go`);
+    this.update();
+  }
+
+  /** A box let go: what it took, added or taken out. */
+  _boxed({ from, to, remove }) {
+    const t = this.active ? this.target() : null;
+    if (!t) return;
+    const nodes = this.cachedNodes(t.record);
+    const box = boxFrom(from, to);
+    if (!nodes || (box.right - box.left < 3 && box.bottom - box.top < 3)) {
+      this.update();
+      return;
+    }
+    const ids = idsInBox(this.renderer.screenPoints?.(t.item.key, this._positions(t.record, nodes)) ?? [], box);
+    if (!ids.length) {
+      this.hooks.flare(`No annotation of c${t.record.id} in the box`);
+      this.update();
+      return;
+    }
+    const { added, removed } = this._edit(t, ids, remove ? 'remove' : 'add');
+    const n = this.members(t).length;
+    const changed = remove ? `${removed} taken out` : `${added} added`;
+    this.hooks.status(`Box held ${ids.length}: ${changed}, moving ${n} · ←/→ moves them`);
+  }
+
+  /** Each annotation where its move puts it (applied or not), `[{ id, xyz }]` in the volume's um. */
+  _positions(record, nodes) {
+    const set = movesOf(this.storeOf(record), this.tagOf(record));
+    const thickness = sectionUm(record);
+    return nodes.map((node) => {
+      const from = correctedXyz(node);
+      const m = set[String(node.id)] ?? { dx: 0, dy: 0, dz: 0 };
+      return { id: node.id, xyz: [from[0] + m.dx, from[1] + m.dy, from[2] + m.dz * thickness] };
+    });
   }
 
   /** The Location IDs a step moves now (manualmoves.js `membersOf`). */
@@ -282,9 +379,10 @@ export class MoveController {
     if (!t) return [];
     const nodes = this.cachedNodes(t.record);
     if (!nodes) return [t.item.locationId];
+    const { extra, omit } = this.pickOf(t.item.key);
     return membersOf(nodes, {
       scope: this.scope, target: t.item.locationId, from: this.range?.from, to: this.range?.to,
-      extra: [...(this.extra.get(t.item.key) ?? [])],
+      extra: [...extra], omit: [...omit],
     });
   }
 
@@ -444,14 +542,10 @@ export class MoveController {
       return;
     }
     const want = new Set(ids);
-    const set = movesOf(this.storeOf(t.record), this.tagOf(t.record));
-    const thickness = sectionUm(t.record);
+    const at = new Map(this._positions(t.record, nodes).map((p) => [p.id, p.xyz]));
     const rings = [];
     for (const node of nodes) {
-      if (!want.has(node.id)) continue;
-      const from = correctedXyz(node);
-      const m = set[String(node.id)] ?? { dx: 0, dy: 0, dz: 0 };
-      rings.push({ center: [from[0] + m.dx, from[1] + m.dy, from[2] + m.dz * thickness], radius: node.radius_um });
+      if (want.has(node.id)) rings.push({ center: at.get(node.id), radius: node.radius_um });
     }
     this.renderer.setMoveSet?.(t.item.key, rings);
   }
@@ -545,13 +639,14 @@ export class MoveController {
     controls.append(axes, this._note, steps);
     body.append(this._gizmo, controls);
 
-    // What a step moves: the chosen annotation (⌘/Ctrl-click adds others), its section, or a run of sections.
+    // What a step moves: the chosen annotation, its section, or a run of sections; and the
+    // annotations a ⌘/Ctrl-click or a box adds or takes out.
     const scope = el('div', 'mv-scope');
     const scopeLabel = el('span', 'mv-scope-label', 'Move');
     scope.append(scopeLabel);
     this._scopeButtons = new Map();
     for (const [key, text, help] of [
-      ['one', 'This one', 'The chosen annotation, and any you add or take out with ⌘-click (Ctrl-click on Windows) on a ring'],
+      ['one', 'This one', 'The chosen annotation, and any you add with ⌘-click (Ctrl-click on Windows) or a box (b)'],
       ['section', 'Its section', 'Every annotation of the cell on the chosen one\'s section: a section that is off as a whole'],
       ['range', 'Sections', 'Every annotation of the cell on the sections from and to (both included)'],
     ]) {
@@ -585,6 +680,18 @@ export class MoveController {
     this._rangeBox = el('span', 'mv-range');
     this._rangeBox.append(this._from, el('span', '', '–'), this._to, this._redBlue);
     scope.append(this._rangeBox);
+    // Any number at once: a box over the view adds every annotation of the cell inside it.
+    const picks = el('div', 'mv-picks');
+    this._boxButton = el('button', 'mv-scope-btn mv-box', '⬚ Box');
+    this._boxButton.type = 'button';
+    this._boxButton.title = 'Then drag a box over the view: every annotation of the cell inside it moves too, '
+      + 'through the surface; Alt-drag takes them out (b; Esc lets go)';
+    this._boxButton.addEventListener('click', () => { this.boxSelect(); this._refocus(); });
+    this._clear = el('button', 'mv-scope-btn mv-clear', 'Clear picks');
+    this._clear.type = 'button';
+    this._clear.title = 'Take back every annotation added or taken out by ⌘/Ctrl-click or a box';
+    this._clear.addEventListener('click', () => { this.clearPicks(); this._refocus(); });
+    picks.append(this._boxButton, this._clear);
     this._count = el('div', 'mv-count');
 
     const foot = el('div', 'mv-foot');
@@ -602,7 +709,7 @@ export class MoveController {
     });
     this._kept = el('div', 'mv-kept');
     foot.append(this._apply, this._undo);
-    host.append(head, this._where, this._moved, scope, this._count, body, foot, this._kept);
+    host.append(head, this._where, this._moved, scope, picks, this._count, body, foot, this._kept);
     host.hidden = true;
   }
 
@@ -648,11 +755,18 @@ export class MoveController {
     }
     this._redBlue.disabled = !this.markerRange();
     const members = this.members(t);
-    const extra = this.extra.get(item.key)?.size ?? 0;
+    const pick = this.pickOf(item.key);
+    const inSet = new Set(members);
+    const scoped = new Set(this._scoped(t));
+    const added = [...pick.extra].filter((id) => inSet.has(id) && !scoped.has(id)).length;
+    const out = [...pick.omit].filter((id) => scoped.has(id)).length;
     const where = this.scope === 'section' ? ` on section ${this._ownSection()?.from ?? '?'}`
       : this.scope === 'range' && this.range ? ` on sections ${this.range.from}–${this.range.to}` : '';
+    const byHand = [added ? `${added} added` : '', out ? `${out} taken out` : ''].filter(Boolean).join(', ');
     this._count.textContent = `Moving ${members.length} annotation${members.length === 1 ? '' : 's'}${where}`
-      + `${extra ? ` (${extra} added by ⌘/Ctrl-click)` : ''} · ⌘/Ctrl-click a ring to add or take one out`;
+      + `${byHand ? ` (${byHand} by hand)` : ''} · ⌘/Ctrl-click or a box (b) adds or takes out`;
+    this._boxButton.classList.toggle('on', !!this.renderer.boxArmed);
+    this._clear.disabled = !pick.extra.size && !pick.omit.size;
     if (document.activeElement !== this._stepSelect) this._stepSelect.value = String(this.step);
     this._note.textContent = `${this._axisLabel()}: ${axisNote(this.axis, this.step, {
       frame: this.renderer.viewAxes?.(record.source), shift: this._shiftOf(record, node),

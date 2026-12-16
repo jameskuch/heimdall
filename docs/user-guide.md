@@ -2917,8 +2917,10 @@ marker table shows:
 |---|---|
 | `←` `→` | one step back or forward along the axis (Shift: ten steps; Alt: a tenth) |
 | `1`–`7` | the axis: X, Y, Z, Xp, Yp, Zp, Shift |
+| `b` | a box: the next drag picks every annotation of the cell inside it (Alt-drag: takes them out) |
+| ⌘-click (Ctrl-click) | add an annotation to what a step moves, or take it out |
 | `Enter` | apply the moves to the render |
-| `Esc` | done (a move not yet applied is applied) |
+| `Esc` | let go of an armed box; else done (a move not yet applied is applied) |
 
 **The axes.** **X** and **Y** are the volume's. **Z** moves one section a step,
 whatever the step size: an annotation is a disc or an outline in its section's
@@ -2935,19 +2937,34 @@ the correction went, `←` goes back toward where it was.
 
 **Moving several at once.** **Move** in the panel says what a step moves:
 
-- **This one**: the chosen annotation, and any you add with a ⌘-click (Ctrl-click on
-  Windows) on a ring of the same cell; a second ⌘-click takes it out again (a ⌘-drag
-  still turns the view);
+- **This one**: the chosen annotation, and any you add by hand (below);
 - **Its section**: every annotation of the cell on the chosen one's section, for a
   section that is off as a whole;
 - **Sections**: every annotation of the cell on the sections from and to (both
   included); **Red to blue** sets them to the sections between the red and blue
   markers, so ↑ and ↓ can mark the run first.
 
+Any number more can be added by hand, or taken out, whatever the scope:
+
+- **⌘-click** (Ctrl-click on Windows) on an annotation of the same cell adds it, and a
+  second ⌘-click takes it out again. It takes the annotation a triple click would choose
+  there: on a surface whose annotations are not drawn, the one the readout names. A
+  ⌘-click on an annotation that Its section or Sections moves takes it out of the set. A
+  ⌘-drag still turns the view.
+- **A box**: press `b`, or **⬚ Box** in the panel, then drag over the view. The drag
+  draws a dashed rectangle in the marker's color instead of turning the view, and every
+  annotation of the cell whose center is inside it joins the set: through the surface,
+  where the moves put them, and leaving out what the cell's Z range and the crop cut
+  away. Hold Alt (Option) while you drag to take the annotations inside out instead. A
+  box is used once (press `b` again for the next), and `Esc` lets go of an armed one.
+- **Clear picks** takes back everything added or taken out by hand. The annotation the
+  panel moves always moves, and a set holds annotations of one cell.
+
 Each annotation of the set gets the same step from where it already was, so earlier
 moves stay apart. While a set holds more than one annotation its rings are drawn in
 pale yellow where the moves put them, the panel counts them (`Moving 37 annotations
-on sections 1103–1105`), and **Undo these moves** takes the whole set back.
+on sections 1103–1105 (2 added, 3 taken out by hand)`), and **Undo these moves**
+takes the whole set back.
 
 **Applying.** The yellow ring is drawn where the move puts it at once, and so is
 the skeleton (when it is shown): its line through a moved annotation bends to
@@ -3184,7 +3201,7 @@ The MATLAB `RenderApp` keyboard navigation is preserved alongside it:
 | Key | Action |
 |---|---|
 | arrows | azimuth and elevation, 5° per press (`↑` and `↓` step the Position shift slice instead while it is on and nothing is selected; with an annotation selected they walk along its links) |
-| `g` | with an annotation selected: move it by hand ([Moving an annotation by hand](#moving-an-annotation-by-hand)); in move mode `←` `→` move it, `1`–`7` choose the axis, `Enter` applies, `Esc` is done |
+| `g` | with an annotation selected: move it by hand ([Moving an annotation by hand](#moving-an-annotation-by-hand)); in move mode `←` `→` move it, `1`–`7` choose the axis, `b` and a drag pick every annotation in a box, `Enter` applies, `Esc` is done |
 | `q` `e` | roll about the view axis, 15° (shift, or `Q` `E`: 90°) |
 | `z` / `Z` | zoom in / out |
 | `m` | reset the view (since 2.26.1 wherever the focus is, not only after a click in the render; not while typing in a box or with a dropdown focused) |

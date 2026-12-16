@@ -291,6 +291,60 @@ test('what a step moves: the one, its section, a run of sections, plus the ones 
   assert.deepEqual([...M.SCOPES], ['one', 'section', 'range']);
 });
 
+test('annotations taken out by hand leave the set, but never the chosen one', () => {
+  assert.deepEqual(M.membersOf(cellNodes, { scope: 'section', target: 1, omit: [2] }), [1]);
+  assert.deepEqual(M.membersOf(cellNodes, { scope: 'range', target: 1, from: 101, to: 102, omit: [4, 1] }), [1, 3, 6],
+    'the target stays');
+  assert.deepEqual(M.membersOf(cellNodes, { target: 1, extra: [3, 5], omit: [5] }), [1, 3], 'out wins over added');
+});
+
+test('a click toggles, a box adds or takes out: in the scope by taking out, beyond it by adding', () => {
+  const none = { extra: new Set(), omit: new Set() };
+  // This one: a click adds, a second takes back.
+  let r = M.editPick(none, [5], { scoped: [3], target: 3 });
+  assert.deepEqual([[...r.extra], [...r.omit], r.added, r.removed], [[5], [], 1, 0]);
+  r = M.editPick(r, [5], { scoped: [3], target: 3 });
+  assert.deepEqual([[...r.extra], [...r.omit], r.added, r.removed], [[], [], 0, 1]);
+  // Its section: a click on a member takes it out, a second puts it back.
+  r = M.editPick(none, [2], { scoped: [1, 2], target: 1 });
+  assert.deepEqual([[...r.extra], [...r.omit]], [[], [2]]);
+  assert.deepEqual(M.membersOf(cellNodes, { scope: 'section', target: 1, omit: [...r.omit] }), [1]);
+  r = M.editPick(r, [2], { scoped: [1, 2], target: 1 });
+  assert.deepEqual([[...r.extra], [...r.omit]], [[], []]);
+  // The chosen one is never picked nor taken out.
+  r = M.editPick(none, [1], { scoped: [1], target: 1, how: 'remove' });
+  assert.deepEqual([[...r.extra], [...r.omit], r.added, r.removed], [[], [], 0, 0]);
+  // A box adds what is not in; what is in already counts nothing; a repeated ID once.
+  r = M.editPick({ extra: new Set([4]), omit: new Set([2]) }, [2, 4, 5, 5, 6], { scoped: [1, 2], target: 1, how: 'add' });
+  assert.deepEqual([[...r.extra].sort(), [...r.omit], r.added, r.removed], [[4, 5, 6], [], 3, 0]);
+  // An Alt box takes out: added ones go, scoped ones are omitted, the rest is untouched.
+  r = M.editPick(r, [2, 5, 3], { scoped: [1, 2], target: 1, how: 'remove' });
+  assert.deepEqual([[...r.extra].sort(), [...r.omit], r.added, r.removed], [[4, 6], [2], 0, 2]);
+  // Taken out under Its section, then This one: a box brings it back (it stays out no longer).
+  r = M.editPick({ extra: new Set(), omit: new Set([2]) }, [2], { scoped: [1], target: 1, how: 'add' });
+  assert.deepEqual([[...r.extra], [...r.omit], r.added], [[2], [], 1]);
+  assert.deepEqual(M.membersOf(cellNodes, { target: 1, extra: [...r.extra], omit: [...r.omit] }), [1, 2]);
+  // ... and a click on it, out under any scope, counts as out: it comes in.
+  r = M.editPick({ extra: new Set([2]), omit: new Set([2]) }, [2], { scoped: [1], target: 1 });
+  assert.deepEqual([[...r.extra], [...r.omit], r.added], [[2], [], 1]);
+  // The pick handed in is left as it was.
+  const held = { extra: new Set([9]), omit: new Set() };
+  M.editPick(held, [9, 8], { how: 'toggle' });
+  assert.deepEqual([...held.extra], [9]);
+});
+
+test('a box: two corners either way, and the points inside it, edges included', () => {
+  const box = M.boxFrom({ x: 50, y: 10 }, { x: 10, y: 40 });
+  assert.deepEqual(box, { left: 10, right: 50, top: 10, bottom: 40 });
+  const points = [
+    { id: 1, x: 10, y: 10 }, { id: 2, x: 30, y: 25 }, { id: 3, x: 50.01, y: 20 },
+    { id: 4, x: 20, y: 41 }, { id: 5, x: NaN, y: 20 }, { id: 6, x: 50, y: 40 },
+  ];
+  assert.deepEqual(M.idsInBox(points, box), [1, 2, 6]);
+  assert.deepEqual(M.idsInBox(points, null), []);
+  assert.deepEqual(M.idsInBox(null, box), []);
+});
+
 test('a set steps together: each member the same step from its own move, or none past the limit', () => {
   let store = M.setMove({}, 'neighbor.1', 2, { dx: 0.5 }, 1);
   const r = M.stepSet(store, 'neighbor.1', [1, 2], 'x', 1, 0.1);

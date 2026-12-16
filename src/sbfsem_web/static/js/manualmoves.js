@@ -281,9 +281,13 @@ const sectionOf = (node) => (isNumber(node?.manual_dz) ? node.z_section - node.m
 /**
  * The Location IDs a step moves, sorted: by `scope` (SCOPES) around the `target`
  * annotation (its ID), with `from` and `to` the sections of a 'range' (either order),
- * plus `extra` IDs (added by hand) that the cell has.  `nodes` is the cell's `/nodes`.
+ * plus `extra` IDs (added by hand) that the cell has, less `omit` (taken out by hand:
+ * an annotation of the section or the run that is not off with it).  The target is
+ * never taken out.  `nodes` is the cell's `/nodes`.
  */
-export function membersOf(nodes, { scope = 'one', target = null, from = null, to = null, extra = [] } = {}) {
+export function membersOf(nodes, {
+  scope = 'one', target = null, from = null, to = null, extra = [], omit = [],
+} = {}) {
   const byId = new Map((nodes || []).map((n) => [n.id, n]));
   const out = new Set();
   if (target != null && byId.has(target)) out.add(target);
@@ -305,7 +309,59 @@ export function membersOf(nodes, { scope = 'one', target = null, from = null, to
     }
   }
   for (const id of extra || []) if (byId.has(id)) out.add(id);
+  for (const id of omit || []) if (id !== target) out.delete(id);
   return [...out].sort((a, b) => a - b);
+}
+
+/**
+ * What a step moves after a ⌘/Ctrl-click or a box (2.176.0: "selecting of any number of
+ * annotations to be moved all at once").  `pick` is `{ extra, omit }`: the IDs added by
+ * hand, and the ones the scope would move that were taken out.  `ids` are the annotations
+ * clicked or boxed; `scoped` the ones the scope moves on its own (`membersOf` with neither
+ * list); `target` the chosen annotation, which always moves; `how` 'add' (a box), 'remove'
+ * (an Alt box) or 'toggle' (a click: one in goes out, one out comes in).
+ *
+ * Returns `{ extra, omit, added, removed }`: new Sets, and how many IDs went in and out.
+ */
+export function editPick(pick, ids, { scoped = [], target = null, how = 'toggle' } = {}) {
+  const extra = new Set(pick?.extra ?? []);
+  const omit = new Set(pick?.omit ?? []);
+  const byScope = new Set(scoped);
+  let added = 0;
+  let removed = 0;
+  for (const id of new Set(ids)) {
+    if (id == null || id === target) continue;
+    // As `membersOf` reads them: taken out wins.  An ID taken out under another scope and
+    // added again comes back whatever the scope is now.
+    const isIn = (byScope.has(id) || extra.has(id)) && !omit.has(id);
+    const want = how === 'add' ? true : how === 'remove' ? false : !isIn;
+    if (want === isIn) continue;
+    if (want) {
+      omit.delete(id);
+      if (!byScope.has(id)) extra.add(id);
+      added += 1;
+    } else {
+      extra.delete(id);
+      if (byScope.has(id)) omit.add(id);
+      removed += 1;
+    }
+  }
+  return { extra, omit, added, removed };
+}
+
+/** A screen rectangle from two corners in either order: `{ left, top, right, bottom }`. */
+export function boxFrom(a, b) {
+  return {
+    left: Math.min(a.x, b.x), right: Math.max(a.x, b.x),
+    top: Math.min(a.y, b.y), bottom: Math.max(a.y, b.y),
+  };
+}
+
+/** The IDs of `points` (`[{ id, x, y }]`, screen pixels) inside `box` (edges included), in order. */
+export function idsInBox(points, box) {
+  if (!box) return [];
+  return (points || []).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)
+    && p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom).map((p) => p.id);
 }
 
 /**

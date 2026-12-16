@@ -55,6 +55,12 @@ transforms switch where a volume has none):
   section by the same step, Sections from the blue marker to the red one moves the run, a
   ⌘/Ctrl-click adds one, Enter applies them all, and a click on a section in the list ticks
   every move on it.
+* ``movepick`` -- any number at once (2.176.0), with a real mouse: a ⌘-click on the view adds the
+  annotation a triple click would choose there and a second takes it out (it used to be measured from
+  the last plain press, and was never a click); ``b`` arms a box, a drag draws it without turning the
+  view or letting go of the selection, and every annotation of the cell inside it joins the set, drawn as
+  rings; an Alt box takes some out, a ⌘-click takes one of Its section out, a step moves exactly the
+  set, Clear picks takes back the picks, and Esc lets go of an armed box before it leaves move mode.
 * ``regswitch`` -- a Registration switch and Update from Viking draw a new copy of the cell the way
   an Apply does (2026-10-20): its annotations and outlines are asked for once each, while its
   surface builds, and its rings are drawn with the surface.  A second switch made while the first
@@ -80,7 +86,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_app import boot, load  # noqa: E402
-from check_dropdowns import Chrome, Report, find_chrome, s_console  # noqa: E402
+from check_dropdowns import ALT, META, Chrome, Report, find_chrome, s_console  # noqa: E402
 
 CELL = 1178
 SOURCE = 'NeitzInferiorMonkey'
@@ -1102,6 +1108,150 @@ def s_moveset(c: Chrome, r: Report, ctx):
     js(c, "(async () => { await window.sbfsem.moves.reset(window.sbfsem.state.neurons.get(%s)); })()" % q, wait=True)
 
 
+def _mouse(c: Chrome, kind: str, x: float, y: float, buttons: int, mods: int = 0):
+    """One real mouse event with `mods` held (ALT, META, ...): a press, a move or a release."""
+    extra = {'clickCount': 1} if kind != 'mouseMoved' else {}
+    c.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, modifiers=mods, buttons=buttons,
+           button='left' if buttons or kind == 'mouseReleased' else 'none', **extra)
+
+
+def _drag(c: Chrome, a, b, mods: int = 0, steps: int = 8):
+    _mouse(c, 'mouseMoved', a[0], a[1], 0, mods)
+    _mouse(c, 'mousePressed', a[0], a[1], 1, mods)
+    for k in range(1, steps + 1):
+        _mouse(c, 'mouseMoved', a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps, 1, mods)
+        time.sleep(0.01)
+    _mouse(c, 'mouseReleased', b[0], b[1], 0, mods)
+    c.settle(2)
+
+
+def s_movepick(c: Chrome, r: Report, ctx):
+    r.start('movepick: a real ⌘-click and a box pick any number of annotations to move at once')
+    key = start(c, ctx)
+    ctx.key = key
+    q = json.dumps(key)
+    # The chosen annotation: one of a section with neighbors, then move mode on This one.
+    plan = js(c, """(async () => { const R = window.sbfsem.renderer; const rec = window.sbfsem.state.neurons.get(%s);
+      const nodes = await window.sbfsem.api.nodes(rec.source, rec.id);
+      const by = new Map(); for (const n of nodes) { if (!by.has(n.z_section)) by.set(n.z_section, []); by.get(n.z_section).push(n); }
+      const sec = [...by.keys()].sort((a, b) => a - b).find((s) => by.get(s).length >= 3);
+      const y = by.get(sec)[0];
+      R.select({ kind: 'annotation', key: rec.key, locationId: y.id, point: y.xyz_um, section: y.z_section, zUm: y.xyz_um[2] });
+      const m = window.sbfsem.moves; await m.start(); m.setScope('one'); m.setAxis('x');
+      return { target: y.id, sec, n: by.get(sec).length, tag: rec.summary.copy_tag, cell: rec.id }; })()""" % q, wait=True)
+    r.check('move mode is on, with one annotation chosen', bool(plan) and js(c, 'window.sbfsem.moves.active'), plan)
+    if not plan:
+        return
+    c.settle(2)
+    # Where the cell's annotations are on the screen, and which ones a real click on the canvas reaches.
+    SCREEN = """(() => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(%s);
+      const canvas = R.webgl.domElement; const pts = R.screenPoints(rec.key, m._positions(rec, m.cachedNodes(rec)));
+      const onCanvas = (p) => document.elementFromPoint(p.x, p.y) === canvas;
+      return { pts: pts.filter(onCanvas), all: pts, canvas: (() => { const b = canvas.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })() }; })()""" % q
+    scr = js(c, SCREEN)
+    r.check('the cell\'s annotations are on the screen', len(scr['pts']) > 20, len(scr['pts']))
+    # A real ⌘-click where the readout names an annotation other than the chosen one.
+    aim = js(c, """((pts, target) => { const R = window.sbfsem.renderer;
+      for (const p of pts) { const a = R.candidatesAt(p.x, p.y, { select: true }).find((x) => x.kind === 'annotation');
+        if (a && a.locationId !== target) return { x: p.x, y: p.y, id: a.locationId }; } return null; })(%s, %d)"""
+                % (json.dumps(scr['pts'][:400]), plan['target']))
+    r.check('a point on the canvas names another annotation', bool(aim), aim)
+    if not aim:
+        return
+    # No plain press on the canvas yet: the ⌘-click used to be measured from the last one (here none).
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    camera = "JSON.stringify(window.sbfsem.renderer.camera.position.toArray().map((v) => +v.toFixed(4)))"
+    before = js(c, 'window.sbfsem.moves.members().length')
+    for kind, b in (('mouseMoved', 0), ('mousePressed', 1), ('mouseReleased', 0)):
+        _mouse(c, kind, aim['x'], aim['y'], b, META)
+    c.settle(2)
+    one = js(c, 'window.sbfsem.moves.members()')
+    for kind, b in (('mouseMoved', 0), ('mousePressed', 1), ('mouseReleased', 0)):
+        _mouse(c, kind, aim['x'], aim['y'], b, META)
+    c.settle(2)
+    back = js(c, 'window.sbfsem.moves.members()')
+    # Which ring of a stack the readout names can follow the hover: one annotation, under the pointer.
+    picked = [i for i in one if i != plan['target']]
+    near = js(c, """((id, x, y) => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves;
+      const rec = window.sbfsem.state.neurons.get(%s);
+      const p = R.screenPoints(rec.key, m._positions(rec, m.cachedNodes(rec))).find((s) => s.id === id);
+      return p ? Math.hypot(p.x - x, p.y - y) : null; })(%s, %s, %s)""" % (q, json.dumps(picked[0] if picked else None),
+                                                       aim['x'], aim['y']))
+    r.check('a real ⌘-click adds the annotation under the pointer, a second takes it out',
+            before == 1 and len(one) == 2 and len(picked) == 1 and near is not None and near < 25
+            and back == [plan['target']], [before, one, back, aim['id'], near])
+    # b arms a box; a drag over the middle of the cell takes every annotation in it.
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('b')
+    armed = js(c, """({ armed: window.sbfsem.renderer.boxArmed,
+      on: document.querySelector('#move-panel .mv-box').classList.contains('on') })""")
+    r.check('b arms a box, and the panel\'s Box shows it', armed == {'armed': True, 'on': True}, armed)
+    xs = sorted(p['x'] for p in scr['pts'])
+    ys = sorted(p['y'] for p in scr['pts'])
+    # The middle half of where the annotations are, in whole pixels (a pointer's place arrives rounded).
+    a = (round(xs[len(xs) // 4]), round(ys[len(ys) // 4]))
+    b = (round(xs[3 * len(xs) // 4]), round(ys[3 * len(ys) // 4]))
+    # On the canvas and off the move panel (the hover readout follows the pointer, so it is not asked).
+    ends = js(c, """((a, b) => { const box = (e) => e.getBoundingClientRect();
+      const cv = box(window.sbfsem.renderer.webgl.domElement); const mp = box(document.getElementById('move-panel'));
+      const inside = (r, p) => p[0] >= r.left && p[0] <= r.right && p[1] >= r.top && p[1] <= r.bottom;
+      return [a, b].every((p) => inside(cv, p) && !inside(mp, p)); })(%s, %s)""" % (json.dumps(a), json.dumps(b)))
+    # Every annotation inside the box, those under the move panel too: a box takes what it encloses.
+    expected = sorted({p['id'] for p in js(c, SCREEN)['all'] if a[0] <= p['x'] <= b[0] and a[1] <= p['y'] <= b[1]}
+                      | {plan['target']})
+    cam0 = js(c, camera)
+    _drag(c, a, b)
+    got = js(c, """(() => { const m = window.sbfsem.moves; const R = window.sbfsem.renderer; const g = R.moveSets.get(%s);
+      return { members: m.members(), armed: R.boxArmed, box: !!document.querySelector('.move-box'),
+               rings: !!g && g.children.length > 0, selected: R.selection?.locationId ?? null,
+               count: document.querySelector('#move-panel .mv-count').textContent }; })()""" % q)
+    cam1 = js(c, camera)
+    r.check('the box\'s corners are on the canvas, off the move panel', ends, [a, b])
+    r.check('a box adds every annotation of the cell inside it, drawn as rings and counted',
+            got['members'] == expected and len(expected) >= 5 and got['rings']
+            and got['count'].startswith(f"Moving {len(expected)} annotations"), [len(got['members']), len(expected), got['count']])
+    r.check('the drag turned no view and let go of no selection; the box is gone and disarmed',
+            cam0 == cam1 and got['selected'] == plan['target'] and not got['armed'] and not got['box'],
+            [cam0, cam1, got['selected'], got['armed'], got['box']])
+    # An Alt box over the left part of it takes those out again.
+    mid = ((a[0] + b[0]) // 2, b[1])
+    out_ids = {p['id'] for p in js(c, SCREEN)['all'] if a[0] <= p['x'] <= mid[0] and a[1] <= p['y'] <= mid[1]}
+    out_ids.discard(plan['target'])
+    js(c, "document.querySelector('#move-panel .mv-box').click(); true")
+    _drag(c, a, mid, ALT)
+    after = js(c, 'window.sbfsem.moves.members()')
+    r.check('an Alt box takes out the annotations inside it, never the chosen one',
+            after == sorted(set(expected) - out_ids) and plan['target'] in after and len(out_ids) >= 1,
+            [len(after), len(expected), len(out_ids)])
+    # A step moves exactly the set, each by the same step.
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('ArrowRight')
+    moved = js(c, """(() => { const rec = window.sbfsem.state.neurons.get(%s); const set = rec.manualMoves?.[%s] || {};
+      return Object.entries(set).map(([id, mv]) => [Number(id), mv.dx]); })()""" % (q, json.dumps(plan['tag'])))
+    r.check('→ moves every annotation of the set by one step, and no other',
+            sorted(i for i, _ in moved) == after and all(abs(dx - 0.05) < 1e-9 for _, dx in moved), [len(moved), len(after)])
+    # Its section: a ⌘-click on a member takes it out; Clear picks takes back every pick.
+    sect = js(c, """(() => { const m = window.sbfsem.moves; const R = window.sbfsem.renderer; m.clearPicks(); m.setScope('section');
+      const all = m.members(); const other = all.find((id) => id !== %d);
+      const rec = window.sbfsem.state.neurons.get(%s); const n = m.cachedNodes(rec).find((x) => x.id === other);
+      R.onAdditiveClick({ kind: 'annotation', key: rec.key, locationId: other, point: n.xyz_um, section: n.z_section });
+      const less = m.members(); const cleared = !document.querySelector('#move-panel .mv-clear').disabled;
+      document.querySelector('#move-panel .mv-clear').click();
+      return { all: all.length, less: less.length, out: !less.includes(other), cleared, again: m.members().length }; })()"""
+               % (plan['target'], q))
+    r.check('in Its section a ⌘-click takes a member out; Clear picks puts it back',
+            sect['all'] == plan['n'] and sect['less'] == plan['n'] - 1 and sect['out'] and sect['cleared']
+            and sect['again'] == plan['n'], sect)
+    # Esc lets go of an armed box first, then leaves move mode.
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('b')
+    c.key('Escape')
+    esc1 = js(c, '({ armed: window.sbfsem.renderer.boxArmed, active: window.sbfsem.moves.active })')
+    r.check('Esc lets go of an armed box and stays in move mode', esc1 == {'armed': False, 'active': True}, esc1)
+    js(c, """(async () => { const rec = window.sbfsem.state.neurons.get(%s); rec.manualMoves = {};
+      await window.sbfsem.moves.stop({ apply: false }); })()""" % q, wait=True)
+
+
 def s_moveplane(c: Chrome, r: Report, ctx):
     r.start('moveplane: a move stays on its section, the skeleton follows it, the cell stays drawn through Apply')
     key = start(c, ctx)
@@ -1433,7 +1583,8 @@ def s_regswitch(c: Chrome, r: Report, ctx):
 SECTIONS = {
     'panel': s_panel, 'help': s_help, 'arrows': s_arrows, 'slice': s_slice, 'legend': s_legend,
     'rc1': s_rc1, 'compare': s_compare, 'layout': s_layout, 'focus': s_focus, 'moves': s_moves,
-    'slicecolors': s_slicecolors, 'moveset': s_moveset, 'moveplane': s_moveplane, 'regswitch': s_regswitch,
+    'slicecolors': s_slicecolors, 'moveset': s_moveset, 'movepick': s_movepick, 'moveplane': s_moveplane,
+    'regswitch': s_regswitch,
 }
 
 
