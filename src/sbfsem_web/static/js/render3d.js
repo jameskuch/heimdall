@@ -672,6 +672,14 @@ export class Renderer3D {
       }
       if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
       if (Math.hypot(e.clientX - tcX, e.clientY - tcY) > 5) return;
+      // A click on an error map's numbered pin is that pin's (2.146.0): it selects and lets go of nothing.
+      if (this.errorPins.size && this.onErrorPinClick) {
+        const pin = this.errorPinAt(e.clientX, e.clientY);
+        if (pin) {
+          if (e.detail <= 1) this.onErrorPinClick(pin.key, pin.index);
+          return;
+        }
+      }
       // In GraphApp ONE click selects, as MATLAB's GraphApp named the node a click
       // landed on (2026-10-22); the clicks after it in a double or triple click on the
       // same spot do nothing more.  A click on nothing lets go, as below.
@@ -705,6 +713,7 @@ export class Renderer3D {
     // pointer that stays (a wheel turn, a key, the end of a drag).  A drag moves
     // the view, not the pointer's place in it, so it waits for the drag's end.
     this.onHover = null;
+    this.onErrorPinClick = null; // (key, index): a click on a numbered pin (setErrorPins)
     // The app's cells as `nearestAnnotation` takes them, so a click's candidates can
     // follow the readout's pick (`candidatesAt`); null, and they keep their own rule.
     this.pickCells = null;
@@ -720,6 +729,14 @@ export class Renderer3D {
     this.webgl.domElement.addEventListener('pointermove', (e) => {
       hoverAt = { x: e.clientX, y: e.clientY };
       this._pointer = hoverAt;
+      // Over a numbered pin the pointer says it can be clicked.
+      if (this.errorPins.size || this._overPin) {
+        const over = e.buttons === 0 && !!this.onErrorPinClick && !!this.errorPinAt(e.clientX, e.clientY);
+        if (over !== !!this._overPin) {
+          this._overPin = over;
+          this.webgl.domElement.style.cursor = over ? 'pointer' : '';
+        }
+      }
       if (e.buttons === 0) hoverSoon();
     }, { signal });
     this.webgl.domElement.addEventListener('pointerleave', () => {
@@ -2409,8 +2426,8 @@ export class Renderer3D {
    * An error map's worst spots as numbered pins (errorpins.js): `pins` is `[{ xyz, text, color }]`,
    * µm in the cell's own frame, each a disc `size` pixels across in `color` with `text` on it, the
    * same size at every zoom and under either camera, drawn over everything so a pin inside a soma
-   * still shows.  Replaces the cell's pins; none takes them away.  Not picked: the legend's list
-   * is what flies to one.
+   * still shows.  Replaces the cell's pins; none takes them away.  A click on one is `onErrorPinClick(key, index)`
+   * (`errorPinAt`).
    */
   setErrorPins(key, pins, { size = 20 } = {}) {
     this.removeErrorPins(key);
@@ -2450,11 +2467,38 @@ export class Renderer3D {
       group.add(point);
     }
     group.userData.pins = pins.length;
+    group.userData.size = size;
     this._place(group, this._sourceOf(key));
     group.visible = !this._hiddenCells.has(key);
     this.renderLayer.add(group);
     this.errorPins.set(key, group);
     return group;
+  }
+
+  /**
+   * The numbered pin under a point of the window, or null: `{ key, index }`, index into the pins
+   * `setErrorPins` was given.  A pin is a disc of a fixed size on screen that no surface hides, so
+   * this is a distance on screen, never a ray; of two that overlap, the nearer to the eye.
+   */
+  errorPinAt(clientX, clientY) {
+    const rect = this.webgl.domElement.getBoundingClientRect();
+    const v = new THREE.Vector3();
+    let best = null;
+    for (const [key, group] of this.errorPins) {
+      if (!group.visible) continue;
+      group.updateMatrixWorld(true);
+      const reach = group.userData.size / 2 + 2;
+      group.children.forEach((point, index) => {
+        v.fromBufferAttribute(point.geometry.getAttribute('position'), 0)
+          .applyMatrix4(point.matrixWorld).project(this.camera);
+        if (v.z < -1 || v.z > 1) return;
+        const x = rect.left + ((v.x + 1) / 2) * rect.width;
+        const y = rect.top + ((1 - v.y) / 2) * rect.height;
+        if (Math.hypot(x - clientX, y - clientY) > reach) return;
+        if (!best || v.z < best.depth) best = { key, index, depth: v.z };
+      });
+    }
+    return best ? { key: best.key, index: best.index } : null;
   }
 
   removeErrorPins(key) {

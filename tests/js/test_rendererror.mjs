@@ -514,7 +514,7 @@ test('the ribbon draws a link that is too big only between annotated sections in
   assert.ok(Math.abs(plain.big[0] - plain.big[2]) < 0.1 && plain.big[3] <= 0.31, `agreeing, a faint line: ${plain.big}`);
 });
 
-test('Spots, in the legend, pins the worst spots on the cell and lists them; a row flies there; Between and Hide within are followed', async () => {
+test('Spots, in the legend, pins the worst spots on the cell and lists them; a row or a click on a pin flies there; Between and Hide within are followed', async () => {
   const { mesh, result } = meshAndResult();
   // Three spots: too big on the vertex between sections (vertex 2), too small at a rim, too big on a supported vertex.
   result.signed_spots = [
@@ -551,6 +551,14 @@ test('Spots, in the legend, pins the worst spots on the cell and lists them; a r
   assert.deepEqual(sent, [{ x: 1, y: 0, z: 0 }]);
   assert.deepEqual(flown, [['i:943', 1, 0, 0]]);
   assert.equal(g.spots.children[0].children[0].getAttribute('aria-current'), 'true');
+  // A click on a pin in the 3D view (the renderer names it by its place) is its row's click.
+  s.renderer.onErrorPinClick('i:943', 2);
+  assert.deepEqual(flown.at(-1), ['i:943', 0, 1, 0]);
+  assert.equal(g.spots.children[2].children[0].getAttribute('aria-current'), 'true');
+  assert.equal(g.spots.children[0].children[0].getAttribute('aria-current'), null);
+  s.renderer.onErrorPinClick('i:943', 9);
+  s.renderer.onErrorPinClick('i:none', 0);
+  assert.equal(flown.length, 2, 'a pin that is not there does nothing');
   // As error: the server's order, largest first, and the first pin is red.  Agreeing: it is left out, the rest renumbered, and the list says so.
   s.look.set({ spans: 'error' });
   assert.equal(s.renderer.pins.get('i:943')[0].color, '#db3838');

@@ -83,6 +83,8 @@ export class RenderErrorMap {
     // `locate(record, info)` shows an annotation clicked there in the 3D view.
     this.annotations = annotations;
     this.locate = locate;
+    // A click on a pin in the view is its row's click.
+    this.renderer.onErrorPinClick = (key, index) => this.goToPin(key, index);
     this.sectionOpen = false;   // the Section view, opened from the legend; not kept
     this.spotsOpen = false;     // the worst spots' pins and list, opened from the legend; not kept
     this.spotAt = null;         // the pin last flown to: { result, n }
@@ -228,6 +230,14 @@ export class RenderErrorMap {
     this._update();
   }
 
+  /** A pin clicked in the 3D view, by its place among the pins drawn: its row's click, and the row is brought into the list's view. */
+  goToPin(key, index) {
+    const pin = this.cells.get(key)?.pinsShown?.[index];
+    if (!pin) return;
+    this.goToSpot(key, pin);
+    this.legend?.spots.children?.[index]?.scrollIntoView?.({ block: 'nearest' });
+  }
+
   /** Fly to a pin; the Section view, when open, goes to its section there. */
   goToSpot(key, pin) {
     const cell = this.cells.get(key);
@@ -277,6 +287,7 @@ export class RenderErrorMap {
       })));
       this.renderer.setStyle(focus.key, { visible: focus.record.visible !== false });
       focus.pinsDrawn = drawn;
+      focus.pinsShown = found.pins;
     }
     if (!g) return;
     const listed = `${focus.key}|${drawn}|${at}`;
@@ -804,7 +815,7 @@ export class RenderErrorMap {
     const spotsButton = el('button', 'display-toggle spots-toggle', 'Spots ▸');
     spotsButton.type = 'button';
     this.help(spotsButton, 'The places that carry the most error, as numbered pins on the cell and a list here: up to '
-      + '10, largest first, no two of a side within 2 µm. A row flies to its pin. A pin on surface that lies between '
+      + '10, largest first, no two of a side within 2 µm. A row, or a click on the pin itself, flies to it. A pin on surface that lies between '
       + 'annotated sections is drawn as Display → Between draws that surface: in its own color, as error, or left out.');
     spotsButton.addEventListener('click', (e) => {
       e?.stopPropagation?.();

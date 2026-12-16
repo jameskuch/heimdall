@@ -4902,6 +4902,36 @@ def rendererror(c: Chrome, r: Report, ctx):
         const s = c.spots.find((x) => !x.between) || c.spots[0]; const w = R.toWorld(s.xyz, c.record.source);
         const t = R.controls.target; return Math.hypot(t.x - w[0], t.y - w[1], t.z - w[2]) < 0.05; }})()""", 30)
     flown = js(c, spots)
+    # 2.146.0: a click on a pin in the 3D view is its row's click.  The last pin, where no panel covers it.
+    pin_at = f"""(() => {{ const R = window.sbfsem.renderer; const g = R.errorPins.get({k});
+        const rect = R.webgl.domElement.getBoundingClientRect(); const out = [];
+        g.updateMatrixWorld(true);
+        g.children.forEach((p, i) => {{ const v = p.geometry.getAttribute('position');
+          const w = new p.position.constructor(v.getX(0), v.getY(0), v.getZ(0)).applyMatrix4(p.matrixWorld).project(R.camera);
+          const x = rect.left + (w.x + 1) / 2 * rect.width; const y = rect.top + (1 - w.y) / 2 * rect.height;
+          const top = document.elementFromPoint(x, y);
+          if (top === R.webgl.domElement && R.errorPinAt(x, y)?.index === i) out.push({{ i, x, y }}); }});
+        return out; }})()"""
+    js(c, "(() => { window.sbfsem.renderer.resetView(); return true; })()")
+    c.settle(3)
+    free = js(c, pin_at)
+    by_pin = None
+    if free:
+        target = free[-1]
+        c.send('Input.dispatchMouseEvent', type='mouseMoved', x=target['x'], y=target['y'], button='none', buttons=0)
+        c.settle(1)
+        cursor = js(c, "window.sbfsem.renderer.webgl.domElement.style.cursor")
+        click(target['x'], target['y'])
+        c.settle(1)
+        by_pin = js(c, f"""(() => {{ const E = {ERRMAP}; return {{ n: E.spotAt?.n ?? null,
+            current: document.querySelector('.render-error-legend .worst-spots [aria-current]')?.dataset.spot ?? null,
+            selection: !!window.sbfsem.renderer.selection }}; }})()""")
+        by_pin.update(cursor=cursor, want=target['i'] + 1)
+    r.check('a click on a pin in the 3D view is its row\'s click: the pointer turns to a hand over it, the click '
+            'marks that row and flies there, and selects nothing',
+            by_pin is not None and by_pin['cursor'] == 'pointer' and by_pin['n'] == by_pin['want']
+            and by_pin['current'] == str(by_pin['want']) and not by_pin['selection'],
+            {'free': free, 'by_pin': by_pin})
     click(*center("document.querySelector('.render-error-legend .section-toggle')"))
     click(*center("document.querySelector('.render-error-legend .spots-toggle')"))
     c.settle(1)

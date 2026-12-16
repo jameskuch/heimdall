@@ -4291,7 +4291,9 @@ sections says so and follows Display → Between: under *Own color* the spots on
 annotated sections are listed first and those between annotations after them in
 green; under *As error* they are listed by size; under *Agreeing* the ones
 between annotations are left out. Hide within leaves out the spots it hides. A
-pin is not clickable in the 3D view: use its row.
+click on a pin in the 3D view does what its row does (2.146.0): the pointer
+turns to a hand over a pin, and the click flies there, marks the row and
+selects nothing.
 
 ### Error maps: where a render and its annotations disagree
 

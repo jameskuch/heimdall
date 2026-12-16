@@ -90,6 +90,15 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.146.0 — 2026-12-16
+
+### The error map's numbered pins answer a click in the 3D view
+
+The user's request of 2026-12-16 ("Make the pins clickable in the 3D view"); 2.139.0 shipped them with only their rows to click.
+
+- **A click on a pin does what its row does**: it flies there, marks the row (scrolled into the list's view), and brings the section the spot lies on to the Section view when that is open. The pointer turns to a hand over a pin.
+- A pin is a disc of a fixed size that no surface hides, so the hit is a distance on screen (the disc plus 2 px), never a ray; of two pins that overlap, the one nearer the eye. The click selects nothing and lets go of nothing; a drag that starts on a pin still turns the view, and a click with a modifier key is left to what it did before.
+- `Renderer3D.errorPinAt` and `onErrorPinClick`, `RenderErrorMap.goToPin`. `tests/js/test_rendererror.mjs` 21 (the Spots case extended); `tools/check_app.py --only rendererror` 14 of 14 on c943 with a real mouse (one new: hand over the pin, the click marks its row and flies, nothing selected).
 ## 2.143.0 — 2026-12-16
 
 ### A long help in the render options' own window keeps its movie and scrolls
