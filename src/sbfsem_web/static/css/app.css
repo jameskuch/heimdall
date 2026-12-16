@@ -562,8 +562,11 @@ fieldset.groupbox legend {
    shows at every width, and the hint starts folded into it below the Spacious size
    tier (app.js initHintToggle; kept once a person opens or folds it). */
 .hint:not(.open) { display: none; }
+/* margin-left: auto keeps the "?" beside the hint it folds: the overlay spreads its items
+   (space-between), and since 2.90.0 the "?" is a third item at every width, so with room to
+   spare it sat alone halfway between the readout and the hint. */
 .hint-toggle {
-  display: block; flex: none; align-self: flex-start; pointer-events: auto;
+  display: block; flex: none; align-self: flex-start; pointer-events: auto; margin-left: auto;
   font-size: 12px; line-height: inherit; color: inherit; min-width: 24px;
   background: rgba(0,0,0,0.35); border: none; border-radius: 6px; padding: 4px 8px;
 }

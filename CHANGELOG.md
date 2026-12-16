@@ -80,6 +80,32 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.131.1 — 2026-12-16
+
+### The "?" of the mouse and keyboard hint sits beside the hint, and a full browser check no longer freezes its browser
+
+- **The "?" over the 3D view** (it folds the hint "drag orbit · p pivot here · …" away and opens it again)
+  sits right before the hint. Since 2.90.0 it shows at every width, and the overlay spreads its items, so
+  in a wide window with the hint open it sat alone halfway between the readout and the hint (the user's
+  report). Folded, it is at the right edge, as before. Measured at 2600, 2000 and 1000 px: 12 px before the
+  hint, nothing scrolling sideways.
+- **`tools/check_app.py` in full froze its headless Chrome** in three runs of four: the browser process
+  stopped answering, even on its own HTTP endpoint (at about 40 % CPU), and every section after it failed on
+  its first command. The check's key presses carried `nativeVirtualKeyCode` (a Windows key code), which Chrome
+  on macOS reads as a macOS key code: with it Escape, PageUp, PageDown and F4 each also opened Chrome's About
+  page (`chrome://settings/help`), and a run piled them up. `check_dropdowns.Chrome.key` no longer sends it;
+  the page gets the same events without it (all 20 keys the checks press, tested one by one).
+- The runner closes any window a section left open before the next one, and says which section left it.
+  If the browser stops answering anyway, a new one runs the rest of the sections, and what the old page threw
+  is still counted. `real_click` scrolls what it clicks into view, and says when the press would land on
+  something else. (2.127.0 had already fixed the start-up scripts piling up from one page load to the next.)
+- Full run on 2.127.0 with these: 861 of 862 in 18 min, no freeze, no window left open. The one miss is in
+  `placement`, under another session's browser check: the status line said "ready" where it should say why a
+  scale of 0 was refused. `--only placement` on 2.131.0 passes 20 of 20, twice. Display & context writes that
+  refusal on the status line without holding it, so a request that ends just then puts "ready" over it.
+  `check_renderer.py --only undo` (12), `check_contextmenu.py --only markers` (18) and `check_renderdock.py`
+  (54) pass with the key change.
+
 ## 2.131.0 — 2026-12-16
 
 ### A render, Look or Remembered render deleted while the server was out of reach stays deleted

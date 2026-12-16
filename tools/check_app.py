@@ -1268,10 +1268,21 @@ TIERS_AT = {(1024, 560): 'compact', (1190, 620): 'compact', (1280, 560): 'compac
 
 def real_click(c: Chrome, expr: str) -> None:
     """A click of the mouse on what `expr` names (a gesture, which window.open needs), once it holds still:
-    since 2.118.0 a panel's ↩ is on the status line, after its text."""
+    since 2.118.0 a panel's ↩ is on the status line, after its text.
+
+    It is scrolled into view first: a press off the viewport reaches nothing.  A press that would land on
+    something else is said on the output, so a check that fails after it says why."""
+    js(c, f"({expr}).scrollIntoView({{ block: 'nearest', inline: 'nearest' }})")
     steady(c, expr, interval=0.15)
-    x, y = js(c, f"(() => {{ const b = ({expr}).getBoundingClientRect(); return [b.left + b.width / 2, "
-                 f"b.top + b.height / 2]; }})()")
+    spot = js(c, f"""(() => {{ const el = ({expr});
+        const b = el.getBoundingClientRect(); const x = b.left + b.width / 2, y = b.top + b.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return {{ x, y, on: !!hit && (hit === el || el.contains(hit)),
+                  hit: hit ? hit.tagName + (hit.id ? '#' + hit.id : '') + (hit.className && typeof hit.className
+                    === 'string' ? '.' + hit.className.trim().split(/\\s+/).join('.') : '') : null }}; }})()""")
+    x, y = spot['x'], spot['y']
+    if not spot['on']:
+        print(f'  note: a real click on {expr[:90]} lands on {spot["hit"]} at ({x:.0f}, {y:.0f})', flush=True)
     for kind, b in (('mouseMoved', 0), ('mousePressed', 1), ('mouseReleased', 0)):
         c.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left', buttons=b, clickCount=1)
         time.sleep(0.03)
@@ -9371,28 +9382,48 @@ def main() -> int:
     wanted = [s for s in SECTIONS if s in set((args.only or ','.join(SECTIONS)).split(','))]
     report = Report(args.verbose)
     chrome = find_chrome(args.chrome)
-    if args.launch_real_viking:
-        # "Always allow" for the server's origin, as a person who has ticked it has: with the question
-        # open, headless Chrome on macOS takes no more input (the Viking section needs a real click).
-        origin = '{0.scheme}://{0.netloc}'.format(urllib.parse.urlsplit(args.url))
-        page = Chrome(chrome, 1440, 900, preferences={'protocol_handler': {
-            'allowed_origin_protocol_pairs': {origin: dict.fromkeys(REAL_SCHEMES, True)}}})
-    else:
-        page = Chrome(chrome, 1440, 900)     # no "Always allow": see REAL_SCHEMES
+    def start() -> Chrome:
+        if args.launch_real_viking:
+            # "Always allow" for the server's origin, as a person who has ticked it has: with the question
+            # open, headless Chrome on macOS takes no more input (the Viking section needs a real click).
+            origin = '{0.scheme}://{0.netloc}'.format(urllib.parse.urlsplit(args.url))
+            fresh = Chrome(chrome, 1440, 900, preferences={'protocol_handler': {
+                'allowed_origin_protocol_pairs': {origin: dict.fromkeys(REAL_SCHEMES, True)}}})
+        else:
+            fresh = Chrome(chrome, 1440, 900)     # no "Always allow": see REAL_SCHEMES
+            fresh.send('Page.addScriptToEvaluateOnNewDocument', source=REAL_LAUNCH_GUARD)
+        return fresh
+
+    page = start()
+    events: list[dict] = []         # a page replaced after it stopped answering keeps its say
     try:
-        if not args.launch_real_viking:     # the guard, in every document from here on
-            page.send('Page.addScriptToEvaluateOnNewDocument', source=REAL_LAUNCH_GUARD)
         for name in wanted:
             try:
                 SECTIONS[name](page, report, args)
             except Exception as error:  # noqa: BLE001 - a script error is a failed check, the rest still run
                 report.check(f'the {name} section ran to its end', False,
                              f'{type(error).__name__}: {str(error)[:400]}')
-            finally:        # the next section starts at the size every one has always had
-                with suppress(Exception):
-                    page.emulate('mac', 1440, 900)
+            finally:
+                if not page.answers():
+                    # The browser stopped answering altogether (the browser process, not the page) in three
+                    # full runs of 2026-12-16, with Chrome's About pages piled up (check_dropdowns' key()).
+                    # Every section after it then failed on its first command; a new browser runs them.
+                    print(f'  note: the browser stopped answering in the {name} section; a new one runs the rest',
+                          flush=True)
+                    events += page.events
+                    page.close()
+                    page = start()
+                else:
+                    # A window a section left open (a panel's, a launch tab, Chrome's own) is closed before the next.
+                    with suppress(Exception):
+                        left = page.close_other_windows()
+                        if left:
+                            print(f'  note: the {name} section left {len(left)} window(s) open, closed: {left}',
+                                  flush=True)
+                    with suppress(Exception):       # the next section starts at the size every one has had
+                        page.emulate('mac', 1440, 900)
         report.start('the page')
-        details = [e['params']['exceptionDetails'] for e in page.events
+        details = [e['params']['exceptionDetails'] for e in events + page.events
                    if e.get('method') == 'Runtime.exceptionThrown']
         # What was thrown and where, not only "Uncaught".
         thrown = [' '.join(filter(None, [d.get('text', ''), (d.get('exception') or {}).get('description', '')[:200],

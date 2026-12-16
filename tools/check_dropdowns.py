@@ -217,6 +217,7 @@ class Chrome:
         if not page:
             self.close()
             sys.exit('Chrome did not start')
+        self.port, self.target = port, page['id']     # the browser's HTTP endpoint, and this page's target
         self._connection = connect(page['webSocketDebuggerUrl'], max_size=2 ** 27)
         self.ws = self._connection.__enter__()
         self._id = 0
@@ -316,6 +317,8 @@ class Chrome:
 
     def close(self):
         """Stop the browser and delete its profile; safe to call twice, and on a half-started one."""
+        if self.proc is not None and not self.answers():
+            self.proc.kill()        # stopped answering: Browser.close would wait out its minute
         with suppress(Exception):
             self.send('Browser.close')
         with suppress(Exception):
@@ -331,6 +334,27 @@ class Chrome:
         shutil.rmtree(self.profile, ignore_errors=True)
         with suppress(ValueError):
             _LIVE.remove(self)
+
+    def answers(self) -> bool:
+        """Whether the browser still answers on its own HTTP endpoint (not this page's connection)."""
+        port = getattr(self, 'port', None)
+        if port is None:
+            return False
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{port}/json/version', timeout=5):
+                return True
+        except Exception:  # noqa: BLE001 - a refused, reset or timed-out request all mean no
+            return False
+
+    def close_other_windows(self) -> list[str]:
+        """Close every page of this browser but its own (windows a section opened); their addresses."""
+        with urllib.request.urlopen(f'http://127.0.0.1:{self.port}/json/list', timeout=5) as reply:
+            others = [t for t in json.load(reply) if t.get('type') == 'page' and t.get('id') != self.target]
+        for target in others:
+            with suppress(Exception), urllib.request.urlopen(
+                    f'http://127.0.0.1:{self.port}/json/close/{target["id"]}', timeout=5):
+                pass
+        return [t.get('url', '')[:80] for t in others]
 
     # input -------------------------------------------------------------------------
     def move(self, x: float, y: float, buttons: int = 0):
@@ -361,8 +385,11 @@ class Chrome:
         text = {'Enter': '\r', ' ': ' '}.get(name, name if len(name) == 1 else '')
         if mods & (ALT | CTRL | META):
             text = ''
-        base = {'key': name, 'code': code, 'windowsVirtualKeyCode': vk, 'nativeVirtualKeyCode': vk,
-                'modifiers': mods}
+        # No nativeVirtualKeyCode: Chrome on macOS reads it as a macOS key code, and with it Escape, PageUp,
+        # PageDown and F4 each also opened Chrome's About page (chrome://settings/help).  A full check_app run
+        # piled them up, and its browser stopped answering in three runs of four, none once they were closed
+        # (2026-12-16).  The page gets the same events without it (all 20 keys the checks press).
+        base = {'key': name, 'code': code, 'windowsVirtualKeyCode': vk, 'modifiers': mods}
         self.send('Input.dispatchKeyEvent', type='keyDown' if text else 'rawKeyDown',
                   text=text, unmodifiedText=text, autoRepeat=repeat, **base)
         self.send('Input.dispatchKeyEvent', type='keyUp', **base)
