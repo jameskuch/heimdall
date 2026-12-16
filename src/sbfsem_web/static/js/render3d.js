@@ -441,6 +441,8 @@ export class Renderer3D {
     this.moveArrows = new Map(); // key -> a cell's manual moves, an arrow each (setMoveArrows)
     this.moveSets = new Map();   // key -> the rings of what a manual step moves (setMoveSet)
     this.damaged = new Map();    // key -> where the cell crosses a damaged section (setDamaged)
+    this.errorRibbons = new Map(); // key -> an error map along the skeleton, a set width on screen (setErrorRibbon)
+    this._quietCells = new Set(); // keys whose rings and annotation wireframe are put away (setQuiet)
     // key -> the cell as GraphApp draws it (setGraphCell): one group of the skeleton,
     // rings, a dot per annotation, the flagged annotations and the synapses.
     this.graphs = new Map();
@@ -1318,6 +1320,7 @@ export class Renderer3D {
     this._place(object, this._sourceOf(key));
     this.renderLayer.add(object);
     this.discs.set(key, object);
+    this._applyQuiet(key);
     this._reachDirty = true;
     this._applyZHide(key);
     this._refreshBounds(this.discs, key);
@@ -1674,6 +1677,7 @@ export class Renderer3D {
     this._place(object, this._sourceOf(key));
     this.renderLayer.add(object);
     this.annoWires.set(key, object);
+    this._applyQuiet(key);
     this._reachDirty = true;
     this._applyZHide(key);
     this._refreshBounds(this.annoWires, key);
@@ -2265,6 +2269,99 @@ export class Renderer3D {
   }
 
   /**
+   * An error map along the cell's skeleton (errorribbon.js): `positions`, six numbers a link in
+   * the key's frame, each link `width` screen pixels wide whatever the zoom, in its own color
+   * (`rgba`, four numbers a link: linear light and an opacity), over a dark line `stroke` pixels
+   * wider on each side so it reads on any background.  Drawn in the buffer's order, through the
+   * cell's own surface only, never picked, and no part of the scene's bounds.  Follows the cell's
+   * visibility, volume offset and Z range; `recolorErrorRibbon` rewrites the colors in place.
+   */
+  setErrorRibbon(key, positions, rgba, { width = 5, stroke = 1 } = {}) {
+    this.removeErrorRibbon(key);
+    const n = Math.floor((positions?.length ?? 0) / 6);
+    if (!n || rgba?.length !== n * 4) return null;
+    const buffers = fatSegments(positions);
+    const V = SEGMENT_FAT_VERTS;
+    const group = new THREE.Group();
+    group.name = key;
+    const make = (px, order) => {
+      const object = wideLines({ ...buffers, color: new Float32Array(buffers.position.length) }, 'rims');
+      object.raycast = () => {};
+      object.userData.role = 'errorRibbon';
+      object.userData.setWidth(px);
+      object.material.depthTest = false;
+      object.material.depthWrite = false;
+      seeThroughOwn(object.material, true);
+      object.renderOrder = order;
+      group.add(object);
+      return object;
+    };
+    const under = stroke > 0 ? make(width + 2 * stroke, 6) : null;
+    const over = make(width, 7);
+    const write = (colors) => {
+      if (!colors || colors.length !== n * 4) return false;
+      for (const object of [under, over]) {
+        if (!object) continue;
+        const rgb = object.geometry.getAttribute('lineColor');
+        const alpha = object.geometry.getAttribute('lineAlpha');
+        for (let i = 0; i < n; i += 1) {
+          for (let v = 0; v < V; v += 1) {
+            const c = i * V + v;
+            if (object === over) {
+              rgb.array[3 * c] = colors[4 * i]; rgb.array[3 * c + 1] = colors[4 * i + 1]; rgb.array[3 * c + 2] = colors[4 * i + 2];
+              alpha.array[c] = colors[4 * i + 3];
+            } else {
+              // The dark line under it: black, as strong as the color it sets off.
+              rgb.array[3 * c] = 0; rgb.array[3 * c + 1] = 0; rgb.array[3 * c + 2] = 0;
+              alpha.array[c] = 0.7 * colors[4 * i + 3];
+            }
+          }
+        }
+        rgb.needsUpdate = true;
+        alpha.needsUpdate = true;
+      }
+      return true;
+    };
+    write(rgba);
+    group.userData.recolor = write;
+    group.userData.links = n;
+    group.userData.width = width;
+    this._place(group, this._sourceOf(key));
+    group.visible = !this._hiddenCells.has(key);
+    this.renderLayer.add(group);
+    this.errorRibbons.set(key, group);
+    this._applyZHide(key);
+    return group;
+  }
+
+  /** As recolorRims, for a ribbon `setErrorRibbon` drew: false when there is none, or another count. */
+  recolorErrorRibbon(key, rgba) {
+    const write = this.errorRibbons.get(key)?.userData.recolor;
+    return typeof write === 'function' ? write(rgba) : false;
+  }
+
+  removeErrorRibbon(key) { this._dispose(this.errorRibbons, key); }
+
+  /**
+   * Put a cell's annotation rings and annotation wireframe away (`on`) or back, without taking
+   * them from the scene: an error map's quiet look, which leaves the cell's own settings as they
+   * are.  Kept for rings and a wireframe drawn later, and through a change of visibility.
+   */
+  setQuiet(key, on) {
+    if (on) this._quietCells.add(key);
+    else this._quietCells.delete(key);
+    this._applyQuiet(key);
+  }
+
+  _applyQuiet(key) {
+    const shown = !this._hiddenCells.has(key) && !this._quietCells.has(key);
+    for (const map of [this.discs, this.annoWires]) {
+      const object = map.get(key);
+      if (object) object.visible = shown;
+    }
+  }
+
+  /**
    * Line segments, one pixel wide (WebGL ignores line width) and never picked:
    * an intersection line, an iso-line, an arrow per correction.  `segments` is
    * flat, six numbers a segment (x0 y0 z0 x1 y1 z1) in the key's volume
@@ -2527,7 +2624,8 @@ export class Renderer3D {
    */
   _cellLayers() {
     return [this.meshes, this.skeletons, this.synapses, this.discs, this.annoWires,
-      this.shifts, this.points, this.lines, this.moveArrows, this.moveSets, this.damaged, this.graphs];
+      this.shifts, this.points, this.lines, this.moveArrows, this.moveSets, this.damaged, this.errorRibbons,
+      this.graphs];
   }
 
   removeAll(key) {
@@ -2540,6 +2638,8 @@ export class Renderer3D {
     this.removeMoveArrows(key);
     this._dispose(this.moveSets, key);
     this.removeDamaged(key);
+    this.removeErrorRibbon(key);
+    this._quietCells.delete(key);
     this.removePoints(key);
     this.removeLines(key);
     this.removeGraphCell(key);
@@ -2873,6 +2973,7 @@ export class Renderer3D {
     if (recompute) {
       if (visible) this._hiddenCells.delete(key);
       else this._hiddenCells.add(key);
+      this._applyQuiet(key);
       // The selection highlight is drawn from the cell's layers, so it goes
       // and comes with them.
       this._syncHighlightVisibility(key);

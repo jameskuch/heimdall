@@ -35,12 +35,26 @@ export const ERROR_DISPLAY = Object.freeze({
   // surface's opacity, and how it is drawn.
   smallColor: '#3b73eb', agreeColor: '#d9dee6', bigColor: '#db3838',
   opacity: 1, fill: 'solid', lighting: 'lit',
+  // The error along the skeleton, a set width on screen (errorribbon.js), and the cell's rings and
+  // annotation wireframe put away while it shows its map.  The 3D render's maps only; off to start.
+  ribbon: false, ribbonWidth: 5, ribbonStat: 'mean', quiet: false,
+});
+
+/**
+ * The overview look: what the Display panel's Overview button sets, for a map read at a whole-cell
+ * zoom.  The ribbon on, the cell's rings and annotation wireframe and the rims put away, the
+ * agreeing surface a neutral gray solid enough to be the cell's body, and orange against cyan,
+ * which no annotation color sits between.
+ */
+export const OVERVIEW_LOOK = Object.freeze({
+  ribbon: true, ribbonWidth: 5, quiet: true, rims: false,
+  smallColor: '#19c3e6', agreeColor: '#59606b', bigColor: '#ff8a1f', agree: 0.5,
 });
 
 /** Each number's range and the step it is kept to: [low, high, step]. */
 export const ERROR_DISPLAY_RANGES = Object.freeze({
   agree: [0, 1, 0.005], solidAt: [0.05, 1, 0.01], ghost: [0, 0.5, 0.005], rimSize: [1, 10, 1],
-  rimStroke: [0, 4, 0.5], opacity: [0.05, 1, 0.05],
+  rimStroke: [0, 4, 0.5], opacity: [0.05, 1, 0.05], ribbonWidth: [2, 12, 1],
 });
 
 /** Surface: drawn filled, as its wireframe in the error's colors, or both. */
@@ -82,6 +96,10 @@ export function normalizeErrorDisplay(raw) {
     opacity: displayNumber('opacity', r.opacity),
     fill: FILLS.includes(r.fill) ? r.fill : 'solid',
     lighting: r.lighting === 'flat' ? 'flat' : 'lit',
+    ribbon: bool(r.ribbon, false),
+    ribbonWidth: displayNumber('ribbonWidth', r.ribbonWidth),
+    ribbonStat: r.ribbonStat === 'worst' ? 'worst' : 'mean',
+    quiet: bool(r.quiet, false),
   });
 }
 
@@ -362,7 +380,7 @@ const el = (tag, className = '', text = undefined) => {
  * called with what was set, `onToggle()` when the button is pressed; `help(node, text)` gives a
  * control its hover help.  `syncDisplayPanel` shows it and its values.
  */
-export function displayPanel({ kind = 'error', onChange, onToggle, help = (node) => node } = {}) {
+export function displayPanel({ kind = 'error', onChange, onToggle, help = (node) => node, overview = false } = {}) {
   const ui = { kind, root: el('div', 'error-display'), values: {}, names: {} };
   ui.root.hidden = true;
   ui.button = el('button', 'display-toggle');
@@ -498,6 +516,39 @@ export function displayPanel({ kind = 'error', onChange, onToggle, help = (node)
       'Color the rims by their error, or all in one color'),
     swatch('rimColor', 'The rims\' one color', { rimPaint: 'fixed' }));
   }
+  if (kind === 'error' && overview) {
+    const check = (key, label) => {
+      const input = el('input');
+      input.type = 'checkbox';
+      input.setAttribute('aria-label', label);
+      input.addEventListener('change', () => onChange?.({ [key]: input.checked }));
+      ui.values[key] = { input };
+      return input;
+    };
+    row('Ribbon', 'The error along the cell\'s skeleton, this many screen pixels wide at every zoom: each link in '
+      + 'the color of the error measured beside it, on the surface or at the annotations\' rims, too big or '
+      + 'too small, whichever is farther off. It shows where a whole cell is wrong when its dendrites are too thin '
+      + 'on the screen for the painted surface to read. A link that agrees stays a faint line.',
+    check('ribbon', 'Draw the error along the skeleton'),
+    ...slider('ribbonWidth', 1, (v) => `${v} px`, 'Width of the error ribbon, in pixels'));
+    row('Ribbon by', 'Mean: each link by the mean error beside it on its farther side, what the surface there is '
+      + 'like. Worst: by the single farthest point beside it, which finds every bad spot but colors most of a '
+      + 'cell (on Inferior Monkey c1178, over a third of the links solid).',
+    ...choice('ribbonStat', [['mean', 'Mean'], ['worst', 'Worst']],
+      'Color each link by the mean error beside it, or by the worst'));
+    row('Quiet', 'While a cell shows its error map, put its annotation rings and annotation wireframe away, so '
+      + 'their color is not read as error. The cell\'s own settings are left as they are.',
+    check('quiet', 'Put the rings and the annotation wireframe away while the error map shows'));
+    const preset = el('button', 'choice', 'Overview look');
+    preset.type = 'button';
+    help(preset, 'Set the map for a whole-cell view: the ribbon on, the rings, annotation wireframe and rims put '
+      + 'away, the agreeing surface a neutral gray, and orange (too big) against cyan (too small). Reset goes back.');
+    preset.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      onChange?.({ ...OVERVIEW_LOOK });
+    });
+    row('Preset', 'A look set in one press.', preset);
+  }
   const reset = el('button', 'reset', 'Reset');
   reset.type = 'button';
   help(reset, 'Back to the look the error map starts with.');
@@ -549,6 +600,8 @@ export function syncDisplayPanel(ui, look, { open = false, tolerance = null } = 
   const gap = ui.values.tolerance?.buttons.find((b) => b.dataset.value === 'auto');
   if (gap) gap.textContent = tolerance > 0 ? `±${fmtTol(tolerance)} µm` : 'Gap';
   for (const key of ['rimSize', 'rimStroke']) if (ui.values[key]) ui.values[key].input.disabled = !look.rims;
+  if (ui.values.ribbonWidth) ui.values.ribbonWidth.input.disabled = !look.ribbon;
+  for (const b of ui.values.ribbonStat?.buttons ?? []) b.disabled = !look.ribbon;
   // A dot has a size, a line a width.
   if (ui.names?.Size) ui.names.Size.textContent = look.rimStyle === 'line' ? 'Width' : 'Size';
   for (const b of ui.values.rimStyle?.buttons ?? []) b.disabled = !look.rims;

@@ -19,6 +19,7 @@ import {
   displayPanel, errorLook, legendBrief, legendMiddle, legendStage, legendStats, lookGradient, lookPaint, overallError,
   rimPaint, rimStyleOf, rimsRedrawn, stageControls, surfaceRedrawn, syncDisplayPanel, syncStage,
 } from './errorlook.js';
+import { ribbonAlpha, ribbonOf, ribbonValues, skeletonLinks } from './errorribbon.js';
 
 /** Hide within's slider: steps from 0 to the scale. */
 export const THRESHOLD_STEPS = 200;
@@ -63,13 +64,15 @@ const el = (tag, className = '', text = undefined) => {
 
 export class RenderErrorMap {
   constructor({
-    renderer, host, measure, draw, onChange = () => {}, look = null, storage = null,
+    renderer, host, measure, draw, onChange = () => {}, look = null, storage = null, skeleton = null,
     help = (node, text) => { node.dataset.help = text; return node; }, label = (record) => `c${record.id}`,
   } = {}) {
     this.renderer = renderer;
     this.host = host;
     this.measure = measure;
     this.draw = draw;
+    // `skeleton(record)` resolves with the cell's skeleton (`{ segments: [{ points_um }] }`): the ribbon's links.
+    this.skeleton = skeleton;
     this.onChange = onChange;
     this.help = help;
     this.label = label;
@@ -141,6 +144,7 @@ export class RenderErrorMap {
     if (!cell) return;
     this._stop(cell);
     this.renderer.removePoints(key);
+    this._unribbon(cell);
     this.cells.delete(key);
     if (this.focus === key) this.focus = null;
     this._paintAll();
@@ -347,7 +351,53 @@ export class RenderErrorMap {
       redrawRims = true;
     }
     this._rims(cell, b.rims, redrawRims);
+    this._ribbon(cell, scale);
     cell.paintedScale = scale;
+  }
+
+  /**
+   * The cell's ribbon as the look says (Display → Ribbon), and its rings put away or back (Quiet).
+   * The links' errors are worked out once a measurement (the skeleton asked for then), and only
+   * colored again after.
+   */
+  _ribbon(cell, scale) {
+    const look = this.look.get();
+    this.renderer.setQuiet?.(cell.key, !!look.quiet);
+    if (!look.ribbon || !this.skeleton || !this.renderer.setErrorRibbon) {
+      this.renderer.removeErrorRibbon?.(cell.key);
+      cell.ribbonDrawn = null;
+      return;
+    }
+    const dev = cell.result;
+    if (cell.ribbonOf !== dev) {
+      cell.ribbonOf = dev;
+      cell.ribbon = null;
+      cell.ribbonDrawn = null;
+      const mesh = cell.mesh;
+      Promise.resolve(this.skeleton(cell.record)).then((skeleton) => {
+        if (cell.result !== dev || cell.mesh !== mesh || !this.cells.has(cell.key)) return;
+        const sets = [{ xyz: mesh.vertices, values: dev.vertex_signed_um }];
+        if (dev.rim_signed_um?.length && dev.rim_xyz?.length) sets.push({ xyz: dev.rim_xyz, values: dev.rim_signed_um });
+        cell.ribbon = ribbonOf(skeletonLinks(skeleton), sets);
+        if (this._wants(cell) && cell.painted) this._ribbon(cell, this.scale());
+      }).catch(() => { cell.ribbon = null; });
+      return;
+    }
+    const ribbon = cell.ribbon;
+    if (!ribbon?.n) return;
+    cell.ribbonValues = ribbonValues(ribbon, cell.ribbonValues, look.ribbonStat);
+    cell.buffers.ribbon = ribbonAlpha(lookPaint(cell.ribbonValues, scale, cell.buffers.ribbon, this._options(cell), look));
+    const style = `${look.ribbonWidth}`;
+    if (cell.ribbonDrawn === style && this.renderer.recolorErrorRibbon(cell.key, cell.buffers.ribbon)) return;
+    this.renderer.setErrorRibbon(cell.key, ribbon.positions, cell.buffers.ribbon, { width: look.ribbonWidth });
+    this.renderer.setStyle(cell.key, { visible: cell.record.visible !== false });
+    cell.ribbonDrawn = style;
+  }
+
+  _unribbon(cell) {
+    this.renderer.removeErrorRibbon?.(cell.key);
+    this.renderer.setQuiet?.(cell.key, false);
+    cell.ribbonDrawn = null;
   }
 
   _rims(cell, rgba, redraw) {
@@ -368,6 +418,7 @@ export class RenderErrorMap {
   _plain(cell) {
     this.renderer.removePoints(cell.key);
     cell.rimsDrawn = false;
+    this._unribbon(cell);
     if (cell.painted && cell.mesh) this.draw(cell.record, cell.mesh, null, this.look.get());
     cell.painted = false;
   }
@@ -440,7 +491,7 @@ export class RenderErrorMap {
     slider.addEventListener('input', () => this.setThreshold(Number(slider.value) / THRESHOLD_STEPS * this.scale()));
     within.append(word, slider, out);
     const display = displayPanel({
-      kind: 'error', help: this.help,
+      kind: 'error', help: this.help, overview: !!this.skeleton,
       onChange: (patch) => this.look.set(patch),
       onToggle: () => this.setDisplayOpen(!this.displayOpen),
     });

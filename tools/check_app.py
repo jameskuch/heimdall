@@ -4612,6 +4612,34 @@ def rendererror(c: Chrome, r: Report, ctx):
             'without measuring it again',
             plain['size'] is None and plain['rims'] is None and off_legend and again['size'] == 4
             and again['rims'] and asked_after == asked, {'plain': plain, 'again': again, 'asked': [asked, asked_after]})
+    # 2.120.0: the Display panel's Overview look draws the error along the skeleton and puts the rings away.
+    js(c, f"{ERRMAP}.setStage('full'); {ERRMAP}.setDisplayOpen(true)")
+    c.settle(1)
+    ribbon = f"""(() => {{ const R = window.sbfsem.renderer; const g = R.errorRibbons.get({k});
+        const look = {ERRMAP}.look.get(); const d = R.discs.get({k});
+        let orange = 0;
+        const over = g?.children[g.children.length - 1]; const a = over?.geometry.getAttribute('lineColor');
+        if (a) for (let i = 0; i < a.count; i += 1) if (a.array[3 * i] > a.array[3 * i + 2] + 0.3) orange += 1;
+        return {{ links: g?.userData.links ?? 0, parts: g?.children.length ?? 0, width: g?.userData.width ?? null,
+          orange, quiet: R._quietCells.has({k}), discs: d ? d.visible : null, rims: !!R.points.get({k}),
+          ribbon: look.ribbon, big: look.bigColor }}; }})()"""
+    before = js(c, ribbon)
+    js(c, f"window.sbfsem.renderer.setDiscs({k}, [{{ id: 1, xyz_um: [0, 0, 0], radius_um: 1, z: 1 }}], {{}})")
+    click(*center(f"[...{panel}.querySelectorAll('button')].find((b) => b.textContent === 'Overview look')"))
+    c.wait_for(f"!!window.sbfsem.renderer.errorRibbons.get({k})", 20)
+    c.settle(1)
+    overview = js(c, ribbon)
+    click(*center(f"{panel}.querySelector('button.reset')"))
+    c.settle(1)
+    back = js(c, ribbon)
+    js(c, f"window.sbfsem.renderer.removeDiscs({k})")
+    r.check('Overview look draws the error along the skeleton, a line under a line 5 px wide with links too big in '
+            'orange, puts the cell\'s rings and the rims away; Reset takes the ribbon away and brings them back',
+            before['links'] == 0 and not before['quiet']
+            and overview['links'] > 10 and overview['parts'] == 2 and overview['width'] == 5 and overview['orange'] > 0
+            and overview['quiet'] and overview['discs'] is not True and not overview['rims'] and overview['big'] == '#ff8a1f'
+            and back['links'] == 0 and not back['quiet'] and back['rims'] and not back['ribbon'],
+            {'before': before, 'overview': overview, 'back': back})
     js(c, f"{COMPARE}.setErrorDisplay({{ colors: 'side', agree: 0.125, solidAt: 0.5, ghost: 0.04, tolerance: 'auto', "
           f"rims: true, rimSize: 3, rimStyle: 'dots', rimStroke: 0, rimPaint: 'error' }}); {ERRMAP}.setThreshold(0); "
           f"{ERRMAP}.setStage('brief')")

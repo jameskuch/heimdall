@@ -809,6 +809,7 @@ async function boot() {
       }
     },
     draw: drawErrorSurface,
+    skeleton: (record) => askSkeleton(record),
     onChange: () => renderNeuronListWhenIdle(),
     storage: (() => { try { return localStorage; } catch { return null; } })(),
     help: (node, text) => setHelp(node, text),

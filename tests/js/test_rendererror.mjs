@@ -54,6 +54,11 @@ function fakeRenderer() {
     recolorRims(key, rgba) { r.calls.push(['recolorRims', key]); const o = r.rims.get(key); if (!o) return false; o.rgba = rgba; return true; },
     removePoints(key) { r.calls.push(['removePoints', key]); r.rims.delete(key); },
     setStyle(key, style) { r.calls.push(['setStyle', key, style.visible]); },
+    ribbons: new Map(), quiet: new Set(),
+    setErrorRibbon(key, positions, rgba, opts) { r.calls.push(['setErrorRibbon', key, opts.width]); r.ribbons.set(key, { positions, rgba }); return {}; },
+    recolorErrorRibbon(key, rgba) { r.calls.push(['recolorErrorRibbon', key]); const o = r.ribbons.get(key); if (!o) return false; o.rgba = rgba; return true; },
+    removeErrorRibbon(key) { r.ribbons.delete(key); },
+    setQuiet(key, on) { if (on) r.quiet.add(key); else r.quiet.delete(key); },
   };
   return r;
 }
@@ -77,7 +82,7 @@ function meshAndResult(id = 'm1') {
   return { mesh, result };
 }
 
-function setup({ result = null, fail = null, storage = memoryStore() } = {}) {
+function setup({ result = null, fail = null, storage = memoryStore(), skeleton = null } = {}) {
   const renderer = fakeRenderer();
   const host = new FakeEl('div');
   const draws = [];
@@ -85,7 +90,7 @@ function setup({ result = null, fail = null, storage = memoryStore() } = {}) {
   const look = new L.LookStore(null);
   let resolve = null;
   const map = new E.RenderErrorMap({
-    renderer, host, look, storage,
+    renderer, host, look, storage, skeleton,
     measure: (record, options, { signal }) => {
       asked.push({ record, options, signal });
       if (fail) return Promise.reject(fail);
@@ -378,6 +383,50 @@ test('Display → Surface and Lighting draw the surface again with the look; col
   const rgba = s.renderer.painted.get('i:943');
   assert.deepEqual([rgba[8], rgba[9], rgba[10]], [0, 1, 0], 'too big in the color picked');
   assert.match(s.map.legend.bar.style.background, /rgba\(0,255,0,0\.5\) 100%/);
+});
+
+test('Display → Ribbon draws the error along the skeleton, colors it in place, and Quiet puts the rings away', async () => {
+  const { mesh, result } = meshAndResult();
+  // The four vertices beside two links: the first link's worst is 0.4 too big, the second's 0.3 too small.
+  mesh.vertices = Float32Array.from([1, 0, 0, 2, 0, 0, 3, 0, 0, 13, 0, 0]);
+  const asked = [];
+  const s = setup({
+    result,
+    skeleton: (record) => { asked.push(record.key); return Promise.resolve({ segments: [{ points_um: [[0, 0, 0], [10, 0, 0], [20, 0, 0]] }] }); },
+  });
+  const record = cell();
+  s.map.surfaceDrawn(record, mesh, { technique: 'voxel2' });
+  await flush();
+  assert.equal(s.renderer.ribbons.size, 0, 'off to start');
+  assert.equal(asked.length, 0, 'and the skeleton is not asked for');
+  s.look.set({ ribbon: true, quiet: true });
+  await flush();
+  assert.deepEqual(asked, ['i:943']);
+  const ribbon = s.renderer.ribbons.get('i:943');
+  assert.ok(ribbon, 'the ribbon is drawn');
+  assert.equal(ribbon.positions.length, 12, 'two links');
+  assert.equal(ribbon.rgba.length, 8);
+  // The worst link is drawn last: the first link (0.4 too big), red over blue.
+  assert.deepEqual([...ribbon.positions.subarray(6, 12)], [0, 0, 0, 10, 0, 0]);
+  assert.ok(ribbon.rgba[4] > ribbon.rgba[6], 'too big is red');
+  assert.ok(ribbon.rgba[2] > ribbon.rgba[0], 'too small is blue');
+  assert.ok(s.renderer.quiet.has('i:943'));
+  // A color changes it in place; the width draws it again; the skeleton is asked for once.
+  s.renderer.calls.length = 0;
+  s.look.set({ bigColor: '#ff8a1f' });
+  assert.ok(s.renderer.calls.some(([k]) => k === 'recolorErrorRibbon'));
+  assert.ok(!s.renderer.calls.some(([k]) => k === 'setErrorRibbon'));
+  s.look.set({ ribbonWidth: 8 });
+  assert.deepEqual(s.renderer.calls.find(([k]) => k === 'setErrorRibbon'), ['setErrorRibbon', 'i:943', 8]);
+  assert.equal(asked.length, 1);
+  // Off: the ribbon goes and the rings come back, with the look or with the cell's map.
+  s.look.set({ quiet: false });
+  assert.ok(!s.renderer.quiet.has('i:943'));
+  s.look.set({ quiet: true });
+  record.display.showError = false;
+  s.map.setShown(record, false);
+  assert.equal(s.renderer.ribbons.size, 0);
+  assert.ok(!s.renderer.quiet.has('i:943'));
 });
 
 let failed = 0;

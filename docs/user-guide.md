@@ -4147,6 +4147,27 @@ panel and the stage are kept in the browser; whether a cell shows its map is kep
 with the cell, so Undo, Redo and a restored session bring it back (painted again
 from the map it has, not measured again).
 
+**At a whole-cell zoom (2.120.0).** A dendrite a few pixels wide has no room for a
+painted color. Four rows at the end of this legend's Display panel are for that view
+(they are not in Render compare's panel):
+
+- **Ribbon** draws the error along the cell's skeleton, a set number of screen
+  pixels wide at every zoom (5 px to start). Each link takes the color of the error
+  measured beside it, on the surface and at the annotations' rims, too big or too
+  small, whichever is farther off; a link that agrees stays a faint line.
+- **Ribbon by** colors each link by the **Mean** error beside it (the default) or
+  by the **Worst** point. Worst finds every bad spot but colors most of a cell: on
+  Inferior Monkey c1178, 38 % of the links are solid by the worst and 4.8 % by the
+  mean.
+- **Quiet** puts the cell's annotation rings and annotation wireframe away while it
+  shows its map, without changing the cell's settings.
+- **Overview look** sets all of it in one press: the ribbon on, Quiet on, the rims
+  off, the agreeing surface a neutral gray, and orange (too big) against cyan (too
+  small). **Reset** goes back.
+
+A surface point more than about 4 µm from every link of the skeleton is not
+counted, so a large soma's middle does not color its links.
+
 ### Error maps: where a render and its annotations disagree
 
 Every solid layer has an **error** box in its editor (and the toolbar's **Error**
