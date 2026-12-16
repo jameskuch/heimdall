@@ -146,6 +146,11 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:density'],
   },
   {
+    id: 'compare-groups', label: 'Compare groups',
+    help: 'The group you typed for each loaded cell (per volume and cell) and Compare groups\' choices: the grouping, the measures, the test, and whether its drawers are open',
+    keys: ['sbfsem:cell-groups', 'sbfsem:compare-groups'],
+  },
+  {
     id: 'axon-starts', label: 'Axon starts and Branches settings',
     help: 'Where you said each cell\'s axon starts (per volume and cell), left out of the Branches card and the Morphology card\'s field, and the Branches card\'s Sholl choices',
     keys: ['sbfsem:axon-starts', 'sbfsem:branches'],

@@ -217,6 +217,17 @@ def test_summary_and_groups():
     assert set(radial["Group"]) == {"ON parasol GC", "wf AC", "SAC (SSP)"}
     with pytest.raises(ValueError, match="group_by"):
         SD.distance_summary(table, group_by="color")
+    # The groups compared: the same groups and n, the synapse the unit (2.104.0).
+    tests = SD.distance_tests(table, reference=1, downstream_only=False, n_boot=200)
+    summary = SD.distance_summary(table, reference=1, downstream_only=False)
+    assert list(tests.summary["group"]) == list(summary["Group"])
+    assert list(tests.summary["n"]) == list(summary["n"])
+    assert tests.unit == "synapse" and tests.n_boot == 200
+    assert set(tests.tests["test"]) <= {"Mann–Whitney U", "Welch's t", "Kolmogorov–Smirnov",
+                                        "Kruskal–Wallis"}
+    # A ribbon dyad onto a GC and an AC sits in both partner groups, and is said to.
+    shared = SD.distance_tests(table, reference=1, group_by="type_partner_class", n_boot=200)
+    assert any("more than one group" in w for w in shared.warnings)
 
 
 def test_figures_and_files():

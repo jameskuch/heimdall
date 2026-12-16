@@ -844,8 +844,14 @@ class StatsDTO(BaseModel):
     var: float | None = None
     min: float | None = None
     max: float | None = None
+    #: SD over the mean, and the quartiles and their difference (2.104.0).
+    cv: float | None = None
+    q1: float | None = None
+    q3: float | None = None
+    iqr: float | None = None
 
-    @field_validator("mean", "median", "sem", "std", "var", "min", "max", mode="before")
+    @field_validator("mean", "median", "sem", "std", "var", "min", "max", "cv", "q1", "q3", "iqr",
+                     mode="before")
     @classmethod
     def _finite_or_none(cls, value):
         if value is None:
@@ -1704,6 +1710,98 @@ class LinkedNeuronsDTO(BaseModel):
     ipl_method: str = "column"
 
 
+# -- groups compared (2.104.0) ----------------------------------------------
+class GroupSummaryRowDTO(BaseModel):
+    """One measure's one group (:func:`~sbfsem.analysis.compare_stats.compare_groups`)."""
+
+    measure: str
+    group: str
+    n: int
+    mean: float | None = None
+    sd: float | None = None
+    sem: float | None = None
+    cv_pct: float | None = None
+    median: float | None = None
+    q1: float | None = None
+    q3: float | None = None
+    iqr: float | None = None
+    min: float | None = None
+    max: float | None = None
+    #: Percentile bootstrap intervals; none for a group under 3 values.
+    mean_ci_low: float | None = None
+    mean_ci_high: float | None = None
+    median_ci_low: float | None = None
+    median_ci_high: float | None = None
+    #: The cells (or synapses) with a value, as the request named them.
+    members: str = ""
+
+
+class GroupTestRowDTO(BaseModel):
+    """One test of one comparison: a pair of groups, or all of them (Kruskal–Wallis)."""
+
+    measure: str
+    comparison: str
+    group_a: str = ""
+    group_b: str = ""
+    n_a: int = 0
+    n_b: int = 0
+    test: str
+    statistic_name: str
+    statistic: float | None = None
+    df: float | None = None
+    p: float | None = None
+    #: Holm's adjustment across the table, this test's rows together.
+    p_holm: float | None = None
+    effect_name: str
+    effect_size: float | None = None
+    effect_ci_low: float | None = None
+    effect_ci_high: float | None = None
+    #: ``mean`` or ``median``: group A's minus group B's, with its interval.
+    difference_name: str = ""
+    difference: float | None = None
+    difference_ci_low: float | None = None
+    difference_ci_high: float | None = None
+    note: str = ""
+
+
+class GroupComparisonDTO(BaseModel):
+    """Groups compared, measure by measure: their summaries and tests."""
+
+    #: ``cell`` or ``synapse``: what n counts.
+    unit: str
+    n_boot: int
+    ci: float
+    seed: int
+    summary: list[GroupSummaryRowDTO]
+    tests: list[GroupTestRowDTO]
+    warnings: list[str] = Field(default_factory=list)
+    #: What the tests, effect sizes and intervals are, for the card.
+    about: list[str] = Field(default_factory=list)
+
+
+class ContingencyTestDTO(BaseModel):
+    """A test on counts (:func:`~sbfsem.analysis.compare_stats.contingency_test`)."""
+
+    test: str = ""
+    statistic_name: str = ""
+    statistic: float | None = None
+    df: float | None = None
+    p: float | None = None
+    effect_name: str = "Cramér's V"
+    effect_size: float | None = None
+    odds_ratio: float | None = None
+    n: int = 0
+    min_expected: float | None = None
+    n_low_expected: int = 0
+    n_tables: int = 0
+    rows: list[str] = Field(default_factory=list)
+    columns: list[str] = Field(default_factory=list)
+    #: ``synapse`` or ``contact``.
+    unit: str = ""
+    identified_only: bool = True
+    note: str = ""
+
+
 # -- synapse distances ------------------------------------------------------
 class SynapseDistanceReferenceDTO(BaseModel):
     """A point distances are measured from (:class:`~sbfsem.analysis.synapse_distance.Reference`)."""
@@ -1818,6 +1916,8 @@ class SynapseDistancesDTO(BaseModel):
     #: Set when Viking could not answer and the links or labels are an older answer.
     answered_from: datetime | None = None
     labels_missing: bool = False
+    #: The groups compared, the synapse as the unit (2.104.0).
+    tests: GroupComparisonDTO | None = None
 
 
 # -- input and output composition ----------------------------------------------
@@ -1928,6 +2028,8 @@ class CompositionCompareDTO(BaseModel):
     share: str
     cells: list[CompositionCellDTO]
     rows: list[CompositionCompareRowDTO]
+    #: Whether the cells' counts split differently across the groups (2.104.0).
+    test: ContingencyTestDTO | None = None
 
 
 

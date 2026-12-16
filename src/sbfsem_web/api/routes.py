@@ -56,6 +56,7 @@ from sbfsem.service.dto import (
     DeviationMapDTO,
     EdgeDTO,
     FreshnessDTO,
+    GroupComparisonDTO,
     HullDTO,
     IERatioDTO,
     LinkedNeuronsDTO,
@@ -2666,6 +2667,74 @@ def composition_cells_file(request: Request, fmt: str, body: CompositionCompareB
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return Response(content=content, media_type=_COMPOSITION_FILES[fmt], headers={
         "Content-Disposition": f'attachment; filename="composition-{body.side}-{len(body.cells)}-cells.{fmt}"'})
+
+
+# -- groups compared (2.104.0) -------------------------------------------------
+_MAX_COMPARE_VALUES = 10_000
+_COMPARE_FILES = {
+    "csv": "text/csv; charset=utf-8",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+
+
+class CompareGroupBody(BaseModel):
+    """One group's values for one measure, and who each value is (a cell and its volume)."""
+
+    name: str = Field(min_length=1, max_length=200)
+    values: list[float | None] = Field(max_length=_MAX_COMPARE_VALUES)
+    members: list[str] = Field(default_factory=list, max_length=_MAX_COMPARE_VALUES)
+
+
+class CompareMeasureBody(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    groups: list[CompareGroupBody] = Field(min_length=1, max_length=30)
+
+
+class CompareGroupsBody(BaseModel):
+    """Numbers the page measured, by measure and group, to compare (the cell the unit)."""
+
+    measures: list[CompareMeasureBody] = Field(min_length=1, max_length=64)
+    unit: str = Field("cell", pattern="^(cell|synapse)$")
+    n_boot: int = Field(10_000, ge=100, le=20_000)
+    ci: float = Field(95.0, ge=50.0, lt=100.0)
+    seed: int = Field(0, ge=0, le=2**31 - 1)
+
+    def checked(self) -> tuple[list, dict]:
+        total = sum(len(g.values) for m in self.measures for g in m.groups)
+        if total > _MAX_COMPARE_VALUES:
+            raise HTTPException(status_code=422,
+                                detail=f"{total:,} values: at most {_MAX_COMPARE_VALUES:,} at once")
+        measures = [(m.name, [(g.name, g.values, g.members) for g in m.groups])
+                    for m in self.measures]
+        return measures, {"unit": self.unit, "n_boot": self.n_boot, "ci": self.ci, "seed": self.seed}
+
+
+@router.post("/stats/compare", response_model=GroupComparisonDTO)
+def compare_groups(request: Request, body: CompareGroupsBody):
+    """Each measure's groups described and tested: Mann–Whitney U, Welch's t and
+    Kolmogorov–Smirnov for each pair, Kruskal–Wallis for three or more, effect sizes
+    with bootstrapped intervals, and Holm's correction across the table."""
+    measures, options = body.checked()
+    try:
+        return service(request).compare_groups_report(measures, **options)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/stats/compare.{fmt}")
+def compare_groups_file(request: Request, fmt: str, body: CompareGroupsBody,
+                        table: str = Query("tests", pattern="^(tests|summary)$")):
+    """The comparison as ``csv`` (``?table=tests`` or ``summary``) or ``xlsx`` (both, and About)."""
+    if fmt not in _COMPARE_FILES:
+        raise HTTPException(status_code=400, detail="format must be csv or xlsx")
+    measures, options = body.checked()
+    try:
+        content = service(request).compare_groups_file(measures, fmt, table=table, **options)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    name = f"compare-groups-{table}.csv" if fmt == "csv" else "compare-groups.xlsx"
+    return Response(content=content, media_type=_COMPARE_FILES[fmt],
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 # -- synapse density and direction -------------------------------------------

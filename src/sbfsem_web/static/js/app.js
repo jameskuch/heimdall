@@ -88,6 +88,7 @@ import { fillSynapseDistanceCard } from './synapsedistance.js';
 import { fillCompositionCard } from './composition.js';
 import { axonParam, fillBranchesCard, morphologyNumbers, readAxon } from './branches.js';
 import { fillDensityCard } from './density.js';
+import { fillCompareGroups, readCellGroups, setCellGroup } from './comparegroups.js';
 import { fillNetworkNumbersCard, fillReciprocalCard } from './connections.js';
 import {
   cellsToLoad, csvFilename, labelOptions, matchesCsv, nextSort, sortMatches, typeText, withLabel,
@@ -10841,7 +10842,49 @@ const METRIC_CSV_EXTRA = [
   ['outputs_per_um_dendrite', (m) => m.output_density_per_um],
   ['dendritic_cable_um', (m) => m.dendritic_cable_um],
   ['axon_starts', (m) => (m.axon?.length ? m.axon.join(' ') : '')],
+  // The group typed for Compare groups (2.104.0).
+  ['group', (m) => m.my_group ?? ''],
 ];
+
+/**
+ * What Compare groups can compare, one number per cell each, named as the .csv
+ * names its column (units in the name): `[name, label, the metrics' key]`.
+ */
+const COMPARE_MEASURES = [
+  ['field_area_um2', 'Dendritic field area (µm²)'],
+  ['equivalent_diameter_um', 'Equivalent diameter (µm)'],
+  ['field_perimeter_um', 'Field perimeter (µm)', 'perimeter_um'],
+  ['field_elongation', 'Field elongation'],
+  ['surface_area_um2', 'Surface area (µm²)'],
+  ['total_length_um', 'Total cable length (µm)'],
+  ['rim_corrected_length_um', 'Cable length from the rims (µm)'],
+  ['dendritic_length_um', 'Dendritic length (µm)'],
+  ['dendritic_length_xy_um', 'Dendritic length, in plane (µm)'],
+  ['longest_path_um', 'Longest path from soma (µm)'],
+  ['n_branch_points', 'Branch points'],
+  ['n_tips', 'Tips'],
+  ['soma_major_um', 'Soma, major diameter (µm)'],
+  ['soma_minor_um', 'Soma, minor diameter (µm)'],
+  ['soma_volume_um3', 'Soma volume (µm³)'],
+  ['n_primary_dendrites', 'Primary dendrites'],
+  ['primary_diameter_um', 'Primary dendrite diameter (µm)'],
+  ['n_segments', 'Segments'],
+  ['max_branch_order', 'Branch order (max)'],
+  ['max_strahler', 'Strahler order (max)'],
+  ['sholl_peak', 'Sholl peak (crossings)'],
+  ['sholl_critical_radius_um', 'Sholl critical radius (µm)'],
+  ['inputs_per_um_dendrite', 'Inputs per µm of dendrite', 'input_density_per_um'],
+  ['outputs_per_um_dendrite', 'Outputs per µm of dendrite', 'output_density_per_um'],
+  ['ie_ratio', 'I:E ratio'],
+  ['inhibitory_fraction', 'Inhibitory fraction'],
+  ['n_ribbon_post', 'Ribbon inputs', 'n_excitatory'],
+  ['n_conv_post', 'Conventional inputs', 'n_inhibitory'],
+  ['n_fragments', 'Fragments', 'n_components'],
+  ['n_unfinished_branches', 'Unfinished branches', 'unfinished_branches'],
+].map(([name, label, key = name]) => ({
+  name, label, get: (m) => m[key],
+  help: METRIC_ROWS.find((r) => r.key === key || r.csv === name)?.help,
+}));
 
 const metricsCache = new Map();  // key -> { stamp, metrics }
 
@@ -10952,10 +10995,16 @@ async function fillLoadedCellsCard(node) {
     return;
   }
 
+  // The group typed on each row, kept in this browser per volume and cell, for Compare groups.
+  let store = null;
+  try { store = localStorage; } catch { /* blocked */ }
+  let compare = null;
   const columns = [
     { key: 'volume', label: 'Volume' },
     { key: 'id', label: 'Cell', numeric: true },
     { key: 'label', label: 'Label' },
+    { key: 'my_group', label: 'Group',
+      help: 'A group of your own for Compare groups (below): type the same name on the cells that belong together. Kept in this browser, per volume and cell.' },
     ...METRIC_ROWS
       .filter((r) => r.key !== 'n_excitatory')
       .map((r) => ({ key: r.key, label: r.label, numeric: true, help: r.help, cell: r.cell })),
@@ -11001,6 +11050,8 @@ async function fillLoadedCellsCard(node) {
   const tbody = document.createElement('tbody');
   const draw = () => {
     mark();
+    const typed = readCellGroups(store);
+    for (const m of rows) m.my_group = typed[`${m.source}:${m.id}`] ?? '';
     const shown = sort.key ? sortRows(rows, columns.find((c) => c.key === sort.key), sort.dir) : rows;
     tbody.replaceChildren();
     for (const m of shown) {
@@ -11020,6 +11071,20 @@ async function fillLoadedCellsCard(node) {
             if (state.neurons.has(key)) selectNeuron(key);
           });
           td.append(btn);
+        } else if (c.key === 'my_group') {
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.size = 10;
+          input.value = m.my_group;
+          input.maxLength = 200;
+          input.setAttribute('aria-label', `Group of c${m.id} (${m.volume})`);
+          input.addEventListener('change', () => {
+            setCellGroup(store, m.source, m.id, input.value);
+            m.my_group = input.value.trim();
+            compare?.redraw();
+          });
+          td.className = 'text';
+          td.append(input);
         } else if (c.cell) {
           td.textContent = c.cell(m);
         } else {
@@ -11042,6 +11107,19 @@ async function fillLoadedCellsCard(node) {
   draw();
   scroll.append(table);
   node.append(scroll);
+
+  // The loaded cells in groups, each measure tested between them, the cell the unit
+  // (2.104.0; the analysis plan's A4).
+  const drawer = document.createElement('details');
+  drawer.className = 'compare-groups';
+  const title = document.createElement('summary');
+  title.textContent = 'Compare groups';
+  title.title = 'Put the loaded cells in groups (typed in the Group column, or by label or volume) '
+    + 'and test each measure between them: Mann–Whitney U, Welch\'s t, Kolmogorov–Smirnov and '
+    + 'Kruskal–Wallis, with effect sizes, bootstrapped intervals and Holm\'s correction';
+  drawer.append(title);
+  node.append(drawer);
+  compare = fillCompareGroups(drawer, rows, { api, measures: COMPARE_MEASURES, storage: store });
 }
 
 /**

@@ -860,6 +860,16 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .card table.metrics th, .card table.metrics td { padding: 2px 8px 2px 0; white-space: nowrap; }
 .card .report-scroll table.report th, .card .report-scroll table.report td { white-space: nowrap; }
 .card .card-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+/* Compare groups (2.104.0): a drawer under Loaded cells and in Synapse distance. */
+.card details.compare-groups { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
+.card details.compare-groups > summary { cursor: pointer; font-weight: 600; }
+.card details.compare-groups[open] > summary { margin-bottom: 6px; }
+.card .compare-measures { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0 6px; font-size: 12px; }
+.card .compare-measures label { white-space: nowrap; cursor: pointer; }
+.card .compare-results .report-scroll { margin-bottom: 8px; }
+/* Holm's p under 0.05: the row in the accent color's weight, not a color alone. */
+.card table.compare-groups tr.significant td { font-weight: 600; }
+.card table.compare-groups tr.significant td.holm { color: var(--accent); }
 .empty { color: var(--muted); padding: 24px; text-align: center; }
 
 /* -- deploy notification --------------------------------------------------- */

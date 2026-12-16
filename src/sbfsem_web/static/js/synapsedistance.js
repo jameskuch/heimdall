@@ -9,6 +9,8 @@
 // The decisions are pure and exported, so node can test them; the card itself
 // is `fillSynapseDistanceCard`.
 
+import { comparisonDrawer } from './comparegroups.js';
+
 /** The measures, as the server names them, with what the page calls them. */
 export const MEASURES = [
   ['path', 'Along the skeleton',
@@ -639,6 +641,16 @@ export async function fillSynapseDistanceCard(card, record, {
   card.append(el('p', 'muted', `${measure?.[1] ?? report.metric}, from ${shown ? shown.name.toLowerCase() : 'the point'}`
     + (report.downstream_only && shown?.kind !== 'soma' ? ', synapses past it only' : '')
     + `. ${measure?.[2] ?? ''}`));
+
+  // The groups tested against each other, the synapse the unit (2.104.0).
+  if (report.tests) {
+    card.append(comparisonDrawer(report.tests, {
+      storage,
+      help: 'The groups above tested against each other on this measure: Mann–Whitney U, Welch\'s t, '
+        + 'Kolmogorov–Smirnov and Kruskal–Wallis, with effect sizes, bootstrapped intervals and Holm\'s '
+        + 'correction. The synapses of this one cell are the units, so a test speaks for this cell only.',
+    }));
+  }
 
   // -- downloads ------------------------------------------------------------
   const downloads = el('div', 'actions');

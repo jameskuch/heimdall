@@ -74,6 +74,7 @@ import numpy as np
 import pandas as pd
 
 from ..core.types import StructureTypes
+from .compare_stats import GroupComparison, about_lines, compare_groups
 
 __all__ = [
     "METRICS",
@@ -93,6 +94,7 @@ __all__ = [
     "group_colors",
     "NO_GROUP",
     "distance_summary",
+    "distance_tests",
     "distance_plot",
     "topdown_plot",
     "figure_bytes",
@@ -951,6 +953,44 @@ def distance_summary(table: pd.DataFrame, *, metric: str = "path", group_by: str
     return pd.DataFrame(out, columns=cols)
 
 
+#: Bootstrap resamples for the card's tests: its groups hold hundreds of synapses.
+TEST_BOOT = 2_000
+
+
+def distance_tests(table: pd.DataFrame, *, metric: str = "path", group_by: str = "type",
+                   reference: int | None = None, downstream_only: bool = True, groups=None,
+                   show_ungrouped: bool = False, n_boot: int = TEST_BOOT,
+                   seed: int = 0) -> GroupComparison:
+    """:func:`distance_summary`'s groups compared, the synapse as the unit (2.104.0).
+
+    :func:`~sbfsem.analysis.compare_stats.compare_groups` on one measure: each pair's
+    Mann–Whitney U, Welch's t and Kolmogorov–Smirnov, with Kruskal–Wallis for three or
+    more groups, effect sizes, bootstrapped intervals and Holm across the table.  The
+    synapses of one cell are its units, so a test speaks for this cell only.  A
+    synapse in two groups (a dyad's two partners, or groups a person named that share
+    IDs) is in both, and the result warns that those groups are not independent.
+    """
+    column, label = METRICS[metric]
+    summary = distance_summary(table, metric=metric, group_by=group_by, reference=reference,
+                               downstream_only=downstream_only, groups=groups,
+                               show_ungrouped=show_ungrouped)
+    rows = _for_reference(table, reference, downstream_only)
+    frame = _group_frame(rows, group_by, groups, show_ungrouped)
+    values = {str(g): frame.loc[frame["Group"] == g, column].to_numpy(dtype=float)
+              for g in summary["Group"]}
+    result = compare_groups(values, measure=label, unit="synapse", n_boot=n_boot, seed=seed)
+    if not frame.empty:
+        reached = frame[frame[column].notna()]
+        spread = reached.groupby(["ReferenceLocationID", "SynapseID"])["Group"].nunique()
+        shared = int((spread > 1).sum())
+        if shared:
+            result.warnings.append(
+                f"{shared} synapse{' is' if shared == 1 else 's are'} in more than one group "
+                "(a synapse with two partners, or groups that share IDs): those groups are "
+                "not independent.")
+    return result
+
+
 # -- colors ---------------------------------------------------------------
 def _hex(value) -> str:
     """A color as ``#rrggbb``: a name, ``#rgb``/``#rrggbb`` or an RGB tuple of 0-1."""
@@ -1293,9 +1333,11 @@ def distances_to_csv(table: pd.DataFrame) -> str:
 
 def distances_to_xlsx(table: pd.DataFrame, *, about: dict | None = None,
                       summaries: dict[str, pd.DataFrame] | None = None, colors=None,
-                      check: GroupCheck | None = None) -> bytes:
-    """A workbook: ``Distances`` (every row), a sheet per summary, and ``About``
-    (the references, how they were chosen, the positions, the definitions).
+                      check: GroupCheck | None = None,
+                      tests: dict[str, pd.DataFrame] | None = None) -> bytes:
+    """A workbook: ``Distances`` (every row), a sheet per summary and per table of
+    tests (:func:`distance_tests`), and ``About`` (the references, how they were
+    chosen, the positions, the definitions).
 
     A table with named groups (:func:`assign_groups`) adds ``Groups``: each
     group's IDs and what they matched (``check``, else :func:`group_check` on
@@ -1307,6 +1349,8 @@ def distances_to_xlsx(table: pd.DataFrame, *, about: dict | None = None,
         _write_sheet(writer, _for_file(table), "Distances")
         for name, frame in (summaries or {}).items():
             _write_sheet(writer, frame.round(4), name[:31])
+        for name, frame in (tests or {}).items():
+            _write_sheet(writer, frame, name[:31])
         if named:
             found = check if check is not None else group_check(table)
             listing = found.groups.copy()
@@ -1333,6 +1377,8 @@ def distances_to_xlsx(table: pd.DataFrame, *, about: dict | None = None,
         lines.extend(_COLUMN_HELP)
         if named:
             lines.extend(_GROUP_HELP)
+        if tests:
+            lines.extend(("Tests", line) for line in about_lines("synapse", n_boot=TEST_BOOT))
         _write_sheet(writer, pd.DataFrame(lines, columns=["Item", "Value"]), "About")
     return buffer.getvalue()
 

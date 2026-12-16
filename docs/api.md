@@ -195,6 +195,7 @@ web process grows by 97 MB for 0.5 s for 1.70 M triangles and 263 MB for
 | GET | `/api/neurons/{source}/{id}/hull` — the dendritic field's convex hull in XY, its area, perimeter, equivalent diameter and moments ellipse (`major_um`, `minor_um`, `elongation`, `orientation_deg`); `?axon=` (Location IDs, commas) leaves the axon out (`n_left_out`, `axon_not_found`) |
 | GET | `/api/neurons/{source}/{id}/branches` — segments, orders, Sholl, the soma, primary dendrites and field shape (see *Branches* below) |
 | GET, POST | `/api/neurons/{source}/{id}/density` — synapses per µm of dendrite by group, distance and depth, the maps, and directions from a soma (see *Synapse density and direction* below) |
+| POST | `/api/stats/compare` and `/api/stats/compare.{csv,xlsx}` — numbers the page measured, compared across its groups of cells (see *Compare groups* below) |
 | GET | `/api/neurons/{source}/{id}/morphometrics` — cable length (3-D and in-plane, total and dendritic), longest path from the soma, branch points, tips, fragments, extent; `?soma_fraction=0.8` |
 | GET | `/api/neurons/{source}/{id}/ie-ratio` — `ratio`, `inhibitory_fraction`, `n_excitatory`, `n_inhibitory`, and of those `n_inferred` (typed from the linked partner) and `n_assumed`; `n_untagged` postsynapses are in neither count |
 | GET | `/api/neurons/{source}/{id}/surface-area` |
@@ -369,6 +370,13 @@ Since 2.91.0 the GET forms take `ipl_method=column|normal` and the body an
 `ipl_method`: each row carries `ipl_depth_pct`, and the files an
 `IPLDepth_pct` column.
 
+Since 2.104.0 the answer carries `tests`: the groups shown compared on the measure
+shown, the synapse the unit (`sbfsem.analysis.synapse_distance.distance_tests`),
+in the shape `/api/stats/compare` answers (see *Compare groups*), with 2,000
+bootstrap resamples. A warning says when a synapse is in two groups (a dyad's two
+partners, or a person's groups sharing IDs). The `xlsx` adds a `Tests` sheet per
+point.
+
 ## Branches
 
 | Method | Path |
@@ -501,7 +509,61 @@ and `c{id}-{source}-{side}-composition-{bar,pie}`.
 `cells` (each with `label`, `n_total` and `n_identified`, or the `error` it was
 left out for), `rows` (each group's `values` per cell, `cells`, `mean_pct`,
 `sd_pct` (n − 1), `median_pct` and `pooled_pct`, every cell's count together),
-`unit` and `share`.
+`unit` and `share`. Since 2.104.0, with two or more cells it carries `test`:
+whether the cells' counts split differently across the groups
+(`composition.compare_test`; the identified groups only under
+`ShareOfIdentified_pct`). A 2 × 2 table gets Fisher's exact test; a larger one
+χ², its p taken from 10,000 random tables with the same margins when an expected
+count is under 5. Its fields: `test`, `statistic_name`, `statistic`, `df`, `p`,
+`effect_name` (Cramér's V), `effect_size`, `odds_ratio` (2 × 2), `n`,
+`min_expected`, `n_low_expected`, `n_tables`, `rows` (the cells), `columns` (the
+groups), `unit`, `identified_only` and `note`. The xlsx's About sheet states it.
+
+## Compare groups
+
+| Method | Path |
+|---|---|
+| POST | `/api/stats/compare` |
+| POST | `/api/stats/compare.{csv,xlsx}` (the same body; `?table=tests` or `summary` for the csv) |
+
+This compares numbers the page already measured across groups of cells
+(`sbfsem.analysis.compare_stats`, 2.104.0); the Loaded cells card's Compare groups
+drawer sends them. The route reads no cell and no volume.
+
+The body: `measures` (1 to 64), each a `name` (units in it, as the Loaded cells
+.csv names its columns) and `groups` (1 to 30), each with a `name`, its `values`
+(numbers or `null`) and, optionally, `members` naming the values one by one (a
+cell with its volume, `c5035 (Inferior Monkey)`). The body also takes `unit`
+(`cell`, the default, or `synapse`), `n_boot` (100 to 20,000, default 10,000),
+`ci` (50 to under 100, default 95) and `seed` (default 0). It may hold at most
+10,000 values in all. A measure or group named twice is a 400.
+
+The answer:
+
+- `summary`: one row per measure and group, with `n`, `mean`, `sd`, `sem`,
+  `cv_pct`, `median`, `q1`, `q3`, `iqr`, `min`, `max`, `mean_ci_low`/`high`,
+  `median_ci_low`/`high` and `members` (the cells with a value).
+- `tests`: one row per measure, comparison and test. For each pair of groups:
+  - Mann–Whitney U, with Cliff's δ and the difference of medians;
+  - Welch's t, with Hedges' g and the difference of means;
+  - Kolmogorov–Smirnov, whose D is its own effect size.
+
+  With three or more groups, Kruskal–Wallis with ε² comes first; above 8 groups,
+  only Kruskal–Wallis is run. Each row has `statistic`, `df`, `p` and `p_holm`:
+  Holm's correction across the table, each test a family of its own. Differences
+  and effects are A minus B.
+- `warnings`: groups under 3 values, which get no interval, and groups with one
+  value or none.
+- `about`: what each test, effect size and interval is.
+- `unit`, `n_boot`, `ci` and `seed`.
+
+Intervals are percentile bootstraps, each group resampled on its own from the
+seed, so the same body gives the same answer. A value that is `null` or not
+finite is left out, and so is its member.
+
+`csv` is one table (`tests` by default, or `summary`), named
+`compare-groups-{table}.csv`. `xlsx` holds both, plus an About sheet, as
+`compare-groups.xlsx`.
 
 ## Reciprocal synapses
 

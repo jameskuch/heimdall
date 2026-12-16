@@ -11,6 +11,7 @@
 import { GROUPINGS, SIDES, loadLabelMap } from './composition.js';
 import { loadColors, loadGroupsText, normalizeHex, parseGroups, storeColors } from './synapsedistance.js';
 import { readAxon } from './branches.js';
+import { pText } from './comparegroups.js';
 
 /** Where this browser keeps the card's choices. */
 export const SETTINGS_KEY = 'sbfsem:density';
@@ -92,12 +93,8 @@ export function densityBody(settings, {
 
 const num = (v, digits = 2) => (v === null || v === undefined || Number.isNaN(v) ? '—' : Number(v).toFixed(digits));
 
-/** A p value as a paper prints it. */
-export function pText(p) {
-  if (p === null || p === undefined || Number.isNaN(p)) return '—';
-  if (p < 0.0001) return '< 0.0001';
-  return p < 0.001 ? p.toExponential(1) : p.toFixed(3);
-}
+// A p value as a paper prints it: shared with Compare groups (2.104.0).
+export { pText };
 
 /** The cable in words. */
 export function cableText(body) {

@@ -1574,6 +1574,8 @@ def test_composition_of_several_cells(client, faked_viking):
     assert held.status_code == 200 and held.json()["cells"][0]["error"] == ""
     csv = client.post("/api/composition/cells.csv", json={"cells": [{"source": "i", "id": 943}]})
     assert csv.status_code == 200 and csv.text.startswith("Group,Identified,NeitzInferiorMonkey c943,")
+    # One cell: nothing to test the counts against.
+    assert held.json()["test"] is None
     assert client.post("/api/composition/cells", json={"cells": []}).status_code == 422
     assert client.post("/api/composition/cells", json={
         "cells": [{"source": "i", "id": 943}], "group_by": "group"}).status_code == 422
@@ -1646,6 +1648,57 @@ def test_synapse_distances_endpoint(client, faked_viking):
     assert client.get(f"{base}?reference=axon").status_code == 400
     assert client.get(f"{base}?metric=colour").status_code == 422
     assert client.get("/api/neurons/i/99999999/synapse-distances").status_code == 404
+    # The groups compared, the synapse as the unit (2.104.0).
+    tests = body["tests"]
+    assert tests["unit"] == "synapse" and tests["n_boot"] == 2000
+    assert [g["group"] for g in tests["summary"]] == [g["group"] for g in body["groups"]]
+    assert [g["n"] for g in tests["summary"]] == [g["n"] for g in body["groups"]]
+    assert any("this cell only" in line for line in tests["about"])
+    present = [g for g in body["groups"] if g["n"]]
+    if len(present) >= 2:
+        assert {t["test"] for t in tests["tests"]} >= {"Mann–Whitney U", "Welch's t"}
+
+
+def test_compare_groups_endpoint_and_files(client):
+    measures = [
+        {"name": "dendritic_length_um", "groups": [
+            {"name": "ON parasol", "values": [410.0, 455.5, 398.2, None, 430.1],
+             "members": ["c5035 (Inferior)", "c5063 (Inferior)", "c5370 (Inferior)",
+                         "c18269 (Inferior)", "c21392 (Inferior)"]},
+            {"name": "smooth", "values": [1210.0, 1405.2], "members": ["c7889 (Inferior)",
+                                                                       "c1321 (Inferior)"]}]},
+        {"name": "n_tips", "groups": [
+            {"name": "ON parasol", "values": [40, 52, 47, 44, 39]},
+            {"name": "smooth", "values": [21, 18]}]},
+    ]
+    body = client.post("/api/stats/compare", json={"measures": measures, "n_boot": 500}).json()
+    assert body["unit"] == "cell" and body["n_boot"] == 500 and body["seed"] == 0
+    rows = {(r["measure"], r["group"]): r for r in body["summary"]}
+    # The missing value and its cell are left out.
+    assert rows[("dendritic_length_um", "ON parasol")]["n"] == 4
+    assert "c18269" not in rows[("dendritic_length_um", "ON parasol")]["members"]
+    assert rows[("dendritic_length_um", "smooth")]["mean_ci_low"] is None
+    assert [t["test"] for t in body["tests"]][:3] == ["Mann–Whitney U", "Welch's t",
+                                                      "Kolmogorov–Smirnov"]
+    mw = [t for t in body["tests"] if t["test"] == "Mann–Whitney U"]
+    assert len(mw) == 2 and all(t["p_holm"] >= t["p"] for t in mw)
+    assert any("smooth: 2 cells" in w for w in body["warnings"])
+    assert any("Holm" in line for line in body["about"])
+    csv = client.post("/api/stats/compare.csv?table=summary", json={"measures": measures})
+    assert csv.status_code == 200 and csv.text.startswith("measure,group,n,mean,")
+    assert 'filename="compare-groups-summary.csv"' in csv.headers["content-disposition"]
+    xlsx = client.post("/api/stats/compare.xlsx", json={"measures": measures, "n_boot": 200})
+    import openpyxl
+    book = openpyxl.load_workbook(io.BytesIO(xlsx.content))
+    assert book.sheetnames == ["Groups", "Tests", "About"]
+    assert client.post("/api/stats/compare.txt", json={"measures": measures}).status_code == 400
+    assert client.post("/api/stats/compare", json={"measures": []}).status_code == 422
+    assert client.post("/api/stats/compare", json={"measures": measures, "n_boot": 50}).status_code == 422
+    twice = [measures[0], measures[0]]
+    assert client.post("/api/stats/compare", json={"measures": twice}).status_code == 400
+    big = [{"name": "x", "groups": [{"name": "a", "values": [1.0] * 6000},
+                                    {"name": "b", "values": [2.0] * 6000}]}]
+    assert client.post("/api/stats/compare", json={"measures": big}).status_code == 422
 
 
 def test_synapse_distances_downloads(client, faked_viking):
@@ -1658,6 +1711,9 @@ def test_synapse_distances_downloads(client, faked_viking):
     assert csv.text.splitlines()[0].startswith("Volume,CellID,CellLabel,Reference,ReferenceLocationID,")
     xlsx = client.get(f"{base}.xlsx{query}")
     assert xlsx.status_code == 200 and xlsx.content[:2] == b"PK"
+    import openpyxl
+    sheets = openpyxl.load_workbook(io.BytesIO(xlsx.content)).sheetnames
+    assert {"Tests Soma", "Tests First branch"} <= set(sheets)
     png = client.get(f"{base}.box.png{query}")
     assert png.content.startswith(b"\x89PNG")
     assert 'c943-NeitzInferiorMonkey-synapse-distances-box.png' in png.headers["content-disposition"]

@@ -17,7 +17,7 @@ const jsDir = process.env.SBFSEM_JS_DIR
 const {
   GROUPINGS, SHARES, SIDES, UNKNOWN, LABEL_MAP_KEY, SETTINGS_KEY, DEFAULT_SETTINGS, labelKey, loadSettings,
   storeSettings, loadLabelMap, storeLabelMap, labelMapText, parseLabelMap, compositionBody, countText,
-  barSegments, sideSummary, byTypeText, compareBody, compareRows,
+  barSegments, sideSummary, byTypeText, compareBody, compareRows, countTestText,
 } = await import(pathToFileURL(path.join(jsDir, 'composition.js')).href);
 const {
   DEFAULT_RADIUS_UM, radiusFrom, reciprocalCsv, reciprocalSummary, cellsOfVolume, networkSummary, degreeRows,
@@ -186,6 +186,19 @@ test('the network: the volume\'s loaded cells, the selected first; loaded rows b
   const { rows, hidden } = degreeRows(report, { limit: 1 });
   assert.deepEqual(rows.map((r) => r.NeuronID), [943, 7, 5]);
   assert.equal(hidden, 1);
+});
+
+test('the cells compared: the test on the counts in words (2.104.0)', () => {
+  assert.equal(countTestText(null), '');
+  assert.match(countTestText({ test: '', note: 'needs at least two rows and two columns with counts' }),
+    /^No test on the counts: it needs at least two rows/);
+  const fisher = countTestText({ test: "Fisher's exact", statistic_name: 'odds ratio', statistic: 18, df: null,
+    p: 0.0043, effect_size: 0.613, n: 26, unit: 'contact', identified_only: true, note: '' });
+  assert.match(fisher, /^Fisher's exact on the cells' contacts \(identified groups only\): odds ratio 18\.00, p = 0\.004, Cramér's V 0\.61, n = 26\./);
+  assert.match(fisher, /not that their types do/);
+  const chi = countTestText({ test: 'χ² (Monte Carlo p)', statistic_name: 'χ²', statistic: 61.2, df: 6, p: 0.00002,
+    effect_size: 0.4, n: 163, unit: 'synapse', identified_only: false, note: '3 of 12 expected counts under 5' });
+  assert.match(chi, /^χ² \(Monte Carlo p\) on the cells' synapses: χ² = 61\.20, df 6, p < 0\.0001, .*; 3 of 12 expected/);
 });
 
 let failed = 0;

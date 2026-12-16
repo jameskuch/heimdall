@@ -4713,7 +4713,68 @@ With two or more cells loaded the **Loaded cells** card lists them all —
 every volume together — with the Morphology metrics as columns. Headings
 sort, hovering a heading shows the definition, a cell's ID selects it, and
 **Download .csv** writes the table with a few extra columns (tips,
-annotation count, soma radius, XYZ extent) for a spreadsheet or a plot.
+annotation count, soma radius, XYZ extent, the group) for a spreadsheet or a plot.
+
+#### Compare groups
+
+Added in 2.104.0. It puts the loaded cells in groups and tests each measure
+between them, the **cell** being the unit: n counts cells, never synapses.
+
+- **Group** is a column of the Loaded cells table. Type the same name on the
+  cells that belong together ("ON parasol", "smooth"). It is kept in this
+  browser for each cell and its volume, and goes into the .csv.
+- **Group by** is *my groups* (the Group column; a row left blank is left
+  out), *label* (each Viking label as written) or *volume*. Labels written
+  differently for one type ("ON parasol RGC = 49080", "Parasol GC") make
+  separate groups, so typed groups are the default.
+- **Measures**: tick the Morphology numbers to compare. A cell without a number
+  (no soma found, say) is left out of that measure only.
+- **Test**: *Mann–Whitney U* (does one group tend to be larger? It assumes
+  nothing about the distribution, so it is the default), *Welch's t* (do the
+  means differ? It does not assume equal spread) or *Kolmogorov–Smirnov* (do
+  the distributions differ in any way?). With three or more groups,
+  *Kruskal–Wallis* is shown first. Each pair follows it, up to 8 groups.
+
+The tests table gives, for each measure and pair:
+
+- the statistic and its p;
+- **p (Holm)**, adjusted across the table for that test: read it when several
+  measures or pairs are tested together. A row whose Holm's p is under 0.05 is
+  in bold;
+- the **effect size** with its 95 % interval: Cliff's δ (from −1, every value
+  of B larger, to 1) for Mann–Whitney, Hedges' g (the difference of means in
+  pooled SDs) for Welch's t, and D for Kolmogorov–Smirnov;
+- the **difference** of medians or means (A minus B), with its interval.
+
+The groups table gives each group's n, mean ± SD, CV, median and quartiles, and
+the 95 % interval of its mean. Hover a row for its cells.
+
+The intervals come from the bootstrap: 10,000 resamples of each group, from a
+fixed seed, so the same numbers give the same answer. A group of fewer than 3
+cells gets no interval, and a warning says its tests have little power. With
+few cells this matters. Five ON parasols against two smooth monostratified cells
+(Inferior Monkey) do not overlap at all: δ is −1 and the field diameters differ
+by 103 µm. Yet Mann–Whitney's p is 0.095, the least it can be with 5 against 2,
+and Welch's is 0.097.
+
+**Tests .csv**, **Groups .csv** and **Both .xlsx** download the tables; the
+.xlsx adds an About sheet defining every test. From Python, on the Loaded cells
+.csv:
+
+```python
+import pandas as pd
+from sbfsem.analysis import compare_stats as cs
+
+cells = pd.read_csv("loaded-cells-morphometrics.csv")
+result = cs.compare_table(cells, "group", ["equivalent_diameter_um", "dendritic_length_um"],
+                          name="cell")
+result.summary, result.tests, result.warnings
+open("compare.xlsx", "wb").write(cs.comparison_to_xlsx(result))
+```
+
+`cs.contingency_test(counts)` tests a table of counts.
+`cs.holm`, `cs.cliffs_delta`, `cs.hedges_g` and `cs.bootstrap_ci` are the
+pieces. The API is `POST /api/stats/compare` ([api.md](api.md)).
 
 ### Branches and field shape
 
@@ -5095,6 +5156,16 @@ open("c21768.xlsx", "wb").write(sd.distances_to_xlsx(table))
 `svc.synapse_distance_table(...)` does the same in one call and also returns
 any warnings (no first branch point found, for one).
 
+**Compare groups** (2.104.0), under the table, tests the groups shown against
+each other on the measure shown. It uses the same tests, effect sizes,
+intervals and Holm's correction as the Loaded cells card's (above). Here the
+units are this cell's **synapses**: a small p says that, on this cell, one
+group's synapses sit farther out than another's, not that this is true of the
+cell type. A synapse in two groups (a dyad's two partners) is counted in
+both, and a warning says those groups are not independent. The .xlsx adds a
+Tests sheet per point; from Python, `sd.distance_tests(table, ...)` takes
+`distance_summary`'s arguments.
+
 The API is `GET /api/neurons/{source}/{id}/synapse-distances` and
 `.../synapse-distances.{csv,xlsx,box.png,…}` ([api.md](api.md)).
 
@@ -5213,7 +5284,14 @@ the map. **Forget map** clears it.
 shares side by side, with mean ± SD (n − 1), median and pooled (every cell's
 count together). It compares by partner class, label, type or stratum (My
 groups and Partner cell compare by partner class), each volume's cells under
-its own label map. It also downloads as .csv and .xlsx.
+its own label map. It also downloads as .csv and .xlsx. Since 2.104.0 a line
+under it tests whether the cells' counts split differently across the groups.
+Two cells and two groups get Fisher's exact test. A larger table gets χ², with
+its p taken from 10,000 random tables with the same margins when an expected
+count is under 5. Cramér's V is the effect size. The contacts of one cell are
+not independent of each other, so a small p says that these cells differ, not
+that their types do. With three or more cells of each type, compare their
+shares in Loaded cells → Compare groups instead.
 
 The downloads are **Table .csv**, **Table .xlsx** and each side's **bar** and
 **pie** figures as .png and .svg. The .xlsx holds a sheet per side, the

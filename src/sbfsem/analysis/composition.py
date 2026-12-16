@@ -53,6 +53,7 @@ import numpy as np
 import pandas as pd
 
 from ..core.types import StructureTypes
+from .compare_stats import contingency_test
 from .synapse_distance import (
     _CLASS_COLORS,
     _GRAY,
@@ -85,6 +86,7 @@ __all__ = [
     "composition",
     "composition_by_type",
     "compare_cells",
+    "compare_test",
     "composition_colors",
     "composition_plot",
     "synapses_per_partner",
@@ -496,6 +498,38 @@ def compare_cells(tables: Mapping[str, pd.DataFrame], *, share: str = "ShareOfId
     out = pd.DataFrame(rows, columns=["Group", "Identified", *names, "Cells", "Mean_pct", "SD_pct",
                                       "Median_pct", "Pooled_pct"])
     out.attrs.update(unit=unit, share=share, n_cells=len(names))
+    return out
+
+
+def compare_test(tables: Mapping[str, pd.DataFrame], *, identified_only: bool = True,
+                 seed: int = 0) -> dict:
+    """Whether the cells' compositions differ (2.104.0): a test on the counts.
+
+    :func:`~sbfsem.analysis.compare_stats.contingency_test` on the cells-by-groups
+    table of counts (``Synapses`` or ``Contacts``, as the tables count them), the
+    unidentified groups left out unless ``identified_only`` is False.  The counts
+    within a cell are not independent, so a small p says these cells differ, not
+    that their types do; with three or more cells of each type, compare their shares
+    with the cell as the unit instead.
+    """
+    names = list(tables)
+    units = {t.attrs.get("unit") for t in tables.values()}
+    count_column = "Synapses" if units == {"synapse"} else "Contacts"
+    groups: list[str] = []
+    for table in tables.values():
+        for name in table["Group"]:
+            name = str(name)
+            if name not in groups and not (identified_only and name in UNIDENTIFIED):
+                groups.append(name)
+    counts = np.zeros((len(names), len(groups)), dtype=np.int64)
+    for i, name in enumerate(names):
+        table = tables[name]
+        for j, group in enumerate(groups):
+            hit = table[table["Group"].astype(str) == group]
+            counts[i, j] = int(hit[count_column].sum()) if len(hit) else 0
+    out = contingency_test(counts, rows=names, columns=groups, seed=seed)
+    out["unit"] = "synapse" if count_column == "Synapses" else "contact"
+    out["identified_only"] = identified_only
     return out
 
 

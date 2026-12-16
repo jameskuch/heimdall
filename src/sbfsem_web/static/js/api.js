@@ -1235,6 +1235,15 @@ export const api = {
   /** The tables (csv, synapses.csv, xlsx) or a figure (distance.svg, map.png, ...), saved as a download. */
   densityFile: (source, id, fmt, body, filename) =>
     postDownload(`/api/neurons/${source}/${id}/density.${fmt}`, body, filename),
+
+  /**
+   * Numbers the page measured, compared across its groups: each pair's tests, effect
+   * sizes with bootstrapped intervals, Holm across the table (comparegroups.js, 2.104.0).
+   */
+  compareGroups: (body) => postJSON('/api/stats/compare', body, 'comparing the groups…'),
+  /** The comparison as `csv` (`table`: `tests` or `summary`) or `xlsx`. */
+  compareGroupsFile: (fmt, body, table, filename) =>
+    postDownload(`/api/stats/compare.${fmt}${fmt === 'csv' ? `?table=${table}` : ''}`, body, filename),
   /** The cell's outputs onto a partner with an input from it nearby. */
   reciprocal: (source, id, radiusUm) =>
     getJSON(`/api/neurons/${source}/${id}/reciprocal-synapses${q({ search_radius_um: radiusUm })}`,

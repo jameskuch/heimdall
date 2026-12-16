@@ -41,6 +41,7 @@ from pydantic import BaseModel, TypeAdapter
 
 from .. import progress
 from ..analysis import branches as branch_analysis
+from ..analysis import compare_stats
 from ..analysis import composition as composition_analysis
 from ..analysis import dendrite as dendrite_analysis
 from ..analysis import density as density_analysis
@@ -165,6 +166,7 @@ from .dto import (
     ConnectivityEdgeDTO,
     ConnectivityMatrixDTO,
     ConnectivityNodeDTO,
+    ContingencyTestDTO,
     CorrectionLogCellDTO,
     CorrectionOutlineMoveDTO,
     CorrectionPullDTO,
@@ -192,6 +194,9 @@ from .dto import (
     DiffResultDTO,
     EdgeDTO,
     FreshnessDTO,
+    GroupComparisonDTO,
+    GroupSummaryRowDTO,
+    GroupTestRowDTO,
     HullDTO,
     IERatioDTO,
     InvalidEntryDTO,
@@ -459,6 +464,43 @@ def _finite(value) -> float | None:
     except (TypeError, ValueError):
         return None
     return number if math.isfinite(number) else None
+
+
+def group_comparison_dto(result: compare_stats.GroupComparison) -> GroupComparisonDTO:
+    """:class:`~sbfsem.analysis.compare_stats.GroupComparison` for JSON (NaN as ``None``)."""
+
+    def rows(frame: pd.DataFrame, model, texts: tuple[str, ...], counts: tuple[str, ...]):
+        out = []
+        for record in frame.to_dict("records"):
+            fields: dict[str, Any] = {}
+            for key, value in record.items():
+                if key in texts:
+                    fields[key] = "" if value is None or (isinstance(value, float) and math.isnan(value)) else str(value)
+                elif key in counts:
+                    fields[key] = int(value)
+                else:
+                    fields[key] = _finite(value)
+            out.append(model(**fields))
+        return out
+
+    return GroupComparisonDTO(
+        unit=result.unit, n_boot=result.n_boot, ci=result.ci, seed=result.seed,
+        summary=rows(result.summary, GroupSummaryRowDTO, ("measure", "group", "members"), ("n",)),
+        tests=rows(result.tests, GroupTestRowDTO,
+                   ("measure", "comparison", "group_a", "group_b", "test", "statistic_name",
+                    "effect_name", "difference_name", "note"), ("n_a", "n_b")),
+        warnings=list(result.warnings),
+        about=compare_stats.about_lines(result.unit, n_boot=result.n_boot, ci=result.ci,
+                                        seed=result.seed),
+    )
+
+
+def contingency_dto(test: Mapping) -> ContingencyTestDTO:
+    """:func:`~sbfsem.analysis.compare_stats.contingency_test`'s answer for JSON."""
+    floats = ("statistic", "df", "p", "effect_size", "odds_ratio", "min_expected")
+    fields: dict[str, Any] = {k: (_finite(v) if k in floats else v) for k, v in test.items()
+                              if k in ContingencyTestDTO.model_fields}
+    return ContingencyTestDTO.model_validate(fields)
 
 
 def _hull_dto(points, area, perimeter, diameter, shape: dict, **extra) -> HullDTO:
@@ -5829,6 +5871,9 @@ class SbfsemService:
         table = composition_analysis.compare_cells(tables, share=share)
         table.attrs["colors"] = composition_analysis.composition_colors(table, colors=colors,
                                                                        group_by=group_by)
+        if len(tables) >= 2:
+            table.attrs["test"] = composition_analysis.compare_test(
+                tables, identified_only=share == "ShareOfIdentified_pct")
         return table, info
 
     def composition_compare_report(self, cells, **options) -> CompositionCompareDTO:
@@ -5854,6 +5899,7 @@ class SbfsemService:
                 median_pct=num(r["Median_pct"]), pooled_pct=num(r["Pooled_pct"]),
                 color=colors.get(str(r["Group"]), ""),
             ) for _, r in table.iterrows()],
+            test=contingency_dto(table.attrs["test"]) if "test" in table.attrs else None,
         )
 
     def composition_compare_file(self, cells, fmt: str, **options) -> bytes:
@@ -5874,8 +5920,62 @@ class SbfsemService:
             "Pooled_pct": "The group's count over every cell's together, as a paper pooling "
                           "synapses across cells reports it.",
         }
+        test = table.attrs.get("test")
+        if test and test.get("test"):
+            about["Test"] = (f"{test['test']} on the cells' {test['unit']} counts"
+                             + (" (identified groups only)" if test["identified_only"] else "")
+                             + f": {test['statistic_name']} {test['statistic']:.4g}, p = {test['p']:.4g}, "
+                             f"Cramér's V {test['effect_size']:.3f}, n = {test['n']}"
+                             + (f"; {test['note']}" if test["note"] else "")
+                             + ". Counts within a cell are not independent: this says these cells "
+                             "differ, not that their types do.")
+        elif test:
+            about["Test"] = test["note"]
         return composition_analysis.composition_to_xlsx(
             {"Cells compared": table, "Cells": cells_sheet}, about=about)
+
+    # -- groups compared (2.104.0) -----------------------------------------
+    @staticmethod
+    def compare_groups(measures, *, unit: str = "cell", n_boot: int = compare_stats.N_BOOT,
+                       ci: float = compare_stats.CI, seed: int = 0
+                       ) -> compare_stats.GroupComparison:
+        """Numbers the page measured, compared across its groups
+        (:func:`~sbfsem.analysis.compare_stats.compare_measures`).
+
+        ``measures`` is a list of ``(name, groups)``, each group
+        ``(name, values, members)``; ``members`` name the values one by one (a
+        cell with its volume), and a member whose value is missing is left out."""
+        data: dict[str, dict[str, list[float]]] = {}
+        named: dict[str, dict[str, list[str]]] = {}
+        for measure, groups in measures:
+            if measure in data:
+                raise ValueError(f"measure {measure!r} is named twice")
+            data[measure] = {}
+            named[measure] = {}
+            for group, values, members in groups:
+                if group in data[measure]:
+                    raise ValueError(f"group {group!r} is named twice in {measure!r}")
+                data[measure][group] = [np.nan if v is None else float(v) for v in values]
+                named[measure][group] = list(members)
+        return compare_stats.compare_measures(data, unit=unit, n_boot=n_boot, ci=ci, seed=seed,
+                                              members_by_measure=named)
+
+    def compare_groups_report(self, measures, **options) -> GroupComparisonDTO:
+        """:meth:`compare_groups` for the page."""
+        return group_comparison_dto(self.compare_groups(measures, **options))
+
+    def compare_groups_file(self, measures, fmt: str, *, table: str = "tests", **options) -> bytes:
+        """:meth:`compare_groups` as ``csv`` (``table``: ``tests`` or ``summary``) or ``xlsx``."""
+        from .. import __version__
+
+        result = self.compare_groups(measures, **options)
+        if fmt == "csv":
+            return compare_stats.comparison_to_csv(result, table).encode("utf-8")
+        if fmt != "xlsx":
+            raise ValueError("format must be csv or xlsx")
+        about = {"Made": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+                 "SBFSEM-tools": __version__}
+        return compare_stats.comparison_to_xlsx(result, about=about)
 
     # -- synapse distances -------------------------------------------------
     def synapse_distance_table(
@@ -5951,6 +6051,9 @@ class SbfsemService:
         palette = distance_analysis.group_colors(
             table, group_by=group_by, reference=shown, downstream_only=downstream_only,
             show_ungrouped=show_ungrouped, colors=colors)
+        tests = distance_analysis.distance_tests(
+            table, metric=metric, group_by=group_by, reference=shown,
+            downstream_only=downstream_only, show_ungrouped=show_ungrouped)
         box = topdown = ""
         if figures:
             box_fig = distance_analysis.distance_plot(
@@ -6016,6 +6119,7 @@ class SbfsemService:
             n_unreachable=int(synapses["PathDistance_um"].isna().sum()) if len(synapses) else 0,
             warnings=warnings, box_png=box, topdown_png=topdown, asked_at=asked_at,
             answered_from=answered_from, labels_missing=bool(link_attrs.get("labels_missing")),
+            tests=group_comparison_dto(tests),
         )
 
     def synapse_distance_file(
@@ -6039,13 +6143,16 @@ class SbfsemService:
         if fmt == "xlsx":
             from .. import __version__
 
-            summaries, palette = {}, {}
+            summaries, palette, tests = {}, {}, {}
             for ref in table.attrs["references"]:
                 name = "Soma" if ref.kind == "soma" else (
                     "First branch" if ref.kind == "first_branch" else f"Loc {ref.location_id}")
                 summaries[f"Summary {name}"] = distance_analysis.distance_summary(
                     table, metric=metric, group_by=group_by, reference=ref.location_id,
                     downstream_only=downstream_only, show_ungrouped=show_ungrouped)
+                tests[f"Tests {name}"] = distance_analysis.distance_tests(
+                    table, metric=metric, group_by=group_by, reference=ref.location_id,
+                    downstream_only=downstream_only, show_ungrouped=show_ungrouped).tests
                 palette.update(distance_analysis.group_colors(
                     table, group_by=group_by, reference=ref.location_id,
                     downstream_only=downstream_only, show_ungrouped=show_ungrouped, colors=colors))
@@ -6063,7 +6170,7 @@ class SbfsemService:
                                                    downstream_only=downstream_only)
                      if named else None)
             return distance_analysis.distances_to_xlsx(table, about=about, summaries=summaries,
-                                                       colors=palette, check=check)
+                                                       colors=palette, check=check, tests=tests)
         palette = distance_analysis.group_colors(
             table, group_by=group_by, reference=shown, downstream_only=downstream_only,
             show_ungrouped=show_ungrouped, colors=colors)

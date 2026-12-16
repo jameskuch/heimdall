@@ -1392,6 +1392,9 @@ def test_every_route_with_a_body_is_gated_by_the_guard_or_by_itself(signed_in):
         ("POST", "/api/admin/recycle-workers"),
         ("POST", "/api/admin/restart"),
         ("POST", "/api/browser/clear-cache"),
+        # No volume: numbers the page measured, compared; nothing is read (2.104.0).
+        ("POST", "/api/stats/compare"),
+        ("POST", "/api/stats/compare.{fmt}"),
         # No volume: the render speeds for each kind of cell (a site admin's, 2.97.0).
         ("PUT", "/api/render-speeds/{kind}/{tier}"),
         # No volume: the saves in folders that nest, Render compares among them (2.98.0).

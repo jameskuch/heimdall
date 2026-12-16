@@ -11,6 +11,7 @@
 // itself is `fillCompositionCard`.
 
 import { loadColors, loadGroupsText, normalizeHex, parseGroups, storeColors } from './synapsedistance.js';
+import { pText } from './comparegroups.js';
 
 /** The groupings, as the server names them, with what the page calls them and what each counts. */
 export const GROUPINGS = [
@@ -225,6 +226,26 @@ export function compareRows(report) {
     r.mean_pct == null ? '—' : `${pct(r.mean_pct)}${r.sd_pct == null ? '' : ` ± ${pct(r.sd_pct)}`}`,
     pct(r.median_pct), pct(r.pooled_pct),
   ]);
+}
+
+/**
+ * The comparison's test on the counts (2.104.0), in words, or '' when there is none:
+ * whether the cells' counts split differently across the groups.
+ */
+export function countTestText(test) {
+  if (!test) return '';
+  if (!test.test) return `No test on the counts: it ${test.note || 'needs two cells with counts'}.`;
+  const unit = test.unit === 'synapse' ? 'synapses' : 'contacts';
+  const fixed = (v, d) => (v == null || Number.isNaN(v) ? '—' : Number(v).toFixed(d));
+  const stat = test.statistic_name === 'odds ratio'
+    ? `odds ratio ${fixed(test.statistic, 2)}`
+    : `χ² = ${fixed(test.statistic, 2)}, df ${test.df}`;
+  return `${test.test} on the cells' ${unit}${test.identified_only ? ' (identified groups only)' : ''}: `
+    + `${stat}, p ${pText(test.p).startsWith('<') ? pText(test.p) : `= ${pText(test.p)}`}, `
+    + `Cramér's V ${fixed(test.effect_size, 2)}, n = ${test.n}`
+    + `${test.note ? `; ${test.note}` : ''}. The ${unit} of one cell are not independent, so this says these `
+    + 'cells differ, not that their types do: with 3 or more cells of each type, compare their shares with the '
+    + 'cell as the unit (Loaded cells → Compare groups).';
 }
 
 // -- the card ----------------------------------------------------------------
@@ -546,6 +567,8 @@ export async function fillCompositionCard(card, record, {
       const lines = [el('p', 'muted', `Shares (%) ${shareWord}, the ${result.unit || 'contact'} counted; `
         + `n = ${shown.length} cells. Mean, SD (n − 1) and median take each cell once; Pooled is every `
         + 'cell\'s count together, as a paper pooling synapses reports it.')];
+      const tested = countTestText(result.test);
+      if (tested) lines.push(el('p', 'muted', tested));
       for (const c of result.cells.filter((x) => x.error)) {
         lines.push(el('p', 'error', `${volumeName(c.source)} c${c.neuron_id} left out: ${c.error}`));
       }

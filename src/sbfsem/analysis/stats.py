@@ -46,7 +46,11 @@ def sem(data) -> float:
 
 @dataclass
 class Stats:
-    """The statistics bundle ``createStatsStructure`` returned."""
+    """The statistics bundle ``createStatsStructure`` returned, plus the CV and quartiles.
+
+    ``cv`` is SD over the mean (NaN at a mean of 0); ``q1``, ``q3`` and ``iqr`` are the
+    25th and 75th percentiles (NumPy's linear rule) and their difference (2.104.0).
+    """
 
     n: int
     mean: float
@@ -56,6 +60,10 @@ class Stats:
     var: float
     min: float
     max: float
+    cv: float = float("nan")
+    q1: float = float("nan")
+    q3: float = float("nan")
+    iqr: float = float("nan")
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -71,15 +79,22 @@ def describe(data) -> Stats:
     if values.size == 0:
         nan = float("nan")
         return Stats(0, nan, nan, nan, nan, nan, nan, nan)
+    std = float(values.std(ddof=1)) if values.size > 1 else float("nan")
+    mean = float(values.mean())
+    q1, q3 = (float(q) for q in np.percentile(values, [25, 75]))
     return Stats(
         n=int(values.size),
-        mean=float(values.mean()),
+        mean=mean,
         median=float(np.median(values)),
         sem=sem(values),
-        std=float(values.std(ddof=1)) if values.size > 1 else float("nan"),
+        std=std,
         var=float(values.var(ddof=1)) if values.size > 1 else float("nan"),
         min=float(values.min()),
         max=float(values.max()),
+        cv=std / abs(mean) if values.size > 1 and mean != 0 else float("nan"),
+        q1=q1,
+        q3=q3,
+        iqr=q3 - q1,
     )
 
 

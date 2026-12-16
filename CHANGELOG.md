@@ -67,6 +67,33 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.104.0 — 2026-12-16
+
+### Compare groups: statistics in the app
+
+- **The Loaded cells card has a Compare groups drawer.** This is the fourth analysis release of the plan of 2026-12-15 (A4, `docs/context/analysis-gaps-plan-2026-12-15.md`). Put the loaded cells in groups: type a name in the table's new **Group** column, or group them by label or by volume. Tick the Morphology numbers to compare. The **cell** is the unit: n counts cells.
+  - The tests: Mann–Whitney U, Welch's t and Kolmogorov–Smirnov for each pair of groups, and Kruskal–Wallis for three or more.
+  - Effect sizes: Cliff's δ, Hedges' g, D and ε², with bootstrapped 95 % intervals (10,000 resamples, fixed seed).
+  - **Holm's p** is adjusted across the table, each test on its own.
+  - Each group's n, mean ± SD, CV, median, quartiles and the interval of its mean.
+  - Under 3 cells a group gets a warning and no interval. Five ON parasols against two smooth monostratified cells (Inferior Monkey) do not overlap at all (δ = −1, means 103 µm apart). Even so, Mann–Whitney's p is 0.095, the least possible with 5 against 2, and Welch's is 0.097.
+  - Downloads: the tests and the groups as .csv, both with an About sheet as .xlsx. The groups typed and the drawer's choices are kept in this browser (`sbfsem:cell-groups`, `sbfsem:compare-groups`; Settings → This browser → Compare groups). The Loaded cells .csv gains a `group` column.
+- **The Synapse distance card has the same drawer for its groups.** The synapses of the one cell are its units, and the drawer says so. A synapse in two groups (a dyad's two partners) is flagged, since those groups are then not independent. The .xlsx adds a Tests sheet per point.
+- **Input composition's comparison of the loaded cells tests the counts.** Two cells and two groups get Fisher's exact test. Larger tables get χ², with a Monte Carlo p (10,000 tables with the same margins) when an expected count is under 5. Cramér's V is the effect size. The line says the cells differ, not their types: the contacts of one cell are not independent. On four Inferior Monkey cells: χ² 483, p < 0.0001, V 0.40, from 994 contacts.
+- **The library's `describe` gains the CV and the quartiles** (`cv`, `q1`, `q3`, `iqr`), and so does every answer that carries its statistics.
+- Server:
+  - `POST /api/stats/compare` and `.../compare.{csv,xlsx}`: numbers the page measured; the route reads no cell. At most 10,000 values, 64 measures and 30 groups.
+  - `GET`/`POST .../synapse-distances` gain `tests`.
+  - `POST /api/composition/cells` gains `test`.
+
+  Library: `sbfsem.analysis.compare_stats` (new), `synapse_distance.distance_tests` and `composition.compare_test`.
+- Checked:
+  - `tests/unit/test_compare_stats.py` (new, 15): Holm by hand, d and g on known values, δ as the share of pairs, the tests against SciPy, the bootstrap intervals against a plain resampling loop (within 0.05), the same seed giving the same tables, the count tests against SciPy;
+  - a new route test in `test_web.py`, and new checks in its Synapse distance and composition tests and in `test_composition.py` and `test_synapse_distance.py`;
+  - `tests/js/test_comparegroups.mjs` (new, 6) and +1 in `test_composition.mjs`;
+  - in the browser on four Inferior Monkey cells: the drawer, the Synapse distance drawer and the composition line;
+  - `tools/check_app.py --only analysis,settings`.
+
 ## 2.103.0 — 2026-12-16
 
 ### A render queue over the 3D view, annotations in a turn of the cell's hue, and a first load opaque with its annotations on

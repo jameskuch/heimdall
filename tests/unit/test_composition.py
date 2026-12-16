@@ -189,6 +189,13 @@ def test_compare_cells_the_cell_the_unit_and_pooled():
     assert all_share.loc[C.NO_LABEL, "a"] == 0.0 and all_share.loc[C.NO_LABEL, "b"] == pytest.approx(25.0)
     with pytest.raises(ValueError, match="different units"):
         C.compare_cells({"a": one, "b": C.composition(C.contacts(LINKS, side="input"), group_by="type")})
+    # The counts tested: identified groups (AC, BC) only, 2 × 2 so Fisher's exact test.
+    test = C.compare_test({"Inferior c1": one, "Inferior c2": two})
+    assert test["test"] == "Fisher's exact" and test["unit"] == "contact"
+    assert test["rows"] == ["Inferior c1", "Inferior c2"] and set(test["columns"]) == {"AC", "BC"}
+    assert test["n"] == 6 and 0 < test["p"] <= 1
+    every = C.compare_test({"a": one, "b": two}, identified_only=False)
+    assert C.NO_LABEL in every["columns"] and every["n"] > test["n"]
 
 
 def test_synapses_per_partner_is_matlabs_plot_linked_neurons():
