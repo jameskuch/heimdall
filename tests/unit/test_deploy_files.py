@@ -123,7 +123,7 @@ def test_bootstrap_closes_every_directory_the_service_owns():
     owned = set(re.findall(r'"\$(\w+)"', chowned.group(1)))
     assert owned == set(re.findall(r'"\$(\w+)"', closed.group(1)))
     assert {"CACHE_DIR", "SAVE_DIR", "AUTH_DIR", "CELL_RENDER_DIR", "LIBRARY_DIR",
-            "VOLUME_SETTINGS_DIR"} == owned
+            "VOLUME_SETTINGS_DIR", "ACTIVITY_DIR"} == owned
 
 
 def test_every_directory_the_unit_names_is_writable_and_made_by_bootstrap():
@@ -133,7 +133,7 @@ def test_every_directory_the_unit_names_is_writable_and_made_by_bootstrap():
     unit = (DEPLOY / "sbfsem-web.service").read_text(encoding="utf-8")
     script = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
     named = dict(re.findall(r"^Environment=(SBFSEM_\w+_DIR)=(/srv/\S+)$", unit, re.M))
-    assert "SBFSEM_VOLUME_SETTINGS_DIR" in named
+    assert {"SBFSEM_VOLUME_SETTINGS_DIR", "SBFSEM_ACTIVITY_DIR"} <= set(named)
     writable = set(re.search(r"^ReadWritePaths=(.*)$", unit, re.M).group(1).split())
     made = set(re.findall(r'^(?:[A-Z_]+_DIR)=(/srv/sbfsem/[\w-]+)$', script, re.M))
     for variable, directory in named.items():

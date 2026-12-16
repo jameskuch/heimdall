@@ -18,7 +18,9 @@
 //                   as .txt or .csv, and able to move into a window of its own (popout.js)
 //   Activity        an admin's (2.94.0): who is asking the server what, live: a line per
 //                   person, the builds each one started, and the latest requests
-//                   (/api/admin/activity), asked every 2 s while it is open
+//                   (/api/admin/activity), asked every 2 s while it is open; since 2.96.0
+//                   kept across restarts, with any past day kept (/api/admin/activity/history)
+//                   and saved as .jsonl (/api/admin/activity/export)
 //
 // Each section's bar says whose it is (SCOPES, 2.94.0): yours, this browser's, or
 // everyone's, as the user asked of the Correction log and the Volumes on 2026-12-15.
@@ -1185,6 +1187,8 @@ export const SCOPES = Object.freeze({
 export const ACTIVITY_POLL_MS = 2000;
 /** How many requests it asks for. */
 export const ACTIVITY_LIMIT = 300;
+/** How many requests of a past day it lists (the day's file has them all: Save .jsonl). */
+export const HISTORY_LIMIT = 2000;
 
 /** Who sent a request, or who a person is, in words: the name, else what kind of caller. */
 export function whoText(user, origin) {
@@ -1196,6 +1200,59 @@ export function whoText(user, origin) {
 export function agoText(seconds) {
   if (!Number.isFinite(seconds)) return '—';
   return seconds < 1.5 ? 'now' : `${formatDuration(seconds)} ago`;
+}
+
+/** "2026-12-15 14:03", local, from seconds since 1970; '—' for none. */
+export function dateTimeText(epochS) {
+  if (!Number.isFinite(epochS)) return '—';
+  const d = new Date(epochS * 1000);
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** A Date's local day as "2026-12-15". */
+const localDay = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+
+/** A local day ("2026-12-15") as `[start, end)`, seconds since 1970, from its midnight to the next. */
+export function dayRange(day) {
+  const [y, m, d] = String(day).split('-').map(Number);
+  return [new Date(y, m - 1, d).getTime() / 1000, new Date(y, m - 1, d + 1).getTime() / 1000];
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** "Today", "Yesterday", or "Mon 2026-12-14", for a local day and `today` (a Date). */
+export function dayLabel(day, today = new Date()) {
+  const [y, m, d] = String(day).split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  const back = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()) - date) / 86400000);
+  if (back === 0) return 'Today';
+  if (back === 1) return 'Yesterday';
+  return `${WEEKDAYS[date.getDay()]} ${day}`;
+}
+
+/**
+ * The days the Activity section offers, newest first, as local days: from today back to the
+ * local day the server's first file begins in (`history.first_day`, a UTC day), at most its
+ * `keep_days`.  None when nothing is kept on disk.
+ */
+export function historyDays(history, today = new Date()) {
+  if (!history?.on || !history.first_day) return [];
+  const [y, m, d] = String(history.first_day).split('-').map(Number);
+  const first = localDay(new Date(Date.UTC(y, m - 1, d)));
+  const out = [];
+  for (let back = 0; back <= (history.keep_days ?? 90); back += 1) {
+    const day = localDay(new Date(today.getFullYear(), today.getMonth(), today.getDate() - back));
+    if (day < first) break;
+    out.push({ value: day, label: back < 2 ? `${dayLabel(day, today)} (${day})` : dayLabel(day, today) });
+  }
+  return out;
+}
+
+/** What the live line says about the history kept. */
+export function historyText(history) {
+  if (!history?.on) return 'kept in the server’s memory only, since it started';
+  return `kept on the server ${history.keep_days} days${history.first_day ? `, since ${history.first_day} (UTC)` : ''}`
+    + (history.dropped ? ` · ${history.dropped.toLocaleString('en-US')} lines not written` : '');
 }
 
 /** "14:03:21", local, from seconds since 1970; '—' for none. */
@@ -1213,6 +1270,8 @@ export function clockText(epochS) {
 export function activityPeople(report) {
   const now = report?.now ?? Date.now() / 1000;
   const active = report?.builds?.active || [];
+  // A past span (/api/admin/activity/history): when they were seen in it, and its counts.
+  const past = Array.isArray(report?.range);
   return (report?.people || []).map((p) => {
     const mine = p.user ? active.filter((b) => (b.users || []).includes(p.user)) : [];
     const running = mine.filter((b) => b.status === 'running').length;
@@ -1221,16 +1280,17 @@ export function activityPeople(report) {
     return {
       key: p.user || p.origin,
       who: whoText(p.user, p.origin),
-      lastSeen: agoText(now - p.last_seen),
-      idle: now - p.last_seen > 300,
-      recent: p.recent ?? 0,
-      inFlight: p.in_flight ?? 0,
+      lastSeen: past ? `${clockText(p.first_seen)} to ${clockText(p.last_seen)}` : agoText(now - p.last_seen),
+      idle: !past && now - p.last_seen > 300,
+      recent: past ? '—' : (p.recent ?? 0),
+      inFlight: past ? '—' : (p.in_flight ?? 0),
       builds: mine.length ? `${running} running${waiting ? `, ${waiting} waiting` : ''}` : '—',
       cells: cells.length ? cells.slice(0, 4).join(', ') + (cells.length > 4 ? ` +${cells.length - 4}` : '') : '—',
       cellsTitle: cells.length ? `Latest first: ${cells.join(', ')}` : 'No cell asked for yet',
       last: p.last || '—',
       title: `${p.requests} request${p.requests === 1 ? '' : 's'} and ${p.polls} poll${p.polls === 1 ? '' : 's'} `
-        + `since ${clockText(p.first_seen)}; ${p.refused} refused (4xx), ${p.failed} failed (5xx)`,
+        + `${past ? 'that day' : `since ${dateTimeText(p.first_seen)}`}; ${p.refused} refused (4xx), `
+        + `${p.failed} failed (5xx)`,
     };
   });
 }
@@ -1270,7 +1330,7 @@ export function activityBuilds(report) {
     status: j.status,
     ended,
     time: formatDuration(j.started != null ? j.run_s : j.waited_s),
-    when: ended ? agoText(now - (j.finished ?? now)) : clockText(j.created),
+    when: ended && !Array.isArray(report?.range) ? agoText(now - (j.finished ?? now)) : clockText(j.created),
     mb: Number.isFinite(j.weight_mb) ? j.weight_mb.toLocaleString('en-US') : '—',
     title: [`Job ${j.id}, asked for at ${clockText(j.created)}`,
       j.waited_s ? `waited ${formatDuration(j.waited_s)} before it started` : '',
@@ -1305,6 +1365,12 @@ export function activityRequests(report) {
 /** The Activity section's folded line. */
 export function activitySummary(report) {
   if (!report) return '';
+  if (Array.isArray(report.range)) {
+    const people = (report.people || []).filter((p) => p.user).length;
+    return [`${dayLabel(localDay(new Date(report.range[0] * 1000)))}: ${people} signed in`,
+      `${(report.total ?? 0).toLocaleString('en-US')} requests`,
+      `${(report.builds?.ended || []).length} builds ended`].join(' · ');
+  }
   const now = report.now ?? Date.now() / 1000;
   const people = (report.people || []).filter((p) => p.user && now - p.last_seen <= 300).length;
   const active = report.builds?.active || [];
@@ -1406,6 +1472,7 @@ export class SettingsPanel {
       // says this is an admin.
       this.activityTimer = setInterval(() => {
         if (!this.shown || document.hidden || this.activityAsking || this.activityPaused) return;
+        if (this.activityDay?.value) return; // a past day: asked once
         if (this._activityVisible()) this._refreshActivity();
       }, ACTIVITY_POLL_MS);
     }
@@ -1873,6 +1940,11 @@ export class SettingsPanel {
 
   _buildActivity() {
     this.activityLive = el('p', { class: 'settings-text muted settings-live' });
+    // Live, or a past day (2.96.0): the days the server keeps, filled in from its first answer.
+    this.activityDay = el('select', { id: 'settings-activity-day', 'aria-label': 'What to show',
+      onchange: () => this._activityDayChanged() }, [el('option', { value: '', text: 'Live' })]);
+    this.activitySave = el('a', { class: 'button-link', text: 'Save day .jsonl', download: '',
+      title: 'Every request and ended build of the day shown (today, while Live), polls included, as JSON lines' });
     this.activityWho = el('select', { id: 'settings-activity-who', 'aria-label': 'Whose requests to list',
       onchange: () => this._refreshActivity() }, [el('option', { value: '', text: 'Everyone' })]);
     this.activityPolls = el('input', { type: 'checkbox', id: 'settings-activity-polls',
@@ -1887,15 +1959,17 @@ export class SettingsPanel {
     const head = (names) => el('thead', {}, el('tr', {}, names.map(([t, help]) => el('th', { text: t, title: help || null }))));
     return [
       el('p', { class: 'settings-text', text: 'Who is asking this server what, as it happens: a line per person, '
-        + 'the builds each one started, and the latest requests. Kept in the server’s memory since it last started '
-        + '(a restart or a deploy clears it); the access log on the server is the lasting record.' }),
+        + 'the builds each one started, and the latest requests. Kept on the server across restarts, for the days '
+        + 'its SBFSEM_ACTIVITY_DAYS says (90 unless set); Showing picks a past day.' }),
       this.activityLive,
       el('div', { class: 'row settings-actions' }, [
+        el('label', { for: 'settings-activity-day', text: 'Showing' }), this.activityDay,
         el('label', { for: 'settings-activity-who', text: 'Requests of' }), this.activityWho,
         el('label', { class: 'check', title: 'Also list what a page asks again on a timer: a build’s progress, '
           + 'the build stamp, this tab’s own' }, [this.activityPolls, ' Show polls']),
         this.activityPause,
         el('button', { type: 'button', text: 'Refresh', onclick: () => this._refreshActivity() }),
+        this.activitySave,
       ]),
       el('h4', { text: 'People' }),
       el('div', { class: 'settings-scroll' }, el('table', { class: 'settings-table settings-activity-people' }, [
@@ -1923,6 +1997,18 @@ export class SettingsPanel {
     return !!(this.me?.admin && d && !d.section.hidden && (d.isOpen || d.popped));
   }
 
+  /** Live, or a past day: a past day is asked once, and the live asking stops until Live. */
+  _activityDayChanged() {
+    const past = !!this.activityDay.value;
+    this.activityPause.disabled = past;
+    this._refreshActivity();
+  }
+
+  /** The day shown, as `[start, end)` seconds: the one picked, or today while Live. */
+  _activityRange() {
+    return dayRange(this.activityDay.value || localDay(new Date()));
+  }
+
   _toggleActivityPause() {
     this.activityPaused = !this.activityPaused;
     this.activityPause.textContent = this.activityPaused ? 'Resume' : 'Pause';
@@ -1936,9 +2022,17 @@ export class SettingsPanel {
     if (!this.me?.admin || this.activityAsking) return;
     this.activityAsking = true;
     const asked = performance.now();
+    const day = this.activityDay.value;
+    const filters = { polls: this.activityPolls.checked, user: this.activityWho.value || null };
+    const [start, end] = this._activityRange();
+    this.activitySave.href = this.api.adminActivityExportUrl({ start, end, user: filters.user });
+    this.activitySave.download = `sbfsem-activity-${day || localDay(new Date())}.jsonl`;
     try {
-      const report = await this.api.adminActivity({ polls: this.activityPolls.checked,
-        user: this.activityWho.value || null, limit: ACTIVITY_LIMIT });
+      const report = day
+        ? await this.api.adminActivityHistory({ ...filters, start, end, limit: HISTORY_LIMIT })
+        : await this.api.adminActivity({ ...filters, limit: ACTIVITY_LIMIT });
+      // A day picked while this was out: that answer comes next.
+      if (day !== this.activityDay.value) return;
       this._drawActivity(report, Math.round(performance.now() - asked));
     } catch (error) {
       this.activityStatus.textContent = `No answer: ${error.message}. Asked again in ${ACTIVITY_POLL_MS / 1000} s.`;
@@ -1949,10 +2043,18 @@ export class SettingsPanel {
 
   _drawActivity(report, ms) {
     this.activityReport = report;
-    if (!this.activityPaused) {
+    const past = Array.isArray(report.range);
+    this._fillDays(report.history);
+    if (past) {
+      const shown = (report.recent || []).length;
+      this.activityLive.textContent = `${dayLabel(this.activityDay.value)} (${this.activityDay.value}), read from `
+        + `the server’s files in ${ms} ms: ${(report.total ?? 0).toLocaleString('en-US')} requests`
+        + `${report.total > shown ? `, the last ${shown.toLocaleString('en-US')} listed (Save day .jsonl has them all)` : ''}`
+        + ` · ${historyText(report.history)}`;
+    } else if (!this.activityPaused) {
       this.activityLive.textContent = `Live: asked every ${ACTIVITY_POLL_MS / 1000} s while open · last `
-        + `${new Date().toLocaleTimeString('en-US', { hour12: false })}, answered in ${ms} ms · kept since `
-        + `${clockText(report.since)}${report.ring_from ? `, requests from ${clockText(report.ring_from)}` : ''}`;
+        + `${new Date().toLocaleTimeString('en-US', { hour12: false })}, answered in ${ms} ms · `
+        + `${historyText(report.history)}`;
     }
     this.activityStatus.textContent = '';
     // The person list: everyone seen, the one chosen kept even when gone.
@@ -1974,14 +2076,16 @@ export class SettingsPanel {
       el('td', { text: p.builds }),
       el('td', { text: p.cells, title: p.cellsTitle }),
       el('td', { class: 'settings-activity-path', text: p.last }),
-    ])) : [el('tr', {}, el('td', { colspan: 7, class: 'muted', text: 'Nobody has asked anything since the server started.' }))]));
+    ])) : [el('tr', {}, el('td', { colspan: 7, class: 'muted',
+      text: past ? 'Nobody asked anything that day.' : 'Nobody has asked anything yet.' }))]));
     const builds = activityBuilds(report);
     this.activityBuildBody.replaceChildren(...(builds.length ? builds.map((b) => el('tr', {
       class: `settings-job ${b.status}${b.ended ? ' ended' : ''}`, title: b.title, 'data-job': b.id,
     }, [
       el('td', { text: b.when }), el('td', { text: b.who }), el('td', { text: b.what }), el('td', { text: b.kind }),
       el('td', { text: b.state }), el('td', { class: 'num', text: b.time }), el('td', { class: 'num', text: b.mb }),
-    ])) : [el('tr', {}, el('td', { colspan: 7, class: 'muted', text: 'No build since the server started.' }))]));
+    ])) : [el('tr', {}, el('td', { colspan: 7, class: 'muted',
+      text: past ? 'No build ended that day.' : 'No build kept yet.' }))]));
     const lines = activityRequests(report);
     this.activityLines.replaceChildren(...(lines.length ? lines.map((l) => el('div', {
       class: `settings-activity-line ${l.kind}${l.flying ? ' flying' : ''}${l.bad ? ' bad' : ''}`, title: l.title,
@@ -1992,6 +2096,20 @@ export class SettingsPanel {
       el('span', { class: 'settings-activity-path', text: l.what }),
     ])) : [el('div', { class: 'muted', text: 'No request to list.' })]));
     this.drawers?.activity?.summary(activitySummary(report));
+  }
+
+  /** The Showing list: Live, then each day the server keeps, newest first; the one picked stays. */
+  _fillDays(history) {
+    const days = historyDays(history);
+    const key = days.map((d) => d.value).join(',');
+    if (key === this.activityDaysKey) return;
+    this.activityDaysKey = key;
+    const chosen = this.activityDay.value;
+    this.activityDay.replaceChildren(el('option', { value: '', text: 'Live' }),
+      ...days.map((d) => el('option', { value: d.value, text: d.label })));
+    this.activityDay.value = days.some((d) => d.value === chosen) ? chosen : '';
+    this.activityDay.disabled = !days.length;
+    this.activityDay.title = days.length ? '' : 'Nothing is kept on the server’s disk (SBFSEM_ACTIVITY_DAYS=0)';
   }
 
   _buildLog() {

@@ -831,6 +831,11 @@ export const api = {
   // The Settings tab's Activity (2.94.0): asked every 2 s, so no status line of its own.
   adminActivity: ({ polls = false, user = null, limit = null } = {}) =>
     getJSON(`/api/admin/activity${q({ polls: polls ? 'true' : null, user, limit })}`),
+  // A past day of it (2.96.0), and the same as a download, polls included.
+  adminActivityHistory: ({ start, end, polls = false, user = null, limit = null }) =>
+    getJSON(`/api/admin/activity/history${q({ start, end, polls: polls ? 'true' : null, user, limit })}`,
+      'reading the activity…'),
+  adminActivityExportUrl: ({ start, end, user = null }) => `/api/admin/activity/export${q({ start, end, user })}`,
   adminClearRenders: (disk) =>
     postJSON('/api/admin/clear-renders', { confirm: 'clear', disk: Boolean(disk) }, 'clearing cached renders…'),
   adminRecycleWorkers: () =>

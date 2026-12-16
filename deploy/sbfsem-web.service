@@ -33,6 +33,9 @@ Environment=SBFSEM_CELL_RENDER_DIR=/srv/sbfsem/cell-renders
 Environment=SBFSEM_LIBRARY_DIR=/srv/sbfsem/library
 # Per-volume defaults changed from Settings -> Volumes, and the log of every change.
 Environment=SBFSEM_VOLUME_SETTINGS_DIR=/srv/sbfsem/volume-settings
+# Settings -> Activity (an admin's): who asked what, a file per day kept 90 days
+# (SBFSEM_ACTIVITY_DAYS), and the people's lines; read back at each start.
+Environment=SBFSEM_ACTIVITY_DIR=/srv/sbfsem/activity
 # Every other variable the code reads (SBFSEM_LOG_LEVEL, SBFSEM_MESH_CACHE_SIZE,
 # SBFSEM_PUBLIC_URL, SBFSEM_UNTAGGED_PSD, the Viking sign-in settings ...) has a
 # working default and is listed with it in docs/deployment.md, "Environment
@@ -133,7 +136,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/srv/sbfsem/cache /srv/sbfsem/saves /srv/sbfsem/auth /srv/sbfsem/cell-renders /srv/sbfsem/library /srv/sbfsem/volume-settings
+ReadWritePaths=/srv/sbfsem/cache /srv/sbfsem/saves /srv/sbfsem/auth /srv/sbfsem/cell-renders /srv/sbfsem/library /srv/sbfsem/volume-settings /srv/sbfsem/activity
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

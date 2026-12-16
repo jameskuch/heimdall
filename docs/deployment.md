@@ -783,6 +783,8 @@ defaults, and go in the unit or in `/etc/sbfsem/secrets.env` (the unit's
 | `SBFSEM_CELL_RENDER_DIR` | `~/.sbfsem/cell-renders` | renders attached to cells |
 | `SBFSEM_LIBRARY_DIR` | `~/.sbfsem/library` | shared materials and gradients |
 | `SBFSEM_VOLUME_SETTINGS_DIR` | `~/.sbfsem/volume-settings` | per-volume defaults changed from Settings → Volumes (`overrides.json`) and the log of every change (`audit.jsonl`); not a cache, never clear it |
+| `SBFSEM_ACTIVITY_DIR` | `~/.sbfsem/activity` | Settings → Activity (2.96.0, an admin's): a JSON line per answered request and per ended build in `activity-YYYY-MM-DD.jsonl` (the UTC day it was written; gzipped once the day is over), and `state.json` (the people's lines and the last 100 builds, saved every minute and at shutdown); read back at each start. Production: `/srv/sbfsem/activity`, in the unit's `ReadWritePaths=`. Holds user names and request paths: not a cache, and not for the public |
+| `SBFSEM_ACTIVITY_DAYS` | `90` | how many days of those files are kept; `0` keeps the activity in memory only, as 2.94.0 did |
 | `SBFSEM_AUTH_DIR` | `~/.sbfsem/auth` | `users.json`, the session key, Viking sessions; login is on iff `users.json` exists |
 | `SBFSEM_SOURCES_FILE` | none | the volumes from outside Viking (webKnossos datasets), who may open each, and their tokens (below, "Volumes from outside Viking"); without it, or with no file there, there are none |
 | `SBFSEM_ADMIN_USERS` | none | user names (built-in or Viking, comma-separated, any case) offered the Settings tab's server tools: clear cached renders, replace the build processes, restart the service. With no sign-in configured everyone is offered them, and so is any request from the machine itself |

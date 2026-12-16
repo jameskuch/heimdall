@@ -11,7 +11,8 @@ Two kinds of route live here:
 ``/api/admin/...``
     An admin's.  They act on the server everyone shares: clear its cached
     renders, replace its build processes, restart it; and ``activity`` lists
-    who is asking it what, and the builds each person started (2.94.0).  An admin is a name in
+    who is asking it what, and the builds each person started (2.94.0;
+    ``activity/history`` and ``activity/export`` its past days, 2.96.0).  An admin is a name in
     ``SBFSEM_ADMIN_USERS`` (comma-separated; a built-in or a Viking user name,
     compared without case), any request from the machine itself (the deploy
     scripts' loopback calls), or anyone at all when no sign-in is configured
@@ -41,8 +42,9 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Body, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
+from ..activity import HISTORY_MAX_S
 from ..json_response import SafeJSONRouter
 
 log = logging.getLogger(__name__)
@@ -171,27 +173,80 @@ def status(request: Request) -> dict:
     }
 
 
+_POLLS = Query(False, description="Also list the requests a page repeats on a timer "
+                                   "(a job's progress, the build stamp)")
+_USER = Query(None, max_length=200, description="Only this person's: a name, or machine, guest or open")
+
+
 @router.get("/admin/activity")
-def activity(request: Request,
-             polls: bool = Query(False, description="Also list the requests a page repeats on a "
-                                                    "timer (a job's progress, the build stamp)"),
+def activity(request: Request, polls: bool = _POLLS,
              limit: int = Query(300, ge=1, le=3000, description="The most recent requests listed"),
-             user: str | None = Query(None, max_length=200,
-                                      description="Only this person's: a name, or machine, guest or open")) -> dict:
+             user: str | None = _USER) -> dict:
     """Who is asking this server what (2.94.0, the Settings tab's Activity): a line per
     person, the requests in flight and the latest ones, and every queued, running and
-    recently ended job with who asked for it.  In memory only, since the last start
-    (:mod:`sbfsem_web.activity`)."""
+    recently ended job with who asked for it.  Kept across restarts since 2.96.0
+    (:mod:`sbfsem_web.activity`); ``history`` says whether and since when."""
     _require_admin(request)
     state = request.app.state
     log = getattr(state, "activity", None)
-    report = log.report(polls=polls, limit=limit, user=user or None,
-                        skip=getattr(request.state, "activity_id", None)) if log is not None else {
-        "people": [], "in_flight": [], "recent": []}
+    if log is None:
+        report: dict = {"people": [], "in_flight": [], "recent": [], "history": {"on": False}}
+    else:
+        report = log.report(polls=polls, limit=limit, user=user or None,
+                            skip=getattr(request.state, "activity_id", None))
     jobs = getattr(state, "mesh_jobs", None)
-    report["builds"] = jobs.report() if jobs is not None else None
+    report["builds"] = jobs.report() if jobs is not None else {"active": [], "ended": []}
+    if log is not None:
+        # The log's: read back at the start, so the builds before a restart are there too.
+        report["builds"]["ended"] = log.ended_jobs()
     report["viewer"] = getattr(request.state, "user", None)
     return report
+
+
+def _span(start: float, end: float) -> tuple[float, float]:
+    if not end > start:
+        raise HTTPException(status_code=400, detail="end must be after start")
+    if end - start > HISTORY_MAX_S:
+        raise HTTPException(status_code=400,
+                            detail=f"a span of at most {HISTORY_MAX_S / 86400:.0f} days, please")
+    return start, end
+
+
+@router.get("/admin/activity/history")
+def activity_history(request: Request,
+                     start: float = Query(..., description="From, seconds since 1970"),
+                     end: float = Query(..., description="To (not included), seconds since 1970"),
+                     polls: bool = _POLLS,
+                     limit: int = Query(2000, ge=1, le=20000, description="The most requests listed"),
+                     user: str | None = _USER) -> dict:
+    """A past span of the activity, at most a week, in ``/admin/activity``'s shape (2.96.0):
+    the people seen in it with their counts in it, its requests newest first (``total``
+    counts all that matched), and the builds that ended in it.  Read from the server's
+    files (``SBFSEM_ACTIVITY_DIR``)."""
+    _require_admin(request)
+    log = request.app.state.activity
+    start, end = _span(start, end)
+    report = log.history(start, end, polls=polls, limit=limit, user=user or None)
+    report["viewer"] = getattr(request.state, "user", None)
+    return report
+
+
+@router.get("/admin/activity/export")
+def activity_export(request: Request,
+                    start: float = Query(..., description="From, seconds since 1970"),
+                    end: float = Query(..., description="To (not included), seconds since 1970"),
+                    polls: bool = Query(True, description="With the polls"),
+                    user: str | None = _USER) -> StreamingResponse:
+    """A span of the activity as JSON lines, every request and ended build in it, for a
+    download (2.96.0): ``{"t": "req", ...}`` and ``{"t": "job", ...}`` as the files keep them."""
+    _require_admin(request)
+    log = request.app.state.activity
+    start, end = _span(start, end)
+    day = time.strftime("%Y-%m-%d", time.gmtime(start))
+    return StreamingResponse(log.export(start, end, polls=polls, user=user or None),
+                             media_type="application/x-ndjson",
+                             headers={"Content-Disposition": f'attachment; filename="sbfsem-activity-{day}.jsonl"',
+                                      "Cache-Control": "no-store"})
 
 
 def _machine() -> dict:

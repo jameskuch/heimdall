@@ -38,6 +38,7 @@ from sbfsem.service.facade import SbfsemService
 from sbfsem.service.volume_settings import VolumeSettingsStore
 
 from . import sources
+from .activity import KEEP_DAYS as ACTIVITY_KEEP_DAYS
 from .activity import ActivityLog, ActivityMiddleware
 from .api.admin import finish_restart
 from .api.admin import router as admin_router
@@ -591,7 +592,16 @@ async def lifespan(app: FastAPI):
         gone = app.state.viking.store.purge()
         if gone:
             log.info("purged %d expired viking session(s)", gone)
-    app.state.mesh_jobs = MeshJobStore()
+    # Who asked what, kept across restarts (2.96.0): SBFSEM_ACTIVITY_DIR, written by
+    # the service, so in the unit's ReadWritePaths= (CLAUDE.md ground rule 10); the
+    # days it keeps from SBFSEM_ACTIVITY_DAYS, 0 for memory only.
+    activity: ActivityLog = app.state.activity
+    if (os.environ.get("SBFSEM_ACTIVITY_DAYS") or "").strip() == "0":
+        log.info("activity kept in memory only (SBFSEM_ACTIVITY_DAYS=0)")
+    else:
+        activity.attach(os.environ.get("SBFSEM_ACTIVITY_DIR") or Path.home() / ".sbfsem" / "activity",
+                        keep_days=_env_count("SBFSEM_ACTIVITY_DAYS") or ACTIVITY_KEEP_DAYS)
+    app.state.mesh_jobs = MeshJobStore(on_end=activity.record_job)
     log.info("mesh builds: %s", app.state.mesh_jobs.load())
     _watch_stop(app.state.service)
     app.state.instance_id = uuid.uuid4().hex[:12]
@@ -604,6 +614,8 @@ async def lifespan(app: FastAPI):
         app.state.mesh_jobs.close()
         app.state.service.close()
         sources.close()
+        # What is queued, and the people's lines, to disk before the process ends.
+        app.state.activity.detach()
         # Last: after a restart asked for in the Settings tab, the exit code the unit restarts for.
         finish_restart(app)
 

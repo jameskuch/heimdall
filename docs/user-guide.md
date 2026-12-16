@@ -5204,10 +5204,21 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   for their answer, then the latest 300, newest first, with the time, who, the status, how
   long the server took to start answering, and the method, path and query. *Requests of*
   picks one person; *Show polls* adds what pages ask again on a timer (a build's progress,
-  the build stamp, this tab's own). It is held in the server's memory only and starts again
-  with each restart or deploy; a query value whose name says it is a secret shows as
+  the build stamp, this tab's own). A query value whose name says it is a secret shows as
   `(hidden)`. The build stamp and the sign-in pages need no sign-in, so they count as *not
   signed in*; the server's own machine (the deploy scripts) is *this machine*.
+
+  Since 2.96.0 it is **kept across restarts and deploys**: the server writes every answered
+  request and every ended build to a file per day and keeps 90 days of them
+  (`SBFSEM_ACTIVITY_DAYS`), and a restart reads back the people, the last 3,000 requests
+  and the last 100 builds, so the lists carry on where they were. The live line says how
+  long it is kept and since when. *Showing* picks a past day (in your time zone; the
+  newest first, back to the first day kept): the same three lists for that day, read once
+  from the server's files, with *Last seen* as the first and last time each person was
+  seen that day, the builds that ended that day, and the day's last 2,000 requests. *Last
+  5 min* and *Waiting* are live only, so a past day shows —. *Save day .jsonl* downloads
+  the day shown (today while Live) whole, polls included, a JSON line per request and per
+  build.
 - **Correction log** (since 2.86.0) has a line for each copy of a cell loaded on the
   server that you may see, oldest first: the time this server corrected it (local; hover
   for UTC; a copy corrected before 2.86.0 shows —), its volume and cell, the correction and

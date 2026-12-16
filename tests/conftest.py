@@ -38,7 +38,7 @@ def _auth_off(tmp_path_factory):
 
 @pytest.fixture(scope="session", autouse=True)
 def _private_dirs(tmp_path_factory):
-    """Give the run its own cache, saves, cell-render and library directories.
+    """Give the run its own cache, saves, cell-render, library and activity directories.
 
     Left unset, every app and service a test makes used the developer's own
     ``~/.cache/sbfsem`` (its ``meshes/`` is the dev server's render cache) and
@@ -57,7 +57,8 @@ def _private_dirs(tmp_path_factory):
     patch.setenv("SBFSEM_CACHE_DIR", str(cache))
     for name, sub in (("SBFSEM_SAVE_DIR", "saves"), ("SBFSEM_CELL_RENDER_DIR", "cell-renders"),
                       ("SBFSEM_LIBRARY_DIR", "library"),
-                      ("SBFSEM_VOLUME_SETTINGS_DIR", "volume-settings")):
+                      ("SBFSEM_VOLUME_SETTINGS_DIR", "volume-settings"),
+                      ("SBFSEM_ACTIVITY_DIR", "activity")):
         patch.setenv(name, str(tmp_path_factory.mktemp(sub)))
     yield
     patch.undo()

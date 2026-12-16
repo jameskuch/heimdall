@@ -231,7 +231,8 @@ class MeshJobStore:
     """One-at-a-time mesh builds with pollable status."""
 
     def __init__(self, workers: int | None = None, memory_mb: float | None = None,
-                 available_mb: Callable[[], float | None] = box_available_mb) -> None:
+                 available_mb: Callable[[], float | None] = box_available_mb,
+                 on_end: Callable[[dict], None] | None = None) -> None:
         self._jobs: dict[str, MeshJob] = {}
         # What the machine has free (MB, None where it cannot say).
         self._available_mb = available_mb
@@ -250,6 +251,8 @@ class MeshJobStore:
         self._gate_wait_max_s = 0.0
         # The latest jobs to end, newest last, for the Settings tab's Activity.
         self._ended: deque[dict] = deque(maxlen=ENDED_KEPT)
+        # Told of each ended job's line (2.96.0: the activity log, which keeps it on disk).
+        self._on_end = on_end
 
     def submit(self, key: Hashable, fn: Callable[[], Any], *, weight_mb: float = 0.0,
                kind: str = "mesh", label: str = "", user: str | None = None) -> MeshJob:
@@ -444,7 +447,13 @@ class MeshJobStore:
         if job.recorded:
             return
         job.recorded = True
-        self._ended.append(_job_line(job, job.finished or time.time()))
+        line = _job_line(job, job.finished or time.time())
+        self._ended.append(line)
+        if self._on_end is not None:
+            try:
+                self._on_end(line)
+            except Exception:  # noqa: BLE001 - a log that fails must never fail a build
+                log.exception("the activity log refused job %s", job.id)
 
     def report(self) -> dict:
         """Every queued and running job and the latest :data:`ENDED_KEPT` to end, with

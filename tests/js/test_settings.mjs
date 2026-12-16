@@ -28,7 +28,7 @@ const {
   IPL_METHOD_KEY, IPL_METHOD_CHOICES, IPL_METHOD_DEFAULT, IPL_METHOD_HELP, iplMethod, setIplMethod,
   VOLUME_COLUMNS, volumeRows, organizationCell, damagedCell, iplCell, VOLUME_EDITS, settingText, changedTitle, historyRows,
   NO_FIT_NOW, RATIO_HELP, SCOPES, whoText, agoText, clockText, activityPeople, activityBuilds, activityRequests,
-  activitySummary,
+  activitySummary, dayRange, dayLabel, historyDays, historyText, dateTimeText,
 } = await load('settings.js');
 
 const cases = [];
@@ -792,7 +792,8 @@ test('the Activity section: a line per person, with their builds and cells', () 
   assert.equal(alice.recent, 12);
   assert.equal(alice.cells, 'RC1 c1178, RC1 c943, RC2 c5, RC1 c6 +1');
   assert.equal(alice.cellsTitle, 'Latest first: RC1 c1178, RC1 c943, RC2 c5, RC1 c6, RC1 c7');
-  assert.match(alice.title, /^40 requests and 300 polls since \d\d:\d\d:\d\d; 2 refused \(4xx\), 0 failed \(5xx\)$/);
+  assert.match(alice.title, /^40 requests and 300 polls since \d{4}-\d\d-\d\d \d\d:\d\d; 2 refused \(4xx\), 0 failed \(5xx\)$/,
+    'since the day they were first seen: kept across restarts');
   assert.equal(bob.builds, '—', 'a build that ended is not one of theirs now');
   assert.equal(bob.cells, '—');
   assert.deepEqual(activityPeople(undefined), []);
@@ -822,6 +823,46 @@ test('the Activity section: requests in flight first, then the latest, newest fi
   assert.equal(activitySummary(REPORT), '1 signed in and active in the last 5 min · 1 building, 1 waiting · '
     + '1 request in flight');
   assert.equal(activitySummary(null), '');
+});
+
+test('the Activity section offers the days the server keeps, as local days', () => {
+  const today = new Date(2026, 11, 16, 9, 30);
+  const [start, end] = dayRange('2026-12-15');
+  assert.equal(start, new Date(2026, 11, 15).getTime() / 1000);
+  assert.equal(end, new Date(2026, 11, 16).getTime() / 1000, 'to the next local midnight');
+  assert.equal(dayLabel('2026-12-16', today), 'Today');
+  assert.equal(dayLabel('2026-12-15', today), 'Yesterday');
+  assert.equal(dayLabel('2026-12-14', today), 'Mon 2026-12-14');
+  const days = historyDays({ on: true, first_day: '2026-12-14', keep_days: 90 }, today);
+  assert.deepEqual(days.slice(0, 3).map((d) => d.label), ['Today (2026-12-16)', 'Yesterday (2026-12-15)', 'Mon 2026-12-14']);
+  // The first file's UTC day begins on that local day, or the one before it west of Greenwich.
+  const first = new Date(Date.UTC(2026, 11, 14));
+  const local = `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, '0')}-${String(first.getDate()).padStart(2, '0')}`;
+  assert.equal(days.at(-1).value, local);
+  assert.equal(historyDays({ on: true, first_day: '2026-01-01', keep_days: 3 }, today).length, 4, 'at most the days kept');
+  assert.deepEqual(historyDays({ on: false }, today), []);
+  assert.deepEqual(historyDays({ on: true, first_day: null }, today), []);
+  assert.equal(historyText({ on: true, keep_days: 90, first_day: '2026-12-16' }),
+    'kept on the server 90 days, since 2026-12-16 (UTC)');
+  assert.equal(historyText({ on: true, keep_days: 30, first_day: '2026-12-16', dropped: 1200 }),
+    'kept on the server 30 days, since 2026-12-16 (UTC) · 1,200 lines not written');
+  assert.equal(historyText({ on: false }), 'kept in the server’s memory only, since it started');
+  assert.match(dateTimeText(NOW), /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
+});
+
+test('a past day reads in the same tables: when each was seen, and its counts', () => {
+  const [start, end] = dayRange('2026-12-15');
+  const day = {
+    ...REPORT, now: end + 3600, range: [start, end], total: 52, in_flight: [],
+    people: [{ ...REPORT.people[0], first_seen: start + 3600, last_seen: start + 7200, recent: null, in_flight: null }],
+    builds: { active: [], ended: [{ ...REPORT.builds.ended[0], finished: start + 5000 }] },
+  };
+  const [alice] = activityPeople(day);
+  assert.equal(alice.lastSeen, `${clockText(start + 3600)} to ${clockText(start + 7200)}`);
+  assert.deepEqual([alice.recent, alice.inFlight, alice.idle], ['—', '—', false]);
+  assert.match(alice.title, / that day; /);
+  assert.equal(activityBuilds(day)[0].when, clockText(day.builds.ended[0].created), 'a clock, not "ago"');
+  assert.match(activitySummary(day), /: 1 signed in · 52 requests · 1 builds ended$/);
 });
 
 let failed = 0;
