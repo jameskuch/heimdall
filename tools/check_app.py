@@ -1114,6 +1114,68 @@ def motifs(c: Chrome, r: Report, ctx):
     js(c, "localStorage.removeItem('sbfsem:motifs')")
     js(c, '__release()')
 
+def mosaic(c: Chrome, r: Report, ctx):
+    r.start('mosaic: the Mosaic card on the Analyses tab (2.128.0)')
+    boot(c, ctx.url)
+    js(c, '__hold()')
+    js(c, "localStorage.removeItem('sbfsem:mosaic')")
+    first, *rest = ctx.motif_cells
+    load(c, first, source=ctx.motif_source, mesh=False)
+    for cell in rest:
+        load(c, cell, mesh=False)
+    js(c, "document.querySelector('.tab[data-view=\"stats\"]').click()")
+    c.wait_for("!!document.querySelector('#analyses-index button[data-card=\"an-mosaic\"]')", 60)
+    js(c, "document.querySelector('#analyses-index button[data-card=\"an-mosaic\"]').click()")
+    card = "document.querySelector('#analysis-cards > .card[data-card=\"an-mosaic\"]')"
+    status = f"({card}?.querySelector('.mosaic-tools + p')?.textContent || '')"
+    run = f"[...{card}.querySelectorAll('.mosaic-tools button')].pop()"
+    # The loaded cells (three) run at once: a mosaic, or which of them have no soma here.
+    ran = c.wait_for(f"!!{card}?.querySelector('.mosaic-summary') || /at least three cells with a soma/.test({status})", 300)
+    r.check('the loaded cells run at once: their mosaic, or which of them have no soma in the volume',
+            ran, js(c, status))
+    # A label search: the focused cell's own label, exactly, waits for Run.
+    js(c, f"""(() => {{ const s = {card}.querySelector('.mosaic-tools select'); s.value = 'label';
+        s.dispatchEvent(new Event('change')); }})()""")
+    label = js(c, f"{card}.querySelector('.mosaic-tools input[type=text]').value")
+    exact = js(c, f"{card}.querySelector('.mosaic-tools input[type=checkbox]').checked")
+    r.check('A label search starts from the focused cell\'s label, exactly, and waits for Run',
+            bool(label) and exact is True and 'Run finds every cell' in js(c, status), [label, exact, js(c, status)])
+    js(c, f"{run}.click()")
+    moving = c.wait_for(f"/Loading cells|Random patterns|Measuring|Waiting/.test({status})", 30)
+    js(c, f"{run}.click()")
+    stopped = c.wait_for(f"{status} === 'Stopped.' && {run}.textContent === 'Run'", 10)
+    r.check('Stop stops the run and says so', moving and stopped, js(c, status))
+    js(c, f"{run}.click()")
+    done = c.wait_for(f"!!{card}.querySelector('.mosaic-summary')", 900)
+    got = js(c, f"""(() => {{ const rows = Object.fromEntries([...{card}.querySelectorAll('.mosaic-summary tr')]
+        .map((tr) => [tr.cells[0].textContent, tr.cells[1].textContent]));
+        return {{ rows, status: {status}, images: {card}.querySelectorAll('.distance-figures img').length,
+          cells: {card}.querySelectorAll('.mosaic-results .report-scroll tbody tr').length,
+          notes: [...{card}.querySelectorAll('.mosaic-results > p.muted')].map((p) => p.textContent.slice(0, 120)) }}; }})()""")
+    rows = got['rows'] if done and got else {}
+    density = float(rows.get('Density', '0 per').split()[0]) if rows else 0.0
+    nnri = float(rows.get('Regularity index (nearest neighbor)', '0')) if rows else 0.0
+    r.check(f'"{label}" in {ctx.motif_source}: a regular mosaic of hundreds of cells per mm², each cell in the table',
+            done and 300 < density < 3000 and nnri > 3 and got['images'] == 2
+            and got['cells'] == int(rows.get('Cells', '-1')), got)
+    r.check('the cells left out are named, with why', any('left out' in n for n in got['notes']) if got else False,
+            got['notes'] if got else None)
+    js(c, "window.__blobs = []; URL.createObjectURL = (b) => { window.__blobs.push(b); return 'blob:check'; }")
+    js(c, f"[...{card}.querySelectorAll('.actions a')].find((a) => a.textContent === 'Cells .csv').click()")
+    csv = js(c, "new Promise((ok) => setTimeout(ok, 3000)).then(() => window.__blobs.at(-1)?.text())", wait=True) or ''
+    r.check('Cells .csv comes from the finished job: a row per cell, those left out last',
+            csv.startswith('Volume,CellID,Label,SomaX_um,SomaY_um') and f'\n{ctx.motif_source},' in csv, csv[:160])
+    # Corners that are not x and y are refused before asking the server.
+    js(c, f"""(() => {{ const s = {card}.querySelectorAll('.mosaic-tools select')[1]; s.value = 'polygon';
+        s.dispatchEvent(new Event('change')); const t = {card}.querySelector('.mosaic-tools textarea');
+        t.value = '0, 0\\n10, x\\n10, 10'; t.dispatchEvent(new Event('change')); }})()""")
+    js(c, f"{run}.click()")
+    refused = c.wait_for(f"/Corner 2/.test({status}) && {card}.querySelector('.mosaic-tools + p').classList.contains('error')", 10)
+    r.check('a window\'s corners that are not x and y are refused before asking the server', refused, js(c, status))
+    js(c, "localStorage.removeItem('sbfsem:mosaic')")
+    js(c, '__release()')
+
+
 def strata(c: Chrome, r: Report, ctx):
     r.start('strata: the Stratification tab and its statistics')
     boot(c, ctx.url)
@@ -9064,7 +9126,7 @@ def alignment(c: Chrome, r: Report, ctx):
 
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
-    'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
+    'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
     'layout': layout, 'twod': twod, 'sheets': sheets, 'volume': volume,
     'hold': hold,
     'graphapp': graphapp,

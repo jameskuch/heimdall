@@ -1254,6 +1254,21 @@ export const api = {
   motifs: (source, ids, body) => postJSON('/api/connectivity/motifs', {
     ...body, source, cells: ids.map((id) => ({ id, copy: copies.get(cellKey(source, id)) || undefined })),
   }, 'motifs…'),
+  /**
+   * The mosaic of a volume's cells (mosaic.js, 2.128.0): `body` names the cells or a label
+   * to search for, the window and the profile's bins.  A server job, as the cells of a
+   * label search are loaded for it: followed by pollJob, its stage given to `onStatus`.
+   * Resolves with `{ report, jobId }`; the job's files are `mosaicFile`'s for ten minutes.
+   */
+  mosaic: async (body, { signal, onStatus } = {}) => {
+    let jobId = null;
+    const job = await pollJob(() => postJSON('/api/mosaic-job', body, 'mosaic…'), {
+      label: 'mosaic…', what: 'the mosaic', signal, onStatus, onSubmitted: (id) => { jobId = id; },
+    });
+    return { report: job.result, jobId: jobId ?? job.job_id };
+  },
+  /** A finished mosaic's file (`cells.csv`, `profile.csv`, `xlsx`, `map.svg`, `profile.svg`), saved. */
+  mosaicFile: (jobId, name, filename) => downloadFile(`/api/mosaic-files/${jobId}/${name}`, filename),
   /** The motifs again from the cells and connections the page holds: nothing asked of Viking. */
   motifTables: (body) => postJSON('/api/connectivity/motifs/tables', body, 'motifs at these settings…'),
   motifTablesFile: (fmt, body, filename) => postDownload(`/api/connectivity/motifs/tables.${fmt}`, body, filename),

@@ -3625,3 +3625,11 @@ table.metrics tr.motif-out td { font-weight: 600; }
 table.metrics tr.motif-out td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 table.metrics td.motif-low { color: var(--danger); }
 .card p.motif-warn { color: var(--warn); }
+
+/* The Mosaic card (2.128.0): its choices wrap, and the summary's words are prose, not figures. */
+.card .mosaic-tools { flex-wrap: wrap; align-items: flex-start; }
+.card .mosaic-corners textarea { font: 12px/1.3 var(--mono, ui-monospace, monospace); vertical-align: top; }
+.card table.metrics.mosaic-summary { min-width: 0; }
+.card table.metrics.mosaic-summary th { text-align: left; font-weight: 600; padding-right: 14px; }
+table.metrics.mosaic-summary th, table.metrics.mosaic-summary td.text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.card table.metrics.mosaic-summary td.text.muted { white-space: normal; min-width: 18em; }

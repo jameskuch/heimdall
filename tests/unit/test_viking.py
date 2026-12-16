@@ -1349,6 +1349,9 @@ VOLUME_IN_BODY = {
         "motif_tables_report", lambda src: {"source": src, "cells": [{"CellID": 1178}], "connections": []}),
     ("POST", "/api/connectivity/motifs/tables.{fmt}"): (
         "motif_tables_file", lambda src: {"source": src, "cells": [{"CellID": 1178}], "connections": []}),
+    # Mosaic (2.128.0): a label searched for in the volume (the cells' IDs are its own).
+    ("POST", "/api/mosaic-job"): (
+        "mosaic_ids", lambda src: {"source": src, "label": "GAC Aii"}),
     ("POST", "/api/neurons"): (
         "load_neuron", lambda src: {"id": 1178, "source": src}),
 }

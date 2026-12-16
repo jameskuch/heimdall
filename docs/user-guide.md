@@ -5786,6 +5786,76 @@ The downloads are **Motifs .csv**, **Cells .csv**, **Feed-forward .csv**,
 **Reciprocal .csv**, **Output partners .csv** (the volume first) and **All .xlsx**
 (every table and what each column is).
 
+### Mosaic
+
+How one type of cell tiles the retina (2.128.0): each cell placed at its soma,
+the density, the nearest neighbors and their regularity against random points,
+the Voronoi domains, the density recovery profile and the fields' coverage.
+
+**Cells** is **The loaded cells** of the selected cell's volume, or **A label
+search**: every cell of the volume whose label matches, as Find searches, cells
+only (*exactly* leaves out a label that only contains it: "GAC Aii" without
+"GAC Aii?"). The search starts from the selected cell's own label and runs when
+you press **Run**; the server loads the cells for the mosaic alone, without
+adding them to the page, a few seconds a cell the first time and at once after.
+The loaded cells run at once when three or more are loaded. **Stop** stops a run.
+Every cell is drawn as the volume's defaults draw it (live registration and
+section correction), so the somata share one frame.
+
+A cell's **soma** is the centre of its largest cell-body annotation. A cell whose
+largest annotation is under 5 µm across has no soma in the volume (a piece of
+dendrite, or a cell whose soma lies past the volume's edge) and is left out; the
+card names each. Its **field** is the convex hull of its annotations, the axon
+left out where the Branches card says it starts.
+
+**Window** is the region the cells were sampled from, since no volume carries
+its own extent:
+
+- **Somata's hull, grown** (the default): the convex hull of the somata, grown
+  about its centre by √(n / (n − m)), m its corners (Ripley and Rasson 1977),
+  because the hull of points is smaller than the region they came from;
+- **Fields' hull**: wherever any of the cells was traced;
+- **Corners you give**: x and y in µm in the volume's frame, a corner per line,
+  as the pick readout shows positions.
+
+The volume's edges are left out explicitly. A cell nearer the window's edge than
+to its nearest neighbor has no nearest neighbor counted (its true one may lie
+past the edge; *Edge* in the table). A Voronoi domain the edge cuts is not
+measured. The density recovery profile counts only the area of each annulus
+inside the window (Rodieck's edge correction).
+
+The summary:
+
+- **Density**: the cells over the window's area, per mm².
+- **Nearest neighbor** mean ± SD, and its **regularity index**: the mean over
+  the SD (Wässle and Riemann 1978). The **Voronoi domain** area and its index.
+  Each index is compared with **Random patterns** (100, 1,000 or 10,000) of as
+  many points, uniform in the same window, their edges treated the same way:
+  random points give about 1.9 (Cook 1996), and p is the share of random
+  patterns at least as regular.
+- **Effective radius** and **Packing factor** from the profile (Rodieck 1991):
+  the effective radius is the radius of a hole with the profile's dip below the
+  mean; the packing factor is its square over the spacing of a hexagonal mosaic
+  of this density, 0 for random points and 1 for a perfect hexagonal mosaic.
+  **Profile bin µm** and **Bins** are the profile's; blank, the bin is a fifth of
+  that spacing and the bins reach two and a half spacings.
+- **Field diameter** (the circle of the hull's area), **Coverage (union)** (the
+  fields' summed area over the area they cover together), **Coverage
+  (density × area)** (Wässle, Peichl and Boycott 1981), **Window covered** and
+  **Field diameter ÷ spacing** (the mean field diameter over the mean nearest
+  neighbor). Fields at the volume's edge are cut by it, so coverage there is
+  the least it can be.
+
+The map shows the window, each cell's field (shaded) and Voronoi domain (dashed
+where the edge cuts it) and its soma (hollow when nearer the edge than its
+neighbor), +Y up. *Cells .csv*, *Profile .csv*, *All .xlsx* and the two figures
+as SVG come from the finished run, kept on the server for ten minutes.
+
+On RC1, the 74 cells labeled exactly "GAC Aii" give 38 with a soma: 791 per mm²
+(Marc et al. 2014: 841), nearest neighbor 23.2 ± 3.9 µm away from the edge and
+26.0 ± 6.1 µm over all 38 (Marc et al.: 30 ± 8), regularity index 6.0 against
+1.95 for random points.
+
 ## Settings
 
 The last tab, set apart at the far end of the tab row. When the window is too narrow for

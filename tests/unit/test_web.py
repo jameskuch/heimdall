@@ -2253,3 +2253,97 @@ def test_density_from_partners_leaves_out_those_with_no_soma(client, faked_vikin
         assert pid not in wide["partners_without_soma"]
     finally:
         svc.unload_neuron(pid, "i")
+
+
+def _mosaic_neuron(cell_id: int, x: float, y: float, *, soma_r: float = 5.0):
+    """A cell for the mosaic: a soma at (x, y) µm and four dendrites 20 µm out."""
+    import pandas as pd
+
+    from sbfsem.core.structure import Neuron
+
+    rows = [(cell_id * 10, cell_id, x, y, 20, soma_r)]
+    rows += [(cell_id * 10 + k, cell_id, x + dx, y + dy, 20, 0.5)
+             for k, (dx, dy) in enumerate([(20, 0), (0, 20), (-20, 0), (0, -20)], start=1)]
+    nodes = pd.DataFrame(rows, columns=["ID", "ParentID", "VolumeX", "VolumeY", "Z", "Radius"])
+    nodes["X"], nodes["Y"] = nodes["VolumeX"], nodes["VolumeY"]
+    nodes["OffEdge"] = False
+    nodes["Terminal"] = False
+    nodes["TypeCode"] = 1
+    edges = pd.DataFrame([(cell_id, cell_id * 10, cell_id * 10 + k) for k in range(1, 5)], columns=["ID", "A", "B"])
+    return Neuron(cell_id, "RC1", nodes=nodes, edges=edges, volume_scale=(1000.0, 1000.0, 1000.0),
+                  viking={"Label": "GAC Aii"})
+
+
+def _mosaic_done(client, start):
+    import time
+
+    assert start.status_code == 200, start.text
+    job_id = start.json()["job_id"]
+    for _ in range(300):
+        job = client.get(f"/api/mesh-jobs/{job_id}?wait=1").json()
+        if job["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.05)
+    assert job["status"] == "done", job
+    return job_id, job["result"]
+
+
+def test_a_mosaic_runs_as_a_job_and_its_files_name_the_volume(client, monkeypatch):
+    """C1 (2.128.0): the cells drawn as the volume's defaults draw them, placed at their
+    somata; a cell with no soma here is said so; the files come from the finished job."""
+    svc = client.app.state.service
+    grid = {i + 1: (30.0 * (i % 3), 30.0 * (i // 3)) for i in range(9)}
+
+    def drawn(volume, _client, structure_id, want, live, **_kw):
+        if structure_id == 99:
+            return _mosaic_neuron(99, 15.0, 15.0, soma_r=1.0)
+        return _mosaic_neuron(structure_id, *grid[structure_id])
+
+    monkeypatch.setattr(svc, "_drawn_unshared", drawn)
+    monkeypatch.setattr(svc, "client", lambda source: None)
+    monkeypatch.setattr(svc, "retina_of", lambda src: {"eccentricity_mm": 2.0, "quadrant": "temporal",
+                                                        "eye": "", "source": "notebook"})
+    job_id, result = _mosaic_done(client, client.post("/api/mosaic-job", json={
+        "source": "RC1", "cells": [*grid, 99], "samples": 20, "axon": {"3": [31]}}))
+    s = result["summary"]
+    assert s["cells"] == 9 and s["nnd_mean_um"] == pytest.approx(30.0)
+    assert result["left_out"] == [{"Volume": "RC1", "CellID": 99, "Label": "GAC Aii",
+                                   "Why": "no soma here: its largest annotation is 2.0 µm across"}]
+    assert {c["CellID"] for c in result["cells"]} == set(grid)
+    assert next(c for c in result["cells"] if c["CellID"] == 3)["AxonLeftOut"] == 1
+    assert result["map_png"] and result["profile_png"] and len(result["window"]) >= 3
+    csv = client.get(f"/api/mosaic-files/{job_id}/cells.csv")
+    assert csv.status_code == 200 and 'filename="RC1-mosaic-9-cells-cells.csv"' in csv.headers["content-disposition"]
+    assert csv.text.splitlines()[0].startswith("Volume,CellID,Label,SomaX_um,SomaY_um")
+    import openpyxl
+    book = openpyxl.load_workbook(io.BytesIO(client.get(f"/api/mosaic-files/{job_id}/xlsx").content))
+    about = {r[0]: r[1] for r in book["About"].iter_rows(min_row=2, values_only=True)}
+    assert about["Retina position"] == "2 mm eccentricity, temporal (from: notebook)"
+    assert client.get(f"/api/mosaic-files/{job_id}/map.svg").headers["content-type"].startswith("image/svg+xml")
+    assert client.get(f"/api/mosaic-files/{job_id}/notes.txt").status_code == 404
+    assert client.get("/api/mosaic-files/nosuchjob/xlsx").status_code == 404
+
+
+def test_a_mosaic_of_a_label_search_takes_cells_only(client, monkeypatch):
+    svc = client.app.state.service
+    monkeypatch.setattr(svc, "_drawn_unshared", lambda volume, _c, sid, want, live, **_kw: _mosaic_neuron(
+        sid, 40.0 * (sid % 2), 40.0 * (sid // 2)))
+    monkeypatch.setattr(svc, "client", lambda source: type("C", (), {"ids_by_label": staticmethod(
+        lambda label, exact_match=False: [{"ID": i, "TypeID": 1, "Label": label} for i in range(1, 7)]
+        + [{"ID": 50, "TypeID": 28, "Label": label}])})())
+    _, result = _mosaic_done(client, client.post("/api/mosaic-job", json={
+        "source": "RC1", "label": "GAC Aii", "exact": True, "samples": 10}))
+    assert result["summary"]["cells"] == 6
+    assert result["label"] == "GAC Aii" and result["exact"] is True and result["skipped_types"] == 1
+
+
+@pytest.mark.parametrize(("body", "detail"), [
+    ({"source": "RC1", "cells": [1, 2, 3], "label": "x"}, "one of them"),
+    ({"source": "RC1"}, "one of them"),
+    ({"source": "RC1", "cells": [1, 2]}, "at least three"),
+    ({"source": "RC1", "cells": [1, 2, 3], "window": "polygon"}, "needs its corners"),
+])
+def test_a_mosaic_that_cannot_run_is_refused(client, body, detail):
+    response = client.post("/api/mosaic-job", json=body)
+    assert response.status_code == 400 and detail in response.json()["detail"]
+    assert client.post("/api/mosaic-job", json={"source": "RC1", "cells": [1, 2, 3], "window": "eye"}).status_code == 422

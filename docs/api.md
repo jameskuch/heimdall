@@ -905,6 +905,57 @@ cells (a connection that touches none of them, a cell twice) are a 400. The
 library is `sbfsem.network.motifs` (`motifs`, `motif_tables`,
 `tables_from_rows`, `triad_census`, `null_samples`, `motifs_to_xlsx`).
 
+## Mosaic
+
+| Method | Path |
+|---|---|
+| POST | `/api/mosaic-job` |
+| GET | `/api/mosaic-files/{job_id}/{name}` |
+
+2.128.0 (the analysis plan's C1): how one type of cell tiles the retina
+(`sbfsem.analysis.mosaic`). A job, because the cells of a label search are
+loaded for it: the answer is `{"job_id", "status", "kind": "mosaic",
+"weight_mb", "cells", "skipped_types"}`; poll `/api/mesh-jobs/{job_id}`, whose
+`result` once done is the mosaic, and `DELETE` it to stop.
+
+```json
+{"source": "RC1", "label": "GAC Aii", "exact": true, "window": "somata", "samples": 1000, "seed": 0}
+```
+
+`cells` (cell IDs, 3 to 500) or `label` (with `exact`), one of them: a label is
+searched for as Find does, and only structures of type Cell are kept
+(`skipped_types` counts the others). Every cell is drawn as the volume's
+defaults draw it, loaded or not; one not loaded is fetched without its synapses
+and not added to the table of loaded cells. `axon` maps a cell ID (as a string)
+to the Location IDs where its axon starts, left out of its field. `window` is
+`somata` (the somata's convex hull grown by √(n / (n − m)), Ripley and Rasson
+1977), `fields` (the hull of the fields and somata) or `polygon` with `corners`
+(`[[x, y], …]` in µm, 3 to 500). `bin_width_um` (above 0, at most 1000) and
+`num_bins` (1 to 200) are the density recovery profile's; left out, a fifth of
+the hexagonal spacing at this density, rounded down to 1, 2 or 5 times a power
+of ten, and enough bins for 2.5 spacings. `samples` (1 to 10,000) random
+patterns, fewer when they would pass 4 million points; `seed` fixes them.
+
+The result holds `summary` (`cells`, `window_area_um2`, `density_per_mm2`,
+`nnd_mean_um`, `nnd_sd_um`, `nnd_n`, `near_edge`, `nnri` with
+`nnri_random_mean`, `nnri_random_95` and `nnri_p`, the same for the Voronoi
+domains as `domain_*` and `vdri*`, `hexagonal_spacing_um`, `drp_bin_um`,
+`drp_bins`, `effective_radius_um`, `maximal_radius_um`, `packing_factor`,
+`field_*`, `coverage_union`, `coverage_density`, `window_covered`,
+`field_to_spacing`, `samples`, `left_out`), `rows` (the summary as the card
+shows it), `cells` (`Volume`, `CellID`, `Label`, `SomaX_um`, `SomaY_um`,
+`SomaDiameter_um`, `SomaLocationID`, `NearestNeighbor_um`, `NearestCellID`,
+`ToEdge_um`, `NearEdge`, `DomainArea_um2` (null where `DomainCut`),
+`FieldArea_um2`, `FieldDiameter_um`, `AxonLeftOut`), `left_out` (each with
+`Why`), `missing` (cells that could not be read), `profile` (a row per bin:
+`From_um`, `To_um`, `Cells`, `AreaInWindow_um2`, `Density_per_mm2`), `window`
+(its corners) and `map_png` and `profile_png` (base64).
+
+`GET /api/mosaic-files/{job_id}/{name}` sends `cells.csv`, `profile.csv`, `xlsx`
+(Summary, Numbers, Cells, Profile, Random, About with the volume's retina
+position), `map.svg` or `profile.svg` of a finished job, for ten minutes; 409
+before it is done, 404 after or for another name.
+
 ## Network and export
 
 | Method | Path |

@@ -298,7 +298,7 @@ class Chrome:
                 if stored else f"try {{ localStorage.removeItem('{STORAGE_KEY}'); }} catch (e) {{}}")
         # One goto's scripts at a time: Chrome runs every script added this way on every page it loads
         # after, so the Viking section's stand-in window.open (`SPY_OPEN`, no location.replace) went on
-        # into every later section of a run and broke each panel's window (2.116.1).
+        # into every later section of a run and broke each panel's window (2.127.0).
         if getattr(self, '_goto_script', None):
             self.send('Page.removeScriptToEvaluateOnNewDocument', identifier=self._goto_script)
         added = self.send('Page.addScriptToEvaluateOnNewDocument',

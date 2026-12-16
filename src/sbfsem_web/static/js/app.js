@@ -98,6 +98,7 @@ import { fillNetworkNumbersCard, fillReciprocalCard } from './connections.js';
 import { fillTypeConnectivityCard } from './typeconnectivity.js';
 import { fillCouplingCard } from './coupling.js';
 import { fillMotifsCard } from './motifs.js';
+import { fillMosaicCard } from './mosaic.js';
 import { ANALYSES, fillAnalysesHead, groupHeadings, indexEntries } from './analysesindex.js';
 import {
   cellsToLoad, csvFilename, labelOptions, labelsCsv, labelsReadText, matchesCsv, nextSort, sortLabels,
@@ -11464,10 +11465,13 @@ async function renderAnalyses() {
     { name: 'an-coupling', open: 'spacious' })));
   const motifsCard = queued(wide(card(`Motifs — ${volumeName(record.source)}`,
     { name: 'an-motifs', open: 'spacious' })));
+  const mosaicCard = queued(wide(card(`Mosaic — ${volumeName(record.source)}`,
+    { name: 'an-mosaic', open: 'spacious' })));
   container.append(
     groupHeading(headings.cell, 'cell'), summaryCard(record), exportCard(record), morphology, diameter,
     branchCard, links, distances, densityCard, composition, reciprocal,
     groupHeading(headings.loaded, 'loaded'), ...(all ? [all] : []), network, byType, couplingCard, motifsCard,
+    mosaicCard,
   );
   adoptPoppedCards();
 
@@ -11640,6 +11644,15 @@ async function renderAnalyses() {
     if (wanted(motifsCard)) {
       start(motifsCard);
       await fillMotifsCard(motifsCard, record, { api, volumeName, loadedCells, pick: pickStructure });
+    }
+    if (superseded()) return;
+
+    // How one type tiles the retina: density, nearest neighbors and regularity against
+    // random points, Voronoi domains, the edge-corrected profile and coverage (2.128.0;
+    // the plan's C1).
+    if (wanted(mosaicCard)) {
+      start(mosaicCard);
+      await fillMosaicCard(mosaicCard, record, { api, volumeName, loadedCells, pick: pickStructure });
     }
   }
 }

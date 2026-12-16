@@ -27,14 +27,15 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, replace
+from dataclasses import field as dc_field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Generic, NamedTuple, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, NamedTuple, TypeVar
 
 import numpy as np
 import pandas as pd
@@ -47,6 +48,7 @@ from ..analysis import composition as composition_analysis
 from ..analysis import dendrite as dendrite_analysis
 from ..analysis import density as density_analysis
 from ..analysis import groups as group_analysis
+from ..analysis import mosaic as mosaic_analysis
 from ..analysis import synapse as synapse_analysis
 from ..analysis import synapse_distance as distance_analysis
 from ..analysis.boundary import (
@@ -423,6 +425,82 @@ class MeshBuffers(NamedTuple):
 _Result = TypeVar("_Result", bound=BaseModel)
 #: The correction log's row for one copy of a cell, or the per-cell answer built on it.
 _CorrectionCell = TypeVar("_CorrectionCell", bound=CorrectionLogCellDTO)
+
+
+@dataclass
+class MosaicResult:
+    """A finished mosaic: the page's answer (:meth:`meta`) and its files
+    (:meth:`file`), made from the numbers when asked for."""
+
+    source: str
+    mosaic: Any
+    missing: list[dict]
+    label: str = ""
+    exact: bool = False
+    skipped_types: int = 0
+    made: list[tuple[str, str]] = dc_field(default_factory=list)
+    _meta: dict | None = dc_field(default=None, repr=False)
+
+    FILES: ClassVar[dict[str, str]] = {
+        "cells.csv": "text/csv", "profile.csv": "text/csv",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "map.svg": "image/svg+xml", "profile.svg": "image/svg+xml",
+    }
+
+    def meta(self) -> dict:
+        """The answer the page draws, made once."""
+        if self._meta is None:
+            self._meta = self._make_meta()
+        return self._meta
+
+    def _make_meta(self) -> dict:
+        import base64
+
+        from ..analysis.synapse_distance import figure_bytes
+
+        m = self.mosaic
+        j = mosaic_analysis.json_value
+
+        def records(frame) -> list[dict]:
+            return [{k: j(v) for k, v in row.items()} for row in frame.to_dict("records")]
+
+        def png(fig) -> str:
+            return base64.b64encode(figure_bytes(fig, "png", dpi=110)).decode()
+
+        return {
+            "source": self.source, "label": self.label, "exact": self.exact,
+            "skipped_types": self.skipped_types, "missing": self.missing,
+            "summary": {k: j(v) for k, v in m.summary.items()},
+            "rows": [list(r) for r in mosaic_analysis.summary_rows(m)],
+            "cells": records(m.cells), "left_out": m.left_out,
+            "profile": records(mosaic_analysis.drp_frame(m)),
+            "window": [[float(x), float(y)] for x, y in list(m.window.exterior.coords)[:-1]],
+            "map_png": png(mosaic_analysis.map_plot(m)),
+            "profile_png": png(mosaic_analysis.drp_plot(m)),
+        }
+
+    def file(self, name: str) -> tuple[bytes, str, str]:
+        """One of :attr:`FILES`: its bytes, media type and file name."""
+        from ..analysis.synapse_distance import figure_bytes
+
+        if name not in self.FILES:
+            raise ValueError(f"No file {name!r}: one of {', '.join(self.FILES)}")
+        m = self.mosaic
+        n = m.summary["cells"]
+        stem = f"{self.source}-mosaic-{n}-cells"
+        if name == "cells.csv":
+            data = mosaic_analysis.cells_frame(m).to_csv(index=False).encode("utf-8")
+        elif name == "profile.csv":
+            data = mosaic_analysis.drp_frame(m).to_csv(index=False).encode("utf-8")
+        elif name == "xlsx":
+            made = [*self.made, *([("Label search", f"{self.label!r}{' exactly' if self.exact else ''}")]
+                                  if self.label else [])]
+            data = mosaic_analysis.mosaic_to_xlsx(m, made=made)
+        elif name == "map.svg":
+            data = figure_bytes(mosaic_analysis.map_plot(m), "svg")
+        else:
+            data = figure_bytes(mosaic_analysis.drp_plot(m), "svg")
+        return data, self.FILES[name], f"{stem}.xlsx" if name == "xlsx" else f"{stem}-{name}"
 
 
 class ResultBuffers(NamedTuple, Generic[_Result]):
@@ -5849,34 +5927,42 @@ class SbfsemService:
         live = self.default_registration(volume) if live_registration is None else bool(live_registration)
 
         def load(structure_id: int):
-            key = _Key(volume.source, int(structure_id))
-            with self._lock:
-                loaded = self._copies.get(key, {}).get(copy_tag(want, live))
-                usable = loaded is not None and not refresh and self._satisfies(key, want, live)
-            # A copy held, or the disk's, is checked against Viking first, as a
-            # load is (:meth:`_viking_newer`): a cell not open in the page went
-            # into the archive as first fetched, for good, until 2026-11-20.
-            if usable and loaded is not None and not self._viking_newer(loaded):
-                return loaded
-
-            def fetch(fresh: bool):
-                with client.fresh() if fresh else contextlib.nullcontext():
-                    return NeuronLoader(volume, client=client).load(
-                        int(structure_id), include_synapses=False, untagged_psd=self.untagged_psd)
-
-            neuron = fetch(refresh or usable)
-            if not (refresh or usable) and self._viking_newer(neuron):
-                neuron = fetch(True)
-            if live:
-                neuron.registration_status = self._register(neuron, force=refresh)
-            if want != "off":
-                neuron.correction_status = self._correct(neuron, want)
-            return neuron
+            return self._drawn_unshared(volume, client, structure_id, want, live, refresh=refresh)
 
         return swc_archive(neuron_ids, load, volume=volume.source, pattern=pattern,
                            branch_types=branch_types, relax=relax, relax_bound=relax_bound,
                            bracket=bracket, lamellae=lamellae, sampling=sampling, radius=radius,
                            time_budget_s=time_budget_s, retina=self.retina_of(volume.source) or {})
+
+    def _drawn_unshared(self, volume, client, structure_id: int, want: str, live: bool, *,
+                        refresh: bool = False):
+        """One cell drawn as ``want`` and ``live`` say, for a file or an analysis of
+        many cells: the copy loaded that way when one is held, else fetched without
+        its synapses and without joining the table of loaded cells, which every
+        browser shares (the bulk SWC's rule since 2026-09-25, :meth:`swc_archive`)."""
+        key = _Key(volume.source, int(structure_id))
+        with self._lock:
+            loaded = self._copies.get(key, {}).get(copy_tag(want, live))
+            usable = loaded is not None and not refresh and self._satisfies(key, want, live)
+        # A copy held, or the disk's, is checked against Viking first, as a
+        # load is (:meth:`_viking_newer`): a cell not open in the page went
+        # into the archive as first fetched, for good, until 2026-11-20.
+        if usable and loaded is not None and not self._viking_newer(loaded):
+            return loaded
+
+        def fetch(fresh: bool):
+            with client.fresh() if fresh else contextlib.nullcontext():
+                return NeuronLoader(volume, client=client).load(
+                    int(structure_id), include_synapses=False, untagged_psd=self.untagged_psd)
+
+        neuron = fetch(refresh or usable)
+        if not (refresh or usable) and self._viking_newer(neuron):
+            neuron = fetch(True)
+        if live:
+            neuron.registration_status = self._register(neuron, force=refresh)
+        if want != "off":
+            neuron.correction_status = self._correct(neuron, want)
+        return neuron
 
     def tortuosity(self, neuron_id: int, source, location_a: int, location_b: int,
                    dim: int = 2) -> AnalysisResultDTO:
@@ -6341,6 +6427,114 @@ class SbfsemService:
         made = [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")), ("SBFSEM-tools", __version__)]
         made += self.retina_rows(dict.fromkeys(str(c.get("volume", "")) for c in cells))
         return group_analysis.summary_to_xlsx(result, made=made)
+
+    # -- mosaics (2.128.0, the analysis plan's C1) ---------------------------------
+    #: The most structures a label search may bring to a mosaic.
+    MOSAIC_MAX_CELLS = 500
+
+    def mosaic_ids(self, source, label: str, *, exact: bool = False) -> tuple[list[int], int]:
+        """The cells (Viking type Cell) whose label matches, and how many other
+        structures matched and were left out."""
+        rows = self.client(source).ids_by_label(label, exact_match=exact)
+        cells, others = [], 0
+        for r in rows:
+            if r.get("ID") is None:
+                continue
+            if r.get("TypeID") is not None and int(r["TypeID"]) != int(VikingStructureTypes.Cell):
+                others += 1
+                continue
+            cells.append(int(r["ID"]))
+        return sorted(set(cells)), others
+
+    def mosaic(self, source, ids, *, axon: Mapping[int, Sequence[int]] | None = None,
+               window: str = "somata", corners=None, bin_width_um: float | None = None,
+               num_bins: int | None = None, samples: int = 1000, seed: int = 0,
+               label: str = "", exact: bool = False, skipped_types: int = 0) -> MosaicResult:
+        """The mosaic of the cells ``ids`` of one volume (:mod:`sbfsem.analysis.mosaic`).
+
+        Every cell is drawn as the volume's defaults draw it (live registration
+        and section correction), whether it is loaded or not, so the somata share
+        one frame: one held that way is used as it is, any other is fetched for the
+        mosaic alone (:meth:`_drawn_unshared`).  ``axon`` maps a cell to the
+        Location IDs where its axon starts, left out of its field.  Reports
+        ``loading cells`` and ``random patterns`` to :mod:`sbfsem.progress`, and
+        stops between cells when asked.
+        """
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        volume = Volumes.from_str(source)
+        ids = sorted({int(i) for i in ids})
+        if not ids:
+            raise ValueError("No cells to place")
+        if len(ids) > self.MOSAIC_MAX_CELLS:
+            raise ValueError(f"{len(ids)} cells: a mosaic takes at most {self.MOSAIC_MAX_CELLS}; "
+                             "narrow the label")
+        axon = {int(k): [int(a) for a in v] for k, v in (axon or {}).items()}
+        missing: list[dict] = []
+
+        def one(structure_id: int) -> mosaic_analysis.MosaicCell:
+            if isinstance(volume, ExternalVolume):
+                key = _Key(volume.source, int(structure_id))
+                with self._lock:
+                    neuron = self._copies.get(key, {}).get(copy_tag("off", False))
+                if neuron is None:
+                    raise ValueError("not loaded: load it first")
+            else:
+                client = self.client(volume)
+                neuron = self._drawn_unshared(volume, client, structure_id, self.default_correction(volume),
+                                              self.default_registration(volume))
+            return self._mosaic_cell(neuron, volume.source, axon.get(int(structure_id), ()))
+
+        cells: list[mosaic_analysis.MosaicCell] = []
+        progress.report("loading cells", 0, len(ids))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = {pool.submit(one, i): i for i in ids}
+            for done, future in enumerate(as_completed(futures), start=1):
+                structure_id = futures[future]
+                try:
+                    cells.append(future.result())
+                except (ODataError, ValueError, KeyError, OSError) as exc:
+                    missing.append({"CellID": structure_id, "Why": str(exc) or type(exc).__name__})
+                progress.report("loading cells", done, len(ids))
+                if progress.stop_requested():
+                    for f in futures:
+                        f.cancel()
+                    progress.check_stop()
+        cells.sort(key=lambda c: c.id)
+        progress.report("measuring the mosaic", 0, 1)
+
+        def told(stage: str, done: int, total: int) -> None:
+            progress.report(stage, done, total)
+            progress.check_stop()
+
+        result = mosaic_analysis.mosaic(cells, window=window, corners=corners, bin_width_um=bin_width_um,
+                                        num_bins=num_bins, samples=samples, seed=seed, progress=told)
+        return MosaicResult(volume.source, result, missing, label=label, exact=exact,
+                            skipped_types=skipped_types, made=self._made_rows(volume.source))
+
+    def _made_rows(self, source: str) -> list[tuple[str, str]]:
+        from .. import __version__
+
+        return [("Made", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")), ("SBFSEM-tools", __version__),
+                *self.retina_rows([source])]
+
+    @staticmethod
+    def _mosaic_cell(neuron, source: str, axon: Sequence[int]) -> mosaic_analysis.MosaicCell:
+        """One cell's soma and field, as the mosaic takes them."""
+        cell = mosaic_analysis.MosaicCell(source, int(neuron.id), str(neuron.label or ""))
+        soma = neuron.soma_row
+        if not soma.empty:
+            row = soma.iloc[0]
+            cell.soma_xy = (float(row["Xum"]), float(row["Yum"]))
+            cell.soma_diameter_um = 2 * float(row["Rum"])
+            cell.soma_location = int(row["ID"])
+        exclude: Iterable[int] = ()
+        if axon and cell.soma_xy is not None:
+            exclude = branch_analysis.arbor(neuron, axon=list(axon)).axon_ids
+        field = branch_analysis.field_shape(neuron, exclude=exclude)
+        cell.field = np.asarray(field["points_um"], dtype=float).reshape(-1, 2)
+        cell.axon_left_out = int(field.get("n_left_out", 0))
+        return cell
 
     @staticmethod
     def label_classes(labels_by_volume: Mapping[str, Sequence[str]],

@@ -186,6 +186,11 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:motifs'],
   },
   {
+    id: 'mosaic', label: 'Mosaic',
+    help: 'The Mosaic card\'s choices: the loaded cells or a label search (the label per volume), the window and its corners, the profile\'s bins and the random patterns',
+    keys: ['sbfsem:mosaic'],
+  },
+  {
     id: 'axon-starts', label: 'Axon starts and Branches settings',
     help: 'Where you said each cell\'s axon starts (per volume and cell), left out of the Branches card and the Morphology card\'s field, and the Branches card\'s Sholl choices',
     keys: ['sbfsem:axon-starts', 'sbfsem:branches'],
@@ -1618,7 +1623,7 @@ export function activityVisitors(report) {
 }
 
 const JOB_KINDS = Object.freeze({ mesh: 'render', grid: 'move grid', deviation: 'error map', diff: 'difference',
-  report: 'report' });
+  report: 'report', mosaic: 'mosaic' });
 
 /** A job's state in words: what it is doing or waiting for, or how it ended. */
 function jobState(j) {

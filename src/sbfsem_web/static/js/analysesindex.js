@@ -54,6 +54,9 @@ export const ANALYSES = [
   { name: 'an-motifs', label: 'Motifs', group: 'loaded',
     help: 'Reciprocal pairs and triads among the loaded cells against random networks, feed-forward triads, '
       + 'and each output synapse\'s partners' },
+  { name: 'an-mosaic', label: 'Mosaic', group: 'loaded',
+    help: 'How one type tiles the retina: density, nearest neighbors and regularity, Voronoi domains, the density '
+      + 'recovery profile and coverage, for the loaded cells or a label search' },
 ];
 
 /** The index's two groups, in order, and what each is called there. */

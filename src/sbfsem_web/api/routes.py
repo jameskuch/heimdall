@@ -1388,7 +1388,7 @@ def _job_status_body(job) -> dict:
         # client holds the mesh and the result says which one it is for); a
         # report's is what the file is (GET /api/compare-reports/{id} sends it).
         "mesh": job.result if status == "done" and job.kind == "mesh" else None,
-        "result": (job.result.meta() if job.kind == "report" else job.result)
+        "result": (job.result.meta() if job.kind in ("report", "mosaic") else job.result)
         if status == "done" and job.kind != "mesh" else None,
     }
 
@@ -3017,6 +3017,98 @@ def compare_groups_file(request: Request, fmt: str, body: CompareGroupsBody,
     name = f"compare-groups-{table}.csv" if fmt == "csv" else "compare-groups.xlsx"
     return Response(content=content, media_type=_COMPARE_FILES[fmt],
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# -- mosaics (2.128.0) ------------------------------------------------------------
+class MosaicBody(BaseModel):
+    """The cells of one volume a mosaic places (their IDs, or a label to search
+    for), the window they were sampled from, and the profile's bins."""
+
+    source: str = Field(min_length=1, max_length=120)
+    cells: list[Annotated[int, Field(gt=0)]] | None = Field(default=None, max_length=500)
+    label: str | None = Field(default=None, min_length=1, max_length=200)
+    exact: bool = False
+    #: Each cell's axon starts (Location IDs), by cell ID: left out of its field.
+    axon: dict[str, list[Annotated[int, Field(gt=0)]]] = Field(default_factory=dict, max_length=500)
+    window: str = Field("somata", pattern="^(somata|fields|polygon)$")
+    corners: list[list[float]] | None = Field(default=None, max_length=500)
+    bin_width_um: float | None = Field(default=None, gt=0, le=1000)
+    num_bins: int | None = Field(default=None, ge=1, le=200)
+    samples: int = Field(1000, ge=1, le=10_000)
+    seed: int = Field(0, ge=0, le=2**31 - 1)
+
+
+@router.post("/mosaic-job")
+def start_mosaic_job(request: Request, body: MosaicBody):
+    """Start the mosaic of a volume's cells (:mod:`sbfsem.analysis.mosaic`): their
+    density, nearest neighbors and regularity against random patterns, Voronoi
+    domains, the density recovery profile with Rodieck's edge correction, and the
+    fields' coverage.  ``cells`` names them, or ``label`` finds them (cells only,
+    as Find does).  A job, as loading many cells takes a while: poll
+    ``/api/mesh-jobs/{id}``; its result is the answer, and
+    ``GET /api/mosaic-files/{id}/{name}`` sends its files."""
+    svc = service(request)
+    src = _source(body.source)
+    _require_volume(request, src)
+    if (body.cells is None) == (body.label is None):
+        raise HTTPException(status_code=400, detail="Give the cells or a label, one of them")
+    if body.window == "polygon" and not body.corners:
+        raise HTTPException(status_code=400, detail="A window of corners needs its corners")
+    skipped = 0
+    if body.label is not None:
+        try:
+            ids, skipped = svc.mosaic_ids(src, body.label.strip(), exact=body.exact)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ODataError as exc:
+            raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
+        if not ids:
+            raise HTTPException(status_code=400, detail=f"No cell's label in {src} matches {body.label!r}")
+    else:
+        ids = sorted(set(body.cells or []))
+    if len(ids) > svc.MOSAIC_MAX_CELLS:
+        raise HTTPException(status_code=400, detail=f"{len(ids)} cells match: a mosaic takes at most "
+                            f"{svc.MOSAIC_MAX_CELLS}; narrow the label")
+    if len(ids) < 3:
+        raise HTTPException(status_code=400, detail=f"A mosaic needs at least three cells; {len(ids)} here")
+    try:
+        axon = {int(k): v for k, v in body.axon.items()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="axon is by cell ID") from exc
+    weight = 100.0 + 2.0 * len(ids)
+    what = f"label {body.label!r}" if body.label is not None else f"{len(ids)} cells"
+
+    def run():
+        return svc.mosaic(src, ids, axon=axon, window=body.window, corners=body.corners,
+                          bin_width_um=body.bin_width_um, num_bins=body.num_bins, samples=body.samples,
+                          seed=body.seed, label=body.label or "", exact=body.exact, skipped_types=skipped)
+
+    job = request.app.state.mesh_jobs.submit(
+        ("mosaic", src, uuid.uuid4().hex), run, weight_mb=weight,
+        kind="mosaic", label=f"{src} mosaic, {what}", user=_asker(request),
+    )
+    return {"job_id": job.id, "status": job.status, "kind": job.kind, "weight_mb": weight,
+            "cells": len(ids), "skipped_types": skipped}
+
+
+@router.get("/mosaic-files/{job_id}/{name}")
+def mosaic_file(request: Request, job_id: str, name: str):
+    """A file of a finished mosaic job: ``cells.csv``, ``profile.csv``, ``xlsx``,
+    ``map.svg`` or ``profile.svg``.  Held for ten minutes after it is made, like
+    every finished job; a signed-in Viking user must be allowed its volume."""
+    job = request.app.state.mesh_jobs.get(job_id)
+    if job is None or job.kind != "mosaic":
+        raise HTTPException(status_code=404, detail="No such mosaic (it may have expired, or the server "
+                            "restarted): run it again")
+    _require_volume(request, str(job.key[1]))
+    if job.status != "done":
+        raise HTTPException(status_code=409, detail=f"The mosaic is not ready: it is {job.status}")
+    try:
+        data, media, filename = job.result.file(name)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(content=data, media_type=media, headers={
+        "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
 
 # -- per-type summaries (2.117.0) ------------------------------------------------

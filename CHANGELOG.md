@@ -80,6 +80,44 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.128.0 — 2026-12-16
+
+### Mosaic: how one type of cell tiles the retina
+
+The analysis plan's C1 (`docs/context/analysis-gaps-plan-2026-12-15.md`): a **Mosaic** card in the Analyses tab's Loaded cells group.
+
+- **The cells** are the loaded cells of a volume, or every cell a **label search** finds there: Find's search, cells only, *exactly* by default. The search starts from the focused cell's own label and waits for **Run**. The server loads the cells itself, as the bulk SWC export does, without adding them to the page.
+  - Every cell is drawn as the volume's defaults draw it (live registration and section correction), loaded or not, so the somata share one frame.
+  - It runs as a job the card follows ("Loading cells: 12 of 74", then the random patterns), and **Stop** stops it on the server.
+  - RC1's 74 *GAC Aii* cells took 253 s the first time on this Mac, mostly asking Viking for them, and 5 s after that.
+- **Each cell sits at its soma**, the centre of its largest cell-body annotation. A cell whose largest annotation is under 5 µm across has no soma in the volume and is left out, and the card names it: a piece of dendrite, or a cell whose soma lies past the volume's edge. Its **field** is A8's convex hull, the axon left out where the Branches card says it starts.
+- **The window** is the region the cells were sampled from. No volume carries its extent, so it is one of three:
+  - the somata's hull grown by √(n / (n − m)) (Ripley and Rasson 1977), the default;
+  - the fields' hull;
+  - corners typed in µm.
+- **The volume's edges are left out explicitly**:
+  - a cell nearer the window's edge than to its nearest neighbor has no nearest neighbor counted;
+  - a Voronoi domain the edge cuts is not measured;
+  - the density recovery profile counts only each annulus's area inside the window: Rodieck's edge correction, new in `sbfsem.analysis.drp.edge_corrected_drp`. The MATLAB port's profile, which has none, is unchanged.
+- **The numbers**:
+  - density per mm²;
+  - nearest neighbor mean ± SD, and its regularity index (Wässle and Riemann 1978);
+  - the Voronoi domains' area and regularity index;
+  - Rodieck's effective radius, maximal radius and packing factor;
+  - field diameter;
+  - coverage, both as the fields' summed area over the area they cover and as density × mean field area (Wässle, Peichl and Boycott 1981);
+  - the share of the window inside a field, and field diameter ÷ spacing (P20).
+- **Both regularity indices are tested against random patterns**: 100 to 10,000 of them, uniform in the same window, with as many cells and the edges treated the same way. The card gives the random mean, its 95 % range and p.
+- **RC1's *GAC Aii* cells**: 38 of the 74 have a soma in the volume. The other 36 are pieces under 5 µm across.
+  - Density is 791 per mm²; Marc et al. (2014) give 841.
+  - The nearest neighbor is 23.2 ± 3.9 µm over the 24 cells away from the edge, and 26.0 ± 6.1 µm over all 38; Marc et al. give 30 ± 8. A fixed 30 µm guard zone and Hanisch's weights both give 23.4 to 23.5 µm, so the edge rule is not what makes the difference.
+  - The regularity index is 6.0, against 1.95 for random points (p = 0.001). The Voronoi index is 6.2 and the packing factor 0.29.
+- **Figures and files**: a top-down map of the window, fields, Voronoi domains and somata, and the profile, as PNG on the card and as SVG. *Cells .csv*, *Profile .csv* and *All .xlsx* (Summary, Numbers, Cells, Profile, Random, About with the volume's retina position) come from the finished job for ten minutes: `POST /api/mosaic-job`, `GET /api/mosaic-files/{job}/{name}`.
+- Tests:
+  - `tests/unit/test_mosaic.py` (17): the profile against random points and a hexagonal lattice, the windows, the edge rules, the null, coverage arithmetic, the files;
+  - new tests in `test_web.py` (the job, the label search, the refusals) and `test_viking.py` (the route checks the body's volume);
+  - `tests/js/test_mosaic.mjs` (4);
+  - `tools/check_app.py --only mosaic`, on RC1's *GAC Aii* cells.
 ## 2.127.0 — 2026-12-16
 
 ### The status line no longer covers a tab's controls, and nothing on it moves under the pointer
