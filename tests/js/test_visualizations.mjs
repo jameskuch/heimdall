@@ -15,7 +15,7 @@ const jsDir = process.env.SBFSEM_JS_DIR
     'src', 'sbfsem_web', 'static', 'js');
 const load = (name) => import(pathToFileURL(path.join(jsDir, name)).href);
 const V = await load('visualizations.js');
-const { DEFAULT_DISPLAY, normalizeDisplay } = await load('state.js');
+const { DEFAULT_DISPLAY, FIRST_LOAD_OPACITY, firstLoadDisplay, normalizeDisplay } = await load('state.js');
 const { DEFAULT_RENDER, normalizeRender, RENDER_FIELDS } = await load('renderoptions.js');
 
 const cases = [];
@@ -97,8 +97,10 @@ test('applying sets the whole look: what it leaves out is the default, the cell 
 
 test('which visualization a cell shows: exactly, by name; a changed knob is a custom look', () => {
   const list = [...V.BUILT_IN];
-  const fresh = cell();
+  // A cell loaded for the first time (2.103.0): opaque, its annotations on in the opposite hue.
+  const fresh = cell({ display: normalizeDisplay(firstLoadDisplay(undefined)), opacity: FIRST_LOAD_OPACITY });
   assert.equal(V.matching(fresh, list)?.id, 'default', 'a new cell has the app\'s defaults');
+  assert.equal(V.matching(cell(), list), null, 'the defaults before 2.103.0 (0.92, no annotations) are a look of their own');
   const crystal = V.BUILT_IN.find((v) => v.id === 'crystal-skeleton-rings');
   const look = V.applied(crystal, fresh);
   const shown = cell({ ...look, display: normalizeDisplay(look.display) });
@@ -106,7 +108,7 @@ test('which visualization a cell shows: exactly, by name; a changed knob is a cu
   shown.display = normalizeDisplay({ ...shown.display, discOpacity: 0.5 });
   assert.equal(V.matching(shown, list), null);
   // Its own Z range does not make a look custom.
-  const cut = cell({ display: normalizeDisplay({ zMin: 1, zMax: 2 }) });
+  const cut = cell({ display: normalizeDisplay({ ...firstLoadDisplay(undefined), zMin: 1, zMax: 2 }), opacity: 1 });
   assert.equal(V.matching(cut, list)?.id, 'default');
 });
 

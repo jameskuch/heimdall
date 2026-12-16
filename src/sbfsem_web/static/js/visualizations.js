@@ -62,10 +62,12 @@ export const BUILT_IN = Object.freeze([
     id: 'default',
     name: 'App default',
     by: '',
-    note: 'The app\'s own defaults: Voxel remesh, an opaque surface and nothing else.',
+    note: 'The app\'s own defaults, as a cell loaded for the first time has them: Voxel remesh, an opaque '
+      + 'surface, and the annotations, in the opposite hue to the surface, where they come through it.',
     render: {},
-    display: {},
-    opacity: 0.92,
+    // A first load's look since 2.103.0 (state.js FIRST_LOAD_DISPLAY): opacity 0.92 and no annotations before.
+    display: { showDiscs: true, discHue: 180, discThrough: false },
+    opacity: 1,
   },
   {
     id: 'jk-closed-curve-clay',

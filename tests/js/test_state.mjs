@@ -213,6 +213,58 @@ test("the skeleton's Through the surface starts off and is a material change, no
   assert.equal(S.displayNeedsRefetch({ ...before, skeletonThrough: true }, before), false);
 });
 
+// -- the annotations' hue turn and a first load (2.103.0) ------------------------
+test('a hue turn keeps saturation and lightness, and a full turn is no turn', () => {
+  assert.equal(S.turnHue('#2f6fed', 0), '#2f6fed');
+  assert.equal(S.turnHue('#2f6fed', 360), '#2f6fed');
+  assert.equal(S.turnHue('#2f6fed', 180), '#edad2f', 'blue to its opposite, orange');
+  assert.equal(S.turnHue('#ff0000', 120), '#00ff00');
+  assert.equal(S.turnHue('#ff0000', -120), '#0000ff');
+  assert.equal(S.turnHue('#FF0000', 480), '#00ff00', 'upper case in, more than a turn');
+  assert.equal(S.turnHue('red', 90), 'red', 'not #rrggbb: as it came');
+});
+
+test('a gray has no hue to turn: it goes lighter or darker, the more the further the turn', () => {
+  assert.equal(S.turnHue('#202020', 180), '#868686', 'dark goes light by 0.4');
+  assert.equal(S.turnHue('#c0c0c0', 180), '#5a5a5a', 'light goes dark by 0.4');
+  assert.equal(S.turnHue('#202020', 90), '#535353', 'half as far at a quarter turn');
+  assert.equal(S.turnHue('#202020', 0), '#202020');
+});
+
+test('a display keeps a hue turn in (-180, 180], and anything else as none', () => {
+  assert.equal(S.normalizeDisplay({}).discHue, null, 'none by default: older states draw as they did');
+  assert.equal(S.normalizeDisplay({ discHue: 270 }).discHue, -90);
+  assert.equal(S.normalizeDisplay({ discHue: -180 }).discHue, 180);
+  assert.equal(S.normalizeDisplay({ discHue: '45' }).discHue, 45);
+  for (const bad of ['x', true, NaN, Infinity, '']) assert.equal(S.normalizeDisplay({ discHue: bad }).discHue, null);
+});
+
+test('the annotations are drawn in the turned hue, else their own color, else the cell\'s', () => {
+  const cell = { color: '#2f6fed' };
+  assert.equal(S.discColorOf({ ...cell, display: { discHue: 180, discColor: '#000000' } }), '#edad2f', 'the turn wins');
+  assert.equal(S.discColorOf({ ...cell, display: { discColor: '#123456' } }), '#123456');
+  assert.equal(S.discColorOf({ ...cell, display: {} }), '#2f6fed');
+  // The turn follows the cell's color.
+  assert.equal(S.discColorOf({ color: '#ff0000', display: { discHue: 120 } }), '#00ff00');
+});
+
+test('a cell new to the list is opaque, its annotations on in a turn of its hue, not through the surface', () => {
+  assert.deepEqual(S.firstLoadDisplay(undefined), { showDiscs: true, discThrough: false, discHue: S.DEFAULT_DISC_HUE });
+  assert.equal(S.DEFAULT_DISC_HUE, 180);
+  // The look of the open cell is kept, its own turn too; the three are set.
+  const from = S.firstLoadDisplay({ showDiscs: false, discThrough: true, discHue: 90, material: 'Glass' });
+  assert.deepEqual(from, { showDiscs: true, discThrough: false, discHue: 90, material: 'Glass' });
+  state.neurons.clear();
+  const record = S.upsertNeuron(detail(5101), { display: S.firstLoadDisplay(undefined) });
+  assert.equal(record.opacity, 1);
+  assert.equal(record.display.showDiscs, true);
+  assert.equal(record.display.discThrough, false);
+  // Loaded again, a listed cell keeps what it has.
+  record.opacity = 0.4;
+  assert.equal(S.upsertNeuron(detail(5101)).opacity, 0.4);
+  state.neurons.clear();
+});
+
 // -- run -------------------------------------------------------------------------
 let failed = 0;
 for (const [name, fn] of cases) {

@@ -901,58 +901,113 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
   font-size: 13px; line-height: 1.4;
 }
 .render-notice[hidden] { display: none; }
-/* The load strip (loadprogress.js): top center, under the overlay row, out
-   of the way of picking -- it takes no pointer events. */
+/* The render queue (loadprogress.js; the load strip until 2.103.0): top center, under the
+   overlay row, out of the way of picking -- it takes no pointer events but Stop.  Asked for
+   on 2026-12-15 in place of the loading line along the bottom of the window: a list of the
+   tasks under way and waiting, a line each in a color of its own that stands out on the
+   black view, a very thin bar under each, and under them the whole queue's bar.  Text and
+   bars at half opacity (`--queue-alpha`), on a faint backing, so the render shows through. */
 .load-progress {
+  --queue-alpha: 0.5;
   position: absolute; top: 48px; left: 50%; transform: translateX(-50%);
-  z-index: 5; width: min(420px, calc(100% - 24px));
+  z-index: 5; width: min(440px, calc(100% - 24px));
   padding: 8px 12px 9px;
-  background: var(--panel); color: var(--ink);
-  border: 1px solid var(--line); border-left: 4px solid var(--accent);
+  background: rgb(0 0 0 / 0.3); color: #f2f5f8;
   border-radius: var(--radius);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
-  font-size: 12px; line-height: 1.4;
+  font-size: 13px; line-height: 1.35;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.9);
   pointer-events: none;
 }
 .load-progress[hidden] { display: none; }
-.load-progress.finished { border-left-color: var(--muted); }
-.load-progress.has-failures { border-left-color: var(--danger); }
 .load-progress .load-head { display: flex; align-items: center; gap: 8px; }
 .load-progress .load-title {
-  flex: 1; min-width: 0;
-  font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  flex: 1; min-width: 0; opacity: var(--queue-alpha);
+  font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-/* The one control on a strip that otherwise lets every click through. */
+.load-progress.has-failures .load-title { color: #ff8a8a; }
+/* The one control on a list that otherwise lets every click through: not see-through. */
 .load-progress .load-stop {
   flex: none; pointer-events: auto; cursor: pointer;
-  padding: 1px 10px; font: inherit; font-size: 12px;
-  color: var(--ink); background: transparent;
-  border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 1px 10px; font: inherit; font-size: 12px; text-shadow: none;
+  color: #f2f5f8; background: rgb(0 0 0 / 0.45);
+  border: 1px solid rgb(255 255 255 / 0.35); border-radius: var(--radius);
 }
 .load-progress .load-stop:hover { border-color: var(--danger); color: var(--danger); }
 .load-progress .load-stop[hidden] { display: none; }
-.load-progress progress {
-  display: block; width: 100%; height: 6px; margin: 6px 0 2px;
-  appearance: none; -webkit-appearance: none;
-  border: none; border-radius: 3px; overflow: hidden;
-  background: var(--line); accent-color: var(--accent);
-}
-.load-progress progress[hidden] { display: none; }
-.load-progress progress::-webkit-progress-bar { background: var(--line); }
-.load-progress progress::-webkit-progress-value { background: var(--accent); transition: width 0.2s; }
-.load-progress progress::-moz-progress-bar { background: var(--accent); }
-.load-progress .load-cells { list-style: none; margin: 4px 0 0; padding: 0; }
+.load-progress .load-cells { list-style: none; margin: 6px 0 0; padding: 0; }
 .load-progress .load-cells:empty { display: none; }
-.load-progress .load-cells li {
-  display: flex; gap: 8px; justify-content: space-between;
-  white-space: nowrap; color: var(--muted);
-}
+/* A task: its name and stage on a line, in its color, and its bar under them. */
+.load-progress .load-task { color: var(--task); opacity: var(--queue-alpha); margin: 0 0 5px; }
+.load-progress .load-line { display: flex; gap: 10px; justify-content: space-between; white-space: nowrap; }
 .load-progress .load-name {
   min-width: 0; overflow: hidden; text-overflow: ellipsis;
-  font-family: var(--mono); color: var(--ink);
+  font-family: var(--mono); font-weight: 700;
 }
-.load-progress .load-name:empty { display: none; }
-.load-progress .load-stage { flex: none; }
+.load-progress .load-stage { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.load-progress .load-bar {
+  position: relative; height: 2px; margin-top: 2px; border-radius: 1px; overflow: hidden;
+  background: color-mix(in srgb, var(--task) 28%, transparent);
+}
+.load-progress .load-bar > i {
+  position: absolute; inset: 0 auto 0 0; width: 0; background: var(--task);
+  transition: width 0.3s ease-out;
+}
+/* A phase with nothing to count (fetching, queued, a build stage without numbers) shimmers. */
+.load-progress .load-task.busy .load-bar::after {
+  content: ""; position: absolute; inset: 0; width: 30%;
+  background: linear-gradient(90deg, transparent, var(--task), transparent);
+  animation: queue-shimmer 1.4s linear infinite;
+}
+@keyframes queue-shimmer { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) {
+  .load-progress .load-task.busy .load-bar::after { animation: none; opacity: 0.5; }
+}
+.load-progress .load-task.waiting .load-stage { font-weight: 400; font-style: italic; }
+.load-progress .load-more { opacity: var(--queue-alpha); color: #f2f5f8; font-style: italic; margin: 0 0 4px; }
+/* The whole queue: thicker than a task's bar, white, its numbers under it. */
+.load-progress .load-overall { opacity: var(--queue-alpha); margin-top: 6px; }
+.load-progress progress {
+  display: block; width: 100%; height: 5px; margin: 0;
+  appearance: none; -webkit-appearance: none;
+  border: none; border-radius: 3px; overflow: hidden;
+  background: rgb(255 255 255 / 0.22); accent-color: #ffffff;
+}
+.load-progress progress[hidden] { display: none; }
+.load-progress progress::-webkit-progress-bar { background: rgb(255 255 255 / 0.22); }
+.load-progress progress::-webkit-progress-value { background: #ffffff; transition: width 0.3s ease-out; }
+.load-progress progress::-moz-progress-bar { background: #ffffff; }
+.load-progress .load-overall-text { margin-top: 2px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.load-progress .load-overall-text:empty { display: none; }
+/* The lines' colors, dealt in turn (loadprogress.js TASK_COLORS): bright on the dark view. */
+.load-progress .load-task[data-color="0"] { --task: #5ce1ff; }
+.load-progress .load-task[data-color="1"] { --task: #ffd75e; }
+.load-progress .load-task[data-color="2"] { --task: #ff7ad9; }
+.load-progress .load-task[data-color="3"] { --task: #8cff6b; }
+.load-progress .load-task[data-color="4"] { --task: #ffa15c; }
+.load-progress .load-task[data-color="5"] { --task: #b69cff; }
+.load-progress .load-task[data-color="6"] { --task: #5cffc8; }
+.load-progress .load-task[data-color="7"] { --task: #ff8a8a; }
+.load-progress .load-task[data-color="8"] { --task: #7fb2ff; }
+.load-progress .load-task[data-color="9"] { --task: #e9ff5c; }
+/* On the light background (Display's Light background): a light backing, deeper colors. */
+#viewport.inverted ~ .load-progress { background: rgb(255 255 255 / 0.4); color: #16191d; text-shadow: 0 1px 2px rgb(255 255 255 / 0.9); }
+#viewport.inverted ~ .load-progress .load-more { color: #16191d; }
+#viewport.inverted ~ .load-progress progress { background: rgb(0 0 0 / 0.18); accent-color: #16191d; }
+#viewport.inverted ~ .load-progress progress::-webkit-progress-bar { background: rgb(0 0 0 / 0.18); }
+#viewport.inverted ~ .load-progress progress::-webkit-progress-value { background: #16191d; }
+#viewport.inverted ~ .load-progress progress::-moz-progress-bar { background: #16191d; }
+#viewport.inverted ~ .load-progress .load-stop { color: #16191d; background: rgb(255 255 255 / 0.6); border-color: rgb(0 0 0 / 0.3); }
+#viewport.inverted ~ .load-progress.has-failures .load-title { color: #b32a2a; }
+#viewport.inverted ~ .load-progress .load-task[data-color="0"] { --task: #00739e; }
+#viewport.inverted ~ .load-progress .load-task[data-color="1"] { --task: #8a5c00; }
+#viewport.inverted ~ .load-progress .load-task[data-color="2"] { --task: #a3127a; }
+#viewport.inverted ~ .load-progress .load-task[data-color="3"] { --task: #2b7d12; }
+#viewport.inverted ~ .load-progress .load-task[data-color="4"] { --task: #a54a00; }
+#viewport.inverted ~ .load-progress .load-task[data-color="5"] { --task: #5a3fc4; }
+#viewport.inverted ~ .load-progress .load-task[data-color="6"] { --task: #0a7d5c; }
+#viewport.inverted ~ .load-progress .load-task[data-color="7"] { --task: #b32a2a; }
+#viewport.inverted ~ .load-progress .load-task[data-color="8"] { --task: #1c58c7; }
+#viewport.inverted ~ .load-progress .load-task[data-color="9"] { --task: #5f6e00; }
 .render-notice strong { color: var(--warn); font-weight: 700; }
 /* Build as I set it: the one way back from what the notice says the app did. */
 .render-notice .notice-action {
@@ -1189,6 +1244,12 @@ body.cells-hidden .cells-edge:hover { background: var(--hover); color: var(--acc
   flex: 1; min-width: 0; font-size: 12px; padding: 5px 8px;
 }
 .panel-actions-row button:disabled { opacity: 0.45; cursor: default; }
+/* How the annotations' color goes with the look (2.103.0): a box, the turn in degrees. */
+.panel-actions-hue { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.panel-actions-hue > label.check { flex: 1; min-width: 0; margin: 0; font-size: 11px; }
+.panel-actions-hue > .numbox { width: 52px; }
+.panel-actions-hue > .numbox:disabled { opacity: 0.45; }
+.panel-actions-hue > .unit { flex: none; font-size: 10px; }
 
 /* The unload button fades in on row hover; honour a reduced-motion preference. */
 @media (prefers-reduced-motion: reduce) {

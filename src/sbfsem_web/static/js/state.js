@@ -55,6 +55,13 @@ export const DEFAULT_DISPLAY = Object.freeze({
   // The raw Viking annotations, drawn as rings in their section planes.
   showDiscs: false,
   discColor: null,
+  // The annotations' color as a turn of the cell's own hue, in degrees (2.103.0, asked
+  // for 2026-12-15): null takes `discColor`, or the cell's color, as before; a number
+  // turns the surface's color round the color wheel by it (`discColorOf`), so a look
+  // copied to many cells gives each cell's annotations their own contrast with its
+  // surface.  Wins over `discColor`.  A cell loaded for the first time starts with it
+  // on (FIRST_LOAD_DISPLAY).
+  discHue: null,
   discOpacity: 0.85,
   // Drawn over the surface, whatever is in front of it.  Off since 2.87.0 (on before:
   // an opaque soma hides its own rings): annotations turned on for a cell show as
@@ -179,7 +186,81 @@ export function normalizeDisplay(display) {
   const merged = { ...DEFAULT_DISPLAY, ...(display || {}) };
   // Never share the frozen default object between records.
   merged.synapseTypes = { ...(display?.synapseTypes || {}) };
+  merged.discHue = hueTurn(merged.discHue);
   return merged;
+}
+
+/** A hue turn in degrees in (-180, 180], or null for none (anything not a finite number). */
+function hueTurn(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const turned = ((n % 360) + 360) % 360;
+  return turned > 180 ? turned - 360 : turned;
+}
+
+/** The hue turn annotations take when it is switched on: the opposite hue, the most contrast. */
+export const DEFAULT_DISC_HUE = 180;
+
+/**
+ * What a cell new to the list starts with (2.103.0, the user's request of 2026-12-15):
+ * opaque, and its annotations shown, in its own color turned by `DEFAULT_DISC_HUE` (or
+ * the turn of the cell it copies its look from), and not drawn through the surface.
+ * Everything else still comes from the open cell's look (app.js `displayTemplate`).
+ */
+export const FIRST_LOAD_OPACITY = 1;
+export function firstLoadDisplay(template) {
+  const t = template || {};
+  return { ...t, showDiscs: true, discThrough: false, discHue: hueTurn(t.discHue) ?? DEFAULT_DISC_HUE };
+}
+
+/**
+ * `hex` (#rrggbb) with its hue turned by `degrees`, saturation and lightness kept.  A
+ * gray has no hue to turn, so a color nearly without one (saturation under 0.12) is told
+ * from its surface by lightness instead: moved away from the middle, by up to 0.4 at a
+ * turn of 180°.  Anything not #rrggbb comes back as it was.
+ */
+export function turnHue(hex, degrees) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex ?? '').trim());
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const r = ((n >> 16) & 255) / 255;
+  const g = ((n >> 8) & 255) / 255;
+  const b = (n & 255) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  let l = (max + min) / 2;
+  const s = delta === 0 ? 0 : delta / (1 - Math.abs(2 * l - 1));
+  let h = 0;
+  if (delta) {
+    if (max === r) h = 60 * (((g - b) / delta) % 6);
+    else if (max === g) h = 60 * ((b - r) / delta + 2);
+    else h = 60 * ((r - g) / delta + 4);
+  }
+  const turn = Number(degrees) || 0;
+  h = (((h + turn) % 360) + 360) % 360;
+  if (s < 0.12) {
+    // How far round the wheel, 0 to 180: a full turn is no turn.
+    const round = ((turn % 360) + 360) % 360;
+    const shift = (0.4 * Math.min(round, 360 - round)) / 180;
+    l = l > 0.5 ? l - shift : l + shift;
+  }
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const base = l - c / 2;
+  const [r1, g1, b1] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x]
+    : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  const byte = (v) => Math.round(Math.min(1, Math.max(0, v + base)) * 255).toString(16).padStart(2, '0');
+  return `#${byte(r1)}${byte(g1)}${byte(b1)}`;
+}
+
+/** The color a cell's annotations are drawn in: its hue turned, its own color for them, or the cell's. */
+export function discColorOf(record, display = undefined) {
+  const d = display ?? normalizeDisplay(record?.display);
+  const turn = hueTurn(d.discHue);
+  if (turn !== null) return turnHue(record.color, turn);
+  return d.discColor || record.color;
 }
 
 /** Which display fields require a new mesh from the server. */
@@ -311,7 +392,8 @@ export function upsertNeuron(detail, { render, display, select = true } = {}) {
     volume: detail.volume,
     color: existing?.color ?? PALETTE[colorIndex++ % PALETTE.length],
     visible: existing?.visible ?? true,
-    opacity: existing?.opacity ?? 0.92,
+    // Opaque on a first load since 2.103.0 (0.92 before; the user's request of 2026-12-15).
+    opacity: existing?.opacity ?? FIRST_LOAD_OPACITY,
     // An explicit `render` wins (a restored session), then whatever the record
     // already had, then the defaults.
     render: normalizeRender(render ?? prior),

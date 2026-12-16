@@ -10,6 +10,7 @@ import {
   setDisplay, normalizeRender, normalizeDisplay, effectiveSignature, keyOf,
   DEFAULT_SYNAPSE_SIZE, typeSettings, hasTypeOverride, withTypeOverride,
   DEFAULT_RENDER, PALETTE, dataKey, annotationsMark, savedFallback,
+  DEFAULT_DISC_HUE, discColorOf, firstLoadDisplay, turnHue,
 } from './state.js';
 import { parseStructureSpec } from './ids.js';
 import {
@@ -108,7 +109,7 @@ import { installColorPicker } from './colorpicker.js';
 import { installSelectPicker } from './selectpicker.js';
 import { buildSkeletonCheck, skeletonCheckSummary, forgetSkeletonCheck } from './skeletoncheck.js';
 import { showAnnotators, closeAnnotators } from './annotators.js';
-import { LoadProgress, stageText } from './loadprogress.js';
+import { LoadProgress, PHASE, stageText } from './loadprogress.js';
 import { ShiftController, onlyShiftKeys } from './shiftcontrol.js';
 import { buildShiftPanel, shiftSummary } from './shiftpanel.js';
 import { pickShiftText } from './shiftlayer.js';
@@ -739,9 +740,25 @@ async function boot() {
   });
   errorMap = new RenderErrorMap({
     renderer, host: $('viewport'),
-    measure: (record, options, { signal, onStatus }) => api.deviationJob(record.source, record.id, options, {
-      signal, onStatus, alive: () => state.neurons.has(record.key),
-    }),
+    // Each measurement a line of the render queue: the 3D view is not up to date until it is painted.
+    measure: async (record, options, { signal, onStatus }) => {
+      const task = lazyTask(record, { verb: 'Measuring', noun: 'error map', suffix: 'error map' });
+      task.stage('asking the server');
+      let result = 'failed';
+      try {
+        const answer = await api.deviationJob(record.source, record.id, options, {
+          signal, alive: () => state.neurons.has(record.key),
+          onStatus: (job) => { task.job(job); onStatus?.(job); },
+        });
+        result = 'drawn';
+        return answer;
+      } catch (error) {
+        if (error?.aborted) result = 'skipped';
+        throw error;
+      } finally {
+        task.end(result);
+      }
+    },
     draw: drawErrorSurface,
     onChange: () => renderNeuronListWhenIdle(),
     storage: (() => { try { return localStorage; } catch { return null; } })(),
@@ -1278,6 +1295,7 @@ async function restoreSession(saved, { workspace = false, automatic = false } = 
     const started = new Set();
     const strip = loadStrip().begin(saved.neurons.length, {
       verb: 'Restoring', onStop: () => stopLoad(started),
+      waiting: saved.neurons.map((n) => ({ id: n.id, key: keyOf(n.source, n.id) })),
     });
     await inParallel(saved.neurons, LOAD_CONCURRENCY, async (entry) => {
       const key = keyOf(entry.source, entry.id);
@@ -2075,7 +2093,7 @@ async function inParallel(items, limit, fn, { stopped = null } = {}) {
 }
 
 let loadProgress = null;
-/** The load strip over the viewport, made on first use. */
+/** The render queue over the viewport, made on first use. */
 function loadStrip() {
   loadProgress ??= new LoadProgress($('load-progress'));
   return loadProgress;
@@ -2135,7 +2153,8 @@ function startingRender(detail, base) {
  */
 async function loadCells(entries) {
   const render = readControls();
-  const cellDisplay = displayTemplate();
+  // A cell new to the list: opaque, its annotations on in a turn of its hue (2.103.0).
+  const cellDisplay = firstLoadDisplay(displayTemplate());
   const failures = [];
   const total = entries.length;
   let loaded = 0;
@@ -2154,7 +2173,9 @@ async function loadCells(entries) {
   progress('');
   // Cells this load added to the list, until each is drawn: what Stop drops.
   const started = new Set();
-  const strip = loadStrip().begin(total, { onStop: () => stopLoad(started) });
+  const strip = loadStrip().begin(total, {
+    onStop: () => stopLoad(started), waiting: entries.map(({ source, id }) => ({ id, key: keyOf(source, id) })),
+  });
   // The load's one early framing, on its first cloud of waiting points or its
   // first surface, whichever lands first: only for a load that will frame the
   // scene at its end anyway.
@@ -2366,8 +2387,9 @@ function onStateChange(event) {
       renderer.setWireframeStyle(record.key, {
         color: d.wireframeColor || record.color, opacity: d.wireframeOpacity,
       });
+      // Turned with the cell's color when its annotations take a turn of its hue.
       renderer.setDiscStyle(record.key, {
-        color: d.discColor || record.color, opacity: d.discOpacity,
+        color: discColorOf(record, d), opacity: d.discOpacity,
       });
       renderer.setAnnoWireStyle(record.key, {
         color: d.annoWireColor || record.color, opacity: d.annoWireOpacity,
@@ -3331,9 +3353,18 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
   }
   statusEl.textContent = `Rebuilding ${changed.length} cell(s)…`;
   const failed = [];
-  for (const record of changed) {
-    renderer.removeMesh(record.key);
-    if (await addToScene(record, { frame: false }) === 'failed') failed.push(record);
+  // One after another, the rest listed in the render queue as waiting.
+  const run = changed.length > 1
+    ? loadStrip().begin(changed.length, { verb: 'Rebuilding', first: 'asking the server', waiting: waitingTasks(changed) })
+    : null;
+  try {
+    for (const record of changed) {
+      renderer.removeMesh(record.key);
+      const result = run ? await drawAsTask(run, record, { frame: false }) : await addToScene(record, { frame: false });
+      if (result === 'failed') failed.push(record);
+    }
+  } finally {
+    run?.end();
   }
   renderNeuronListWhenIdle();
   updateScopeNote();
@@ -3587,7 +3618,69 @@ function errorMapBlocked(record, options) {
  * to be built as set once ("Build as I set it"): then it is left failed, and the
  * Render panel marks its settings.
  */
-async function addToScene(record, {
+async function addToScene(record, options = {}) {
+  if (options.progress) return drawToScene(record, options);
+  // A draw no load or batch tracks (a setting changed, Undo, Update from Viking) is a
+  // line of the render queue of its own once the server is asked; one this tab's cache
+  // answers says nothing.
+  const task = lazyTask(record);
+  let result = 'failed';
+  try {
+    result = await drawToScene(record, { ...options, progress: task });
+    return result;
+  } finally {
+    task.end(result);
+  }
+}
+
+/**
+ * A render queue handle that opens its line only when it is first told a stage other
+ * than 'drawing' (loadprogress.js): `stage`, `job`, `name` as a run's cell has them, and
+ * `end(result)` with addToScene's answer.  `verb`, `suffix` and `first` as `begin` takes them.
+ */
+function lazyTask(record, { verb = 'Rebuilding', noun = 'cell', suffix = '', first = 'asking the server' } = {}) {
+  let run = null;
+  let cell = null;
+  const open = () => {
+    if (!cell) {
+      run = loadStrip().begin(1, { verb, noun, suffix, first });
+      cell = run.cell(record.id, record.key);
+      cell.name(record.summary?.label);
+    }
+    return cell;
+  };
+  return {
+    name() {},
+    stage(text) { if (cell || text !== 'drawing') open().stage(text); },
+    job(job) { open().job(job); },
+    end(result) {
+      if (!cell) return;
+      cell.done(result !== 'failed', { gone: result === 'skipped' });
+      run.end();
+    },
+  };
+}
+
+/**
+ * Draw `record` as a task of `run` (a load, a restore, a batch of rebuilds): its line
+ * starts now and ends with the draw, however it ends.  Answers addToScene's answer.
+ */
+async function drawAsTask(run, record, options = {}) {
+  const cell = run.cell(record.id, record.key);
+  cell.name(record.summary?.label);
+  let result = 'failed';
+  try {
+    result = await addToScene(record, { ...options, progress: cell });
+    return result;
+  } finally {
+    cell.done(result !== 'failed', { gone: result === 'skipped' });
+  }
+}
+
+/** `records` as a run's waiting tasks (loadprogress.js `begin`). */
+const waitingTasks = (records) => records.map((r) => ({ id: r.id, key: r.key, label: r.summary?.label }));
+
+async function drawToScene(record, {
   frame = true, progress = null, framing = null, extrasEarly = false,
 } = {}) {
   // A batch that took its cells before one was unloaded (Apply to all, Copy to)
@@ -3651,7 +3744,7 @@ async function addToScene(record, {
     mesh = await api.mesh(record.source, record.id, withIplMethod(opts, depthMethod, flat), {
       alive: current,
       onSubmitted: askExtras,
-      onStatus: progress ? (job) => progress.stage(stageText(job)) : undefined,
+      onStatus: progress ? (job) => progress.job(job) : undefined,
     });
     // The cell may have been unloaded while the server built this mesh --
     // easy to hit when a long build has the single worker queued up.
@@ -4086,7 +4179,7 @@ async function refreshExtras(record, { early = null } = {}) {
       }
       if (gone()) return;
       renderer.setDiscs(record.key, nodes, {
-        color: display.discColor || record.color,
+        color: discColorOf(record, display),
         opacity: display.discOpacity,
         stroke: display.discStroke,
         depth: display.discDepth,
@@ -5550,17 +5643,42 @@ async function applyVisualizationToAll(vis) {
 }
 
 /** Copy one cell's display and color settings onto the given cells. */
-async function copyCellTo(source, targets) {
+/**
+ * The cell panel's choice of how the annotations' color goes with an applied look, per
+ * cell while the page is open: `{ on, deg, touched }`.  Until it is changed it follows the
+ * cell's own annotations (a turn of its hue, and how far).
+ */
+const applyHues = new Map();
+function applyHueFor(record, display) {
+  let hue = applyHues.get(record.key);
+  if (!hue?.touched) {
+    hue = { on: display.discHue !== null, deg: display.discHue ?? DEFAULT_DISC_HUE, touched: false };
+    applyHues.set(record.key, hue);
+  }
+  return hue;
+}
+
+/**
+ * Copy `source`'s look to `targets`.  `hue` (2.103.0) says how the annotations' color
+ * goes: a number gives each target's annotations its own surface color turned by that
+ * many degrees; null gives every target the color `source`'s annotations are drawn in
+ * now; left out, the display goes as it is.
+ */
+async function copyCellTo(source, targets, { hue = undefined } = {}) {
   const others = targets.filter((r) => r && r.key !== source.key);
   if (!others.length) {
     statusEl.textContent = 'No other cells to copy to';
     statusEl.className = 'status';
     return;
   }
+  const from = normalizeDisplay(source.display);
+  let annotationColor = {};
+  if (typeof hue === 'number') annotationColor = { discHue: hue };
+  else if (hue === null && from.discHue !== null) annotationColor = { discHue: null, discColor: discColorOf(source, from) };
   for (const target of others) {
     // A Z range belongs to the cell it was cut on, not to a look being copied.
     const own = normalizeDisplay(target.display);
-    setDisplay(target.key, { ...source.display, zMin: own.zMin, zMax: own.zMax });
+    setDisplay(target.key, { ...source.display, ...annotationColor, zMin: own.zMin, zMax: own.zMax });
     // Depth shading is a mesh property, so it travels with the display
     // settings rather than being left behind -- except into a volume with no
     // IPL boundary markers, where it cannot be built.
@@ -5574,7 +5692,21 @@ async function copyCellTo(source, targets) {
   renderNeuronList();
   persist();
   statusEl.textContent = `Applying c${source.id}'s settings to ${others.length} cell(s)…`;
-  for (const target of others) await rebuildOne(target);
+  const run = others.length > 1
+    ? loadStrip().begin(others.length, { verb: 'Rebuilding', first: 'asking the server', waiting: waitingTasks(others) })
+    : null;
+  try {
+    for (const target of others) {
+      if (!run) {
+        await rebuildOne(target);
+        continue;
+      }
+      renderer.removeMesh(target.key);
+      await drawAsTask(run, target, { frame: false });
+    }
+  } finally {
+    run?.end();
+  }
   statusEl.textContent = `Applied c${source.id}'s settings to ${others.length} cell(s)`;
 }
 
@@ -5752,15 +5884,12 @@ function discardCell(record) {
 }
 
 /**
- * What a load's Stop does to the cells it has started: one with a surface on
- * screen stays; one still fetching or building is dropped.  `started` holds
- * the keys of cells the load added that were not in the list before it.
- */
-/**
  * What a load of a cell traced from a segmentation shows while the server reads it
  * from its source for the first time (a job, 2.102.0): the job's stage on the
- * cell's line of the load strip ("reading and tracing blocks 3,200 of 11,348 · 45 s"),
+ * cell's line of the render queue ("reading and tracing blocks 3,200 of 11,348 · 45 s"),
  * and Stop stopping it.  Nothing for a Viking volume, whose load is one request.
+ * The blocks counted move the line's bar from fetching to queued (loadprogress.js
+ * `PHASE`, 2.103.0); until there are blocks to count, it shimmers.
  */
 function readingFrom(source, cell, strip) {
   const traced = tracedSourceName(source);
@@ -5771,12 +5900,20 @@ function readingFrom(source, cell, strip) {
       // Until the server has the cell's blocks to count, the seconds alone.
       const text = reading && !job.progress?.stage
         ? `reading${job.seconds >= 1 ? ` · ${Math.round(job.seconds)} s` : ''}` : stageText(job);
-      cell.stage(reading ? `${traced}: ${text}` : text);
+      const { done = 0, total = 0 } = job?.progress ?? {};
+      const share = reading && total > 0 ? Math.min(1, Math.max(0, done / total)) : null;
+      cell.stage(reading ? `${traced}: ${text}` : text,
+        share == null ? undefined : PHASE.fetch + (PHASE.queued - PHASE.fetch) * share);
     },
     alive: () => !strip.stopped,
   };
 }
 
+/**
+ * What a load's Stop does to the cells it has started: one with a surface on
+ * screen stays; one still fetching or building is dropped.  `started` holds
+ * the keys of cells the load added that were not in the list before it.
+ */
 function stopLoad(started) {
   for (const key of started) {
     const record = state.neurons.get(key);
@@ -8081,6 +8218,9 @@ function cellPanel(record) {
           // moves with a click in the Analyses tab, the open panel does not).
           const dot = $('neuron-list').querySelector(`.neuron-item[data-key="${record.key}"] .row-dot`);
           if (dot) dot.style.background = color.value;
+          // Annotations in a turn of this cell's hue turned with it (the 'style' event): their swatch too.
+          const rings = $('neuron-list').querySelector(`input[data-disc-color-for="${record.key}"]`);
+          if (rings) rings.value = discColorOf(state.neurons.get(record.key) ?? record);
         });
         field(body, 'Color', color);
       }
@@ -8254,15 +8394,45 @@ function cellPanel(record) {
         + 'Off, only the rings that poke out of the surface are visible; on an '
         + 'opaque soma that is nearly none of them.');
 
+      // A color of their own, or the cell's hue turned (2.103.0, asked for 2026-12-15): the
+      // turn follows the cell's color, and copied to other cells gives each its own.
+      const hueOn = display.discHue !== null;
       const dColor = document.createElement('input');
       dColor.type = 'color';
-      dColor.value = display.discColor || record.color;
+      dColor.value = discColorOf(record, display);
+      dColor.dataset.discColorFor = record.key;
+      field(body, 'Color', dColor);
+      const hueBox = showToggle(body, 'Hue turned from the surface', hueOn, (on) => {
+        // Off, the color on screen stays, as the annotations' own; on, the opposite hue.
+        setDisplay(record.key, on ? { discHue: DEFAULT_DISC_HUE } : { discHue: null, discColor: discColorOf(record) });
+        renderer.setDiscStyle(record.key, { color: discColorOf(record) });
+        persist();
+        renderNeuronList();
+      }, 'Draw the annotations in the cell\'s own color turned round the color wheel by Hue turn: '
+        + '180° is the opposite hue, the most contrast with the surface, 0° the surface\'s own. It '
+        + 'follows the cell\'s color when that changes, and copied to other cells (Apply this cell\'s '
+        + 'visualization to, below) each cell\'s annotations take the same turn of its own color. A gray '
+        + 'cell has no hue to turn, so its annotations are drawn lighter or darker instead. Picking a '
+        + 'Color turns it off. A cell loaded for the first time starts with it on, at 180°.');
       dColor.addEventListener('input', () => {
-        setDisplay(record.key, { discColor: dColor.value });
+        // A color picked is the annotations' own: the turn goes off.
+        setDisplay(record.key, { discColor: dColor.value, discHue: null });
         renderer.setDiscStyle(record.key, { color: dColor.value });
+        hueBox.checked = false;
         persist();
       });
-      field(body, 'Color', dColor);
+      if (hueOn) {
+        dColor.addEventListener('change', () => renderNeuronList());
+        slider(body, 'Hue turn', {
+          key: `${record.key}:dhue`, min: -180, max: 180, step: 5, boxStep: 1,
+          value: display.discHue, unit: '°', decimals: 0,
+          onLive: (v) => {
+            dColor.value = turnHue(record.color, v);
+            renderer.setDiscStyle(record.key, { color: dColor.value });
+          },
+          onSettle: (v) => { setDisplay(record.key, { discHue: v }); persist(); },
+        });
+      }
 
       slider(body, 'Opacity', {
         key: `${record.key}:dopacity`, min: 0.05, max: 1, step: 0.01,
@@ -8565,17 +8735,58 @@ function cellPanel(record) {
   toSelected.title = others > 0
     ? `Copy c${record.id}'s settings to the other selected cells`
     : 'Tick other cells first';
-  toSelected.addEventListener('click', () => copyCellTo(record, selectedRecords()));
+  // How the annotations' color goes with the look (2.103.0): each cell's own surface hue
+  // turned, or this cell's annotation color on every cell.
+  const hue = applyHueFor(record, display);
+  const hueChoice = () => (hue.on ? hue.deg : null);
+  toSelected.addEventListener('click', () => copyCellTo(record, selectedRecords(), { hue: hueChoice() }));
 
   const toAll = document.createElement('button');
   toAll.type = 'button';
   toAll.textContent = 'all cells';
   toAll.disabled = state.neurons.size < 2;
   toAll.title = `Copy c${record.id}'s settings to every loaded cell`;
-  toAll.addEventListener('click', () => copyCellTo(record, [...state.neurons.values()]));
+  toAll.addEventListener('click', () => copyCellTo(record, [...state.neurons.values()], { hue: hueChoice() }));
 
   actionsRow.append(toSelected, toAll);
-  actions.append(actionsTitle, actionsRow);
+  const hueRow = document.createElement('div');
+  hueRow.className = 'panel-actions-hue';
+  const hueCheck = document.createElement('input');
+  hueCheck.type = 'checkbox';
+  hueCheck.checked = hue.on;
+  const hueLabel = document.createElement('label');
+  hueLabel.className = 'check';
+  hueLabel.append(hueCheck, document.createTextNode(' Annotations: each cell\'s surface hue turned'));
+  const hueDeg = document.createElement('input');
+  hueDeg.type = 'number';
+  hueDeg.className = 'numbox';
+  hueDeg.min = '-180';
+  hueDeg.max = '180';
+  hueDeg.step = '5';
+  hueDeg.value = String(hue.deg);
+  hueDeg.disabled = !hue.on;
+  hueDeg.setAttribute('aria-label', 'Hue turn for the annotations of the cells applied to, degrees');
+  const hueUnit = document.createElement('span');
+  hueUnit.className = 'unit';
+  hueUnit.textContent = '°';
+  hueRow.append(hueLabel, hueDeg, hueUnit);
+  setHelp(hueRow, 'Ticked, each cell the look is applied to draws its annotations in its own surface color '
+    + 'turned round the color wheel by this many degrees (180° is the opposite hue), so every cell keeps '
+    + 'its annotations told apart from its surface. Unticked, they all take the annotation color '
+    + `c${record.id} draws now. It starts as c${record.id}'s own annotations are set (its Annotations → `
+    + 'Hue turned from the surface), and is kept for this cell while the page is open.');
+  hueCheck.addEventListener('change', () => {
+    hue.on = hueCheck.checked;
+    hue.touched = true;
+    hueDeg.disabled = !hue.on;
+  });
+  hueDeg.addEventListener('change', () => {
+    const v = Number(hueDeg.value);
+    hue.deg = Number.isFinite(v) ? Math.max(-180, Math.min(180, Math.round(v))) : DEFAULT_DISC_HUE;
+    hueDeg.value = String(hue.deg);
+    hue.touched = true;
+  });
+  actions.append(actionsTitle, actionsRow, hueRow);
   // A cell's visualization is the 3D render's look.
   if (!graphOn) panel.append(actions);
   return panel;

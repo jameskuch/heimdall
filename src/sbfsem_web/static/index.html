@@ -225,16 +225,21 @@
           <button id="render-notice-dismiss" class="icon-btn"
                   title="Dismiss">&#10005;</button>
         </div>
-        <!-- How far a load has got: cells done of cells asked for, and the
-             ones in flight by name and stage. Hidden while nothing loads. -->
+        <!-- The render queue (loadprogress.js, 2.103.0): what the 3D render is still
+             waiting on, the tasks under way and the ones waiting, each a line of its own
+             color with a thin bar of its own, and under them the whole queue's bar.
+             See-through, and hidden while nothing is waiting. -->
         <div id="load-progress" class="load-progress" hidden>
           <div class="load-head">
             <div class="load-title" role="status" aria-live="polite"></div>
             <button type="button" class="load-stop" hidden
               title="Stop this load: cells not drawn yet are dropped and their builds cancelled; cells already on screen stay">Stop</button>
           </div>
-          <progress max="1" value="0" aria-label="Cells loaded"></progress>
           <ul class="load-cells"></ul>
+          <div class="load-overall">
+            <progress max="1" value="0" aria-label="The 3D view's tasks done"></progress>
+            <div class="load-overall-text"></div>
+          </div>
         </div>
         <div class="viewport-overlay">
           <!-- The readout of the annotation nearest the pointer (app.js

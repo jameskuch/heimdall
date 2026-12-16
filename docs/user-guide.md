@@ -2237,13 +2237,29 @@ as a `.txt` file:
   dropped.
 
 Cells load several at a time — six in flight, each a Viking round trip and
-a mesh build the server queues on its own workers. While they load, a strip
-at the top of the viewport counts cells done out of cells asked for, with a
-bar, and lists the cells in flight by ID and label with what each is doing:
-fetching annotations, queued on the server, waiting for server memory,
-building, drawing. While a cell builds, the line names the build's own stage and how far it has got — `contouring 1,609 of 2,512 · 2 s`, then tying gaps, smoothing, decimating (a cell already built at those settings comes back from the server's cache with no build at all). Meanwhile the cell's annotations are drawn as small dots in its color, so you can see where it is and its rough shape; the surface replaces them when it arrives. A cell the server already has built appears directly, without dots. A single cell, a link from
-Viking and a restored session get the same strip. It turns red if any cell
-failed and goes away a few seconds after the load ends.
+a mesh build the server queues on its own workers. While they load, the
+**render queue** at the top of the viewport lists what the 3D view is still
+waiting on (2.103.0; a strip with one bar before): a title counting the tasks
+done out of those asked for, then a line for each task under way and each one
+waiting, by ID and label with what it is doing — fetching annotations, queued
+on the server, waiting for server memory, building, downloading the surface,
+drawing — and under them the whole queue's bar with its share done, the tasks
+left and the time so far (`Overall 46 % · 2 tasks left · 4 s`). Every line has
+a color of its own, dealt as it joins the queue (bright on the black view,
+deeper on the light background), and a very thin bar of the same color under
+it: the task's share done. Fetching, queuing and drawing move it by fixed
+steps; the build moves it by its own stages and counts, and the download by the
+bytes come; a phase with nothing to count shimmers. Text and bars are at half
+opacity, on a faint backing, so the render shows through. Past eight lines the
+rest are counted on one (`+ 12 more waiting`). While a cell builds, its line names the build's own stage and how far it has got — `contouring 1,609 of 2,512 · 2 s`, then tying gaps, smoothing, decimating (a cell already built at those settings comes back from the server's cache with no build at all). Meanwhile the cell's annotations are drawn as small dots in its color, so you can see where it is and its rough shape; the surface replaces them when it arrives. A cell the server already has built appears directly, without dots. A single cell, a link from
+Viking and a restored session use the same queue, and so does everything else
+that sends the server work for the 3D view: Apply and the toolbar's technique
+(the cells waiting listed), a setting changed on one cell, Undo, an update from
+Viking, and a cell's error map being measured (`c943 · error map`). A rebuild
+the tab already holds says nothing. The title turns red if any task failed, and
+the queue goes away a few seconds after the last task ends. **Stop** shows
+while a load or restore runs and stops it; the bar along the bottom of the
+window still shows the last message and its history.
 
 A load into an empty viewer frames the view on the first thing of it to appear (a cell's dots or
 its surface) and frames the whole scene when it ends. You can turn, pan and zoom the view while
@@ -2331,7 +2347,8 @@ click anywhere on the row except the visibility checkbox or the ✕:
 | Opacity | Always available, including under depth shading — a depth-shaded cell still needs to be seen through |
 | Show surface | The filled surface. On by default |
 | Show wireframe | The triangle edges. Off by default |
-| Show annotations | The raw Viking annotations, each in its section plane: a disc as a ring at exactly its radius, a traced outline (a closed curve or a polygon) as its outline. Color, opacity and stroke width below it. A newly loaded cell turns them on as thin as they go: a 0.02 µm stroke, the slider's least, and one pixel tall (2.87.0; the stroke was 0.1 µm). A cell restored from a saved session, a workspace or a look keeps the settings it was saved with, and a cell loaded while another cell's panel is open starts from that cell's. **Depth**, in nanometers, gives each one a height along Z. It is the total height, centered on the section plane (70 nm is 35 nm above and 35 nm below); type any whole number up to 500. Whatever it is, an annotation is never less than one pixel tall on the screen, so seen edge-on (XZ, YZ), exactly where Z levels are read, each one stays a hairline at any zoom: 0 (the default, and the **one pixel** button) is that pixel alone, kept a pixel as you zoom, and face-on it draws exactly what the flat ribbon does. Since 2.40.0: before, 0 was the flat ribbon, and a workspace, session or look saved with 0 now gets the pixel. **flat** is the ribbon with no thickness, which vanishes edge-on; **one section** sets it to the volume's section thickness (70 nm on the rabbit volumes), so annotations on consecutive sections just touch and a missing section shows as a gap; anything between shows each section as a separate band. Any Depth costs what the default does: it is drawn on the ribbon's own triangles, its two edges moved apart along Z as you look, so a one-section or a typed Depth draws exactly as many triangles as one pixel (since 2.41.0; before, a Depth built a solid band of four times the triangles: on RPC1 c2628, 25.4 M against 6.4 M a frame, 18.9 ms against 2.7 face-on). Seen from any side it covers what such a band would: edge-on a section's full height, ring ends included, and at a slant the top and the near side together, as one slanted strip. Below opacity 1 an annotation now shows at the opacity set, as the one-pixel default always did, where a band's overlapping top and bottom made it look nearly opaque. Orthographic plus XZ1 is the clean way to read a stack of sections. Off by default |
+| Show annotations | The raw Viking annotations, each in its section plane: a disc as a ring at exactly its radius, a traced outline (a closed curve or a polygon) as its outline. Color, opacity and stroke width below it. A cell loaded for the first time turns them on (2.103.0), as thin as they go: a 0.02 µm stroke, the slider's least, and one pixel tall (2.87.0; the stroke was 0.1 µm), in the opposite hue to its surface and not through it, with the surface fully opaque, so they show where they come out of the surface. A cell restored from a saved session, a workspace or a look keeps the settings it was saved with, and a cell loaded while another cell's panel is open starts from that cell's. **Depth**, in nanometers, gives each one a height along Z. It is the total height, centered on the section plane (70 nm is 35 nm above and 35 nm below); type any whole number up to 500. Whatever it is, an annotation is never less than one pixel tall on the screen, so seen edge-on (XZ, YZ), exactly where Z levels are read, each one stays a hairline at any zoom: 0 (the default, and the **one pixel** button) is that pixel alone, kept a pixel as you zoom, and face-on it draws exactly what the flat ribbon does. Since 2.40.0: before, 0 was the flat ribbon, and a workspace, session or look saved with 0 now gets the pixel. **flat** is the ribbon with no thickness, which vanishes edge-on; **one section** sets it to the volume's section thickness (70 nm on the rabbit volumes), so annotations on consecutive sections just touch and a missing section shows as a gap; anything between shows each section as a separate band. Any Depth costs what the default does: it is drawn on the ribbon's own triangles, its two edges moved apart along Z as you look, so a one-section or a typed Depth draws exactly as many triangles as one pixel (since 2.41.0; before, a Depth built a solid band of four times the triangles: on RPC1 c2628, 25.4 M against 6.4 M a frame, 18.9 ms against 2.7 face-on). Seen from any side it covers what such a band would: edge-on a section's full height, ring ends included, and at a slant the top and the near side together, as one slanted strip. Below opacity 1 an annotation now shows at the opacity set, as the one-pixel default always did, where a band's overlapping top and bottom made it look nearly opaque. Orthographic plus XZ1 is the clean way to read a stack of sections. On for a first load since 2.103.0 |
+| Color, Hue turned from the surface | The annotations' color. **Hue turned from the surface** (2.103.0) draws them in the cell's own color turned round the color wheel by **Hue turn**, −180° to 180°: 180°, where it starts, is the opposite hue (a blue cell's annotations orange), the most contrast with the surface. The turn follows the cell's color when that changes, and copied to other cells each takes the same turn of its own color (below, *Apply this cell's visualization to*). A gray cell has no hue to turn, so its annotations are drawn lighter or darker instead, by up to 0.4 of the way at 180°. Picking a Color turns it off and keeps that color. A cell loaded for the first time starts with it on at 180° (or at the turn of the open cell it copies its look from) |
 | Through the surface | Draw the rings over the surface whatever is in front of them (off by default since 2.87.0; on before). Off, a ring is hidden wherever the surface encloses it, and since each ring sits on the annotated rim, which the smoothed surface encloses by a few tens of nanometers, and a soma's top and bottom rings lie under its caps, an opaque soma then shows almost none of its annotations: turn it on to see them all, or lower the surface opacity to let depth sort them. A selected annotation and its red and blue markers are drawn over everything either way. On, a ring drawn over a part of the cell that lies in front of it is what the readout names and a click, a triple click or the right-click list picks there (2.101.0; before, a ring that began more than 2 µm behind the surface under the pointer was passed over, and the part in front was named: on c1178 at 15 µm, an annotation 6 µm away) |
 | Show annotation wireframe | A wireframe made from the annotations alone, with no surface: every disc and traced outline as a ring in its section plane, lines along the linked annotations, and short ties where a branch leaves another annotation. Each ring is averaged with its neighbors along Z over a window whose width is **Averaging** times the ring's own radius r (0.50 by default), so a 9 µm soma ring is fitted over about 4.5 µm of Z while a 0.2 µm dendrite ring is fitted over 0.1 µm, a section or two; 0 draws the annotations exactly as traced. Rings never leave their section planes, and the first and last ring of each chain (a soma's top and bottom, a dendrite's tip) stay as annotated. **Fit**: *Quadratic* (the default) keeps a soma's dome and a taper and removes only faster wobble; *Mean* flattens anything curved in the window. **Size tolerance** keeps rings of different size from mixing; **Break at** is the radius ratio at which a link becomes a tie instead of a chain step (2.5 by default, so a soma never averages in the dendrite that leaves it). **Lines along** (12) and **Ring spacing** (0.5 µm; 0 draws every annotation) only change what is drawn. Color, opacity and Through the surface as for the annotations. Off by default |
 | Show skeleton | The traced centerline, with its own color, width and opacity. Off by default |
@@ -2392,7 +2409,15 @@ thickness for it (0.5 µm round, 0.1 µm oval).
 At the bottom of an open cell, **Apply this cell to selected** and **Apply this
 cell to all** copy that cell's color, opacity, depth shading and every
 per-type synapse setting onto the others — the button names the count, so it is
-always clear what is about to change. The Render panel's own Apply buttons do
+always clear what is about to change. Under them, **Annotations: each cell's
+surface hue turned** (2.103.0) says how the annotations' color goes: ticked,
+each cell gets its own surface color turned by the degrees in the box beside it
+(180°, the opposite hue, unless the open cell's annotations take another turn),
+so every cell's annotations stand apart from its own surface; unticked, every
+cell takes the color the open cell's annotations are drawn in now. It starts as
+the open cell's own annotations are set and keeps what you choose for that cell
+while the page is open. With more than one cell to rebuild, the cells waiting
+are listed in the render queue. The Render panel's own Apply buttons do
 the same for the mesh settings (method, smoothing, decimation), and leave each
 cell's depth shading alone.
 
@@ -2730,7 +2755,7 @@ server, three that put one thing forward, and MATLAB's Golgi render:
 
 | Visualization | What it is |
 |---|---|
-| App default | Voxel remesh, an opaque surface, nothing else |
+| App default | What a cell loaded for the first time has (2.103.0): Voxel remesh, a fully opaque surface, and the annotations on, in the opposite hue to the surface (*Hue turned from the surface* at 180°), not through it, so they show where they come out of the surface. Before 2.103.0 a surface at 0.92 and nothing else |
 | James · Closed curve in clay, skeleton and rings | Closed curve at 0.125 µm (curved links, bodies joined within 0.25 µm), a clay surface at 0.35, the skeleton as 0.1 µm tubes, fine dark rings (James's workspaces of 2026-10-16; their Smooth discs and outlines are left off, since the app moves no annotation by default) |
 | James · Hybrid in glass, colored by IPL depth | Hybrid under Voxel remesh colored by depth, a glass surface at 0.8, faint blue rings (2026-09-18) |
 | James · Faint surface with synapses | a 0.16 surface colored by depth, postsynapses as 0.3 µm ovals, ribbon presynapses hidden (2026-08-29) |
@@ -3014,7 +3039,7 @@ typing), take one step per key press, and wait for a step that is still being ap
 annotation nearest it, and changes as soon as another one is nearer. Nothing is
 drawn to show which annotation that is; selecting (below) is for that. In the 3D
 render it is the annotation nearest the point of the surface under the pointer (a
-surface at least half opaque; the surfaces are 0.92 by default), or a ring drawn in
+surface at least half opaque; the surfaces are opaque by default, 0.92 before 2.103.0), or a ring drawn in
 front of that surface, of a cell shown as rings or a skeleton; over no cell, the
 annotation nearest the pointer on the screen. In GraphApp it is the dot nearest the
 pointer, the one a click there selects (of dots within half a pixel of each other,
