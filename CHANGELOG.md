@@ -80,6 +80,66 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.118.0 — 2026-12-16
+
+### A webKnossos cell's panel lists what webKnossos gives
+
+The user's report of 2026-12-16: webKnossos c9556332's panel offered Registration and Position shift, which do not apply to it.
+
+- **Each volume says what it gives beside its cells' annotations:** `provides` in `GET /api/volumes` and in `/api/volumes/parameters`. The four are `synapses`, `registration` (section transforms, correction and Position shift), `manual_moves` and `labels` (Find). Every Viking volume gives all four; a webKnossos volume none yet (`dto.VIKING_PROVIDES`).
+- **The cell panel leaves out what its source does not give.** A webKnossos cell keeps Surface, Wireframe, Error map, Annotations, Annotation wireframe, Skeleton and Skeleton check, and loses Synapses, Registration, Position shift and Manual moves. Move mode and the right-click menu's Move… refuse it and say why (its outlines are where the dataset has them). Skeleton check stays: it needs only the outlines.
+- **Find is off on a webKnossos volume**, its box saying *webKnossos has no labels*.
+- **Synapses from webKnossos (the user's question): the access is there, the data is not.** Checked on production with the server's own token: the primate retina dataset's segmentation layer answers its connectome route with an empty list (no connectome file), while its agglomerate views (10 to 100) and mesh file are listed. Reading a connectome file is not built; which synapses to use is the data-sources plan's open §8.6.
+
+### The status line is at the top of the view
+
+The user's request of 2026-12-16: everything the bar along the bottom showed goes into the see-through list at the top, and the bar goes.
+
+- **The bar along the bottom of the window (2.86.0 to 2.117.0) is gone.** The status line now heads one see-through column at the top center of the view, on every tab and in full screen: ▾ and its history, the line, a button for each panel in a window of its own, and the size tier and Full screen. The render queue follows under it (`index.html` `#activity`).
+- Over the 3D render the column hangs below the readout and the marker table, however far they reach (`app.js` `keepActivityBelowReadouts`). On the other tabs it sits at the top of the tab.
+- The line starts at the column's left edge, so ▾ stays still while the message changes. The size tier and Full screen show while the line is pointed at or focused, or its history is open. While the page says *ready* the line is faint (`statusbar.js` `isIdle`).
+- The count of selected cells stays at the foot of the cell list.
+- **Tests.** `tools/check_app.py --only layout` (67 checks) now holds that there is no bar along the bottom and that the status line sits at the top of the view at six sizes. `tests/js/test_layout.mjs` +1 case.
+
+### Find with nothing typed lists every label in the volume
+
+The user's request of 2026-12-16: an empty Find lists the volume's labels, kept on the server after the first time, and after that only new or changed labels are read.
+
+- **The list.** Each label appears once, with how many structures carry it, how many of those are cells, and under it the structures by type (*Cell 471 · Postsynapse 3 · Conventional 1*). A label is taken without the spaces around it, as Find's table shows it: Temporal's c87646 is labeled "ON BP ". A different case is a different label.
+- Click a heading to sort; a second click reverses. **Download .csv** saves the list. **Read all again** reads it whole. Esc or ✕ closes it.
+- **A label clicked finds that label exactly.** The click asks Find's ordinary search and keeps only that label's spelling. Viking's `Label eq` would not do: SQL Server ignores case and trailing spaces in it and misses a label with a space before it.
+- **Kept on the server** in `<SBFSEM_CACHE_DIR>/labels/<volume>.json`, beside the OData answers, so it needs no new directory (ground rule 10).
+  - The first read takes every labeled structure's ID, label, type, parent and time of change.
+  - Each later ask reads only the structures Viking says changed since the last read, with a minute of overlap.
+  - A `$count` of the labeled structures catches a deletion, which no change time shows, and reads the list whole again.
+  - If Viking does not answer, the kept list is served and says from when.
+- **Measured** from the Mac on 2026-12-16:
+
+  | Volume | Whole read | Labeled structures | A week's changes | The count |
+  |---|---|---|---|---|
+  | Inferior Monkey | 0.37 s | 2,982 | 111 rows, 0.04 s | 0.03 s |
+  | Temporal Monkey | 0.30 s | 3,981 | 68 rows | 0.04 s |
+  | RC1 | 0.70 s | 14,440 | 96 rows | 0.04 s |
+  | RC2 | 3.65 s | 3,166 | 120 rows | 0.10 s |
+
+- **The API.** New `GET /api/volumes/{source}/labels?full=` (`LabelListDTO`). Three new live queries in `QUERY_POLICIES`: `labeled_structures`, `structures_changed_since` and `newest_structure_change` (`sbfsem/service/labels.py` `LabelIndex`).
+- **Tests.**
+  - `tests/unit/test_labels.py` (new, 10): the first read kept on disk; the changes alone after that; a deletion caught by the count; Read all again; a restart reading the kept file; Viking down; the counts; the service; the route.
+  - `tests/js/test_searchtable.mjs`: +6 cases.
+  - `tools/check_app.py --only find`: +6 checks.
+
+### How to smooth a render a little, last (an answer, no change)
+
+The user asked how to smooth c9556332's Screened Poisson render a little, as the very last step. **Smooth surface µm** is that step: a Taubin pass after the build and its decimation, followed only by a MeshLab Finish. It was 0.05 in the user's settings. Measured on c9556332 under those settings (Face cap 1,000,000):
+
+| Smooth surface µm | Creases > 20° per µm² | Creases > 45° per µm² | Farthest a point moves | Mean distance from the annotations |
+|---|---|---|---|---|
+| 0 | 20.7 | 1.88 | 0 | 0.0143 µm |
+| 0.05 | 16.0 | 1.03 | 0.025 µm | 0.0143 µm |
+| 0.1 | 12.0 | 0.69 | 0.068 µm | 0.0145 µm |
+| 0.25 | 6.93 | 0.42 | 0.116 µm | 0.0151 µm |
+
+At 0.5 and above it does no more than at 0.25: each point gets at most 20 passes. Steps several sections tall come from the tracing, and Smooth outlines µm, which moves the outlines before the build, is the knob for them.
 ## 2.117.0 — 2026-12-16
 
 ### Per-type summaries across cells, and where each volume sits in the retina

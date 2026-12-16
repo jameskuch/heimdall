@@ -84,7 +84,7 @@ BACKGROUND = (16, 20, 24)
 #: cube (2.19.0) is 144 x 172 px in the top-right corner: left in, it was two thirds of c1178's
 #: "drawn" pixels, and a click on it reaches the cube, not the render (2026-10-21).
 HIDE = ("document.head.append(Object.assign(document.createElement('style'), { textContent: "
-        "'.viewport-overlay, .viewcube, #restore-banner, #render-notice, #render-error, #load-progress "
+        "'.viewport-overlay, .viewcube, #restore-banner, #render-notice, #render-error, #activity "
         "{ visibility: hidden !important; }' }));"
         "window.sbfsem.renderer.setAxesVisible(false); true")
 

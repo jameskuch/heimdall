@@ -36,8 +36,8 @@
   <button id="inbox-later" type="button" title="Offer it again at the next visit">Later</button>
   <button id="inbox-dismiss" type="button" title="Let it go: it is not offered again">Dismiss</button>
 </div>
-<!-- No title bar (2.86.0, the layout audit's D1): the status line is in the bar along the
-     bottom, the account in Settings → Your settings.  Stamped by the server: the signed-in
+<!-- No title bar (2.86.0, the layout audit's D1): the status line is at the top of the view
+     (#activity, 2.118.0), the account in Settings → Your settings.  Stamped by the server: the signed-in
      user (empty when login is off), and what a deep link (/open) asked for. -->
 <span id="whoami" data-user="__SBFSEM_USER__" hidden></span>
 <span id="open-link" data-open="__SBFSEM_OPEN__" hidden></span>
@@ -80,7 +80,7 @@
       <div id="load-extra" class="load-extra">
       <form id="search-form" class="row">
         <input id="search-label" type="search" placeholder="Search by label…"
-               title="Empty the box, or press Esc in it, to close the results">
+               title="Find structures by label, any label that contains the term, ignoring case. With nothing typed, Find lists every label in the volume. Empty the box, or press Esc in it, to close the results">
         <button type="submit">Find</button>
       </form>
       <p id="search-none" class="muted search-none" hidden>No matches</p>
@@ -112,6 +112,33 @@
           <button id="search-add-selected" type="button" title="Load the ticked rows">Add selected</button>
           <button id="search-add-all" type="button" class="primary" title="Load every row shown">Add all</button>
           <button id="search-csv" type="button" title="The rows shown, with their volume, ID, label, type and parent, as a .csv">Download .csv</button>
+        </div>
+      </div>
+      <!-- Find with nothing typed (2.118.0, searchtable.js): every label in the volume, kept on
+           the server and brought up to date there; a click on a row finds that label. -->
+      <div id="label-found" class="search-found label-found" hidden>
+        <div class="row search-head">
+          <span id="label-count" class="label-count"></span>
+          <button id="label-reread" type="button" class="label-reread"
+                  title="Read every label from Viking again, not only what changed since the last look">Read all again</button>
+          <button id="label-clear" type="button" class="search-clear"
+                  title="Close the list" aria-label="Close the list of labels">✕</button>
+        </div>
+        <div class="search-scroll">
+          <table id="label-results" class="search-results label-results">
+            <thead>
+              <tr>
+                <th data-key="label" title="Sort by label">Label</th>
+                <th class="num" data-key="structures" title="Sort by how many structures carry the label: cells and child structures (a synapse, say)">Structures</th>
+                <th class="num" data-key="cells" title="Sort by how many of them are cells: structures with no parent">Cells</th>
+              </tr>
+            </thead>
+            <tbody id="label-results-body"></tbody>
+          </table>
+        </div>
+        <div class="row search-actions">
+          <span id="label-read" class="muted"></span>
+          <button id="label-csv" type="button" title="Every label, with its volume, its counts and its structures by type, as a .csv">Download .csv</button>
         </div>
       </div>
       <fieldset class="groupbox">
@@ -238,22 +265,6 @@
             <button id="render-notice-action" type="button" class="notice-action" hidden></button></span>
           <button id="render-notice-dismiss" class="icon-btn"
                   title="Dismiss">&#10005;</button>
-        </div>
-        <!-- The render queue (loadprogress.js, 2.103.0): what the 3D render is still
-             waiting on, the tasks under way and the ones waiting, each a line of its own
-             color with a thin bar of its own, and under them the whole queue's bar.
-             See-through, and hidden while nothing is waiting. -->
-        <div id="load-progress" class="load-progress" hidden>
-          <div class="load-head">
-            <div class="load-title" role="status" aria-live="polite"></div>
-            <button type="button" class="load-stop" hidden
-              title="Stop this load: cells not drawn yet are dropped and their builds cancelled; cells already on screen stay">Stop</button>
-          </div>
-          <ul class="load-cells"></ul>
-          <div class="load-overall">
-            <progress max="1" value="0" aria-label="The 3D view's tasks done"></progress>
-            <div class="load-overall-text"></div>
-          </div>
         </div>
         <div class="viewport-overlay">
           <!-- The readout of the annotation nearest the pointer (app.js
@@ -925,20 +936,42 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
         </div>
         <div id="settings-panel" class="cards settings-panel"></div>
       </div>
+      <!-- What the page is doing and what it said (2.118.0): one see-through list at the top of
+           the view, on every tab, in place of the bar along the bottom of the window (2.86.0 to
+           2.117.0), which the user asked to be removed on 2026-12-16 with everything it showed
+           moved here.  Its line is the status line, with ▾ for what it said before, a button
+           per panel in a window of its own, the size tier and Full screen (statusbar.js); under
+           it the render queue (loadprogress.js).  Over the 3D render it hangs below the readout. -->
+      <div id="activity" class="activity" role="region" aria-label="Status">
+        <div class="activity-head">
+          <button id="status-history" class="activity-btn" type="button" aria-expanded="false" aria-controls="status-log"
+                  title="What the status line said before: the last 50 messages, with their times">&#9662;</button>
+          <span id="status" class="status" role="status" aria-live="polite">ready</span>
+          <div id="taskbar" class="taskbar" role="group" aria-label="Panels in windows of their own"></div>
+          <button id="tier-chip" class="activity-btn tier-chip" type="button">Regular</button>
+          <button id="fullscreen-btn" class="activity-btn" type="button">Full screen</button>
+        </div>
+        <div id="status-log" class="status-log" role="log" aria-label="Status history" hidden></div>
+        <!-- The render queue (loadprogress.js, 2.103.0): what the 3D render is still
+             waiting on, the tasks under way and the ones waiting, each a line of its own
+             color with a thin bar of its own, and under them the whole queue's bar.
+             See-through, and hidden while nothing is waiting. -->
+        <div id="load-progress" class="load-progress" hidden>
+          <div class="load-head">
+            <div class="load-title" role="status" aria-live="polite"></div>
+            <button type="button" class="load-stop" hidden
+              title="Stop this load: cells not drawn yet are dropped and their builds cancelled; cells already on screen stay">Stop</button>
+          </div>
+          <ul class="load-cells"></ul>
+          <div class="load-overall">
+            <progress max="1" value="0" aria-label="The 3D view's tasks done"></progress>
+            <div class="load-overall-text"></div>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 </main>
-<!-- The bar along the bottom (2.86.0; statusbar.js): what the page is doing and what it
-     said before, the panels in windows of their own, the size tier, full screen. -->
-<footer class="statusbar" aria-label="Status">
-  <button id="status-history" class="statusbar-btn" type="button" aria-expanded="false" aria-controls="status-log"
-          title="What the status line said before: the last 50 messages, with their times">&#9652;</button>
-  <span id="status" class="status" role="status" aria-live="polite">ready</span>
-  <div id="status-log" class="status-log" role="log" aria-label="Status history" hidden></div>
-  <div id="taskbar" class="taskbar" role="group" aria-label="Panels in windows of their own"></div>
-  <button id="tier-chip" class="statusbar-btn tier-chip" type="button">Regular</button>
-  <button id="fullscreen-btn" class="statusbar-btn" type="button">Full screen</button>
-</footer>
 
 <!-- Save on server and Open on server (2.98.0, filebrowser.js): folders that nest, one table
      sorted by any column, workspaces and Render compares together.  Resized by the corner;

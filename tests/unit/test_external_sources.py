@@ -504,6 +504,10 @@ def test_a_reader_sees_the_volume_loads_a_cell_and_gets_its_surface(signed_in, m
     volume = listed["WkRetina"]
     assert volume["kind"] == "webknossos" and volume["surface"] == "segmentation"
     assert volume["is_odata"] is False and volume["default_correction"] == "off"
+    # Nothing of Viking's: the cell panel shows no Registration, Position shift, Manual
+    # moves or Synapses, and Find has no labels to list (2.118.0).
+    assert volume["provides"] == []
+    assert set(listed["NeitzInferiorMonkey"]["provides"]) == {"synapses", "registration", "manual_moves", "labels"}
     assert TOKEN not in json.dumps(volume)
     # Its own frame, like every volume's until one is set (2.92.0: the key is there too).
     assert volume["placement"] is None

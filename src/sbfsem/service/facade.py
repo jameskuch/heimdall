@@ -154,6 +154,7 @@ from ..network.paths import (
 from ..sources.outlines import TRACE_VERSION
 from ..util.memory import resident_mb, trim_memory
 from .dto import (
+    VIKING_PROVIDES,
     AnalysisResultDTO,
     AnnotationWireDTO,
     AnnotatorsDTO,
@@ -210,6 +211,8 @@ from .dto import (
     IERatioDTO,
     InvalidEntryDTO,
     JaccardDTO,
+    LabelCountDTO,
+    LabelListDTO,
     LabelResolutionDTO,
     LinkedNeuronsDTO,
     LinkPartnerDTO,
@@ -274,6 +277,7 @@ from .estimate import (
     raster_record,
 )
 from .estimate import traced_um as _traced_um
+from .labels import LabelIndex, label_counts
 from .meshcache import MeshDiskCache
 from .volume_settings import ADMIN_KEYS, VolumeSettingsStore
 
@@ -1149,6 +1153,8 @@ class SbfsemService:
             raise ValueError(f"untagged_psd must be one of {UNTAGGED_POLICIES}, not {untagged_psd!r}")
         self.untagged_psd = untagged_psd
         self._cache_dir = cache_dir
+        # Every volume's labels, kept beside the OData answers (Find with nothing typed).
+        self._labels = LabelIndex(Path(cache_dir) / "labels" if cache_dir else None)
         # Mesh builds hold the GIL for most of their runtime (a solve per
         # annotation), so threads stop paying past two concurrent builds.
         # With ``build_processes`` > 0 the pure geometry step runs in a pool
@@ -1667,6 +1673,9 @@ class SbfsemService:
             note=values["note"],
             kind=volume.kind if isinstance(volume, ExternalVolume) else "viking",
             surface="segmentation" if isinstance(volume, ExternalVolume) else "annotations",
+            # A traced cell has none of Viking's: no synapses, no transforms or correction,
+            # no manual moves (``_load_external``) and no labels.
+            provides=[] if isinstance(volume, ExternalVolume) else list(VIKING_PROVIDES),
             placement=values.get("placement"),
             retina=values.get("retina"),
         )
@@ -7060,6 +7069,38 @@ class SbfsemService:
                 parent_id=int(r["ParentID"]) if r.get("ParentID") is not None else None,
             ))
         return sorted(out, key=lambda r: r.id)
+
+    def labels(self, source, *, full: bool = False) -> LabelListDTO:
+        """Every label in the volume, as Find lists them when nothing is typed
+        (2.118.0, :mod:`sbfsem.service.labels`): read whole the first time and kept
+        under the cache directory, then brought up to date by the structures Viking
+        changed since.  ``full`` reads it whole again."""
+        volume = Volumes.from_str(source)
+        client = self.client(volume)
+        found = self._labels.update(client, volume.source, full=full)
+        try:
+            names = client.structure_type_names()
+        except ODataError:
+            names = {}
+
+        def type_name(type_id: int | None) -> str:
+            if type_id is None:
+                return ""
+            if type_id in names:
+                return names[type_id]
+            try:
+                return VikingStructureTypes(type_id).name
+            except ValueError:
+                return f"Type {type_id}"
+
+        counts = label_counts(found.state.rows, type_name)
+        return LabelListDTO(
+            source=volume.source,
+            labels=[LabelCountDTO(**c) for c in counts],
+            n_structures=sum(c["structures"] for c in counts),
+            read=found.read, why=found.why, rows_read=found.rows_read, note=found.note,
+            checked_at=found.state.checked_at, full_at=found.state.full_at,
+        )
 
     def resolve_structure_spec(self, source, text: str) -> ResolvedSpecDTO:
         """Parse a structure specification and resolve its label terms.

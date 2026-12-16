@@ -4,18 +4,26 @@ The interface opens on the 3D render tab with nothing loaded.
 
 ## The page's frame
 
-Since 2.86.0 there is no title bar. Along the bottom of the window runs a bar 22 px tall,
-the same on every tab and in full screen:
+Since 2.86.0 there is no title bar, and since 2.118.0 no bar along the bottom either. The
+status line heads a see-through list at the top of the view, on every tab and in full
+screen, with the render queue under it (*Loading neurons*). Over the 3D render the list
+hangs just below the readout and the marker table, however far they reach; on the other
+tabs it sits at the top of the tab. It takes no room of its own, and clicks pass through it
+but on its buttons. While the page has nothing to say (*ready*) it is faint.
 
-- **▴** lists what the status line said before: the last 50 messages, each with its time,
+- **▾** lists what the status line said before: the last 50 messages, each with its time,
   newest last (a progress line that only moved on, *c1178: building… 34 %* then *61 %*, is
   kept once; errors are red). Esc or a click elsewhere closes it.
 - The **status line** says what the page is doing and what it last did. It is one line;
-  hover it for the whole message.
-- In the middle, a button for each panel moved into a window of its own: a click brings that
+  hover it for the whole message. It starts at the list's left edge, so ▾ stays where it is
+  while the message changes.
+- After it, a button for each panel moved into a window of its own: a click brings that
   window to the front, and the **↩** beside it puts the panel back where it was. Closing the
   window puts it back too.
-- At the right, the **size tier** the page is laid out for, and **Full screen**.
+- Pointed at (or with its history open), the line also shows the **size tier** the page is
+  laid out for and **Full screen**.
+
+The count of selected cells (*2 of 2 selected*) stays at the foot of the cell list.
 
 **Panels in windows of their own** (2.109.0). Every panel that folds to a bar can move into a
 window of its own: its **⧉**, at the right of its bar. That is the GraphApp options, Render
@@ -157,6 +165,20 @@ exports written by this tool, the MATLAB-era exports written by
 the Viking export portal's format (IDs, ranges, and labels; see *Loading
 several cells at once*), which load against the selected volume.
 
+**Find with nothing typed** (2.118.0) lists every label in the volume: each once, with
+how many structures carry it, how many of those are cells, and under it the structures by
+type (*Cell 471 · Postsynapse 3 · Conventional 1*). A label is taken without spaces around
+it, as the search table shows it; a different case is a different row (*ON BP* and *on bp*).
+Click a heading to sort by it, a second click reverses (counts most first). Click a label to
+find the structures labeled exactly that, in the table above. **Download .csv** saves the
+list with its volume. The list is kept on the server: the first time it is read whole from
+Viking (Inferior Monkey's 2,982 labeled structures in about 0.4 s, RC2's in under 4 s), and
+after that only the structures changed in Viking since the server last looked are read
+(a week's changes in about 0.04 s), with a count of the labeled structures to notice one
+deleted, which reads it whole again. **Read all again** does so on request. The line under
+the list says how it was read; if Viking does not answer, the list kept is shown and the line
+says from when. Esc in the box, or **✕**, closes it.
+
 Each loaded neuron gets a row in the sidebar: a visibility checkbox, a color
 swatch, a ↻ that re-fetches it from Viking, and an ✕ to unload it.
 
@@ -182,6 +204,15 @@ section, so a process thinner than about 80 nm may break into pieces. What needs
 Viking (Find, Update from Viking, the network, who annotated it, synapses) is not
 offered for such a cell or answers that the volume has none. Its microns are the
 dataset's voxels times its voxel size, as Viking's are.
+
+Since 2.118.0 the cell's panel lists only what its source gives: Surface, Wireframe, Error
+map, Annotations, Annotation wireframe, Skeleton and Skeleton check. Synapses, Registration,
+Position shift and Manual moves are left out, since webKnossos gives no synapses, no section
+transforms or correction (its outlines are where the dataset has them) and nothing to move;
+move mode and the right-click menu's Move… say so. Find's box is off on such a volume and says
+*webKnossos has no labels*. Each volume says what it gives in `GET /api/volumes` (`provides`).
+Synapses could come from a webKnossos dataset's connectome file, which the server's access
+already reaches; the primate retina dataset has none yet, and the server does not read one yet.
 
 The cost chip counts what such a cell's tracing resolves (2.105.0): a finer size
 shows more of each 40 nm outline, and the chip says so, within about 5 % of the
@@ -2344,8 +2375,8 @@ that sends the server work for the 3D view: Apply and the toolbar's technique
 Viking, and a cell's error map being measured (`c943 · error map`). A rebuild
 the tab already holds says nothing. The title turns red if any task failed, and
 the queue goes away a few seconds after the last task ends. **Stop** shows
-while a load or restore runs and stops it; the bar along the bottom of the
-window still shows the last message and its history.
+while a load or restore runs and stops it; the status line above the queue
+still shows the last message and its history.
 
 A load into an empty viewer frames the view on the first thing of it to appear (a cell's dots or
 its surface) and frames the whole scene when it ends. You can turn, pan and zoom the view while
@@ -3032,13 +3063,13 @@ with Sync cameras (see *The pivot point* under [Render compare](#render-compare)
 
 ### Full screen
 
-**Full screen**, at the right end of the bar along the bottom (or `f` with the render
+**Full screen**, at the end of the status line when it is pointed at (or `f` with the render
 focused), fills the screen through the browser's Fullscreen API, on every tab. The
 browser's own full screen does the same: **F11** in Chrome, Edge and Firefox on Windows
 and Linux; on macOS **⌃⌘F** in Chrome, Edge and Safari and **⌘⇧F** (or ⌃⌘F) in Firefox;
 recent macOS also has the globe/fn key with F. Since 2.86.0 the page is laid out in full
 screen as in any window of that size, by its size tier (*The page's frame*, above): the
-bar along the bottom stays, and the cell list stays as its **◀** and **▶** left it (until then
+status line stays, and the cell list stays as its **◀** and **▶** left it (until then
 full screen hid a title bar, moved the status line into the tab row and folded the cell
 list). The line the page shows on entering full screen is taken back when it ends. Leave
 with `f`, the button (*Exit full screen*), Esc (Fullscreen API only) or the browser's

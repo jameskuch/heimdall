@@ -1161,7 +1161,9 @@ LAYOUT = """(() => {
     chart: box(svg), chartBox: box(document.getElementById('strata-chart')),
     cellsHide: box(document.getElementById('cells-hide')), cellsShow: box(document.getElementById('cells-show')),
     volume: box(document.querySelector('.volume-panel')), volumeBox: box(document.getElementById('volume')),
-    bar: box(document.querySelector('.statusbar')), height: innerHeight,
+    // 2.118.0: no bar along the bottom; the status line heads the see-through list at the top of the view.
+    bottomBar: !!document.querySelector('.statusbar'), status: box(document.querySelector('#activity .activity-head')),
+    views: box(document.querySelector('.views')), height: innerHeight,
     density: document.documentElement.dataset.density, chip: document.getElementById('tier-chip').textContent,
     topbar: !!document.querySelector('.topbar'), sidebar: box(document.querySelector('.sidebar')),
     viewport: box(document.getElementById('viewport')),
@@ -1293,7 +1295,7 @@ def cell_list_overlay(c: Chrome, r: Report, ctx, docked: dict) -> None:
 
 def layout(c: Chrome, r: Report, ctx):
     r.start('layout: the tab row on one line, the Stratification chart in view, the folding panels (2.85.0), '
-            'the bar along the bottom and the size tiers (2.86.0), one-row toolbars, more folding panels and the '
+            'the size tiers (2.86.0), the status line at the top of the view (2.118.0), one-row toolbars, more folding panels and the '
             'cell list\'s ◀ and ▶ (2.90.0), the cell list over the view at Compact (2.106.0)')
     boot(c, ctx.url)
     js(c, '__hold()')
@@ -1317,13 +1319,17 @@ def layout(c: Chrome, r: Report, ctx):
             r.check(f'{width} x {height}, {scheme}: the tabs on one row, the chart whole and in view, no page scroll',
                     one_row and in_view and m['page'] <= 0 and 'strata' not in m['folded'],
                     {k: m[k] for k in ('tabs', 'tabTops', 'folded', 'page', 'chart', 'chartBox')})
-            # 2.86.0: no title bar; a 22 px bar along the bottom; the tier for the size, said on its chip.
+            # 2.86.0: no title bar; the tier for the size, said on its chip.  2.118.0: no bar along the
+            # bottom either: the status line is at the top of the view, and the views reach the window's foot.
             tier = TIERS_AT[(width, height)]
-            bar = m['bar']
-            r.check(f'{width} x {height}, {scheme}: no title bar, the bar along the bottom 22 px, laid out {tier}',
-                    not m['topbar'] and bar is not None and abs(bar['height'] - 22) <= 1
-                    and abs(bar['bottom'] - m['height']) <= 0.5 and m['density'] == tier
-                    and m['chip'] == tier.capitalize(), {k: m[k] for k in ('topbar', 'bar', 'height', 'density', 'chip')})
+            status, views = m['status'], m['views']
+            r.check(f'{width} x {height}, {scheme}: no title bar, no bar along the bottom, the status line at the top '
+                    f'of the view, laid out {tier}',
+                    not m['topbar'] and not m['bottomBar'] and status is not None and views is not None
+                    and views['top'] <= status['top'] <= views['top'] + 60 and status['height'] <= 30
+                    and abs(views['bottom'] - m['height']) <= 0.5 and m['density'] == tier
+                    and m['chip'] == tier.capitalize(),
+                    {k: m[k] for k in ('topbar', 'bottomBar', 'status', 'views', 'height', 'density', 'chip')})
     # 2.90.0: every toolbar one row at every size (the 3D render's was three rows at 1024 px, two up to
     # about 1,900), what does not fit in its ⋯ menu.
     for width, height in ((1024, 560), (1190, 620), (1280, 560), (1536, 730), (1920, 960), (2560, 1300)):
@@ -1455,7 +1461,7 @@ def layout(c: Chrome, r: Report, ctx):
     edge = hidden['cellsShow']
     r.check('pressed, the list goes; ▶ is a strip down the left edge, and the 3D view takes the rest',
             hidden['sidebar'] is None and edge is not None and edge['left'] == 0 and edge['width'] <= 18
-            and edge['bottom'] >= hidden['bar']['top'] - 1 and edge['top'] <= hidden['tabs']['top'] + 1
+            and edge['bottom'] >= hidden['height'] - 1 and edge['top'] <= hidden['tabs']['top'] + 1
             and hidden['viewport']['width'] > before['viewport']['width'] + 250
             and js(c, "document.getElementById('cells-show').title") == 'Expand cells panel'
             and js(c, "document.getElementById('cells-show').getAttribute('aria-expanded')") == 'false'
@@ -1522,7 +1528,7 @@ def layout(c: Chrome, r: Report, ctx):
     js(c, "document.querySelector('.tab[data-view=\"render\"]').click()")
     c.settle(2)
 
-    # Full screen is the browser's alone: the cell list stays as it was, the bar along the bottom stays,
+    # Full screen is the browser's alone: the cell list stays as it was, the status line stays,
     # and the notice it gives is taken back when it ends.
     # The page takes a window as large as its screen for full screen (fullscreen.js); a resize tells it.
     # The Analyses cards opened above ask the server for a while (more of them since 2.91.0): their
@@ -1537,10 +1543,10 @@ def layout(c: Chrome, r: Report, ctx):
     if entered:
         c.settle(3)
         m = js(c, LAYOUT)
-        r.check('in full screen the cell list stays, the bar along the bottom too, and the tabs keep one row',
-                m['sidebar'] is not None and m['bar'] is not None and abs(m['bar']['bottom'] - m['height']) <= 0.5
+        r.check('in full screen the cell list stays, the status line too, and the tabs keep one row',
+                m['sidebar'] is not None and m['status'] is not None
                 and m['cellsHide'] is not None and max(m['tabTops']) - min(m['tabTops']) < 12,
-                {k: m[k] for k in ('sidebar', 'bar', 'cellsHide', 'tabTops')})
+                {k: m[k] for k in ('sidebar', 'status', 'cellsHide', 'tabTops')})
         r.check('the Full screen button says Exit full screen',
                 js(c, "document.getElementById('fullscreen-btn').textContent") == 'Exit full screen')
         notice = js(c, "document.getElementById('status').textContent")
@@ -5283,7 +5289,7 @@ def panels(c: Chrome, r: Report, ctx):
                  popping: all.filter((d) => d.querySelector(':scope > .drawer-bar > .drawer-pop')).length }; })()""")
     r.check('every drawer of the page has a ⧉', count['drawers'] >= 8 and count['popping'] == count['drawers'], count)
 
-    # The Stratification statistics: out, the bar along the bottom, ↩ on its tab, and $() finding it.
+    # The Stratification statistics: out, its button by the status line, ↩ on its tab, and $() finding it.
     js(c, "document.querySelector('[data-view=strata]').click()")
     c.settle(1)
     stats = "document.querySelector('[data-drawer=\"strata-stats\"]')"
@@ -5625,7 +5631,7 @@ def correctionlog(c: Chrome, r: Report, ctx):
             said['value'] == '20' and said['status'].startswith('Not a number'), said)
     ratio('4')
 
-    # In a window of its own (2.86.0): ⧉ moves the log there, a button waits in the bar along the bottom,
+    # In a window of its own (2.86.0): ⧉ moves the log there, a button waits by the status line,
     # and closing the window brings the log back.
     real_click(c, f"{log}.querySelector('.drawer-pop')")
     out = c.wait_for(f"!{log}.contains(document.getElementById('correction-log-ratio'))"
@@ -5638,7 +5644,7 @@ def correctionlog(c: Chrome, r: Report, ctx):
         return { path: w.location.pathname, ratio: !!w.document.getElementById('correction-log-ratio'),
                  lines: w.document.querySelectorAll('.settings-log-line').length, title: w.document.title,
                  sheet: w.getComputedStyle(w.document.querySelector('.settings-log-scroll')).overflowY }; })()""")
-    r.check('⧉ moves the log into a window of its own, styled, and puts its button in the bar along the bottom',
+    r.check('⧉ moves the log into a window of its own, styled, and puts its button by the status line',
             bool(out) and inside['path'] == '/static/panel-window.html' and inside['ratio'] and inside['lines'] >= 1
             and inside['title'].startswith('Correction log') and inside['sheet'] == 'auto', inside)
     js(c, "window.open('', 'sbfsem-panel-settings-correction-log').close()")
@@ -6511,6 +6517,57 @@ def find(c: Chrome, r: Report, ctx):
     now = js(c, "document.getElementById('search-count').textContent")
     r.check('an earlier search answered after a later one leaves the later one\'s rows',
             m['found'] and now == later and m['box'] == 'OFF', {'later': later, 'now': now, **m})
+
+    # 2.118.0: Find with nothing typed lists every label in the volume, kept on the server; a row finds
+    # that label exactly; Esc and ✕ close the list.
+    js(c, "window.__holdSearch = false; window.__releaseSearch = undefined")
+    js(c, "document.getElementById('search-clear').click()")
+    c.settle(1)
+    press_key(c, BOX, 'Enter')
+    c.wait_for("!document.getElementById('label-found').hidden", 60)
+    labels = js(c, """(() => { const rows = [...document.querySelectorAll('#label-results-body tr')];
+        return { rows: rows.length, count: document.getElementById('label-count').textContent,
+          first: rows[0]?.querySelector('td.label')?.firstChild?.textContent ?? '',
+          nums: rows.slice(0, 20).map((tr) => [...tr.querySelectorAll('td.num')].map((td) => +td.textContent.replace(/,/g, ''))),
+          read: document.getElementById('label-read').textContent, found: !document.getElementById('search-found').hidden }; })()""")
+    r.check('Find with nothing typed lists the volume\'s labels, each with its structures and cells, and says how '
+            'it was read', labels['rows'] > 100 and labels['count'].startswith(f"{labels['rows']:,} labels")
+            and all(len(n) == 2 and n[0] >= n[1] >= 0 for n in labels['nums']) and 'Viking' in labels['read']
+            and not labels['found'], labels)
+    js(c, "document.querySelector('#label-results th[data-key=\"structures\"]').click()")
+    js(c, "document.querySelector('#label-results th[data-key=\"structures\"]').click()")
+    most = js(c, """[...document.querySelectorAll('#label-results-body tr')].slice(0, 5)
+        .map((tr) => +tr.querySelector('td.num').textContent.replace(/,/g, ''))""")
+    r.check('a heading sorts the list, clicked again most first', most == sorted(most, reverse=True), most)
+    pick = js(c, """(() => { const tr = [...document.querySelectorAll('#label-results-body tr')]
+        .find((t) => t.querySelector('td.label').firstChild.textContent === 'ON BP');
+        if (!tr) return null; tr.click(); return +tr.querySelector('td.num').textContent.replace(/,/g, ''); })()""")
+    c.wait_for("!document.getElementById('search-found').hidden", 30)
+    m = js(c, FIND)
+    exact = js(c, """[...document.querySelectorAll('#search-results-body tr')]
+        .every((tr) => tr.querySelector('td.label').textContent === 'ON BP')""")
+    r.check('a label clicked finds the structures labeled exactly that, and the list closes',
+            pick is not None and m['box'] == 'ON BP' and m['found'] and m['rows'] == pick and exact
+            and js(c, "document.getElementById('label-found').hidden") is True, {'structures': pick, 'exact': exact, **m})
+    press_key(c, BOX, 'Escape')
+    js(c, "document.getElementById('search-label').focus()")
+    press_key(c, BOX, 'Enter')
+    c.wait_for("!document.getElementById('label-found').hidden", 30)
+    again = js(c, "document.getElementById('label-read').textContent")
+    r.check('asked again, the list comes from the server\'s copy, brought up to date', 'brought up to date' in again, again)
+    press_key(c, BOX, 'Escape')
+    r.check('Esc in the box closes the list', js(c, "document.getElementById('label-found').hidden") is True)
+
+    # A webKnossos volume gives no labels: the box is off and says why (only where this server lists one).
+    if js(c, "[...document.getElementById('volume').options].some((o) => o.value === 'WkPrimateRetina')"):
+        js(c, """(() => { const v = document.getElementById('volume'); v.value = 'WkPrimateRetina';
+            v.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+        c.settle(3)
+        off = js(c, """(() => { const b = document.getElementById('search-label');
+            return { disabled: b.disabled, value: b.value, placeholder: b.placeholder,
+              button: document.querySelector('#search-form button[type="submit"]').disabled }; })()""")
+        r.check('on a webKnossos volume Find is off, empty, and its box says the source has no labels',
+                off['disabled'] and off['button'] and off['value'] == '' and 'has no labels' in off['placeholder'], off)
 
 
 # -- narrow ------------------------------------------------------------------------

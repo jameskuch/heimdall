@@ -17,7 +17,7 @@ const load = (name) => import(pathToFileURL(path.join(jsDir, name)).href);
 const {
   TIER_KEY, TIERS, EDGES, tierFor, chosenTier, setChosenTier, effectiveTier, sizeText, tierText, watchTier,
 } = await load('layout.js');
-const { HISTORY_SIZE, addMessage, topicOf, clockText, kindOf } = await load('statusbar.js');
+const { HISTORY_SIZE, addMessage, topicOf, clockText, kindOf, isIdle } = await load('statusbar.js');
 const { openAt } = await load('drawer.js');
 const { groupOf } = await load('settings.js');
 
@@ -133,6 +133,15 @@ test('the status history keeps what was said, not what only moved on', () => {
   assert.equal(kindOf('status error'), 'error');
   assert.equal(kindOf('status'), '');
   assert.match(clockText(Date.UTC(2026, 11, 15, 14, 3, 21)), /^\d\d:03:21$/);
+});
+
+test('the status list is faint only while the page has nothing to say (2.118.0)', () => {
+  assert.equal(isIdle('ready'), true);
+  assert.equal(isIdle(' ready '), true);
+  assert.equal(isIdle(''), true);
+  assert.equal(isIdle(null), true);
+  assert.equal(isIdle('c943: drawn with Voxel remesh'), false);
+  assert.equal(isIdle('Viking answered 503'), false);
 });
 
 let failed = 0;

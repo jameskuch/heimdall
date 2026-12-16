@@ -1,8 +1,9 @@
 // Panels in windows of their own (2.86.0; R6 of the layout audit, and the user's decision
 // D5: every drawer may move out).  A panel's body moves into a window and back as one set
 // of elements, as the render options do (renderdock.js, whose helpers this reuses): its
-// listeners, ids and values go with it.  While it is out, a button for it waits in the
-// status bar along the bottom (statusbar.js); a click brings its window to the front, and
+// listeners, ids and values go with it.  While it is out, a button for it waits on the
+// status line at the top of the view (statusbar.js; along the bottom of the window until
+// 2.118.0); a click brings its window to the front, and
 // its ↩ brings the panel back into the page, as the ↩ in the window's own header and in
 // the panel's bar on its tab do.
 //
@@ -230,8 +231,8 @@ export class PanelWindows {
   }
 
   /**
-   * The panel's place in the bar along the bottom: its title, which brings its window to
-   * the front, and ↩, which brings the panel back into the page.
+   * The panel's place on the status line at the top of the view: its title, which brings
+   * its window to the front, and ↩, which brings the panel back into the page.
    */
   button(id, title) {
     const doc = this.taskbar.ownerDocument;
@@ -240,13 +241,13 @@ export class PanelWindows {
     item.dataset.panel = id;
     const front = doc.createElement('button');
     front.type = 'button';
-    front.className = 'statusbar-btn taskbar-btn';
+    front.className = 'activity-btn taskbar-btn';
     front.textContent = `⧉ ${title}`;
     front.title = `${title} is in a window of its own: bring it to the front`;
     front.addEventListener('click', () => this.out.get(id)?.win.focus());
     const home = doc.createElement('button');
     home.type = 'button';
-    home.className = 'statusbar-btn taskbar-back';
+    home.className = 'activity-btn taskbar-back';
     home.textContent = '↩';
     home.title = `Bring ${title} back into the page`;
     home.setAttribute('aria-label', home.title);

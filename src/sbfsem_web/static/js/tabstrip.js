@@ -45,8 +45,8 @@ export function foldOrder(count, { end = -1, never = [] } = {}) {
 /**
  * The room a status line in the row keeps while the tabs are fitted: it shrinks with an
  * ellipsis, so it is never measured, but a few words of it stay.  Full screen moved the
- * status line into the row until 2.86.0; it lives in the bar along the bottom now, and
- * this stays for a row that is given one.
+ * status line into the row until 2.86.0; it was in a bar along the bottom until 2.118.0
+ * and is at the top of the view now, and this stays for a row that is given one.
  */
 export const STATUS_ROOM_PX = 140;
 

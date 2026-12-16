@@ -42,67 +42,95 @@ body {
   flex-direction: column;
 }
 
-/* -- the bar along the bottom (2.86.0; statusbar.js) --------------------------
-   The title bar is gone (the layout audit's D1, docs/context/ui-audit-2026-12-15.md):
-   its name did nothing, its account is in Settings, and its status line is here, on
-   every tab and in full screen alike, 22 px tall.  ▴ lists what the line said before;
-   the middle holds a button per panel in a window of its own; the right the size tier
-   and Full screen. */
-/* Clipped across, not up: a flared message swells 1.28x from its left edge (`status-flare`),
-   past the window's right edge, and the page took a scrollbar each way for a second where
-   scrollbars take room (Windows, headless Chrome), the 3D view 15 px shorter and back
-   (2.86.0 to 2.101.0).  `clip`, unlike `hidden`, leaves the other axis visible, so the
-   history (`.status-log`) still opens above the bar; the swell grows upward (`.status.flare`). */
-.statusbar {
-  flex: none; display: flex; align-items: center; gap: 6px; height: 22px; min-width: 0;
-  padding: 0 4px 0 2px; position: relative; overflow-x: clip;
-  background: var(--panel); border-top: 1px solid var(--line);
+/* -- the status list at the top of the view (2.118.0; statusbar.js, loadprogress.js) ----
+   The bar along the bottom of the window (2.86.0 to 2.117.0) is gone: the user asked on
+   2026-12-16 for everything it showed to be in the see-through list at the top, the render
+   queue.  One column, top center over the view on every tab: the status line (▾ its
+   history, a button per panel in a window of its own, the size tier and Full screen), the
+   history when open, and the render queue under it.  It takes no room of its own and lets
+   clicks through but on its buttons.  Over the 3D render it hangs below the readout row,
+   in the queue's look; on the other tabs it takes the page's colors. */
+.activity {
+  position: absolute; top: 6px; left: 50%; transform: translateX(-50%); z-index: 6;
+  width: min(440px, calc(100% - 24px));
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  pointer-events: none;
 }
-.statusbar-btn {
+/* Below the readout and the marker table, however far they reach (app.js keepActivityBelowReadouts). */
+.views:has(> #view-render.active) > .activity { top: calc(var(--readouts-bottom, 42px) + 6px); }
+/* The line starts at the list's left edge, as the queue's title does, so ▾ stays where it is
+   while the text changes and while the tier and Full screen come and go. */
+.activity-head {
+  align-self: flex-start;
+  display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0;
+  padding: 1px 4px 1px 2px; border-radius: var(--radius);
+  background: color-mix(in srgb, var(--panel) 82%, transparent); color: var(--ink);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.18);
+  pointer-events: auto;
+}
+.activity-btn {
   flex: none; height: 18px; padding: 0 7px; font-size: 11px; line-height: 16px;
   border-radius: 3px; white-space: nowrap;
 }
 #status-history { width: 20px; padding: 0; font-size: 10px; }
 #status-history[aria-expanded="true"] { border-color: var(--accent); }
+/* The size tier and Full screen are asked for rarely: shown while the line is pointed at,
+   focused or its history open. */
+.activity .tier-chip, .activity #fullscreen-btn { display: none; }
+.activity-head:hover .tier-chip, .activity-head:hover #fullscreen-btn,
+.activity-head:focus-within .tier-chip, .activity-head:focus-within #fullscreen-btn,
+.activity.history-open .tier-chip, .activity.history-open #fullscreen-btn { display: inline-block; }
 .taskbar { display: flex; gap: 4px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.taskbar:empty { display: none; }
 .taskbar-btn { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
 /* A panel in a window of its own: its title brings the window to the front, ↩ brings it back. */
 .taskbar-item { display: inline-flex; flex: 0 1 auto; min-width: 0; }
 .taskbar-item > .taskbar-btn { min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .taskbar-back { padding: 0 5px; margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .tier-chip { color: var(--muted); }
-/* The history: over the page's bottom left, see-through enough to keep the render in view. */
+/* The history: under the line, see-through enough to keep the view in sight. */
 .status-log {
-  position: absolute; left: 2px; bottom: 23px; z-index: 60;
-  width: min(760px, calc(100vw - 8px)); max-height: min(50vh, 420px); overflow: auto;
+  align-self: center; width: min(760px, calc(100vw - 16px)); max-height: min(50vh, 420px); overflow: auto;
   padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
   background: color-mix(in srgb, var(--panel) 90%, transparent);
   backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
   font: 12px/1.5 var(--mono); color: var(--ink);
+  pointer-events: auto;
 }
+.status-log[hidden] { display: none; }
 .status-log-line { white-space: pre-wrap; overflow-wrap: anywhere; }
 .status-log-line time { color: var(--muted); margin-right: 4px; }
 .status-log-line.error { color: var(--danger); }
 .status-log-line.busy { color: var(--accent); }
-/* One line, always: a long message used to wrap, which made the bar taller
-   and moved and resized the render under the pointer (a 150-character
-   "Selected: ..." at 1024 px: bar 17 -> 35 px, viewport 559 -> 535 px).  The
-   full text is the element's tooltip (app.js), and ▴ keeps it. */
+/* One line, always: a long message used to wrap, which made the bar taller and moved the
+   render under the pointer.  The full text is the element's tooltip (app.js), and ▾ keeps it.
+   While the page has nothing to say ("ready") the line is faint. */
 .status {
   font-size: 12px; color: var(--muted); font-family: var(--mono);
-  flex: 1 1 auto; min-width: 0; text-align: left;
+  flex: 0 1 auto; min-width: 0; text-align: left;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .status.busy { color: var(--accent); }
 .status.error { color: var(--danger); }
+.activity.idle .activity-head { opacity: 0.55; }
+.activity.idle .activity-head:hover, .activity.idle .activity-head:focus-within,
+.activity.idle.history-open .activity-head { opacity: 1; }
+/* Over the 3D render: the queue's look, dark and see-through (light on Light background). */
+.views:has(> #view-render.active) > .activity .activity-head {
+  background: rgb(0 0 0 / 0.3); color: #f2f5f8; box-shadow: none; text-shadow: 0 1px 2px rgb(0 0 0 / 0.9);
+}
+.views:has(> #view-render.active) > .activity .status:not(.busy):not(.error) { color: #c9d1da; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .activity-head {
+  background: rgb(255 255 255 / 0.45); color: #16191d; text-shadow: 0 1px 2px rgb(255 255 255 / 0.9);
+}
+.views:has(> #view-render.active #viewport.inverted) > .activity .status:not(.busy):not(.error) { color: #3a434d; }
 /* An answer of "no" that nothing else marks: red, a swell, and back to the
    usual gray in under two and a half seconds (asked for 2026-09-22 for
    "Viking client can only be run on Windows", where no window opens, no tab
    appears and there is no error to notice).  `transform`, never `font-size`:
-   a taller bar moves the render under the pointer, which is the fault the
-   one-line status was made to fix.  The left edge is the anchor: the status
-   starts the bar along the bottom (2.86.0). */
+   a taller line moves what is under the pointer, which is the fault the
+   one-line status was made to fix. */
 @keyframes status-flare {
   0%   { transform: scale(1);    color: var(--danger); }
   20%  { transform: scale(1.28); color: var(--danger); }
@@ -114,10 +142,9 @@ body {
   0%, 70% { color: var(--danger); }
   100%    { color: var(--muted); }
 }
-/* From its bottom left corner: swelling from the middle it reached a few pixels below the window
-   at Compact (1190 x 620), and the page took a scrollbar for it; above the bar is inside the page,
-   and the bar clips it across (`.statusbar`). */
-.status.flare { animation: status-flare 2.4s ease-out both; transform-origin: left bottom; }
+/* From its left edge, inside the list at the top of the view (2.118.0): the list is in the
+   page, so the swell never reaches past the window and brings up no scrollbar. */
+.status.flare { animation: status-flare 2.4s ease-out both; transform-origin: left center; }
 @media (prefers-reduced-motion: reduce) {
   .status.flare { animation-name: status-flare-still; }
 }
@@ -1015,16 +1042,16 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
   font-size: 13px; line-height: 1.4;
 }
 .render-notice[hidden] { display: none; }
-/* The render queue (loadprogress.js; the load strip until 2.103.0): top center, under the
-   overlay row, out of the way of picking -- it takes no pointer events but Stop.  Asked for
+/* The render queue (loadprogress.js; the load strip until 2.103.0): the lower part of the
+   status list at the top of the view (`.activity`, 2.118.0), under the status line, out of
+   the way of picking -- it takes no pointer events but Stop.  Asked for
    on 2026-12-15 in place of the loading line along the bottom of the window: a list of the
    tasks under way and waiting, a line each in a color of its own that stands out on the
    black view, a very thin bar under each, and under them the whole queue's bar.  Text and
    bars at half opacity (`--queue-alpha`), on a faint backing, so the render shows through. */
 .load-progress {
   --queue-alpha: 0.5;
-  position: absolute; top: 48px; left: 50%; transform: translateX(-50%);
-  z-index: 5; width: min(440px, calc(100% - 24px));
+  box-sizing: border-box; width: 100%;
   padding: 8px 12px 9px;
   background: rgb(0 0 0 / 0.3); color: #f2f5f8;
   border-radius: var(--radius);
@@ -1033,6 +1060,9 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
   pointer-events: none;
 }
 .load-progress[hidden] { display: none; }
+/* On a tab other than the 3D render, over the page's own colors: a backing dark enough to
+   read the task colors on (2.118.0). */
+.views:not(:has(> #view-render.active)) > .activity .load-progress { background: rgb(22 25 29 / 0.85); --queue-alpha: 0.85; }
 .load-progress .load-head { display: flex; align-items: center; gap: 8px; }
 .load-progress .load-title {
   flex: 1; min-width: 0; opacity: var(--queue-alpha);
@@ -1104,24 +1134,24 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .load-progress .load-task[data-color="8"] { --task: #7fb2ff; }
 .load-progress .load-task[data-color="9"] { --task: #e9ff5c; }
 /* On the light background (Display's Light background): a light backing, deeper colors. */
-#viewport.inverted ~ .load-progress { background: rgb(255 255 255 / 0.4); color: #16191d; text-shadow: 0 1px 2px rgb(255 255 255 / 0.9); }
-#viewport.inverted ~ .load-progress .load-more { color: #16191d; }
-#viewport.inverted ~ .load-progress progress { background: rgb(0 0 0 / 0.18); accent-color: #16191d; }
-#viewport.inverted ~ .load-progress progress::-webkit-progress-bar { background: rgb(0 0 0 / 0.18); }
-#viewport.inverted ~ .load-progress progress::-webkit-progress-value { background: #16191d; }
-#viewport.inverted ~ .load-progress progress::-moz-progress-bar { background: #16191d; }
-#viewport.inverted ~ .load-progress .load-stop { color: #16191d; background: rgb(255 255 255 / 0.6); border-color: rgb(0 0 0 / 0.3); }
-#viewport.inverted ~ .load-progress.has-failures .load-title { color: #b32a2a; }
-#viewport.inverted ~ .load-progress .load-task[data-color="0"] { --task: #00739e; }
-#viewport.inverted ~ .load-progress .load-task[data-color="1"] { --task: #8a5c00; }
-#viewport.inverted ~ .load-progress .load-task[data-color="2"] { --task: #a3127a; }
-#viewport.inverted ~ .load-progress .load-task[data-color="3"] { --task: #2b7d12; }
-#viewport.inverted ~ .load-progress .load-task[data-color="4"] { --task: #a54a00; }
-#viewport.inverted ~ .load-progress .load-task[data-color="5"] { --task: #5a3fc4; }
-#viewport.inverted ~ .load-progress .load-task[data-color="6"] { --task: #0a7d5c; }
-#viewport.inverted ~ .load-progress .load-task[data-color="7"] { --task: #b32a2a; }
-#viewport.inverted ~ .load-progress .load-task[data-color="8"] { --task: #1c58c7; }
-#viewport.inverted ~ .load-progress .load-task[data-color="9"] { --task: #5f6e00; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress { background: rgb(255 255 255 / 0.4); color: #16191d; text-shadow: 0 1px 2px rgb(255 255 255 / 0.9); }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-more { color: #16191d; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress progress { background: rgb(0 0 0 / 0.18); accent-color: #16191d; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress progress::-webkit-progress-bar { background: rgb(0 0 0 / 0.18); }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress progress::-webkit-progress-value { background: #16191d; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress progress::-moz-progress-bar { background: #16191d; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-stop { color: #16191d; background: rgb(255 255 255 / 0.6); border-color: rgb(0 0 0 / 0.3); }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress.has-failures .load-title { color: #b32a2a; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-task[data-color="0"] { --task: #00739e; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-task[data-color="1"] { --task: #8a5c00; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-task[data-color="2"] { --task: #a3127a; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-task[data-color="3"] { --task: #2b7d12; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-task[data-color="4"] { --task: #a54a00; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-task[data-color="5"] { --task: #5a3fc4; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-task[data-color="6"] { --task: #0a7d5c; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-task[data-color="7"] { --task: #b32a2a; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-task[data-color="8"] { --task: #1c58c7; }
+.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-task[data-color="9"] { --task: #5f6e00; }
 .render-notice strong { color: var(--warn); font-weight: 700; }
 /* Build as I set it: the one way back from what the notice says the app did. */
 .render-notice .notice-action {
@@ -2719,6 +2749,10 @@ table.files-table tr.empty:hover { background: none; }
 .search-actions { flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; }
 .search-actions .muted { flex: 1 0 100%; font-size: 11px; }
 .search-actions button { flex: 1 1 auto; padding-left: 6px; padding-right: 6px; white-space: nowrap; }
+/* Every label in the volume (2.118.0): how many, Read all again and ✕ on one line. */
+.label-count { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; }
+.label-reread { flex: none; padding: 0 8px; font-size: 12px; }
+.label-results .types { color: var(--muted); font-size: 11px; }
 
 /* -- Cells edited in Viking since they were loaded -------------------------- */
 .icon-btn.refresh { font-size: 14px; line-height: 1; }

@@ -97,6 +97,8 @@ QUERY_POLICIES: dict[str, str] = {
     "location_link_signature": "live", "count_rewrites": "live",
     "structure_freshness": "live", "count": "live", "count_cells_in_volume": "live",
     "count_locations_in_volume": "live", "structure_type_names": "live",
+    "labeled_structures": "live", "structures_changed_since": "live",
+    "newest_structure_change": "live",
     # checked: a cell's own rows, kept and checked against Viking before use
     "get_structure": "checked", "fetch_locations": "checked",
     "fetch_location_links": "checked", "fetch_children": "checked",
@@ -651,6 +653,36 @@ class ODataClient:
             needle = search.lower()
             rows = [r for r in rows if needle in str(r.get("Label", "")).lower()]
         return rows
+
+    #: What :meth:`labeled_structures` and :meth:`structures_changed_since` read of
+    #: a structure: enough to list its label, count it by type and know when it changed.
+    _LABEL_ROW = "$select=ID,Label,TypeID,ParentID,LastModified"
+
+    def labeled_structures(self) -> list[dict[str, Any]]:
+        """Every structure of the volume that has a label (``Label ne null``; a blank
+        one included), with its type, its parent and when it last changed: the label
+        list's first read (:mod:`sbfsem.service.labels`).  0.3 to 3.7 s, 3,000 to
+        14,000 rows, on Inferior, Temporal, RC1 and RC2 (2026-12-16)."""
+        return self.get_collection(
+            f"{self.base_url}Structures?{self._LABEL_ROW}&$filter=Label ne null", max_age=LIVE)
+
+    def structures_changed_since(self, stamp: datetime) -> list[dict[str, Any]]:
+        """Every structure written at or after ``stamp`` (UTC), labeled or not: a
+        label added, changed or taken away moves the row's ``LastModified``.  Asked
+        every time and never stored: the URL names an instant, so each would be an
+        entry of its own.  0.04 s for a week of changes (2026-12-16)."""
+        url = (f"{self.base_url}Structures?{self._LABEL_ROW}"
+               f"&$filter=LastModified ge {_instant(stamp)}")
+        return self.get_collection(url, use_cache=False)
+
+    def newest_structure_change(self) -> datetime | None:
+        """When the volume's most recently written structure was written (UTC), by
+        Viking's clock; ``None`` for a volume with none."""
+        page = self.get(
+            f"{self.base_url}Structures?$select=ID,LastModified&$orderby=LastModified desc&$top=1",
+            use_cache=False)
+        rows = page.get("value") or []
+        return odata_utc(rows[0].get("LastModified")) if rows else None
 
     def annotations_by_section(self, sections: Iterable[int]) -> list[dict[str, Any]]:
         z = list(sections)

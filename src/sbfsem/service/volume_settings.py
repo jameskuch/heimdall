@@ -89,7 +89,7 @@ class VolumeParameter:
     #: nm/pixel X, nm/pixel Y, nm/section Z), ``sections`` (a list of section
     #: numbers), ``timestamp`` (UTC), ``number`` or ``placement`` (an object: ``t``,
     #: ``r``, ``s`` and ``anchor``, three numbers each, ``method``, ``note`` and the
-    #: ``matrix`` they make; null for the identity).
+    #: ``matrix`` they make; null for the identity) or ``choices`` (a list of ``choices``).
     type: str
     meaning: str
     #: Where its value comes from: ``volume table`` (built into this server),
@@ -136,6 +136,13 @@ PARAMETERS: tuple[VolumeParameter, ...] = (
                     "or section outlines traced from the source's segmentation; either way the "
                     "surface is built from them by the technique asked for", "server", "read-only",
                     choices=("annotations", "segmentation"),
+                    api=_VOLUMES),
+    VolumeParameter("provides", "Provides", "choices",
+                    "What the source gives beside the cells' annotations, which the page shows only "
+                    "where it is given: synapses (the Synapses section and the analyses of them), "
+                    "registration (the live registration and Position shift), manual moves and labels "
+                    "(Find). Every Viking volume gives all four; a webknossos volume none yet",
+                    "server", "read-only", choices=("synapses", "registration", "manual_moves", "labels"),
                     api=_VOLUMES),
     VolumeParameter("viking_name", "Viking name", "text",
                     "What Viking's Identity Server calls the volume: the name its permissions, "

@@ -14,7 +14,8 @@ const jsDir = process.env.SBFSEM_JS_DIR
     'src', 'sbfsem_web', 'static', 'js');
 const {
   labelVariants, withLabel, typeText, sortMatches, nextSort, cellsToLoad, csvField,
-  matchesCsv, csvFilename, labelOptions, CSV_HEADER,
+  matchesCsv, csvFilename, labelOptions, CSV_HEADER, LABEL_COLUMNS, sortLabels, typesText, labelsCsv, agoText,
+  labelsReadText,
 } = await import(pathToFileURL(path.join(jsDir, 'searchtable.js')).href);
 
 const cases = [];
@@ -111,6 +112,68 @@ test('the .csv is named after the volume, the term and the label picked', () => 
   assert.equal(csvFilename('Temporal', 'ON BP'), 'Temporal-label-ON-BP.csv');
   assert.equal(csvFilename('Temporal', 'ON BP', 'ON BP S4/5'), 'Temporal-label-ON-BP-ON-BP-S4-5.csv');
   assert.equal(csvFilename('Inferior Monkey', '  '), 'Inferior-Monkey-label-blank.csv');
+});
+
+// -- every label in the volume (2.118.0) ------------------------------------------------------
+const LABELS = [
+  { label: 'ON BP', structures: 583, cells: 560, types: [['Cell', 560], ['Postsynapse', 23]] },
+  { label: 'off bp', structures: 12, cells: 12, types: [['Cell', 12]] },
+  { label: 'DB10', structures: 3, cells: 3, types: [['Cell', 3]] },
+  { label: 'DB2', structures: 3, cells: 2, types: [['Cell', 2], ['', 1]] },
+  { label: ' AC (NGS)', structures: 1, cells: 1, types: [['Cell', 1]] },
+];
+const labelsOf = (rows) => rows.map((r) => r.label);
+
+test('the label list sorts by name, ignoring case, numbers in order, A to Z first', () => {
+  assert.deepEqual(LABEL_COLUMNS.map((c) => c.key), ['label', 'structures', 'cells']);
+  assert.deepEqual(labelsOf(sortLabels(LABELS)), [' AC (NGS)', 'DB2', 'DB10', 'off bp', 'ON BP']);
+  assert.deepEqual(labelsOf(sortLabels(LABELS, { key: 'label', dir: -1 })), ['ON BP', 'off bp', 'DB10', 'DB2', ' AC (NGS)']);
+  assert.deepEqual(labelsOf(LABELS), ['ON BP', 'off bp', 'DB10', 'DB2', ' AC (NGS)'], 'the rows given are left as they were');
+});
+
+test('by count, most first, equal counts A to Z', () => {
+  assert.deepEqual(labelsOf(sortLabels(LABELS, { key: 'structures', dir: -1 })), ['ON BP', 'off bp', 'DB2', 'DB10', ' AC (NGS)']);
+  assert.deepEqual(labelsOf(sortLabels(LABELS, { key: 'cells', dir: 1 })), [' AC (NGS)', 'DB2', 'DB10', 'off bp', 'ON BP']);
+  assert.deepEqual(labelsOf(sortLabels(LABELS, { key: 'nonsense', dir: 1 })), labelsOf(sortLabels(LABELS)));
+});
+
+test('a label\'s structures by type, an untyped one said so', () => {
+  assert.equal(typesText(LABELS[0]), 'Cell 560 · Postsynapse 23');
+  assert.equal(typesText(LABELS[3]), 'Cell 2 · Untyped 1');
+  assert.equal(typesText({ label: 'x' }), '');
+});
+
+test('the label list as .csv, with its volume, a label with a comma or quote kept whole', () => {
+  const text = labelsCsv([LABELS[0], { label: 'A, "B"', structures: 2, cells: 1, types: [['Cell', 1], ['Vesicle', 1]] }],
+    'Temporal Monkey');
+  assert.equal(text, 'Volume,Label,Structures,Cells,Types\n'
+    + 'Temporal Monkey,ON BP,583,560,Cell 560 · Postsynapse 23\n'
+    + 'Temporal Monkey,"A, ""B""",2,1,Cell 1 · Vesicle 1\n');
+});
+
+test('how long ago, in words', () => {
+  const now = Date.UTC(2026, 11, 16, 12);
+  assert.equal(agoText(now - 20e3, now), 'just now');
+  assert.equal(agoText(now + 5e3, now), 'just now', 'a clock a little ahead is not the future');
+  assert.equal(agoText(now - 3 * 60e3, now), '3 min ago');
+  assert.equal(agoText(now - 2 * 3600e3, now), '2 h ago');
+  assert.equal(agoText(now - 86400e3, now), '1 day ago');
+  assert.equal(agoText(now - 4 * 86400e3, now), '4 days ago');
+});
+
+test('the foot says how the list was read', () => {
+  const now = Date.UTC(2026, 11, 16, 12);
+  const t = now / 1000;
+  const answer = (o) => ({ read: 'full', why: 'first', rows_read: 0, full_at: t - 120, checked_at: t, ...o });
+  assert.match(labelsReadText(answer({}), now), /^read from Viking for the first time and kept on the server; /);
+  assert.match(labelsReadText(answer({ why: 'asked' }), now), /^read whole from Viking again; /);
+  assert.match(labelsReadText(answer({ why: 'count' }), now), /a labeled structure was deleted in Viking/);
+  assert.equal(labelsReadText(answer({ read: 'changes', rows_read: 1 }), now),
+    'Kept on the server and brought up to date: 1 structure changed in Viking since the last look '
+    + '(the whole list was read 2 min ago)');
+  assert.match(labelsReadText(answer({ read: 'changes', rows_read: 1200 }), now), /: 1,200 structures changed/);
+  assert.equal(labelsReadText(answer({ read: 'kept', checked_at: t - 7200 }), now),
+    'Viking did not answer, so this is the list as of 2 h ago');
 });
 
 let failed = 0;

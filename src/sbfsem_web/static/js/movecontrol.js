@@ -92,8 +92,9 @@ export class MoveController {
    * `persist`, `reload(record)` (load the cell again with its moves and redraw it;
    * resolves the new record), `renderNeuronList`, `status(text)`, `flare(text)`,
    * `fail(error)`, `fly(item)` (bring an annotation into view and select it),
-   * `prepare(record)` (have the server keep the cell's grid for Apply: `api.gridJob`);
-   * `dom`: `{ panel }`, the panel's host over the render.
+   * `prepare(record)` (have the server keep the cell's grid for Apply: `api.gridJob`),
+   * `unmovable(record)` (why its annotations cannot be moved, or '': a cell traced from
+   * webKnossos, 2.118.0); `dom`: `{ panel }`, the panel's host over the render.
    */
   constructor({ renderer, state, nodesFor, cachedNodes, shiftPair = () => null, activeSlot, hooks, dom }) {
     Object.assign(this, { renderer, state, nodesFor, cachedNodes, shiftPair, activeSlot, hooks, dom });
@@ -148,6 +149,11 @@ export class MoveController {
     }
     if (!this.tagOf(t.record)) {
       this.hooks.flare(`c${t.record.id} was not loaded from the server with a setting: it cannot be moved`);
+      return false;
+    }
+    const why = this.hooks.unmovable?.(t.record);
+    if (why) {
+      this.hooks.flare(why);
       return false;
     }
     if (this.hooks.flattened?.(t.record)) {

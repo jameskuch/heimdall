@@ -14,6 +14,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
+#: What a Viking volume provides (``VolumeInfoDTO.provides``); a volume from another
+#: source provides what its reader reads, none of these for webKnossos today.
+VIKING_PROVIDES = ("synapses", "registration", "manual_moves", "labels")
+
 
 class VolumeInfoDTO(BaseModel):
     #: Wire identifier: API paths, cache filenames and exported JSON use this.
@@ -37,6 +41,14 @@ class VolumeInfoDTO(BaseModel):
     #: source's segmentation, :mod:`sbfsem.sources.outlines`).  Either way the
     #: surface is built from them by the technique asked for.
     surface: str = "annotations"
+    #: What the volume's source gives this tool beyond its cells' outlines (2.118.0):
+    #: ``synapses`` (a cell's synapses and their partners), ``registration`` (Viking's
+    #: section transforms and section correction, to draw a cell by or compare),
+    #: ``manual_moves`` (a person's own moves of annotations after the correction)
+    #: and ``labels`` (structures named in the volume, for Find).  The viewer shows
+    #: only what these feed: a webKnossos cell's panel has no Registration, Position
+    #: shift, Manual moves or Synapses (the user's request of 2026-12-16).
+    provides: list[str] = Field(default_factory=lambda: list(VIKING_PROVIDES))
     #: The Viking Identity Server's name for this volume (``RC2``, ``NM``):
     #: what "Open in Viking" and ``/open`` links speak.  ``None`` when the
     #: identity server does not know the volume (the bundled demo).
@@ -1614,6 +1626,40 @@ class SearchResultDTO(BaseModel):
     #: Viking's name for ``type_id`` in this volume ("Cell", "Postsynapse").
     type_name: str = ""
     parent_id: int | None = None
+
+
+class LabelCountDTO(BaseModel):
+    """One label of a volume (``GET /volumes/{source}/labels``): how many structures
+    carry it, how many of those are cells (structures with no parent), and how
+    many of each type, most first (``[["Cell", 480], ["Postsynapse", 2]]``)."""
+
+    label: str
+    structures: int
+    cells: int
+    types: list[tuple[str, int]] = Field(default_factory=list)
+
+
+class LabelListDTO(BaseModel):
+    """Every label in a volume (2.118.0, :mod:`sbfsem.service.labels`): what Find
+    lists when nothing is typed.  Kept on the server after the first read and
+    brought up to date by the structures Viking changed since.
+
+    ``read`` says how this answer was made: ``full`` (read whole: ``why`` is
+    ``first``, ``asked`` or ``count``, a structure deleted in Viking), ``changes``
+    (``rows_read`` structures changed since the last read) or ``kept`` (Viking did
+    not answer; ``note`` says what it said, and the list is as of ``checked_at``).
+    ``checked_at`` and ``full_at`` are POSIX seconds."""
+
+    source: str
+    labels: list[LabelCountDTO]
+    #: Labeled structures in the list (blank labels left out).
+    n_structures: int
+    read: str
+    why: str = ""
+    rows_read: int = 0
+    note: str = ""
+    checked_at: float
+    full_at: float
 
 
 class LabelResolutionDTO(BaseModel):

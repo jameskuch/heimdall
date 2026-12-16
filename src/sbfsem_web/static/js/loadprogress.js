@@ -8,7 +8,8 @@
  * bottom of the window too small, and asked for a list instead (2.103.0): the tasks under
  * way and the ones still waiting, each a line of its own color with a very thin progress
  * bar under it, and under them all one bar for the whole queue, so it can be read when
- * the 3D render will be up to date.  The list is see-through, text and bars at half
+ * the 3D render will be up to date.  Since 2.118.0 the status line heads it, in one
+ * see-through column at the top of the view (index.html `#activity`).  The list is see-through, text and bars at half
  * opacity (app.css `.load-progress`), so the render behind it stays in view.
  *
  * A task is a cell being loaded, restored or rebuilt (its annotations fetched, its surface

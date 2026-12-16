@@ -919,6 +919,10 @@ export const api = {
     getJSON(`/api/volumes/${source}/vessels/mesh${q(flat)}`, 'blood vessels…'),
   search: (source, label, exact = false) =>
     getJSON(`/api/volumes/${source}/search${q({ label, exact })}`, 'searching…'),
+  // Every label in the volume (2.118.0): Find with nothing typed.  Kept on the server and
+  // brought up to date there; `full` reads it whole again.
+  labels: (source, full = false) =>
+    getJSON(`/api/volumes/${source}/labels${q(full ? { full } : {})}`, 'listing labels…'),
   // The Viking ExportPortal grammar: IDs, ranges, and label terms. The server
   // parses and resolves labels against this volume, so the dialog and a
   // posted .txt file understand exactly the same strings.

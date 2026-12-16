@@ -60,6 +60,7 @@ from sbfsem.service.dto import (
     GroupComparisonDTO,
     HullDTO,
     IERatioDTO,
+    LabelListDTO,
     LinkedNeuronsDTO,
     LocationDTO,
     MeshDiffDTO,
@@ -555,6 +556,18 @@ def search(request: Request, source: str, label: str = Query(min_length=1),
            exact: bool = False):
     try:
         return service(request).search(_source(source), label, exact=exact)
+    except ODataError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/volumes/{source}/labels", response_model=LabelListDTO)
+def labels(request: Request, source: str, full: bool = False):
+    """Every label in the volume, each with how many structures carry it: what
+    Find lists when nothing is typed (2.118.0).  Kept on the server after the first
+    read, and brought up to date by the structures Viking changed since; ``full``
+    reads it whole again (Find's *Read all again*)."""
+    try:
+        return service(request).labels(_source(source), full=full)
     except ODataError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

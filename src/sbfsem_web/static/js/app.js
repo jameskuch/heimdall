@@ -100,7 +100,8 @@ import { fillCouplingCard } from './coupling.js';
 import { fillMotifsCard } from './motifs.js';
 import { ANALYSES, fillAnalysesHead, groupHeadings, indexEntries } from './analysesindex.js';
 import {
-  cellsToLoad, csvFilename, labelOptions, matchesCsv, nextSort, sortMatches, typeText, withLabel,
+  cellsToLoad, csvFilename, labelOptions, labelsCsv, labelsReadText, matchesCsv, nextSort, sortLabels,
+  sortMatches, typeText, typesText, withLabel,
 } from './searchtable.js';
 import { stratificationChart, barChart, STRATA_TICK_PCT } from './charts.js';
 import {
@@ -291,7 +292,7 @@ let network;
 let connectivity;
 let settings;     // the Settings tab's debug tools (settings.js)
 let tabStrip = null;   // the tab row on one line, the rest in its » menu (tabstrip.js)
-let statusBar = null;  // the bar along the bottom (statusbar.js)
+let statusBar = null;  // the status line at the top of the view (statusbar.js)
 // The size tier (layout.js), on <html> as data-density before any panel is made, so the
 // panels start open or folded for it (drawer.js `openAt`).  A change of tier opens or
 // folds the panels a person has not set, and says so on the status bar's chip.
@@ -396,6 +397,16 @@ function zHideOf(record, d) {
 function volumeHasTransforms(source) {
   const volume = state.volumes.find((v) => v.name === source);
   return volume ? volume.has_transforms !== false : true;
+}
+/**
+ * Whether a volume's source provides `what` (`/api/volumes` `provides`, 2.118.0):
+ * 'synapses', 'registration', 'manual_moves' or 'labels'.  A webKnossos volume provides
+ * none of them, so a cell's panel leaves out the sections they feed (the user's request of
+ * 2026-12-16).  True for a volume not listed yet and for a server that predates the list.
+ */
+function volumeProvides(source, what) {
+  const volume = state.volumes.find((v) => v.name === source);
+  return !Array.isArray(volume?.provides) || volume.provides.includes(what);
 }
 /**
  * The correction a volume's cells get when switched on (`default_correction`), and what
@@ -748,7 +759,7 @@ function clearRenderError(record) {
 
 // -- boot ------------------------------------------------------------------
 async function boot() {
-  // The bar along the bottom first, so its history hears everything the page says.
+  // The status line first, so its history hears everything the page says.
   initStatusBar();
   // A page the browser showed from its own copy, of a build the server has since
   // replaced, reloads itself before anything is drawn.
@@ -867,6 +878,11 @@ async function boot() {
       renderNeuronList,
       status: (text) => { statusEl.textContent = text; statusEl.className = 'status'; },
       flare: (text) => flareStatus(text),
+      // Why a cell's annotations cannot be moved here, or '' (2.118.0): a cell traced from
+      // another source's segmentation has no section correction to move them after.
+      unmovable: (record) => (volumeProvides(record.source, 'manual_moves') ? ''
+        : `c${record.id} was traced from ${tracedSourceName(record.source) || 'another source'}: `
+          + 'its outlines are drawn where that source has them, and cannot be moved here'),
       fail,
       fly: flyToAnnotation,
       flattened: (record) => flatFor(record),
@@ -1017,6 +1033,7 @@ async function boot() {
       .filter((v) => v.is_odata || isTracedVolume(v))
       .map((v) => new Option(v.display_name, v.name)));
     refreshVolumeNotes();
+    syncFind();
     // The saved session may name a volume this account can no longer open --
     // a grant withdrawn in Viking, or a link from someone with more access.
     // Falling back to the first volume we do have beats a picker showing a
@@ -1613,17 +1630,9 @@ function bindEvents() {
   $('search-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const label = $('search-label').value.trim();
-    if (!label) return;
-    // Results belong to the volume they were searched in: the one asked, not
-    // whichever is selected when they arrive. Only the last search asked is
-    // shown: an earlier one answered late, or one asked before the results were
-    // closed, is dropped.
-    const source = state.source;
-    const asked = ++searchAsked;
-    try {
-      const results = await api.search(source, label, false);
-      if (state.source === source && asked === searchAsked) renderSearch(results, source, label);
-    } catch (error) { fail(error); }
+    // Nothing typed: every label in the volume (2.118.0).
+    if (!label) { await listLabels(); return; }
+    await runFind(label);
   });
   // Emptying the box closes the results: by hand, with the box's own clear
   // button (Chrome, Safari), or with Esc in it; so does the ✕ above the table.
@@ -1632,7 +1641,7 @@ function bindEvents() {
   });
   $('search-label').addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.isComposing) return;
-    if (!e.target.value && $('search-found').hidden && $('search-none').hidden) return;
+    if (!e.target.value && $('search-found').hidden && $('search-none').hidden && $('label-found').hidden) return;
     // Esc here belongs to Find, not to the 3D view's selection or pivot.
     e.preventDefault();
     e.stopPropagation();
@@ -1642,6 +1651,18 @@ function bindEvents() {
     closeFind();
     $('search-label').focus();
   });
+  $('label-clear').addEventListener('click', () => {
+    closeFind();
+    $('search-label').focus();
+  });
+  $('label-reread').addEventListener('click', () => listLabels({ full: true }));
+  $('label-csv').addEventListener('click', downloadLabelsCsv);
+  for (const th of $('label-results').querySelectorAll('th[data-key]')) {
+    th.addEventListener('click', () => {
+      labelView.sort = nextSort(labelView.sort, th.dataset.key);
+      drawLabelRows();
+    });
+  }
   $('search-label-filter').addEventListener('change', (e) => {
     searchView.label = e.target.value === '' ? null : e.target.value;
     drawSearchRows();
@@ -6102,11 +6123,13 @@ function initSidebarResizer() {
   });
 }
 
-// -- the bar along the bottom, the cell list, full screen ----------------------
-// The title bar went in 2.86.0 (the layout audit's D1): the status line is in the bar
-// along the bottom with what it said before, the panels in windows of their own, the
-// size tier and Full screen.  ◀ and ▶ hide and show the cell list at every size, and
-// full screen is the browser's alone: the page is laid out the same in it, for its size.
+// -- the status line, the cell list, full screen ------------------------------
+// The title bar went in 2.86.0 (the layout audit's D1), and the bar along the bottom that
+// took its status line went in 2.118.0 (the user's request of 2026-12-16): the status line,
+// what it said before, the panels in windows of their own, the size tier and Full screen
+// are the first line of the see-through list at the top of the view, over the render
+// queue.  ◀ and ▶ hide and show the cell list at every size, and full screen is the
+// browser's alone: the page is laid out the same in it, for its size.
 
 /** The user the server stamped the page with, or null (login off, or a page not served by shell()). */
 function stampedUser() {
@@ -6126,9 +6149,30 @@ function initStatusBar() {
     historyButton: $('status-history'),
     historyList: $('status-log'),
     tierButton: $('tier-chip'),
+    root: $('activity'),
     onTier: () => { activateView('settings'); settings?.showLayout(); },
   });
   showTier();
+  keepActivityBelowReadouts();
+}
+
+/**
+ * Over the 3D render the status list hangs below the readout and the marker table, which
+ * wrap and grow with what is picked and selected: `--readouts-bottom` on `.views` is how far
+ * down they reach (0 while they are in a window of their own, or the tab is not shown).
+ */
+function keepActivityBelowReadouts() {
+  const readouts = document.querySelector('#view-render .readouts');
+  const views = document.querySelector('.views');
+  if (!readouts || !views || typeof ResizeObserver === 'undefined') return;
+  const place = () => {
+    const shown = readouts.isConnected && readouts.ownerDocument === document && readouts.getClientRects().length;
+    const bottom = shown ? readouts.getBoundingClientRect().bottom - views.getBoundingClientRect().top : 0;
+    views.style.setProperty('--readouts-bottom', `${Math.max(0, Math.round(bottom))}px`);
+  };
+  new ResizeObserver(place).observe(readouts);
+  window.addEventListener('resize', place);
+  place();
 }
 
 /**
@@ -6818,7 +6862,7 @@ function contextMenuFor({
   // Moving the chosen annotation by hand (2026-10-19): the one the arrow keys act on.
   const moveItem = () => {
     const t = moves?.target();
-    if (!t) return;
+    if (!t || !volumeProvides(t.record.source, 'manual_moves')) return;
     if (moves.active) {
       item('Done moving (Esc)', () => moves.stop()).title = 'Leave move mode; a move not yet in the render is applied';
       return;
@@ -8860,10 +8904,11 @@ function cellPanel(record) {
     });
 
   // -- synapses --------------------------------------------------------------
+  // Only where the cell's source has synapses to give: webKnossos has none (2.118.0).
   const typeEntries = synapseTypeEntries(record);
   const shownTypes = typeEntries.filter(
     (e) => typeSettings(display, e.local_name).show).length;
-  section(panel, record, 'synapses', 'Synapses',
+  if (volumeProvides(record.source, 'synapses')) section(panel, record, 'synapses', 'Synapses',
     !record.synapseCounts.length ? 'none on this cell'
       : display.showSynapses ? `${shownTypes} of ${typeEntries.length} types`
       : 'off',
@@ -8898,22 +8943,29 @@ function cellPanel(record) {
         ? openLocationInViking : null,
     }));
 
-  section(panel, record, 'registration', 'Registration', registrationSummary(record),
-    (body) => buildRegistration(body, record));
+  // Viking's section transforms and correction, and what they move: nothing of the kind
+  // for a cell traced from another source's segmentation, which is drawn where that
+  // source has it (2.118.0: the user's request of 2026-12-16).
+  if (volumeProvides(record.source, 'registration')) {
+    section(panel, record, 'registration', 'Registration', registrationSummary(record),
+      (body) => buildRegistration(body, record));
 
-  // Asked for 2026-10-15: where each annotation was before the section correction
-  // (or the current transforms) and where it is drawn, as arrows, a slice or every
-  // section at once.  Draws from the cached annotations; moves no geometry.
-  section(panel, record, 'shift', 'Position shift',
-    shiftSummary(display, shifts.layerOf(record), shifts.pullsFor(record)),
-    (body) => buildShiftPanel(body, record,
-      shifts.panelContext(record, { slider, showToggle, field })));
+    // Asked for 2026-10-15: where each annotation was before the section correction
+    // (or the current transforms) and where it is drawn, as arrows, a slice or every
+    // section at once.  Draws from the cached annotations; moves no geometry.
+    section(panel, record, 'shift', 'Position shift',
+      shiftSummary(display, shifts.layerOf(record), shifts.pullsFor(record)),
+      (body) => buildShiftPanel(body, record,
+        shifts.panelContext(record, { slider, showToggle, field })));
+  }
 
   // A person's own moves of annotations, after Viking's correction (movecontrol.js).
-  section(panel, record, 'moves', 'Manual moves', moves.summary(record),
-    (body) => moves.buildSection(body, record, {
-      showToggle, apply: (changes) => applyDisplay(record, changes),
-    }));
+  if (volumeProvides(record.source, 'manual_moves')) {
+    section(panel, record, 'moves', 'Manual moves', moves.summary(record),
+      (body) => moves.buildSection(body, record, {
+        showToggle, apply: (changes) => applyDisplay(record, changes),
+      }));
+  }
 
   // -- copy this cell's settings elsewhere ----------------------------------
   const actions = document.createElement('div');
@@ -9240,6 +9292,9 @@ const searchView = { label: null, sort: { key: 'id', dir: 1 }, picked: new Set()
 // Counts the searches asked; one whose answer arrives after a later search, or
 // after the results were cleared, is not shown.
 let searchAsked = 0;
+// Every label in the volume (Find with nothing typed, 2.118.0): the server's answer and its sort.
+let labelAnswer = null;
+const labelView = { sort: { key: 'label', dir: 1 } };
 
 /**
  * Forget the Find results: the volume they belong to is no longer the one in
@@ -9255,6 +9310,9 @@ function clearFind() {
   $('search-results-body').replaceChildren();
   $('search-found').hidden = true;
   $('search-none').hidden = true;
+  labelAnswer = null;
+  $('label-results-body').replaceChildren();
+  $('label-found').hidden = true;
 }
 
 /** Close Find's results and empty its box: the ✕ above the table, or Esc in the box. */
@@ -9388,6 +9446,138 @@ function downloadSearchCsv() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(href), 30000);
+}
+
+/**
+ * Find `label` in the volume in view: Viking's match, any label that contains it and
+ * ignoring case, or with `only` that label alone, as the label list counted it.  Results belong
+ * to the volume they were searched in: the one asked, not whichever is selected when they
+ * arrive.  Only the last search asked is shown: an earlier one answered late, or one asked
+ * before the results were closed, is dropped.
+ */
+async function runFind(label, { only = false } = {}) {
+  const source = state.source;
+  const asked = ++searchAsked;
+  try {
+    const answer = await api.search(source, label);
+    if (state.source !== source || asked !== searchAsked) return;
+    // A label picked from the list keeps to that one spelling, which is what its row
+    // counted.  Viking's `Label eq` would not do: it ignores case and trailing spaces, as
+    // SQL Server does, and misses a label with a space before it (" AC (NGS)").
+    const results = only ? answer.filter((row) => row.label === label) : answer;
+    labelAnswer = null;
+    $('label-found').hidden = true;
+    renderSearch(results, source, label);
+  } catch (error) { fail(error); }
+}
+
+/**
+ * Every label in the volume in view (Find with nothing typed, 2.118.0): the server keeps
+ * the list and reads only what changed in Viking since it last looked; `full` (Read all
+ * again) has it read whole.
+ */
+async function listLabels({ full = false } = {}) {
+  const source = state.source;
+  if (!volumeProvides(source, 'labels')) return;
+  const asked = ++searchAsked;
+  const reread = $('label-reread');
+  reread.disabled = true;
+  try {
+    const answer = await api.labels(source, full);
+    if (state.source !== source || asked !== searchAsked) return;
+    searchResults = [];
+    $('search-found').hidden = true;
+    $('search-none').hidden = true;
+    labelAnswer = answer;
+    $('label-found').hidden = false;
+    drawLabelRows();
+    statusEl.textContent = `${volumeName(source)}: ${answer.labels.length.toLocaleString('en-US')} labels`;
+    statusEl.className = 'status';
+  } catch (error) {
+    fail(error);
+  } finally {
+    reread.disabled = false;
+  }
+}
+
+/** The label list's rows, head and foot, from `labelAnswer` in `labelView.sort`'s order. */
+function drawLabelRows() {
+  const answer = labelAnswer;
+  if (!answer) return;
+  const source = answer.source;
+  const rows = sortLabels(answer.labels, labelView.sort);
+  $('label-results-body').replaceChildren(...rows.map((row) => {
+    const tr = document.createElement('tr');
+    const label = document.createElement('td');
+    label.className = 'label';
+    label.textContent = row.label;
+    const types = typesText(row);
+    if (types) {
+      const kinds = document.createElement('div');
+      kinds.className = 'types';
+      kinds.textContent = types;
+      label.append(kinds);
+    }
+    const structures = document.createElement('td');
+    structures.className = 'num';
+    structures.textContent = row.structures.toLocaleString('en-US');
+    const cells = document.createElement('td');
+    cells.className = 'num';
+    cells.textContent = row.cells.toLocaleString('en-US');
+    tr.append(label, structures, cells);
+    tr.title = `Click to find the ${row.structures.toLocaleString('en-US')} structure${row.structures === 1 ? '' : 's'} `
+      + `labeled exactly "${row.label}" (${volumeName(source)})`;
+    tr.addEventListener('click', () => {
+      $('search-label').value = row.label;
+      runFind(row.label, { only: true });
+    });
+    return tr;
+  }));
+  for (const th of $('label-results').querySelectorAll('th[data-key]')) {
+    const on = th.dataset.key === labelView.sort.key;
+    th.setAttribute('aria-sort', on ? (labelView.sort.dir < 0 ? 'descending' : 'ascending') : 'none');
+  }
+  const n = answer.labels.length;
+  $('label-count').textContent = `${n.toLocaleString('en-US')} label${n === 1 ? '' : 's'} in ${volumeName(source)}`;
+  $('label-count').title = `${answer.n_structures.toLocaleString('en-US')} labeled structures; a blank label is left out`;
+  $('label-read').textContent = labelsReadText(answer);
+  $('label-read').title = answer.note || '';
+  $('label-csv').disabled = n === 0;
+}
+
+/** Every label as a .csv, with its volume. */
+function downloadLabelsCsv() {
+  if (!labelAnswer) return;
+  const volume = volumeName(labelAnswer.source);
+  const text = labelsCsv(sortLabels(labelAnswer.labels, labelView.sort), volume);
+  const href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = `${volume.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'volume'}-labels.csv`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 30000);
+}
+
+/**
+ * Find asks Viking for labels: in a volume whose source has none (webKnossos), the box
+ * says so and does not ask (2.118.0).
+ */
+function syncFind() {
+  const has = volumeProvides(state.source, 'labels');
+  const box = $('search-label');
+  box.disabled = !has;
+  // A term typed for another volume would hide the reason the box is off.
+  if (!has) box.value = '';
+  $('search-form').querySelector('button[type="submit"]').disabled = !has;
+  box.placeholder = has ? 'Search by label…'
+    : `${tracedSourceName(state.source) || 'This source'} has no labels`;
+  box.title = has
+    ? 'Find structures by label, any label that contains the term, ignoring case. With nothing typed, '
+      + 'Find lists every label in the volume. Empty the box, or press Esc in it, to close the results'
+    : `${volumeName(state.source)}'s cells come from ${tracedSourceName(state.source) || 'another source'}, `
+      + 'which gives them no labels to search';
 }
 
 /** Load the cells of a set of Find rows, skipping cells already loaded. */
@@ -11803,6 +11993,7 @@ function switchVolume(source, { quiet = false } = {}) {
   // Boundary sheets and vasculature belong to one volume.
   display?.volumeChanged();
   clearFind();
+  syncFind();
   return true;
 }
 
