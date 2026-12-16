@@ -50,6 +50,7 @@ from .activity import ActivityLog, ActivityMiddleware
 from .api.admin import finish_restart
 from .api.admin import router as admin_router
 from .api.inbox import router as inbox_router
+from .api.personal import router as personal_router
 from .api.render_speeds import router as render_speeds_router
 from .api.routes import router
 from .api.store import router as store_router
@@ -57,6 +58,7 @@ from .api.volume_settings import router as volume_settings_router
 from .auth import COOKIE_NAME, MIN_PASSWORD_LENGTH, SESSION_TTL, AuthManager
 from .inbox import Inbox
 from .jobs import MeshJobStore
+from .personal import PersonalStore
 from .saves import MAX_FILE_BYTES, CellRenderStore, LibraryStore, SaveStore
 from .viking import SESSION_TTL as VIKING_SESSION_TTL
 from .viking import VIKING_COOKIE, VIKING_INSTALL_URL, VikingAuth, VikingError
@@ -594,6 +596,9 @@ async def lifespan(app: FastAPI):
     # What one person sends another (2.98.0): under the saves' own directory, so a copy
     # is a hard link to the saved file (inbox.py).
     app.state.inbox = Inbox(app.state.saves)
+    # Each person's named renders and saved Looks (2.119.0): under the saves' own directory
+    # too, so they need no directory of their own in the unit (personal.py).
+    app.state.personal = PersonalStore(app.state.saves)
     log.info("saves directory: %s", app.state.saves.base)
     app.state.cell_renders = CellRenderStore(
         os.environ.get("SBFSEM_CELL_RENDER_DIR")
@@ -662,6 +667,7 @@ def create_app() -> FastAPI:
     app.include_router(render_speeds_router)
     app.include_router(store_router)
     app.include_router(inbox_router)
+    app.include_router(personal_router)
     app.include_router(router)
     app.include_router(admin_router)
 

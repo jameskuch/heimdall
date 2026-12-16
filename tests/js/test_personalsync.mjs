@@ -1,0 +1,252 @@
+// Named renders and saved Looks kept on the server under the person's sign-in
+// (static/js/personalsync.js, 2.119.0): the first start carries what a browser kept
+// before into the server's, later starts take the server's, a change on one computer
+// reaches another, two pages writing at once both keep their change, and a server that
+// does not take a change leaves it in the browser to send again.
+//
+//     node tests/js/test_personalsync.mjs
+//
+// Dependency free, no DOM: a stand-in server speaks /api/personal as api/personal.py does.
+// tests/unit/test_js.py runs it with the other suites.
+
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const jsDir = process.env.SBFSEM_JS_DIR
+  || path.join(here, '..', '..', 'src', 'sbfsem_web', 'static', 'js');
+const load = (name) => import(pathToFileURL(path.join(jsDir, name)).href);
+const ps = await load('personalsync.js');
+const nr = await load('namedrenders.js');
+const vis = await load('visualizations.js');
+
+const cases = [];
+const test = (name, fn) => cases.push([name, fn]);
+
+/** A localStorage stand-in. */
+function browser() {
+  const data = new Map();
+  return {
+    getItem: (k) => (data.has(k) ? data.get(k) : null),
+    setItem: (k, v) => data.set(k, String(v)),
+    removeItem: (k) => data.delete(k),
+    data,
+  };
+}
+
+/** The server's side: one person's documents, with revisions; `down` refuses every request. */
+function server({ me = 'alice' } = {}) {
+  const docs = { 'named-renders': { value: {}, rev: 0 }, looks: { value: [], rev: 0 } };
+  const s = { docs, me, down: false, puts: 0, refuse: null };
+  const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+  s.fetch = async (url, init = {}) => {
+    if (s.down) throw new TypeError('Failed to fetch');
+    if (url === '/api/personal') {
+      if (!s.me) return reply(200, { me: null, items: {} });
+      return reply(200, { me: s.me, items: JSON.parse(JSON.stringify(docs)) });
+    }
+    const kind = decodeURIComponent(url.split('/').pop());
+    assert.equal(init.method, 'PUT');
+    assert.equal(init.headers['Content-Type'], 'application/json');
+    s.puts += 1;
+    if (s.refuse) return reply(s.refuse.status, { detail: s.refuse.detail });
+    const body = JSON.parse(init.body);
+    if (body.rev !== docs[kind].rev) return reply(409, { detail: 'changed', current: JSON.parse(JSON.stringify(docs[kind])) });
+    docs[kind] = { value: body.value, rev: docs[kind].rev + 1 };
+    return reply(200, { rev: docs[kind].rev });
+  };
+  return s;
+}
+
+const voxel = (size) => ({ method: 'cylinder', pathway: 'voxel2', voxel2_um: size });
+const names = (storage, cell = ['RC2', 1178]) => nr.namedRenders(storage, ...cell).map((e) => e.name);
+const save = (name, step, now = Date.parse('2026-12-16T10:00:00Z')) => (store) => nr.saveNamed(store, 'RC2', 1178, name, voxel(step), { now });
+
+function computer(srv, { onChange = () => {}, onError = () => {} } = {}) {
+  const storage = browser();
+  return { storage, copy: new ps.ServerCopy({ storage, fetch: srv.fetch, onChange, onError }) };
+}
+
+test('the first start carries what a browser kept before into the server, and fills the other computer', async () => {
+  const srv = server();
+  const a = computer(srv);
+  save('fine soma', 0.1)(a.storage);
+  vis.storeSaved([{ name: 'Dim', render: {}, display: {}, opacity: 0.4 }], a.storage);
+  assert.equal(await a.copy.start(), true);
+  await a.copy.settled();
+  assert.deepEqual(Object.keys(srv.docs['named-renders'].value), ['RC2:1178']);
+  assert.deepEqual(srv.docs.looks.value.map((v) => v.name), ['Dim']);
+  const b = computer(srv);
+  let changed = 0;
+  b.copy.onChange = () => { changed += 1; };
+  await b.copy.start();
+  await b.copy.settled();
+  assert.deepEqual(names(b.storage), ['fine soma']);
+  assert.deepEqual(vis.loadSaved(b.storage).map((v) => v.name), ['Dim']);
+  assert.ok(changed >= 1, 'the menus are drawn again');
+  assert.equal(srv.docs['named-renders'].rev, 1, 'the second computer had nothing to add');
+});
+
+test('two browsers that both kept renders before keep them all, a name once, the later save winning', async () => {
+  const srv = server();
+  const a = computer(srv);
+  const b = computer(srv);
+  save('export', 0.2, Date.parse('2026-12-01T00:00:00Z'))(a.storage);
+  save('fine soma', 0.1)(a.storage);
+  save('Export', 0.3, Date.parse('2026-12-10T00:00:00Z'))(b.storage);
+  save('coarse', 0.5)(b.storage);
+  await a.copy.start(); await a.copy.settled();
+  await b.copy.start(); await b.copy.settled();
+  const kept = nr.namedRenders(ps.memoryStorage(nr.NAMED_KEY, JSON.stringify(srv.docs['named-renders'].value)), 'RC2', 1178);
+  assert.deepEqual(kept.map((e) => e.name), ['Export', 'fine soma', 'coarse']);
+  assert.equal(kept[0].options.voxel2_um, 0.3);
+});
+
+test('later starts take the server\'s: a render deleted on one computer is gone on the other', async () => {
+  const srv = server();
+  const a = computer(srv);
+  const b = computer(srv);
+  await a.copy.start();
+  a.copy.change('named-renders', save('one', 0.1));
+  a.copy.change('named-renders', save('two', 0.2));
+  await a.copy.settled();
+  await b.copy.start(); await b.copy.settled();
+  assert.deepEqual(names(b.storage), ['one', 'two']);
+  a.copy.change('named-renders', (store) => nr.deleteNamed(store, 'RC2', 1178, 'one'));
+  await a.copy.settled();
+  b.copy.asked = -Infinity;
+  await b.copy.refresh();
+  await b.copy.settled();
+  assert.deepEqual(names(b.storage), ['two'], 'the deleted render did not come back');
+  assert.deepEqual(names(a.storage), ['two']);
+});
+
+test('two pages writing at once both keep their change: a stale one is made again on the server\'s', async () => {
+  const srv = server();
+  const a = computer(srv);
+  const b = computer(srv);
+  await a.copy.start();
+  await b.copy.start();
+  a.copy.change('named-renders', save('from a', 0.1));
+  await a.copy.settled();
+  // b has not seen a's: its write names the old revision, and the server answers 409.
+  b.copy.change('named-renders', save('from b', 0.2));
+  await b.copy.settled();
+  assert.deepEqual(names(ps.memoryStorage(nr.NAMED_KEY, JSON.stringify(srv.docs['named-renders'].value))),
+    ['from a', 'from b']);
+  assert.deepEqual(names(b.storage), ['from a', 'from b'], 'b\'s copy is the server\'s once sent');
+  // A delete made on an old revision deletes only what it named.
+  a.copy.change('named-renders', (store) => nr.deleteNamed(store, 'RC2', 1178, 'from a'));
+  await a.copy.settled();
+  assert.deepEqual(names(ps.memoryStorage(nr.NAMED_KEY, JSON.stringify(srv.docs['named-renders'].value))), ['from b']);
+});
+
+test('a change the server does not take stays in the browser, is said, and is sent at the next start', async () => {
+  const srv = server();
+  const errors = [];
+  const a = computer(srv, { onError: (text) => errors.push(text) });
+  await a.copy.start();
+  srv.down = true;
+  a.copy.change('looks', (store) => vis.storeSaved(vis.withSaved(vis.loadSaved(store),
+    { name: 'Bright', render: {}, display: {}, opacity: 1 }), store));
+  await a.copy.settled();
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /Kept in this browser only.*saved looks/);
+  assert.deepEqual(vis.loadSaved(a.storage).map((v) => v.name), ['Bright'], 'kept here');
+  assert.equal(JSON.parse(a.storage.getItem(ps.copyKey('looks'))).pending, true);
+  srv.down = false;
+  const again = new ps.ServerCopy({ storage: a.storage, fetch: srv.fetch });
+  await again.start(); await again.settled();
+  assert.deepEqual(srv.docs.looks.value.map((v) => v.name), ['Bright']);
+  assert.equal(JSON.parse(a.storage.getItem(ps.copyKey('looks'))).pending, false);
+});
+
+test('a refusal (too big) is said in the server\'s words', async () => {
+  const srv = server();
+  const errors = [];
+  const a = computer(srv, { onError: (text) => errors.push(text) });
+  await a.copy.start();
+  srv.refuse = { status: 507, detail: 'Your looks exceed the 4 MB kept per person: delete some first' };
+  a.copy.change('looks', (store) => vis.storeSaved([{ name: 'x', render: {}, display: {}, opacity: 1 }], store));
+  await a.copy.settled();
+  assert.match(errors[0], /exceed the 4 MB/);
+});
+
+test('with nobody signed in, or a server that keeps nothing, they stay in this browser as before', async () => {
+  for (const srv of [server({ me: null }), Object.assign(server(), { down: true })]) {
+    const a = computer(srv);
+    assert.equal(await a.copy.start(), false);
+    assert.equal(a.copy.on, false);
+    assert.equal(a.copy.where(), 'in this browser');
+    const r = a.copy.change('named-renders', save('here', 0.1));
+    assert.ok(r.ok);
+    await a.copy.settled();
+    assert.deepEqual(names(a.storage), ['here']);
+    assert.equal(srv.puts, 0);
+  }
+});
+
+test('another person\'s copy on a shared computer is never merged into this person\'s', async () => {
+  const srv = server({ me: 'bob' });
+  const a = computer(srv);
+  a.storage.setItem(ps.copyKey('named-renders'), JSON.stringify({ who: 'alice', pending: false }));
+  save('alice\'s', 0.1)(a.storage);
+  await a.copy.start(); await a.copy.settled();
+  assert.deepEqual(names(a.storage), [], 'bob sees his own (none)');
+  assert.deepEqual(srv.docs['named-renders'].value, {});
+});
+
+test('a change made while the first answer is awaited is made again on the server\'s copy', async () => {
+  const srv = server();
+  // The server already keeps a render from another computer.
+  srv.docs['named-renders'] = { value: { 'RC2:1178': [{ name: 'elsewhere', options: voxel(0.4), saved: '2026-12-15T00:00:00Z' }] }, rev: 3 };
+  const a = computer(srv);
+  a.storage.setItem(ps.copyKey('named-renders'), JSON.stringify({ who: 'alice', pending: false }));
+  const starting = a.copy.start();
+  a.copy.change('named-renders', save('quick', 0.1));
+  await starting; await a.copy.settled();
+  assert.deepEqual(names(a.storage), ['elsewhere', 'quick']);
+  assert.equal(srv.docs['named-renders'].rev, 4);
+});
+
+test('the merges: a name once, what is not a render or a look left out', () => {
+  const server = { 'RC2:1': [{ name: 'a', options: {}, saved: '2026-12-01' }, { bad: true }] };
+  const local = { 'RC2:1': [{ name: 'A', options: { x: 1 }, saved: '2026-11-01' }, { name: 'b', options: {} }], 'RC2:2': 'no' };
+  assert.deepEqual(nr.mergeNamed(server, local), {
+    'RC2:1': [{ name: 'a', options: {}, saved: '2026-12-01' }, { name: 'b', options: {} }],
+  });
+  assert.deepEqual(nr.mergeNamed(null, null), {});
+  const looks = vis.mergeSaved([{ name: 'Dim', render: {}, display: {}, opacity: 0.4 }],
+    [{ name: 'dim', render: {}, display: {}, opacity: 1 }, { name: 'Glow', render: {}, display: {}, opacity: 1 }]);
+  assert.deepEqual(looks.map((v) => [v.name, v.opacity]), [['Dim', 0.4], ['Glow', 1]]);
+  assert.deepEqual(vis.withoutNamed(looks, ['GLOW']).map((v) => v.name), ['Dim']);
+});
+
+test('reconcile: whose copy it is decides between taking the server\'s and merging', () => {
+  const server = { value: [{ name: 'S', render: {}, display: {}, opacity: 1 }], rev: 2 };
+  const local = [{ name: 'L', render: {}, display: {}, opacity: 1 }];
+  const take = ps.reconcile('looks', { server, local, copy: { who: 'Alice', pending: false }, me: 'alice' });
+  assert.equal(take.push, false);
+  assert.deepEqual(take.value, server.value);
+  const merge = ps.reconcile('looks', { server, local, copy: { who: 'alice', pending: true }, me: 'alice' });
+  assert.equal(merge.push, true);
+  assert.deepEqual(merge.value.map((v) => v.name), ['S', 'L']);
+  const first = ps.reconcile('looks', { server, local, copy: null, me: 'alice' });
+  assert.equal(first.push, true);
+  const empty = ps.reconcile('looks', { server: { value: [], rev: 4 }, local: [], copy: null, me: 'alice' });
+  assert.equal(empty.push, false);
+});
+
+let failed = 0;
+for (const [name, fn] of cases) {
+  try {
+    await fn();
+    console.log(`ok   ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.log(`FAIL ${name}\n     ${error.message.split('\n').join('\n     ')}`);
+  }
+}
+console.log(`${cases.length - failed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

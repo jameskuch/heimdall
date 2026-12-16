@@ -4,13 +4,26 @@
 // visualizations.js; app.js gives this what it acts through:
 //
 //   ctx = { apply(record, vis), applyAll(vis), records(), status(text), flare(text),
-//           hasBoundary(source), fail(error) }
+//           hasBoundary(source), fail(error), keep(kind, fn), where() }
+//
+// Since 2.119.0 the saved ones are kept on the server under the person's sign-in, and this
+// browser's store is its copy: a change goes through `ctx.keep('looks', fn)`, which makes it
+// on the copy and sends it (personalsync.js); `ctx.where()` says where they are kept.
 
 import {
-  BUILT_IN, fileName, fromCell, fromFile, loadSaved, matching, storeSaved, toFile, withSaved, withoutSaved,
+  BUILT_IN, fileName, fromCell, fromFile, loadSaved, matching, storeSaved, toFile, withSaved, withoutNamed,
 } from './visualizations.js';
 
-/** Every visualization offered: the built-in ones, then this browser's. */
+/** Make a change on the saved looks: through the server's copy where the page has one. */
+function keep(ctx, fn) {
+  return ctx.keep ? ctx.keep('looks', fn) : fn(globalThis.localStorage);
+}
+
+/** Where the saved looks are kept, in words. */
+const keptWhere = (ctx) => ctx.where?.() ?? 'in this browser';
+const onServer = (ctx) => keptWhere(ctx) !== 'in this browser';
+
+/** Every visualization offered: the built-in ones, then the person's own. */
 export function allVisualizations() {
   return [...BUILT_IN, ...loadSaved()];
 }
@@ -29,7 +42,7 @@ function download(text, name) {
   setTimeout(() => URL.revokeObjectURL(href), 30000);
 }
 
-/** Ask for a name and keep `record`'s look under it in this browser; the saved visualization, or null. */
+/** Ask for a name and keep `record`'s look under it; the saved visualization, or null. */
 export function saveLook(record, ctx) {
   const name = window.prompt(`Save c${record.id}'s look as a visualization named:`, '');
   if (!name || !name.trim()) return null;
@@ -38,11 +51,11 @@ export function saveLook(record, ctx) {
   if (replacing && !window.confirm(`Replace the saved visualization "${name.trim()}"?`)) return null;
   // Where the cell's volume is placed now (2.89.0) goes with it, unless it is in its own frame.
   const vis = fromCell(record, name.trim(), { placement: ctx.placement?.(record.source) ?? null });
-  if (!storeSaved(withSaved(list, vis))) {
+  if (!keep(ctx, (store) => storeSaved(withSaved(loadSaved(store), vis), store))) {
     ctx.flare('This browser would not keep it (private window, or storage blocked): use Manage → Save to a file');
     return null;
   }
-  ctx.status(`Saved "${vis.name}" in this browser: it is in every cell's Visualizations list`);
+  ctx.status(`Saved "${vis.name}" ${keptWhere(ctx)}: it is in every cell's Look list`);
   return vis;
 }
 
@@ -71,7 +84,7 @@ export function visualizationSelect(record, ctx) {
     select.append(g);
   };
   group('The lab\'s, and emphasis', BUILT_IN);
-  group('Saved in this browser', list.filter((v) => !BUILT_IN.includes(v)));
+  group(onServer(ctx) ? 'Yours' : 'Saved in this browser', list.filter((v) => !BUILT_IN.includes(v)));
   const more = document.createElement('optgroup');
   more.label = 'More';
   more.append(new Option('Save this cell\'s look as…', ACTIONS.save), new Option('Manage, share and import…', ACTIONS.manage));
@@ -212,7 +225,7 @@ export function openManager(anchor, record, ctx) {
       name.textContent = vis.name;
       const kind = document.createElement('span');
       kind.className = 'vis-manager-kind';
-      kind.textContent = BUILT_IN.includes(vis) ? 'built in' : 'saved here';
+      kind.textContent = BUILT_IN.includes(vis) ? 'built in' : (onServer(ctx) ? 'yours' : 'saved here');
       row.title = vis.note || '';
       row.append(tick, name, kind);
       list.append(row);
@@ -229,22 +242,25 @@ export function openManager(anchor, record, ctx) {
       actions.append(b);
       return b;
     };
-    const del = button('Delete', 'Delete the ticked visualizations saved in this browser (built-in ones stay)', () => {
+    const del = button('Delete', `Delete the ticked visualizations you saved (built-in ones stay)${onServer(ctx)
+      ? ': from every computer you sign in on' : ''}`, () => {
       const ids = [...ticked].filter((id) => saved.some((v) => v.id === id));
       if (!ids.length) return;
-      const names = saved.filter((v) => ids.includes(v.id)).map((v) => `"${v.name}"`);
-      if (!window.confirm(`Delete ${names.join(', ')} from this browser?`)) return;
-      storeSaved(withoutSaved(saved, ids));
+      const gone = saved.filter((v) => ids.includes(v.id)).map((v) => v.name);
+      const names = gone.map((name) => `"${name}"`);
+      if (!window.confirm(`Delete ${names.join(', ')}${onServer(ctx) ? ' from every computer you sign in on'
+        : ' from this browser'}?`)) return;
+      keep(ctx, (store) => storeSaved(withoutNamed(loadSaved(store), gone), store));
       ctx.status(`Deleted ${names.length} saved visualization${names.length === 1 ? '' : 's'}`);
       ctx.changed?.();
       draw();
     });
-    const save = button('Save to a file', 'Save the ticked visualizations (or, with none ticked, every one saved here) '
+    const save = button('Save to a file', 'Save the ticked visualizations (or, with none ticked, every one you saved) '
       + 'to a file to send to someone, who brings them in with Import', () => {
       const all = [...BUILT_IN, ...saved];
       const chosen = ticked.size ? all.filter((v) => ticked.has(v.id)) : saved;
       if (!chosen.length) {
-        ctx.flare('Tick the visualizations to save to a file (none is saved in this browser yet)');
+        ctx.flare('Tick the visualizations to save to a file (you have saved none yet)');
         return;
       }
       download(toFile(chosen), fileName(chosen));
@@ -259,9 +275,12 @@ export function openManager(anchor, record, ctx) {
         if (!file) return;
         try {
           const { items, skipped } = fromFile(await file.text());
-          let next = loadSaved();
-          for (const vis of items) next = withSaved(next, vis);
-          if (!storeSaved(next)) throw new Error('this browser would not keep them (private window, or storage blocked)');
+          const kept = keep(ctx, (store) => {
+            let next = loadSaved(store);
+            for (const vis of items) next = withSaved(next, vis);
+            return storeSaved(next, store);
+          });
+          if (!kept) throw new Error('this browser would not keep them (private window, or storage blocked)');
           ctx.status(`Imported ${items.length} visualization${items.length === 1 ? '' : 's'} from ${file.name}`
             + `${skipped ? ` (${skipped} unreadable, left out)` : ''}; a saved one of the same name was replaced`);
           ctx.changed?.();
@@ -290,8 +309,10 @@ export function openManager(anchor, record, ctx) {
     box.append(actions);
     const hint = document.createElement('div');
     hint.className = 'vis-manager-hint';
-    hint.textContent = 'Saved visualizations are kept in this browser. To share one, save it to a file and '
-      + 'send the file; the other person imports it.';
+    hint.textContent = `${onServer(ctx)
+      ? 'The looks you save are kept on the server under your sign-in: every computer you sign in on has them.'
+      : 'Saved visualizations are kept in this browser.'} To share one with someone else, save it to a file `
+      + 'and send the file; they import it.';
     box.append(hint);
   };
   draw();

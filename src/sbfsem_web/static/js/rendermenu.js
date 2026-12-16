@@ -5,7 +5,10 @@
 //
 //   ctx = { choices(record) (namedrenders.renderChoices), apply(record, choice),
 //           save(record, name), rename(record, from, to), remove(record, name),
-//           status(text), flare(text), changed() }
+//           status(text), flare(text), changed(), where() }
+//
+// Since 2.119.0 the named renders are kept on the server under the person's sign-in
+// (personalsync.js); `ctx.where()` says where, in words.
 
 import { MAX_PER_CELL, cleanName } from './namedrenders.js';
 
@@ -32,7 +35,7 @@ export function saveRender(record, ctx) {
   }
   const done = ctx.save(record, name);
   if (!done.ok) { ctx.flare(WHY[done.why] ?? WHY.storage); return false; }
-  ctx.status(`Saved c${record.id}'s render as "${name}" in this browser: its Render list offers it`);
+  ctx.status(`Saved c${record.id}'s render as "${name}" ${ctx.where?.() ?? 'in this browser'}: its Render list offers it`);
   ctx.changed();
   return true;
 }
@@ -47,7 +50,8 @@ function renameRender(record, choice, ctx) {
 }
 
 function deleteRender(record, choice, ctx) {
-  if (!window.confirm(`Delete c${record.id}'s render "${choice.name}" from this browser? The cell stays drawn as it is.`)) return;
+  const from = (ctx.where?.() ?? 'in this browser') === 'in this browser' ? 'this browser' : 'every computer you sign in on';
+  if (!window.confirm(`Delete c${record.id}'s render "${choice.name}" from ${from}? The cell stays drawn as it is.`)) return;
   if (!ctx.remove(record, choice.name)) { ctx.flare(WHY.missing); return; }
   ctx.status(`Deleted c${record.id}'s render "${choice.name}"`);
   ctx.changed();

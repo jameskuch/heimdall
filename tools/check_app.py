@@ -306,6 +306,20 @@ def boot(c: Chrome, url: str, path: str = '/', keep: bool = False) -> None:
     js(c, HELPERS)
 
 
+#: The person's named renders and saved Looks on the server emptied (2.119.0: a check server with no
+#: sign-in keeps them for "local" in its saves directory, across runs), and the page's copy with them.
+RESET_PERSONAL = """(async () => {
+    const got = await (await fetch('/api/personal')).json();
+    if (!got.me) return 'browser';
+    for (const [kind, item] of Object.entries(got.items)) {
+      await fetch('/api/personal/' + kind, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: Array.isArray(item.value) ? [] : {}, rev: item.rev }) });
+    }
+    await window.sbfsem.serverCopy.settled();
+    await window.sbfsem.serverCopy.start();
+    return got.me; })()"""
+
+
 def load(c: Chrome, cell: int, source: str | None = None, mesh: bool = True, seconds: float = 240) -> str:
     """Load a cell through the page's own form; its key, once it is listed (and drawn, if `mesh`)."""
     if source:
@@ -5989,6 +6003,7 @@ def visualizations(c: Chrome, r: Report, ctx):
     r.start('visualizations: a cell\'s look at one pick, saved, shared and applied to all')
     boot(c, ctx.url)
     _dismiss_offer(c)
+    js(c, RESET_PERSONAL, wait=True)
     first = load(c, ctx.cell, source=ctx.source)
     second = load(c, 1178, source='NeitzInferiorMonkey')
     js(c, """(() => { const li = [...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s);
@@ -6047,8 +6062,8 @@ def visualizations(c: Chrome, r: Report, ctx):
     c.settle(1)
     kept = js(c, "JSON.parse(localStorage.getItem('sbfsem.visualizations.v1') || '[]').map((v) => v.name)")
     groups = js(c, "[...document.querySelectorAll('.neuron-item.expanded .vis-select optgroup')].map((g) => [g.label, g.children.length])")
-    r.check('Save this cell\'s look keeps it in this browser, in every cell\'s list',
-            kept == ['Check look'] and ['Saved in this browser', 1] in groups, [kept, groups])
+    r.check('Save this cell\'s look keeps it, in every cell\'s list (under Yours: kept on the server since 2.119.0)',
+            kept == ['Check look'] and ['Yours', 1] in groups, [kept, groups])
     file = js(c, """(async () => { const s = document.querySelector('.neuron-item.expanded .vis-select');
         s.value = '@manage'; s.dispatchEvent(new Event('change', { bubbles: true }));
         await new Promise((r) => setTimeout(r, 200)); const m = document.querySelector('.vis-manager');
@@ -6062,7 +6077,11 @@ def visualizations(c: Chrome, r: Report, ctx):
     r.check('the manager saves it to a file that says what the look is (only what differs from the defaults)',
             doc.get('kind') == 'sbfsem-visualizations' and doc['visualizations'][0]['name'] == 'Check look'
             and doc['visualizations'][0]['display'].get('discOpacity') == 1, doc)
-    r.check('and deletes it from this browser', js(c, "localStorage.getItem('sbfsem.visualizations.v1')") == '[]')
+    js(c, "window.sbfsem.serverCopy.settled()", wait=True)
+    server = js(c, "fetch('/api/personal').then((r) => r.json()).then((d) => d.items.looks.value.map((v) => v.name))",
+                wait=True)
+    r.check('and deletes it, here and on the server', js(c, "localStorage.getItem('sbfsem.visualizations.v1')") == '[]'
+            and server == [], server)
 
 
 def namedrenders(c: Chrome, r: Report, ctx):
@@ -6071,7 +6090,8 @@ def namedrenders(c: Chrome, r: Report, ctx):
     Rename and Delete."""
     r.start('namedrenders: several renders kept for one cell under names, drawn with one pick')
     boot(c, ctx.url)
-    js(c, "localStorage.removeItem('sbfsem:cell-named-renders'); localStorage.removeItem('sbfsem:cell-renders')")
+    js(c, RESET_PERSONAL, wait=True)
+    js(c, "localStorage.removeItem('sbfsem:cell-renders')")
     key = load(c, ctx.cell, source=ctx.source)
     rec = f'{STATE}.neurons.get({json.dumps(key)})'
     sel = "document.querySelector('.neuron-item.expanded .render-select')"
@@ -6158,12 +6178,35 @@ def namedrenders(c: Chrome, r: Report, ctx):
     names = js(c, "Object.values(JSON.parse(localStorage.getItem('sbfsem:cell-named-renders') || '{}')).flat().map((e) => e.name)")
     r.check('Rename gives it the new name', names == ['export'] and (shown() or {}).get('shown') == 'export',
             [names, shown()])
+    # Kept on the server under the person's sign-in (2.119.0): another computer, a page with
+    # nothing stored, has it.
+    js(c, "window.sbfsem.serverCopy.settled()", wait=True)
+    me = js(c, "fetch('/api/personal').then((r) => r.json()).then((d) => d.me)", wait=True)
+    on_server = js(c, """fetch('/api/personal').then((r) => r.json()).then((d) =>
+        Object.values(d.items['named-renders'].value).flat().map((e) => [e.name, e.options.voxel2_um]))""", wait=True)
+    r.check('the renamed render is kept on the server under the person\'s sign-in',
+            bool(me) and on_server == [['export', 0.2]], [me, on_server])
+    boot(c, ctx.url)
+    key = load(c, ctx.cell, source=ctx.source)
+    js(c, """(() => { const li = [...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s);
+        if (!li.classList.contains('expanded')) li.querySelector('.neuron-head').click(); })()""" % json.dumps(key))
+    c.settle(2)
+    row = shown()
+    r.check('a page that stored nothing (another computer) lists it for the cell',
+            bool(row) and f'Saved for c{ctx.cell}' in row['groups'] and 'named:0' in row['values'], row)
+    pick('named:0')
+    r.check('and draws the cell with it', rebuilt(0.2))
+    c.settle(2)
+    js(c, "window.confirm = () => true")
     pick('@delete')
     c.settle(1)
     left = js(c, "localStorage.getItem('sbfsem:cell-named-renders')")
     r.check('Delete forgets it and leaves the cell drawn as it is', left == '{}'
             and (shown() or {}).get('shown') == 'Unsaved render' and js(c, f'{rec}.render.voxel2_um') == 0.2,
             [left, shown()])
+    js(c, "window.sbfsem.serverCopy.settled()", wait=True)
+    gone = js(c, "fetch('/api/personal').then((r) => r.json()).then((d) => d.items['named-renders'].value)", wait=True)
+    r.check('on the server too', gone == {}, gone)
 
 
 # -- locate ------------------------------------------------------------------------

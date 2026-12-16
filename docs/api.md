@@ -648,6 +648,8 @@ not tied to a volume.
 | GET | `/api/inbox/{id}/file` | the item as it was sent; only to its recipient |
 | POST | `/api/inbox/{id}/opened` | mark it opened (`application/json`) |
 | DELETE | `/api/inbox/{id}` | let it go (204); an item is otherwise kept 90 days |
+| GET | `/api/personal` | 2.119.0: the caller's own named renders and saved Looks, `{"me", "items": {"named-renders": {"value", "rev", "updated"}, "looks": {...}}}`; `value` is the page's own document (an object of cells, a list of looks), rev 0 when none is kept. A caller with none on a server with sign-in gets `{"me": null, "items": {}}` |
+| PUT | `/api/personal/{kind}` | `{"value", "rev"}` as `application/json`, signed in: keep `value` (`named-renders`: an object; `looks`: a list; at most 4 MB) made on revision `rev`; `{"rev", "updated"}`, or 409 with `current` (`{"value", "rev", "updated"}`) when another page wrote since, 507 past the limit or with the disk nearly full |
 
 A name is letters, digits, spaces, dots, dashes and underscores, starts with a
 letter or digit and is at most 63 characters (400 otherwise; nothing can name a

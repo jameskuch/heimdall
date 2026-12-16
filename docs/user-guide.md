@@ -569,10 +569,16 @@ at and a coarse one to export, for example. Choosing one draws the cell with it 
 once. **Save this render as…** keeps the render the cell is drawn with now under a
 name (a name it already has replaces that one), and the list names the render the
 cell is drawn with, or says *Unsaved render*. **Rename** and **Delete** act on the
-named render the cell is drawn with. A cell keeps up to 30 named renders, in this
-browser, by volume and ID; they are not in a workspace or a saved session (those
-keep the render each cell is drawn with), and Settings → this browser's saved items
-lists them as *Named renders*. Choosing one changes nothing that is remembered: the
+named render the cell is drawn with. A cell keeps up to 30 named renders, by volume
+and ID. Since 2.119.0 they are kept on the server under your sign-in, so every
+computer you sign in on has them: a render saved on one is in the list on another
+at its next start, or when you come back to its tab, and a delete or rename on one
+reaches the others. The browser keeps a copy (Settings → this browser's saved items
+lists it as *Named renders*; cleared, it comes back from the server at the next
+start). The first time a browser meets your sign-in, the renders it kept before
+2.119.0 join those on the server, a name once (the later save when both have it).
+With nobody signed in, they stay in the browser, as before. They are not in a
+workspace or a saved session (those keep the render each cell is drawn with). Choosing one changes nothing that is remembered: the
 cell loads as before, with its Remembered render if it has one. To load it with a
 named render, choose it, then **Remember**.
 
@@ -2886,12 +2892,12 @@ server, three that put one thing forward, and MATLAB's Golgi render:
 | Emphasis · Annotation error service | what Viking's section correction did: Position shift on with each annotation's ring where it was, the rings where they are, a translucent surface, and manual move arrows |
 | Golgi · Flat silhouette from above | MATLAB's `golgi.m`: the surface alone, solid and *Unlit*, seen straight down Z in 2D on a light background, like a Golgi-stained flatmount. It is the one look that also sets the page's view: it ticks Display's *Light background* and *2D*. Each cell keeps its color; make it black for MATLAB's black on white, or untick *Light background* and make it white |
 
-**Your own.** *Save this cell's look as…* keeps the open cell's look under a name,
-in this browser; it is then in every cell's list under *Saved in this browser*, and
-saving under a name already there replaces it. *Manage, share and import…* opens a
-small window with every visualization and a box for each: **Delete** removes the
-ticked ones saved here, **Save to a file** saves the ticked ones (or every one saved
-here) as a `.sbfsem-vis.json` file to send to someone, **Import from a file…** brings
+**Your own.** *Save this cell's look as…* keeps the open cell's look under a name;
+it is then in every cell's list under *Yours* (*Saved in this browser* with nobody
+signed in), and saving under a name already there replaces it. *Manage, share and
+import…* opens a small window with every visualization and a box for each:
+**Delete** removes the ticked ones you saved, **Save to a file** saves the ticked
+ones (or every one you saved) as a `.sbfsem-vis.json` file to send to someone, **Import from a file…** brings
 in the looks of such a file (one of the same name is replaced), and **Apply to this
 cell** applies the one ticked. A file holds only what differs from the defaults, so it
 reads as what the look is.
@@ -2903,9 +2909,14 @@ any other click (or Esc) takes the offer away, and only the one cell changed.
 **Apply this cell's visualization to** at the foot of the cell panel still copies an
 open cell's look to the selected cells or all of them.
 
-The saved ones live in this browser (the Settings tab lists them as *Saved
-visualizations*): to keep them through a reset or take them to another computer,
-save them to a file.
+Since 2.119.0 the looks you save are kept on the server under your sign-in, so
+every computer you sign in on has them, and a delete on one reaches the others; the
+browser keeps a copy (the Settings tab lists it as *Saved visualizations*; cleared,
+it comes back from the server at the next start). The first time a browser meets
+your sign-in, the looks it kept before join those on the server, a name once (the
+server's when both have it). Files are for sharing with someone else. With nobody
+signed in, the looks stay in the browser: save them to a file to keep them through a
+reset or take them to another computer.
 
 ### Choosing a color
 

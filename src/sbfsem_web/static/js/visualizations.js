@@ -327,7 +327,7 @@ export function normalizeSaved(raw) {
   return out;
 }
 
-/** The person's saved visualizations, from this browser ([] when none or blocked). */
+/** The person's saved visualizations, from this browser's copy ([] when none or blocked). */
 export function loadSaved(storage = globalThis.localStorage) {
   try {
     return normalizeSaved(JSON.parse(storage?.getItem(STORE_KEY) || '[]'));
@@ -352,6 +352,24 @@ export function withSaved(list, vis) {
   if (!clean) return list;
   const others = list.filter((v) => v.name.toLowerCase() !== clean.name.toLowerCase());
   return normalizeSaved([...others, { ...clean, id: `mine-${slug(clean.name)}` }]);
+}
+
+/**
+ * Two copies of the saved looks as one (2.119.0): the server's, and a browser's that was kept
+ * before the server kept them, or that the server did not take.  The server's, then the
+ * browser's whose names it lacks (case ignored); a name both have is the server's.  Both and
+ * the result as kept: a list, normalized.
+ */
+export function mergeSaved(server, local) {
+  const theirs = normalizeSaved(server);
+  const names = new Set(theirs.map((v) => v.name.toLowerCase()));
+  return normalizeSaved([...theirs, ...normalizeSaved(local).filter((v) => !names.has(v.name.toLowerCase()))]);
+}
+
+/** `list` without the ones named in `names` (case ignored): a person's choice, whatever ids it has in another copy. */
+export function withoutNamed(list, names) {
+  const gone = new Set([...names].map((n) => String(n).toLowerCase()));
+  return list.filter((v) => !gone.has(v.name.toLowerCase()));
 }
 
 /** `list` without the ones whose ids are in `ids`. */

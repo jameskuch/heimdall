@@ -1,9 +1,10 @@
 // Renders kept for one cell under names of the person's (the render audit's §2b,
-// 2.114.0): "fine soma" and "export" for the same cell, kept in this browser by
-// volume and ID (CLAUDE.md rule 11), beside the one render Remember keeps for a
-// cell's loads.  The open row's Render dropdown and the right-click menu's Renders
-// submenu list them (rendermenu.js).  Pure: node tests it
-// (tests/js/test_namedrenders.mjs).
+// 2.114.0): "fine soma" and "export" for the same cell, kept by volume and ID
+// (CLAUDE.md rule 11), beside the one render Remember keeps for a cell's loads.  The
+// open row's Render dropdown and the right-click menu's Renders submenu list them
+// (rendermenu.js).  Since 2.119.0 they are kept on the server under the person's
+// sign-in, and this browser's store is its copy (personalsync.js, `mergeNamed`).  Pure:
+// node tests it (tests/js/test_namedrenders.mjs).
 
 import { normalizeRender } from './renderoptions.js';
 import { cellKey, customRender, keptOptions } from './renderpanel.js';
@@ -99,6 +100,33 @@ export function renameNamed(storage, source, id, from, to) {
   if (list.some((e, i) => i !== at && e && same(cleanName(e.name), clean))) return { ok: false, why: 'taken' };
   list[at] = { ...list[at], name: clean };
   return writeAll(storage, all) ? { ok: true } : { ok: false, why: 'storage' };
+}
+
+/**
+ * Two copies of the named renders as one (2.119.0): the server's, and a browser's that was
+ * kept before the server kept them, or that the server did not take.  Every cell's renders
+ * of both, a name once (case ignored): where both have it, the one saved later, else the
+ * server's; the server's order first, then the browser's others, at most MAX_PER_CELL a cell.
+ * The documents as kept (`{ "<source>:<id>": [{ name, options, saved }] }`); what is not one
+ * reads as none.
+ */
+export function mergeNamed(server, local) {
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  const valid = (e) => e && typeof e === 'object' && cleanName(e.name) && e.options && typeof e.options === 'object';
+  const theirs = obj(server);
+  const mine = obj(local);
+  const out = {};
+  for (const key of [...Object.keys(theirs), ...Object.keys(mine).filter((k) => !(k in theirs))]) {
+    const list = (Array.isArray(theirs[key]) ? theirs[key] : []).filter(valid).map((e) => ({ ...e }));
+    for (const e of Array.isArray(mine[key]) ? mine[key].filter(valid) : []) {
+      const at = list.findIndex((k) => same(cleanName(k.name), cleanName(e.name)));
+      if (at >= 0) {
+        if (String(e.saved ?? '') > String(list[at].saved ?? '')) list[at] = { ...e };
+      } else if (list.length < MAX_PER_CELL) list.push({ ...e });
+    }
+    if (list.length) out[key] = list;
+  }
+  return out;
 }
 
 /** Whether a cell drawn with `render` is drawn with `options`: every option it uses the same. */

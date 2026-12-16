@@ -1430,6 +1430,8 @@ def test_every_route_with_a_body_is_gated_by_the_guard_or_by_itself(signed_in):
         ("POST", "/api/inbox/send"),
         ("POST", "/api/inbox/{item_id}/opened"),
         ("DELETE", "/api/inbox/{item_id}"),
+        # No volume: a person's own named renders and saved Looks, kept under their sign-in (2.119.0).
+        ("PUT", "/api/personal/{kind}"),
     }, "a route with a body is new: does the guard see its volume?"
 
 

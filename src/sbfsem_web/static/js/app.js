@@ -131,6 +131,7 @@ import { movesBody } from './manualmoves.js';
 import { applied as visualizationLook, lookPlacement, normalizeScene } from './visualizations.js';
 import { dismissApplyAll, visualizationItems, visualizationSelect } from './vismenu.js';
 import { deleteNamed, namedRenders, renameNamed, renderChoices, saveNamed } from './namedrenders.js';
+import { ServerCopy } from './personalsync.js';
 import { renderItems, renderSelect } from './rendermenu.js';
 import { bindHelp, hideHelp, setHelp } from './helphover.js';
 import { ENDED as PIVOT_ENDED, pivotAtPointer } from './pivot.js';
@@ -1020,6 +1021,14 @@ async function boot() {
   });
   // A Settings section in a window of its own before this tab reloaded goes back into it now.
   if (panelWindows.awaits('settings-')) settings.prepare().catch(() => {});
+
+  // The person's named renders and saved Looks, kept on the server under their sign-in
+  // (2.119.0): this browser's copy is brought in step while the page starts, and again when
+  // the tab is looked at, so a render saved on another computer is here too.
+  serverCopy.start();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') serverCopy.refresh();
+  });
 
   try {
     const volumes = await api.volumes();
@@ -5649,6 +5658,16 @@ function debounced(key, fn, ms = SETTLE_MS) {
   timers.set(key, setTimeout(() => { timers.delete(key); fn(); }, ms));
 }
 
+/**
+ * This browser's copy of the person's named renders and saved Looks, kept in step with the
+ * server's under their sign-in (personalsync.js, 2.119.0).  The menus change them through it.
+ */
+const serverCopy = new ServerCopy({
+  storage: browserStore('localStorage'),
+  onChange: () => renderNeuronListWhenIdle(),
+  onError: (text) => flareStatus(text),
+});
+
 /** What the Visualizations menus act through (vismenu.js). */
 function visualizationContext() {
   return {
@@ -5662,6 +5681,8 @@ function visualizationContext() {
     // may place it (2.92.0).
     placement: (source) => (mayPlaceVolume(source) ? placementOf(source).placement : null),
     changed: () => renderNeuronList(),
+    keep: (kind, fn) => serverCopy.change(kind, fn),
+    where: () => serverCopy.where(),
     fail,
   };
 }
@@ -5702,10 +5723,15 @@ function renderMenuContext() {
   return {
     choices: (record) => cellRenderChoices(state.neurons.get(record.key) ?? record),
     apply: (record, choice) => applyCellRender(record, choice),
-    save: (record, name) => saveNamed(browserStore('localStorage'), record.source, record.id, name,
-      (state.neurons.get(record.key) ?? record).render),
-    rename: (record, from, to) => renameNamed(browserStore('localStorage'), record.source, record.id, from, to),
-    remove: (record, name) => deleteNamed(browserStore('localStorage'), record.source, record.id, name),
+    save: (record, name) => {
+      const render = (state.neurons.get(record.key) ?? record).render;
+      return serverCopy.change('named-renders', (store) => saveNamed(store, record.source, record.id, name, render));
+    },
+    rename: (record, from, to) => serverCopy.change('named-renders',
+      (store) => renameNamed(store, record.source, record.id, from, to)),
+    remove: (record, name) => serverCopy.change('named-renders',
+      (store) => deleteNamed(store, record.source, record.id, name)),
+    where: () => serverCopy.where(),
     status: (text) => { statusEl.textContent = text; statusEl.className = 'status'; },
     flare: (text) => flareStatus(text),
     changed: () => renderNeuronList(),
@@ -12715,6 +12741,8 @@ window.sbfsem = {
   get shifts() { return shifts; },
   get moves() { return moves; },
   get compare() { return compare; },
+  /** The copy of the person's named renders and saved Looks kept on the server (2.119.0). */
+  serverCopy,
   /** The 3D render's error map (2.82.0). */
   get errorMap() { return errorMap; },
   get network() { return network; },

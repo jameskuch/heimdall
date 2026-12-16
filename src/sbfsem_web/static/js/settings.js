@@ -85,8 +85,11 @@ export const STORAGE_GROUPS = [
   },
   {
     id: 'named-renders', label: 'Named renders',
-    help: 'The renders you saved for single cells under names, with Save this render as… in a cell\'s Render list',
-    keys: ['sbfsem:cell-named-renders'],
+    help: 'This browser\'s copy of the renders you saved for single cells under names, with Save this render as… '
+      + 'in a cell\'s Render list.  Signed in, they are kept on the server and come back at the next start: '
+      + 'delete one in the Render list to let it go everywhere',
+    // sbfsem:server-copy:*: whose copy this is and whether a change waits to be sent (personalsync.js, 2.119.0).
+    keys: ['sbfsem:cell-named-renders', 'sbfsem:server-copy:named-renders'],
   },
   {
     id: 'layout', label: 'Layout',
@@ -109,8 +112,9 @@ export const STORAGE_GROUPS = [
   { id: 'swatches', label: 'Saved colors', help: "The color picker's saved swatches", keys: ['sbfsem:swatches'] },
   {
     id: 'visualizations', label: 'Saved visualizations',
-    help: 'The looks you saved from a cell (its Visualizations list); save them to a file first to keep them',
-    keys: ['sbfsem.visualizations.v1'],
+    help: 'This browser\'s copy of the looks you saved from a cell (its Look list).  Signed in, they are kept on '
+      + 'the server and come back at the next start; signed out, save them to a file first to keep them',
+    keys: ['sbfsem.visualizations.v1', 'sbfsem:server-copy:looks'],
   },
   {
     id: 'correction-log', label: 'Correction log ratio',
