@@ -757,7 +757,8 @@ def test_every_analysis_endpoint_returns_strict_json(client):
 def test_skeleton_check_endpoint(client):
     body = client.get("/api/neurons/i/943/skeleton/check").json()
     assert body["neuron_id"] == 943 and body["source"] == "NeitzInferiorMonkey"
-    assert set(body["counts"]) == {"loop", "fragment", "jump", "hairpin", "spike", "spoke", "stub", "lamella"}
+    assert set(body["counts"]) == {"loop", "fragment", "terminal", "jump", "hairpin", "spike", "spoke", "stub",
+                                   "lamella"}
     assert sum(body["counts"].values()) == len(body["problems"])
     summary = body["summary"]
     assert summary["n_annotations"] > 0 and summary["section_thickness_um"] == pytest.approx(0.09)

@@ -3639,7 +3639,8 @@ or in Viking — and lists what would mislead a path length, largest first:
 | Kind | What it is | Where it is fixed |
 |---|---|---|
 | Loops | annotations linked in a ring; a skeleton file is a tree, so the export drops one link per loop (the row says which) and the ring reads as two parallel branches | Viking |
-| Unlinked pieces | annotations no link joins to the piece holding the soma, with the nearest annotation of the cell and the gap | Viking |
+| Unlinked pieces | annotations no link joins to the piece holding the soma. The row names the nearest annotation of the cell, center to center, and where the piece most likely joins: its closest approach to any other piece (the cell or another unlinked piece), rim to rim, and, when pieces chain, which to link first. *Link first* on a row means other pieces join the cell through this one; *after 39658* means link the piece at 39658 first. The order is the pieces' minimum spanning tree from the cell, by how close each pair comes: the gap between the rims in X–Y combined with the Z between them, by stored radii. A join is moved to the annotations that face each other across the gap, so a link from a piece's end is not passed over for one two sections in. The row's Location is this piece's end of that link; the line drawn with it is the link, and *Open N in Viking* goes to its other end (since 2.175.0; before, only the nearest annotation of the cell, by centers) | Viking |
+| Terminal marks | an annotation marked *Terminal* or *Off Edge* where the process does not end: one with two or more links (the process runs through it, or an end is linked twice, which the row tells apart), or an end within 1 µm, rim to rim in X–Y, of an annotation of another piece one or two sections away. Viking does not draw an annotation so marked on its neighbors' sections, so a break beside it is easy to miss there. The second kind draws the link that would join them (since 2.175.0) | Viking |
 | Jumps | a link whose two annotations stand far apart, edge to edge, *for this cell* (4× the 90th percentile of its own gaps, at least 2 µm — an in-plane dendrite traced as circles microns apart is not flagged) | Viking |
 | Hairpins | the path doubles back: at least twice the cable for the progress made | Viking |
 | Spikes | one annotation far from the line of its neighbors | Viking |
@@ -3650,7 +3651,9 @@ or in Viking — and lists what would mislead a path length, largest first:
 Click a row, or step with ◀ ▶: the view flies there, the annotations involved
 light up with the links between them (through the surface, whatever layers are
 shown), the pick readout takes the Location ID, and *Open in Viking* goes to
-that annotation. An annotation error is fixed in Viking, once, for everyone:
+that annotation. An unlinked piece or a Terminal end beside another piece also
+lights the annotation it most likely joins, with the link drawn, and *Open N in
+Viking* goes there. An annotation error is fixed in Viking, once, for everyone:
 fix it there, *Update* the cell here, and check again — the list is forgotten
 when the cell's annotations change. [Fixing skeleton errors in
 Viking](viking-skeleton-fixes.md) gives every click of each fix, kind by kind.

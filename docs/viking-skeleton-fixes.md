@@ -1,8 +1,8 @@
 # Fixing skeleton errors in Viking
 
 The *Skeleton check* in a cell's panel lists what in the cell's annotations would
-mislead a path length or a skeleton export: loops, unlinked pieces, jumps, hairpins
-and spikes, which are **fixed in Viking**, and spokes, stubs and lamellae, which are
+mislead a path length or a skeleton export: loops, unlinked pieces, Terminal marks
+that hide a break, jumps, hairpins and spikes, which are **fixed in Viking**, and spokes, stubs and lamellae, which are
 **for the export** and need nothing from an annotator. SBFSEM-tools cannot write to
 Viking, so every fix is made by hand in Viking. This page gives, for each kind the
 check lists, how to decide what is wrong and every click of the fix, then a worked
@@ -30,12 +30,14 @@ list every gesture it offers there: use it to check a step on your own version.
 3. Click **Skeleton check**, then **Check the skeleton**. Nothing is changed, here
    or in Viking.
 4. The list opens with the kinds to fix in Viking: *Loops*, *Unlinked pieces*,
-   *Jumps*, *Hairpins*, *Spikes*. Each header says how many there are and
+   *Terminal marks*, *Jumps*, *Hairpins*, *Spikes*. Each header says how many there are and
    *fix in Viking*; *Spokes*, *Stubs* and *Lamellae* say *for the export*.
 5. Click a row (or step with **◀ ▶**). The view flies there and lights up the
    annotations involved, with the links between them. The text under the row names
    the Location IDs and what was found; hover the row for the same text.
-6. **Open in Viking** under the row opens the volume in Viking at that Location. If
+6. **Open in Viking** under the row opens the volume in Viking at that Location. An
+   unlinked piece, or a Terminal end beside another piece, also draws the link that
+   most likely joins it and offers **Open N in Viking** for its other end. If
    it does not land, copy the Location ID instead: point at the annotation in the
    3D view and press `i`, or right-click it and, in the menu's *Copy* row, click
    *Location ID …*. *X Y Z* beside it copies the place as Viking's X, Y, Z and
@@ -212,7 +214,7 @@ lists every annotation with its ID, X, Y and section; double-click a row to go t
 ## 3. Decide, then fix: one recipe per kind
 
 The recipes name the Viking moves of section 2 (**Link**, **Unlink**, **Move**,
-**Delete**, **Add**, **Terminal**). Before any of them, go to the
+**Delete**, **Add**, **Terminal**, **Off Edge**). Before any of them, go to the
 Location from the row and step a few sections up and down to see the process in
 the EM.
 
@@ -234,8 +236,13 @@ What to look for, and the fix:
 
 ### Unlinked pieces: annotations joined to nothing that holds the soma
 
-The row names the piece's annotations, its nearest annotation in the cell and the
-gap. A piece usually belongs to the cell and lost, or never had, the link where it
+The row names the piece's annotations and where it most likely joins: the
+annotation of the cell or of another piece that its own annotations come closest
+to, rim to rim, and how far (in X–Y, and how many sections apart). The row's
+Location is this piece's end of that link, and the link is drawn in the view;
+**Open N in Viking** goes to its other end. (The row also keeps the nearest
+annotation of the cell center to center, which is often not where the piece joins.)
+A piece usually belongs to the cell and lost, or never had, the link where it
 leaves the cell.
 
 | What you see in the EM | Fix |
@@ -246,9 +253,25 @@ leaves the cell.
 | A single small annotation inside another annotation's profile on the same section (a stray click) | **Delete** it. |
 | The piece is another cell's process | **Delete** it and place it again on the right cell (Viking cannot move an annotation to another cell), or tell whoever traces that cell. |
 
-Pieces can chain: a piece may touch another piece, not the cell. The check names
-the nearest annotation *of the cell*, so look for a closer piece too, link the piece
-that touches the cell first, and check again.
+Pieces can chain: a piece may touch another piece, not the cell. The check then
+says which to link first. *Link first* on a row means other pieces join the cell
+through this one; *after 39658* means the piece at 39658 must be linked first.
+Link in that order and check again. If the row ends *Viking links only across
+sections*, the closest annotation is on the piece's own section: a stray click
+inside that annotation's profile, or a branch to link on the next section.
+
+### Terminal marks: an end mark where the process does not end
+
+Viking does not draw an annotation marked **Terminal** or **Off Edge** on its
+neighbors' sections. A wrong mark therefore hides a break: stepping past it, a
+tracer sees nothing to link to. The check lists two kinds; the row says which.
+
+| The row says | What you see in the EM | Fix |
+|---|---|---|
+| *linked to 2 annotations … the process runs through it* | The process goes on through the annotation | Clear the mark (**Terminal**, or **Off Edge**, again). |
+| *an end with all its links on one side* | The process ends here, but two annotations of the next section are linked to it | Keep the mark; **Unlink** the link that does not follow the process (it is usually also in a loop). |
+| *an end … and N lies … one or two sections away* | The end and N are one process | Clear the mark and **Link** the end to N (across a gap, as in section 2). |
+| the same | The process really ends there, beside another of the cell's processes | Leave it. |
 
 ### Jumps: linked annotations far apart
 
@@ -307,7 +330,8 @@ Viking (seen at …); ↻ on its row fetches it again*. Then:
 
 Checked 2026-12-16 from Viking's live data, drawn as the viewer draws Inferior Monkey
 (live registration and the section correction): 2,432 annotations, 2,430 links,
-**6 pieces**, 4 loops, 974 µm of cable. The check lists 15 items to fix in Viking.
+**6 pieces**, 4 loops, 974 µm of cable. The check lists 22 items to fix in Viking:
+the 15 below, numbered as at first, and since 2.175.0 seven Terminal marks (#16–22).
 The *likely fix* below comes from the positions alone; confirm each in the EM first.
 
 **The biggest problem is one dendrite cut off from the cell.** The 42-annotation
@@ -322,9 +346,9 @@ put it back:
 
 | # | Piece | Sections | What the positions show | Likely fix |
 |---|---|---|---|---|
-| 1 | 42 annotations, anchor 39659 | 1085–1108 | Its top end **39658** (section 1108, marked Terminal) lies against the cell's **39655** (section 1109), 0.2 µm apart edge to edge. | Link 39658 to 39655 and clear 39658's Terminal. On section 1108 the cell's own 39654 is 2.3 µm away and does not overlap 39658, so 39655 is most likely a branch point. |
-| 2 | 197 annotations, anchor 95154: a whole dendrite, 85 µm | 978–1090 | **95154** (section 1083) lies 0.4 µm under piece 1's **1335614** (1085) and **1335615** (1086). Section 1084 has no annotation there. 95154 links instead to **1339233** (1084), 4.9 µm sideways, which is how the rest of the dendrite hangs on. | Do #1 first. On section 1084, if the profile is there, place an annotation on it and link it to 95154 and 1335614; if not, link 95154 to 1335614 directly. Keep 95154–1339233 if the EM shows the process running across section 1084 from one spot to the other. |
-| 3 | 6 annotations, anchor 981080 | 835–839 | A thin process (radius 0.1–0.2 µm, about 2 µm of cable) beside the cell's 981074 and 981075 (sections 836, 835). Both its ends are marked Terminal. | Find where it leaves the thick process, clear the Terminal mark at that end and link it there. If it is another cell's, delete it and place it again on that cell, or tell whoever traces it. |
+| 1 | 42 annotations, at **39658** (the row says *link first*) | 1085–1108 | Its top end **39658** (section 1108, marked Terminal) lies against the cell's **39655** (section 1109), 0.26 µm apart edge to edge. | Link 39658 to 39655 and clear 39658's Terminal. On section 1108 the cell's own 39654 is 2.3 µm away and does not overlap 39658, so 39655 is most likely a branch point. |
+| 2 | 197 annotations, at **95154** (the row says *after 39658*): a whole dendrite, 85 µm | 978–1090 | **95154** (section 1083) lies under piece 1's **1335614** (1085) and **1335615** (1086), their circles overlapping in X–Y. Section 1084 has no annotation there. 95154 links instead to **1339233** (1084), 4.9 µm sideways, which is how the rest of the dendrite hangs on. | Do #1 first. On section 1084, if the profile is there, place an annotation on it and link it to 95154 and 1335614; if not, link 95154 to 1335614 directly. Keep 95154–1339233 if the EM shows the process running across section 1084 from one spot to the other. |
+| 3 | 6 annotations, at 981080 | 835–839 | A thin process (radius 0.1–0.2 µm, about 2 µm of cable) beside the cell's 981074 and 981075 (sections 836, 835). Both its ends are marked Terminal. | Find where it leaves the thick process, clear the Terminal mark at that end and link it there. If it is another cell's, delete it and place it again on that cell, or tell whoever traces it. |
 | 4 | 1 annotation, **1307960** | 1099 | A small circle (radius 0.29 µm) overlapping the edge of the cell's 51504 (radius 1.0 µm) on the same section, under 51505 (1100). | Inside 51504's profile: delete it. A small branch starting there: link it to its parent on the next section. |
 | 5 | 1 annotation, **1339239** (marked Terminal) | 1123 | 0.6 µm from the cell's **39632** (1121); nothing on 1122 at that spot. | Link 1339239 to 39632 (on 1122, add an annotation first if the profile is visible). |
 
@@ -348,6 +372,20 @@ items 6 and 7 it names a link that is right.
 | 10–12 | **224563**, **224560**, **224559** | 913–914 | Next to sections 916–935, which the volume does not have: Viking goes from 915 straight to 936. Three links cross the gap, 22 section numbers each, stepping 2.4 to 5.4 µm sideways: 49506–224559, 224563–224564 and 224619–980963. | Usually nothing to fix: the step is the alignment either side of the missing sections. Check only that each link across the gap joins the same process on both sides. |
 | 13–14 | **1339233**, **39694** | 1084–1085 | The 4.9 µm step from 95154 in #2. | Settled with #2. |
 | 15 | **1286439** | 748 | 1.9 µm from the mean of its neighbors along the path (radius 0.46 µm). | If it sits on the process in the EM, leave it; if not, move it onto the profile. |
+
+### Terminal marks
+
+Listed by the check since 2.175.0, right after the unlinked pieces.
+
+| # | Annotation | Section | What the check says | Likely fix |
+|---|---|---|---|---|
+| 16 | **981080** | 836 | Terminal, an end of piece #3; the cell's 981075 (835) overlaps it. | Settled with #3. |
+| 17 | **39658** | 1108 | Terminal, the top end of piece #1; the cell's 39655 (1109) lies 0.26 µm from it. | Settled with #1. |
+| 18 | **1339239** | 1123 | Terminal, a single annotation; the cell's 39632 (1121) overlaps it, two sections down. | Settled with #5. |
+| 19 | **1714822** | 869 | Terminal, with both its links on section 870 (1714819, 1714826), in loop #8. | Settled with #8. |
+| 20 | **39868** | 993 | Off Edge, yet linked to 39867 (992) and 39869 (994), in piece #2. | Clear Off Edge if the process goes on. |
+| 21 | **40278** | 1087 | Terminal, yet linked to 1286230 (1086) and 40277 (1088). | Clear Terminal if the process goes on. |
+| 22 | **1328438** | 1248 | Off Edge, yet linked to 1328437 (1247) and 1328439 (1249). | Clear Off Edge if the process goes on. |
 
 ### Every click for the first three fixes
 
@@ -404,10 +442,11 @@ Item 7 is the same with 1335248 (section 1029) and 1335250 (1031).
 
 ### Seen on c1178 but not listed by the check
 
-- **Terminal on an annotation with two links:** 40278 (section 1087) and 1714822
-  (#8). Terminal means the process ends there; clear it if the process goes on.
-- **Terminal on ends that should be linked:** 39658 (#1) and 1339239 (#5). A Terminal
-  end lying against another piece of the cell is worth a second look.
+Until 2.175.0 the check did not list Terminal marks, and named only the nearest
+annotation of the cell for an unlinked piece: piece #2's said 1233012, 15 µm away,
+where its join is to piece #1, overlapping. Both are listed now (#16–22, and the
+pieces' rows). Still not listed:
+
 - **Links whose circles do not overlap:** 274 of the 2,430 links join circles on
   neighboring sections that do not touch in X–Y. Most are processes running in the
   plane of the section, traced one circle per section; they are not errors, but they
@@ -415,9 +454,6 @@ Item 7 is the same with 1335248 (section 1029) and 1335250 (1031).
   1086–1085, 4.2 µm), 1286577–1286578 (635–634, 4.0 µm), 39437–51504 (1100–1099,
   3.6 µm), 39467–1335907 (1089–1090, 3.4 µm), 981055–981070 (841–840, 3.0 µm). Where
   the EM shows one process, add annotations along it on the section it runs in.
-- **Where the check points:** for an unlinked piece it names the nearest annotation
-  *of the cell*. Piece #2's says 1233012, 15 µm away; its real join is to piece #1,
-  0.4 µm away. Fix #1 first, then check again.
 - Under Viking's own positions (no section correction), the check also lists a
   hairpin at 1329256 (sections 1217–1224) and spikes at 1715738 and 1715739 (938,
   937, just past the gap). They are small; look at them if time allows.

@@ -223,6 +223,11 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
 * ``stopvisible`` -- Stop is shown and takes the click while a build runs (2.169.0): the render queue's and the
   render options' header's, at 1920 x 1080, 1440 x 900, 1190 x 800, an iPad's 1024 x 768 and 820 x 1180, and 768 x 1024, and the
   options' Stop in their own window; each press ends the build.
+* ``skeletoncheck`` -- the cell panel's Skeleton check (2.175.0), on ``--skeleton-cell`` (c1178 of
+  NeitzInferiorMonkey, whose pieces chain and whose Terminal marks hide breaks): the list's headers match the
+  server's answer, the marks' header has no length, an unlinked piece that waits on another says *after N* and
+  the one it waits on *link first*, and a click on it lights the piece and the annotation it joins with the
+  link drawn, and offers Viking at both ends.
 """
 
 # ruff: noqa: UP031
@@ -11340,6 +11345,76 @@ def stopvisible(c: Chrome, r: Report, ctx):
     r.check('… and hides again', c.wait_for("%s.document.getElementById('rp-stop').hidden" % win, 5))
 
 
+def skeletoncheck(c: Chrome, r: Report, ctx):
+    """The Skeleton check's unlinked pieces and Terminal marks (2.175.0): the rows say which piece to link first,
+    and a row lights the link that most likely joins it."""
+    r.start('skeletoncheck: where an unlinked piece joins, and the Terminal marks')
+    cell = ctx.skeleton_cell
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    key = load(c, cell, source=ctx.source, mesh=False)
+    chev = c.center(f'.neuron-item[data-key="{key}"] .chev')
+    c.click(chev[0], chev[1])
+    c.wait_for("!!document.querySelector('.cell-panel')", 10)
+    section = """[...document.querySelectorAll('.cell-panel .cell-section')]
+        .find((x) => x.querySelector('.sec-name')?.textContent === 'Skeleton check')"""
+    js(c, """(() => { const s = %s; const h = s?.querySelector('.section-head');
+        if (h && h.getAttribute('aria-expanded') === 'false') h.click(); })()""" % section)
+    c.wait_for("""(() => { const s = %s; return !!s && [...s.querySelectorAll('button')]
+        .some((b) => b.textContent === 'Check the skeleton'); })()""" % section, 10)
+    js(c, """[...(%s).querySelectorAll('button')].find((b) => b.textContent === 'Check the skeleton').click()""" % section)
+    c.wait_for("!!document.querySelector('.cell-panel .skel-kind')", 120)
+    c.settle(2)
+    reply = js(c, f"window.sbfsem.api.skeletonCheck({json.dumps(ctx.source)}, {cell})", wait=True) or {}
+    problems = reply.get('problems', [])
+    heads = js(c, "[...document.querySelectorAll('.cell-panel .skel-kind')].map((e) => e.textContent)") or []
+    marks = [p for p in problems if p['kind'] == 'terminal']
+    pieces = [p for p in problems if p['kind'] == 'fragment']
+    r.check('the server lists Terminal marks, and unlinked pieces with where they join',
+            bool(marks) and bool(pieces) and all('join_to_id' in p['extra'] for p in pieces),
+            [len(marks), len(pieces)])
+    mark_head = next((h for h in heads if 'Terminal marks' in h), '')
+    r.check('a Terminal marks header with their count, no length, to fix in Viking',
+            mark_head.endswith(f'Terminal marks — {len(marks)} · fix in Viking'), heads)
+    r.check('it follows the unlinked pieces', [h for h in heads if 'Unlinked pieces' in h or 'Terminal marks' in h]
+            == [next(h for h in heads if 'Unlinked pieces' in h), mark_head], heads)
+    rows = js(c, "[...document.querySelectorAll('.cell-panel .skel-row')].map((e) => e.textContent)") or []
+    waits = [p for p in pieces if p['extra'].get('join_first')]
+    leads = [p for p in pieces if p['extra'].get('join_carries')]
+    if waits:
+        after = f"section {waits[0]['z_section']} · "
+        r.check('a piece that joins through another says after it, and that one says link first',
+                any(t.startswith(after) and t.endswith(f" · after {', '.join(map(str, waits[0]['extra']['join_first']))}")
+                    for t in rows)
+                and any(t.startswith(f"section {p['z_section']} · ") and t.endswith(' · link first')
+                        for p in leads for t in rows), rows)
+    target = waits[0] if waits else pieces[0]
+    link = target['extra']['candidate_link']
+    js(c, """[...document.querySelectorAll('.cell-panel .skel-row')]
+        .find((e) => e.textContent.startsWith(%s) && e.textContent.includes(%s)).click()"""
+       % (json.dumps(f"section {target['z_section']} · "), json.dumps(f"{len(target['location_ids'])} annotation")))
+    c.wait_for(f"window.sbfsem.renderer.selection?.locationId === {target['anchor_id']}", 20)
+    shown = js(c, """(() => { const s = window.sbfsem.renderer.selection;
+        return s ? { ids: s.nodes.map((n) => n.id), links: s.links.length, at: s.locationId } : null; })()""") or {}
+    r.check("a click lights the piece and the annotation it joins, with the link drawn",
+            shown.get('at') == link[0] and link[1] in shown.get('ids', [])
+            and len(shown.get('ids', [])) == len(target['location_ids']) + 1, [shown.get('at'), link,
+                                                                              len(shown.get('ids', []))])
+    vikings = js(c, """[...document.querySelectorAll('.cell-panel .skel-detail button')].map((b) => b.textContent)""")
+    if vikings:
+        r.check('and offers Viking at both ends', vikings == ['Open in Viking', f'Open {link[1]} in Viking'], vikings)
+    if ctx.shots:
+        # The open row and the link it draws, in both themes.
+        folder = Path(ctx.shots)
+        folder.mkdir(parents=True, exist_ok=True)
+        js(c, "document.querySelector('.cell-panel .skel-detail')?.scrollIntoView({block: 'center'})")
+        for scheme in ('dark', 'light'):
+            c.emulate('mac', 1440, 900, scheme)
+            c.settle(3)
+            (folder / f'skeletoncheck-{scheme}.png').write_bytes(c.shot())
+    js(c, "window.sbfsem.renderer.select(null)")
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -11415,6 +11490,7 @@ SECTIONS = {
     'stopbuild': stopbuild,
     'stopvisible': stopvisible,
     'comparelayerdiff': comparelayerdiff,
+    'skeletoncheck': skeletoncheck,
 }
 
 
@@ -11444,10 +11520,12 @@ def main() -> int:
     parser.add_argument('--big', type=int, default=2628,
                         help='a large traced cell of --big-source, too big for a fine Outline detail')
     parser.add_argument('--big-source', default='RPC1')
+    parser.add_argument('--skeleton-cell', type=int, default=1178,
+                        help='skeletoncheck: a cell of --source whose unlinked pieces chain and has Terminal marks')
     parser.add_argument('--diff-techs', default='voxel2,original',
                         help='comparelayerdiff: the two layers\' techniques (one twice: the second tuned)')
     parser.add_argument('--only', help='comma list of: ' + ', '.join(SECTIONS))
-    parser.add_argument('--shots', help='annodepth, sectionstrip, difffaint, errordisplay, rendererror, legendstages, placement and comparesave: write their pictures (and comparesave its file) into this folder')
+    parser.add_argument('--shots', help='annodepth, sectionstrip, difffaint, errordisplay, rendererror, legendstages, placement, skeletoncheck and comparesave: write their pictures (and comparesave its file) into this folder')
     parser.add_argument('--launch-real-viking', action='store_true',
                         help="viking: hand the launch tab's viking:// and viking-test:// links to the operating "
                              "system, which starts Viking and Viking Test where they are installed (on a Mac with "

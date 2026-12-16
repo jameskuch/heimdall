@@ -115,6 +115,139 @@ def test_every_planted_problem_is_found_once(planted):
     assert fixes == sorted(fixes, key=["viking", "export"].index)
 
 
+def mark(cell, ids, column="Terminal"):
+    cell.nodes.loc[cell.nodes["ID"].isin(ids), column] = True
+    return cell
+
+
+@pytest.fixture(scope="module")
+def chained() -> Neuron:
+    """Two pieces cut off as on Inferior Monkey c1178 (2026-12-16).
+
+    The cell is a column at (10, 10) on sections 0-20.  Piece A rises from
+    beside its top: its end 200 (section 21) lies 0.3 um from the cell's 119
+    rim to rim, its next annotation 201 (22) 0.1 um, and it slants 19 um away
+    to 239 (60).  Piece B starts two sections above A's top, overlapping it,
+    and runs on away from the cell, 20 um from it.  A's end and top are marked
+    Terminal; so is 110 in the middle of the cell.
+    """
+    points = {1: (10.0, 10.0, 0, 3.0)}
+    points.update({100 + k: (10.0, 10.0, 1 + k, 0.5) for k in range(20)})
+    links = [(1, 100)] + [(100 + k, 101 + k) for k in range(19)]
+    xs = [11.3, 11.1] + [11.1 + 0.5 * (k - 1) for k in range(2, 40)]
+    points.update({200 + k: (x, 10.0, 21 + k, 0.5) for k, x in enumerate(xs)})
+    links += [(200 + k, 201 + k) for k in range(39)]
+    points.update({300 + k: (30.2 + 0.5 * k, 10.0, 62 + k, 0.5) for k in range(10)})
+    links += [(300 + k, 301 + k) for k in range(9)]
+    # A stray annotation on the cell's own section 5, over 104's profile.
+    points[400] = (10.2, 10.0, 5, 0.2)
+    return mark(build(points, links), [110, 200, 239])
+
+
+def test_a_piece_names_where_it_joins_and_which_to_link_first(chained):
+    check = check_skeleton(chained)
+    rows = {p.location_ids[0]: p for p in by_kind(check, "fragment")}
+    a, b, stray = rows[200], rows[300], rows[400]
+    # The nearest of the cell stays what it was: center to center.
+    assert a.extra["nearest_id"] == 100 + 19 and b.extra["gap_um"] > 19
+
+    # A comes closest to B (0.1 um of Z, overlapping) ...
+    assert (a.extra["near_to_id"], a.extra["near_piece_id"], a.extra["near_piece_size"]) == (300, 300, 10)
+    assert a.extra["near_reach_um"] == pytest.approx(0.1)
+    # ... but joins the cell, at its end 200, not at 201, whose rim is
+    # nearer but which a link would leave 200 hanging off.
+    assert (a.extra["join_from_id"], a.extra["join_to_id"], a.extra["join_piece_id"]) == (200, 119, None)
+    assert a.extra["join_xy_gap_um"] == pytest.approx(0.3) and a.anchor_id == 200
+    assert a.extra["join_order"] == 1 and a.extra["join_carries"] == [300] and a.extra["join_first"] == []
+    assert a.extra["join_marked_ids"] == [200] and a.extra["candidate_link"] == [200, 119]
+    assert "link this one first" in a.detail and "200 is marked Terminal" in a.detail
+
+    # B joins the cell through A: link A first.
+    assert (b.extra["near_from_id"], b.extra["near_to_id"]) == (300, 239)
+    assert (b.extra["join_from_id"], b.extra["join_to_id"], b.extra["join_piece_id"]) == (300, 239, 200)
+    assert b.extra["join_order"] == 2 and b.extra["join_first"] == [200]
+    assert "link the 40-annotation piece at 200 first, then this one" in b.detail
+
+    # On the cell's own section: Viking cannot link it there.
+    assert stray.extra["join_to_id"] == 104 and stray.extra["join_xy_gap_um"] < 0
+    assert "Viking links only across sections" in stray.detail
+
+
+def test_terminal_marks_that_hide_a_break(chained):
+    check = check_skeleton(chained)
+    rows = {p.anchor_id: p for p in by_kind(check, "terminal")}
+    assert set(rows) == {110, 200, 239}
+    # An end against the cell a section away, and A's top two below B.
+    near = rows[200]
+    assert near.extra["reason"] == "near" and near.extra["near_id"] == 119
+    assert near.extra["sections_apart"] == 1 and near.extra["near_xy_gap_um"] == pytest.approx(0.3)
+    assert near.location_ids == (200, 119) and near.extra["candidate_link"] == [200, 119]
+    assert rows[239].extra["near_id"] == 300 and rows[239].extra["sections_apart"] == 2
+    # The cell's 110 is marked, yet the column runs through it.
+    linked = rows[110]
+    assert linked.extra["reason"] == "linked" and linked.extra["through"]
+    assert linked.location_ids == (110, 109, 111) and linked.length_um == 0.0
+    # What is fixed in Viking leads the list; the marks follow the pieces.
+    kinds = [p.kind for p in check.problems]
+    assert kinds.index("terminal") > max(i for i, k in enumerate(kinds) if k == "fragment")
+
+
+def test_terminal_marks_are_listed_only_where_they_can_hide_something():
+    # 2 is mid-process (sections 0 and 2) and marked Off Edge; 1 is an end
+    # with both its links on section 1, marked Terminal; 6 is a Terminal tip
+    # with nothing near; 7, a piece of its own three sections from 6 or
+    # 1.5 um from it rim to rim, is too far either way.
+    points = {1: (0.0, 0.0, 0, 0.3), 2: (0.0, 0.0, 1, 0.3), 3: (0.0, 0.0, 2, 0.3),
+              4: (1.0, 0.0, 1, 0.3), 5: (0.0, 0.0, 3, 2.0), 6: (0.0, 5.0, 4, 0.3),
+              7: (0.0, 5.0, 7, 0.3), 8: (2.1, 5.0, 5, 0.3), 9: (5.0, 5.0, 6, 0.3)}
+    links = [(1, 2), (2, 3), (1, 4), (3, 5), (5, 6), (8, 9)]
+
+    def rows_for(points):
+        cell = mark(mark(build(points, links), [1, 6]), [2], column="OffEdge")
+        return {p.anchor_id: p for p in by_kind(check_skeleton(cell), "terminal")}
+
+    rows = rows_for(points)
+    assert set(rows) == {1, 2}
+    assert rows[2].extra["mark"] == "Off Edge" and rows[2].extra["through"]
+    assert rows[1].extra["mark"] == "Terminal" and not rows[1].extra["through"]
+    assert "all its links on one side" in rows[1].detail
+    # Within reach once the gap closes: 8 moved to 0.9 um rim to rim.
+    rows = rows_for({**points, 8: (1.5, 5.0, 5, 0.3)})
+    assert rows[6].extra["near_id"] == 8 and rows[6].extra["near_xy_gap_um"] == pytest.approx(0.9)
+
+
+def test_piece_joins_are_exact():
+    """The nearest piece and the spanning tree against every pair compared."""
+    from sbfsem.analysis.skeleton_check import _piece_joins, _reach
+
+    rng = np.random.default_rng(7)
+    for _ in range(20):
+        n_pieces = int(rng.integers(2, 9))
+        sizes = rng.integers(1, 25, size=n_pieces)
+        sizes[0] += 30
+        ids = np.arange(1, int(sizes.sum()) + 1)
+        pieces = [set(map(int, part)) for part in np.split(ids, np.cumsum(sizes)[:-1])]
+        xyz = {int(i): rng.uniform(0, 20, 3) * [1, 1, 0.2] for i in ids}
+        radius = {int(i): float(rng.uniform(0.05, 1.5)) for i in ids}
+
+        def pair_min(p, q, pieces=pieces, xyz=xyz, radius=radius):
+            return min(float(_reach(xyz[a], radius[a], xyz[b], radius[b])[1])
+                       for a in pieces[p] for b in pieces[q])
+
+        nearest, tree = _piece_joins(pieces, xyz, radius)
+        full = nx.Graph()
+        for p in range(n_pieces):
+            for q in range(p + 1, n_pieces):
+                full.add_edge(p, q, weight=pair_min(p, q))
+        for k in range(1, n_pieces):
+            q, pair = nearest[k]
+            assert pair.reach_um == pytest.approx(min(pair_min(k, o) for o in range(n_pieces) if o != k))
+            assert pair.a in pieces[k] and pair.b in pieces[q]
+        assert set(tree) == set(range(1, n_pieces))
+        assert sum(pair.reach_um for _, pair in tree.values()) == pytest.approx(
+            nx.minimum_spanning_tree(full).size(weight="weight"))
+
+
 def test_spoke_is_the_part_of_a_link_inside_the_wide_annotation(planted):
     spokes = spoke_lengths(planted)
     # 1 -> 2: 3 um of link, all of it inside the soma's 5 um radius.

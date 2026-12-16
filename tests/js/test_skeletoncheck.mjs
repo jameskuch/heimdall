@@ -1,7 +1,9 @@
 // The Skeleton check section (static/js/skeletoncheck.js) against a minimal fake
 // page: what the line under the facts says while the shortest path through every
 // annotation is being found, when that request fails, and what a problem is
-// called.  There is no JS runner in this repo: run it with
+// called; and (2.175.0, from Inferior Monkey c1178) the rows of an unlinked piece
+// and a Terminal mark, with the link that most likely joins them.  There is no JS
+// runner in this repo: run it with
 //
 //     node tests/js/test_skeletoncheck.mjs
 //
@@ -43,7 +45,7 @@ class Element {
 }
 globalThis.document = { createElement: (tag) => new Element(tag) };
 
-const { buildSkeletonCheck, problemLabel, forgetSkeletonCheck } = await import(
+const { buildSkeletonCheck, problemLabel, forgetSkeletonCheck, rowText, candidateLink } = await import(
   pathToFileURL(path.join(jsDir, 'skeletoncheck.js')).href);
 
 const cases = [];
@@ -150,6 +152,84 @@ test('a problem is named in the singular: Lamellae is a Lamella, not Lamellae', 
   assert.equal(problemLabel('fragment'), 'Unlinked piece');
   assert.equal(problemLabel('hairpin'), 'Hairpin');
   assert.equal(problemLabel('unheard-of'), 'unheard-of', 'a kind this page does not know is named as it came');
+});
+
+const fragment = (extra) => ({
+  kind: 'fragment', fix: 'viking', z_section: 1083, anchor_id: 95154, xyz_um: [0, 0, 0],
+  location_ids: [95154, ...Array.from({ length: 196 }, (_, k) => k + 1)], links: [],
+  length_um: 79.52, detail: 'a piece', extra: { nearest_id: 1233012, gap_um: 14.93, ...extra },
+});
+const marked = (extra, z = 1108) => ({
+  kind: 'terminal', fix: 'viking', z_section: z, anchor_id: 39658, xyz_um: [0, 0, 0],
+  location_ids: [39658, 39655], links: [], length_um: 0, detail: 'a mark', extra,
+});
+
+test('an unlinked piece\'s row says which to link first', () => {
+  const after = fragment({ join_first: [39658], join_carries: [], candidate_link: [95154, 1335614] });
+  assert.equal(rowText(after), 'section 1083 · 197 annotations · 79.52 µm · after 39658');
+  assert.deepEqual(candidateLink(after), [95154, 1335614]);
+  const first = fragment({ join_first: [], join_carries: [95154], candidate_link: [39658, 39655] });
+  assert.equal(rowText(first), 'section 1083 · 197 annotations · 79.52 µm · link first');
+  assert.equal(rowText(fragment({ join_first: [], join_carries: [] })),
+    'section 1083 · 197 annotations · 79.52 µm');
+  // A result from before the join plan reads as it did, and draws nothing more.
+  const old = { kind: 'fragment', z_section: 1099, location_ids: [1307960], length_um: 0,
+    extra: { nearest_id: 1307962, gap_um: 0.99 } };
+  assert.equal(rowText(old), 'section 1099 · 1 annotation · 0.00 µm');
+  assert.equal(candidateLink(old), null);
+  assert.equal(rowText({ kind: 'loop', z_section: 869, location_ids: [1, 2, 3, 4], length_um: 6.5, extra: {} }),
+    'section 869 · 4 annotations · 6.50 µm');
+});
+
+test('a Terminal mark\'s row says what it is marked and why it is listed', () => {
+  const near = marked({ mark: 'Terminal', reason: 'near', near_id: 39655, near_xy_gap_um: 0.265,
+    candidate_link: [39658, 39655] });
+  assert.equal(rowText(near), 'section 1108 · Terminal · 0.27 µm from 39655');
+  assert.deepEqual(candidateLink(near), [39658, 39655]);
+  assert.equal(rowText(marked({ ...near.extra, near_id: 39632, near_xy_gap_um: -0.22 })),
+    'section 1108 · Terminal · over 39632');
+  const linked = marked({ mark: 'Off Edge', reason: 'linked', n_links: 2 }, 1248);
+  assert.equal(rowText(linked), 'section 1248 · Off Edge · 2 links');
+  assert.equal(candidateLink(linked), null);
+  assert.equal(problemLabel('terminal'), 'Terminal mark');
+});
+
+test('the marks\' header has no length, and a row opens Viking at either end of its link', async () => {
+  forgetSkeletonCheck(record.key);
+  const near = marked({ mark: 'Terminal', reason: 'near', near_id: 39655, near_xy_gap_um: 0.265,
+    candidate_link: [39658, 39655] });
+  const piece = fragment({ join_first: [39658], join_carries: [], candidate_link: [95154, 1335614] });
+  const opened = [];
+  const selected = [];
+  const body = new Element('div');
+  const node = (id, x) => ({ id, xyz_um: [x, 0, 0], radius_um: 0.3 });
+  const deps = {
+    api: { skeletonCheck: async () => ({ ...result, problems: [piece, near] }),
+      morphometrics: async () => ({ length_floor_um: 1, length_floor_by_radius_um: 1 }) },
+    renderer: { select: (s) => selected.push(s), flyTo: async () => {}, toWorld: (p) => p },
+    nodesFor: async () => [node(39658, 0), node(39655, 1), node(95154, 2), node(1335614, 3)],
+    openLocationInViking: (_, id) => opened.push(id),
+    rerender: () => {}, fail: (error) => { throw error; }, volumeName: (source) => source,
+  };
+  const draw = () => { body.children.length = 0; buildSkeletonCheck(body, record, deps); return body; };
+  await draw().find((e) => e.tagName === 'button')[0].click();
+  await settle();
+  const heads = draw().find((e) => e.className.startsWith('skel-kind')).map((e) => e.textContent);
+  assert.ok(heads.some((t) => t.includes('Terminal marks — 1 · fix in Viking')), heads.join(' | '));
+  assert.ok(heads.some((t) => t.includes('Unlinked pieces — 1 · 79.5 µm · fix in Viking')), heads.join(' | '));
+
+  const row = draw().find((e) => e.className.startsWith('skel-row')
+    && e.textContent.startsWith('section 1108'))[0];
+  await row.click();
+  await settle();
+  // The mark and the annotation it lies against, with the link between them drawn.
+  const shown = selected.at(-1);
+  assert.deepEqual(shown.nodes.map((n) => n.id), [39658, 39655]);
+  assert.deepEqual(shown.links, [[[0, 0, 0], [1, 0, 0]]]);
+  const buttons = draw().find((e) => e.tagName === 'button' && /Open .*in Viking/.test(e.textContent));
+  assert.deepEqual(buttons.map((b) => b.textContent), ['Open in Viking', 'Open 39655 in Viking']);
+  for (const b of buttons) await b.click();
+  assert.deepEqual(opened, [39658, 39655]);
 });
 
 let failed = 0;

@@ -2,11 +2,13 @@
 //
 // Rebecca Pfeiffer exported each cell's SWC and mesh to Blender to find and
 // hand-fix what misleads a path length.  This brings the finding here: the
-// server lists the loops, unlinked pieces, jumps, hairpins and spikes (to fix
-// in Viking) and the spokes and stubs (for the export to account for); a click
-// flies to one, lights its annotations up and offers Viking at that Location
-// ID.  Nothing is edited here: an annotation error is fixed at the source,
-// once, and comes back with Update.
+// server lists the loops, unlinked pieces, Terminal marks that hide a break,
+// jumps, hairpins and spikes (to fix in Viking) and the spokes and stubs (for
+// the export to account for); a click flies to one, lights its annotations up
+// and offers Viking at that Location ID.  An unlinked piece, or a Terminal end
+// against another piece, also brings the link that most likely joins it,
+// drawn as a line, with Viking at its other end.  Nothing is edited here: an
+// annotation error is fixed at the source, once, and comes back with Update.
 //
 // The cell list is rebuilt from scratch on every change, so what the section
 // knows lives in `checks`, not in its DOM.
@@ -16,6 +18,7 @@ import { dataKey } from './state.js';
 const KIND_LABELS = {
   loop: 'Loops',
   fragment: 'Unlinked pieces',
+  terminal: 'Terminal marks',
   jump: 'Jumps',
   hairpin: 'Hairpins',
   spike: 'Spikes',
@@ -27,6 +30,7 @@ const KIND_LABELS = {
 const KIND_SINGULAR = {
   loop: 'Loop',
   fragment: 'Unlinked piece',
+  terminal: 'Terminal mark',
   jump: 'Jump',
   hairpin: 'Hairpin',
   spike: 'Spike',
@@ -38,7 +42,8 @@ export const problemLabel = (kind) => KIND_SINGULAR[kind] || KIND_LABELS[kind] |
 
 const KIND_HELP = {
   loop: 'Annotations linked in a ring. A skeleton file is a tree, so every ring loses one link on export and reads as two parallel branches.',
-  fragment: 'Annotations of this cell that no link joins to the piece holding the soma. Viking has no link there; the export writes them as separate roots.',
+  fragment: 'Annotations of this cell that no link joins to the piece holding the soma. Viking has no link there; the export writes them as separate roots. Each names where it most likely joins: the closest approach, rim to rim, to the cell or to another piece, and the order to link them in when one piece hangs on another (“link first”, “after …”).',
+  terminal: 'An annotation marked Terminal or Off Edge where the process does not end: one with two or more links, or an end lying within 1 µm, rim to rim, of another piece of the cell a section or two away. Viking does not draw an annotation so marked on its neighbors’ sections, so a break beside it is easy to miss.',
   jump: 'A link whose two annotations stand far apart, edge to edge, compared with the rest of this cell’s links: usually one misplaced or mislinked annotation.',
   hairpin: 'A stretch where the path doubles back on itself: at least twice the cable for the progress made.',
   spike: 'One annotation far from the line of its neighbors along the path.',
@@ -138,8 +143,8 @@ export function buildSkeletonCheck(body, record, deps) {
   if (!entry.result) {
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'Finds loops, unlinked pieces, jumps, hairpins and spikes to fix in Viking, '
-      + 'and the spokes and stubs an export should account for.';
+    note.textContent = 'Finds loops, unlinked pieces, Terminal marks that hide a break, jumps, '
+      + 'hairpins and spikes to fix in Viking, and the spokes and stubs an export should account for.';
     wrap.append(note);
     return;
   }
@@ -216,7 +221,9 @@ export function buildSkeletonCheck(body, record, deps) {
     head.className = `skel-kind${open ? ' open' : ''}`;
     head.title = KIND_HELP[kind];
     const total = rows.reduce((sum, { p }) => sum + p.length_um, 0);
-    head.textContent = `${open ? '▼︎' : '▶︎'} ${KIND_LABELS[kind]} — ${rows.length} · ${fmt(total)} µm · `
+    // A mark has no length of its own.
+    head.textContent = `${open ? '▼︎' : '▶︎'} ${KIND_LABELS[kind]} — ${rows.length} · `
+      + (kind === 'terminal' ? '' : `${fmt(total)} µm · `)
       + (rows[0].p.fix === 'viking' ? 'fix in Viking' : 'for the export');
     head.addEventListener('click', () => {
       if (open) entry.open.delete(kind); else entry.open.add(kind);
@@ -230,8 +237,7 @@ export function buildSkeletonCheck(body, record, deps) {
       row.type = 'button';
       row.className = `skel-row${index === entry.current ? ' current' : ''}`;
       row.title = p.detail;
-      row.textContent = `section ${p.z_section} · ${p.location_ids.length} annotation`
-        + `${p.location_ids.length === 1 ? '' : 's'} · ${fmt(p.length_um, 2)} µm`;
+      row.textContent = rowText(p);
       row.addEventListener('click', () => go(record, entry, index, deps));
       wrap.append(row);
       if (index !== entry.current) continue;
@@ -248,10 +254,46 @@ export function buildSkeletonCheck(body, record, deps) {
         viking.title = `Opens ${deps.volumeName(record.source)} in Viking at Location ${p.anchor_id}`;
         viking.addEventListener('click', () => deps.openLocationInViking(record, p.anchor_id));
         detail.append(viking);
+        // The other end of the link that most likely joins it.
+        const other = candidateLink(p)?.[1];
+        if (other != null) {
+          const there = document.createElement('button');
+          there.type = 'button';
+          there.textContent = `Open ${other} in Viking`;
+          there.title = `Opens ${deps.volumeName(record.source)} in Viking at Location ${other}, `
+            + 'the other end of the link drawn from this one';
+          there.addEventListener('click', () => deps.openLocationInViking(record, other));
+          detail.append(there);
+        }
       }
       wrap.append(detail);
     }
   }
+}
+
+/** The link that most likely joins an unlinked piece, or a marked end, to the cell: [here, there]. */
+export function candidateLink(problem) {
+  const pair = problem?.extra?.candidate_link;
+  return Array.isArray(pair) && pair.length === 2 ? pair : null;
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** One problem's row in the list. */
+export function rowText(p) {
+  const x = p.extra || {};
+  if (p.kind === 'terminal') {
+    const what = x.reason === 'near'
+      ? (x.near_xy_gap_um <= 0 ? `over ${x.near_id}` : `${fmt(x.near_xy_gap_um, 2)} µm from ${x.near_id}`)
+      : plural(x.n_links, 'link');
+    return `section ${p.z_section} · ${x.mark} · ${what}`;
+  }
+  let text = `section ${p.z_section} · ${plural(p.location_ids.length, 'annotation')} · ${fmt(p.length_um, 2)} µm`;
+  if (p.kind === 'fragment') {
+    if (x.join_first?.length) text += ` · after ${x.join_first.join(', ')}`;
+    else if (x.join_carries?.length) text += ' · link first';
+  }
+  return text;
 }
 
 /** Fly to a problem, light its annotations up, and show it in the list. */
@@ -262,8 +304,13 @@ async function go(record, entry, index, deps) {
   deps.rerender();
   try {
     const byId = new Map((await deps.nodesFor(record)).map((n) => [n.id, n]));
-    const nodes = problem.location_ids.map((id) => byId.get(id)).filter(Boolean);
-    const links = problem.links
+    const join = candidateLink(problem);
+    const ids = join && !problem.location_ids.includes(join[1])
+      ? [...problem.location_ids, join[1]] : problem.location_ids;
+    const nodes = ids.map((id) => byId.get(id)).filter(Boolean);
+    // The link that most likely joins it, drawn with its own links.
+    const pairs = join ? [...problem.links, join] : problem.links;
+    const links = pairs
       .map(([a, b]) => [byId.get(a)?.xyz_um, byId.get(b)?.xyz_um])
       .filter(([a, b]) => a && b && a.some((v, k) => v !== b[k]));
     // A lamella brings the chain that would replace its links: drawn with them.
