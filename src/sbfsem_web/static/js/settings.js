@@ -2144,13 +2144,15 @@ export class SettingsPanel {
     return [
       el('p', { class: 'settings-text', text: 'Who is asking this server what, as it happens: a line per person, '
         + 'the builds each one started, and the latest requests. Kept on the server across restarts, for the days '
-        + 'its SBFSEM_ACTIVITY_DAYS says (90 unless set); Showing picks a past day.' }),
+        + 'its SBFSEM_ACTIVITY_DAYS says (90 unless set), all but this tab’s own polls, which are live only; '
+        + 'Showing picks a past day.' }),
       this.activityLive,
       el('div', { class: 'row settings-actions' }, [
         el('label', { for: 'settings-activity-day', text: 'Showing' }), this.activityDay,
         el('label', { for: 'settings-activity-who', text: 'Requests of' }), this.activityWho,
         el('label', { class: 'check', title: 'Also list what a page asks again on a timer: a build’s progress, '
-          + 'the build stamp, this tab’s own' }, [this.activityPolls, ' Show polls']),
+          + 'the build stamp, this tab’s own (live only: an admin’s polls are not kept on disk)' },
+        [this.activityPolls, ' Show polls']),
         this.activityPause,
         el('button', { type: 'button', text: 'Refresh', onclick: () => this._refreshActivity() }),
         this.activitySave,

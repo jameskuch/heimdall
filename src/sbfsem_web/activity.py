@@ -15,8 +15,11 @@ a file per UTC day (``activity-YYYY-MM-DD.jsonl``, by the day it was written; gz
 once the day is over), keeps :data:`KEEP_DAYS` days (``SBFSEM_ACTIVITY_DAYS``; 0 keeps
 nothing on disk), and saves the people's lines and the last builds to ``state.json``
 every minute and at shutdown.  A start reads them back, with the last requests from
-the end of the newest file, so the section carries on where it was.  :meth:`ActivityLog.history` answers a past
-span from the files, in the live report's shape.
+the end of the newest file, so the section carries on where it was.
+:meth:`ActivityLog.history` answers a past span from the files, in the live report's
+shape.  The admin's own polls (``/api/admin/*`` on a timer: the Settings tab's This
+server and Activity, every 2 s while open) are kept in memory only, never written
+(:func:`kept_on_disk`, 2.97.1): they were 39% of production's lines on its first day.
 
 Per request it keeps when it came, who sent it, the method and path, the query
 string of an ``/api/`` request with any value whose name says it is a secret
@@ -57,7 +60,7 @@ from urllib.parse import parse_qsl
 log = logging.getLogger(__name__)
 
 __all__ = ["ENDED_KEPT", "KEEP_DAYS", "KEEP_REQUESTS", "ActivityDisk", "ActivityLog",
-           "ActivityMiddleware", "redact_query", "request_kind"]
+           "ActivityMiddleware", "kept_on_disk", "redact_query", "request_kind"]
 
 #: How many requests the ring keeps, everyone's together, polls included.
 KEEP_REQUESTS = 3000
@@ -97,6 +100,15 @@ def request_kind(method: str, path: str) -> str:
     if method == "GET" and (path in _POLL_PATHS or path.startswith(_POLL_PREFIXES)):
         return "poll"
     return "api"
+
+
+def kept_on_disk(kind: str, path: str) -> bool:
+    """Whether a request is written to the day's file: all but the admin's own polls
+    (the user's decision of 2026-12-15).  They stay in memory, so the live view shows
+    them under *Show polls* and the person's poll count includes them; a past day and
+    its download leave them out.  An admin's other requests (a past day asked, a
+    download, a restart) are written like anyone's."""
+    return not (kind == "poll" and path.startswith("/api/admin/"))
 
 
 def tracked(path: str) -> bool:
@@ -565,7 +577,7 @@ class ActivityLog:
             if person is not None:
                 person.answered(entry.status)
             disk = self._disk
-        if disk is not None:
+        if disk is not None and kept_on_disk(entry.kind, entry.path):
             disk.put({"t": "req", **entry.as_dict()})
 
     # -- builds -----------------------------------------------------------------------
@@ -628,7 +640,9 @@ class ActivityLog:
             yield from disk.records(start, end)
             return
         with self._lock:
-            entries = [e.as_dict() for e in self._ring if e.ms is not None and start <= e.at < end]
+            # As the files would have them, so a span reads the same with or without a disk.
+            entries = [e.as_dict() for e in self._ring
+                       if e.ms is not None and start <= e.at < end and kept_on_disk(e.kind, e.path)]
             jobs = [j for j in self._ended if start <= (j.get("finished") or 0) < end]
         for r in entries:
             yield {"t": "req", **r}

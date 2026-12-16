@@ -10,7 +10,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from sbfsem_web.activity import ActivityDisk, ActivityLog, redact_query, request_kind
+from sbfsem_web.activity import ActivityDisk, ActivityLog, kept_on_disk, redact_query, request_kind
 from sbfsem_web.api import admin
 from sbfsem_web.auth import UserStore
 from sbfsem_web.jobs import MeshJobStore
@@ -415,3 +415,55 @@ def test_memory_only_when_the_days_are_zero(monkeypatch, tmp_path):
         client.get("/api/volumes")
         assert client.get("/api/admin/activity").json()["history"] == {"on": False}
     assert not (tmp_path / "activity").exists()
+
+
+def test_the_admins_own_polls_stay_in_memory_and_off_disk(tmp_path):
+    """The user's decision of 2026-12-15: they were 39% of production's lines."""
+    assert not kept_on_disk("poll", "/api/admin/activity")
+    assert not kept_on_disk("poll", "/api/admin/status")
+    assert kept_on_disk("poll", "/api/build"), "everyone's build-stamp poll is still written"
+    assert kept_on_disk("poll", "/api/mesh-jobs/abc")
+    assert kept_on_disk("api", "/api/admin/activity/history"), "an admin reading a past day is written"
+    assert kept_on_disk("api", "/api/admin/restart")
+
+    clock = Clock(T0)
+    log = ActivityLog(clock=clock)
+    log.attach(tmp_path)
+    try:
+        for path in ("/api/admin/activity", "/api/admin/status", "/api/build", "/api/admin/activity/history"):
+            e = log.begin("GET", path, "", "jkuchen", "user")
+            clock.t += 0.01
+            log.end(e, 200)
+        live = log.report(polls=True)
+        assert [r["path"] for r in live["recent"]] == [
+            "/api/admin/activity/history", "/api/build", "/api/admin/status", "/api/admin/activity"]
+        (person,) = live["people"]
+        assert (person["requests"], person["polls"]) == (1, 3)
+        deadline = time.time() + 5
+        while log._disk.written < 2 and time.time() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.1)
+        assert log._disk.written == 2
+        on_disk = [json.loads(line)["path"] for line in log.export(T0 - 60, T0 + 60)]
+        assert on_disk == ["/api/build", "/api/admin/activity/history"]
+        assert [r["path"] for r in log.history(T0 - 60, T0 + 60, polls=True)["recent"]] == [
+            "/api/admin/activity/history", "/api/build"]
+    finally:
+        log.detach()
+    # Read back after a restart: the counts from state.json still include them.
+    again = ActivityLog(clock=clock)
+    again.attach(tmp_path)
+    try:
+        (person,) = again.report()["people"]
+        assert (person["requests"], person["polls"]) == (1, 3)
+    finally:
+        again.detach()
+
+
+def test_a_span_reads_the_same_without_a_disk():
+    clock = Clock(T0)
+    log = ActivityLog(clock=clock)
+    for path in ("/api/admin/activity", "/api/volumes"):
+        e = log.begin("GET", path, "", "jkuchen", "user")
+        log.end(e, 200)
+    assert [r["path"] for r in log.history(T0 - 60, T0 + 60, polls=True)["recent"]] == ["/api/volumes"]

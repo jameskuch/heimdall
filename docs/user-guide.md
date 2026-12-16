@@ -5234,7 +5234,10 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   seen that day, the builds that ended that day, and the day's last 2,000 requests. *Last
   5 min* and *Waiting* are live only, so a past day shows —. *Save day .jsonl* downloads
   the day shown (today while Live) whole, polls included, a JSON line per request and per
-  build.
+  build. Since 2.97.1 an admin's own polls (this tab's *This server* and *Activity*, every
+  2 s while open) are live only: *Show polls* lists them while Live, the person's poll
+  count includes them, but they are not written to the files, so a past day and its
+  download leave them out. They were 39% of the lines on the files' first day.
 - **Correction log** (since 2.86.0) has a line for each copy of a cell loaded on the
   server that you may see, oldest first: the time this server corrected it (local; hover
   for UTC; a copy corrected before 2.86.0 shows —), its volume and cell, the correction and

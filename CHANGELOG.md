@@ -63,6 +63,13 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.97.1 — 2026-12-15
+
+### An admin's own polls are not written to the activity files
+
+- **The Settings tab's own polls are live only.** On production's first day of files (2.96.0), 262 of 667 lines, 39%, were the admin's Activity section asking `/api/admin/activity` every 2 s, and 105 more were This server's `/api/admin/status`: about 4.7 MB a day for the Activity poll alone, left open. The user decided on 2026-12-15 to keep them off disk. A `GET` poll of `/api/admin/*` (`status`, `activity`, `whoami`) is now kept in memory only (`activity.kept_on_disk`): *Show polls* still lists it while Live, and the person's poll count, saved in `state.json`, still includes it, but a past day and *Save day .jsonl* leave it out. A past span read from memory (no disk, `SBFSEM_ACTIVITY_DAYS=0`) leaves it out the same way. Everyone's build-stamp poll and a build's progress are still written, as are an admin's other requests: a past day asked, a download, a restart. Lines already written on 2026-12-16 UTC stay.
+- Checked: `tests/unit/test_activity.py` 18 (2 new: the admin's polls listed live and counted, not written, not in a past day or its download, and counted again after a restart; a span the same without a disk).
+
 ## 2.97.0 — 2026-12-15
 
 ### Fast, Recommended and Best by what a cell was annotated with, set by a site admin
