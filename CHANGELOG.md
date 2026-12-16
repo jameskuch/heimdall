@@ -4,7 +4,8 @@
 
 ### A browser check written for the old annotation defaults (2026-12-15)
 
-- `tools/check_app.py --only annodepth` held a Depth set by hand (one section, a typed 200 nm) to one draw pass, which only the old default *Through the surface* gives (`forceSinglePass` is set through the surface alone); since 2.87.0 the rings start depth tested and opaque, drawn in three.js's own passes, and 4 of its checks failed. They now ask for the same passes as the one-pixel default, as the check's own reason says ("a Depth set by hand costs what the default does"): 13 of 14 pass on c943 under the new defaults. The one left, a Render compare pane's rings edge-on not lifted (`lifted` false, 3,125 pixels), fails the same with the old defaults put back, so it is not from 2.87.0; not investigated. `--only locate` 6 of 6.
+- `tools/check_app.py --only annodepth` held a Depth set by hand (one section, a typed 200 nm) to one draw pass, which only the old default *Through the surface* gives (`forceSinglePass` is set through the surface alone); since 2.87.0 the rings start depth tested and opaque, drawn in three.js's own passes, and 4 of its checks failed. They now ask for the same passes as the one-pixel default, as the check's own reason says ("a Depth set by hand costs what the default does"): 13 of 14 pass on c943 under the new defaults. `--only locate` 6 of 6.
+- The one left asked a Render compare pane's rings for the least height a ribbon is lifted to (`lifted`), which they have not had since 2.63.0: a pane draws them as thin lines (`compare.js` `lines: true`, a `THREE.LineSegments`), one pixel at any zoom and from any side, with nothing to lift. It had failed since 2.63.0, with the old defaults as with the new. It now asks for lines that are drawn edge-on (3,125 pixels on 62 rows of the dark scheme's pane): `--only annodepth` 14 of 14.
 
 ### Two browser checks fixed (2026-12-12)
 

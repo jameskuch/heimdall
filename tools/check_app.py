@@ -202,8 +202,8 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
   and a light page: with Show annotations ticked, the page's Orthographic box and XZ1 button, the rings and
   outlines add pixels to the picture (each surface hidden for the count) from the least height; "one pixel" is
   the Depth set; "flat" adds none and says flat; "one pixel" puts it back; close in, "one section" and a typed
-  200 nm are drawn on the default's triangles in one pass, each taller edge-on than the last, the summary naming
-  the depth; a Render compare pane's annotations are drawn edge-on too.  ``--shots DIR`` writes the 3D view at
+  200 nm are drawn on the default's triangles in its passes, each taller edge-on than the last, the summary naming
+  the depth; a Render compare pane's annotations, thin lines since 2.63.0, are drawn edge-on too.  ``--shots DIR`` writes the 3D view at
   0.012 µm a pixel, rings yellow, default and flat, and at 0.01 µm a pixel at one section and 200 nm.
 * ``damaged`` -- Display → Mark damaged sections (2.43.0) on c1178 of NeitzInferiorMonkey: unticked on a fresh
   page, nothing asked and nothing drawn; ticked, the server lists the volume's damaged sections and c1178 crosses
@@ -5223,7 +5223,7 @@ RING_PIXELS = r"""((r, key) => {
     }
   }
   return { pixels, rows: rows.size, lifted: !!o.userData.lift, indices: o.geometry.index.count,
-           single: o.material.forceSinglePass,
+           single: o.material.forceSinglePass, lines: !!o.isLineSegments,
            umpp: +((r.camera.top - r.camera.bottom) / r.camera.zoom / r.container.clientHeight).toFixed(4) };
 })"""
 
@@ -5361,8 +5361,10 @@ def annodepth(c: Chrome, r: Report, ctx):
                 p.setViewpoint('xz1'); return true; }})()""")
             c.settle(2)
             pane = js(c, f"{RING_PIXELS}({COMPARE}.panes[0].renderer, '{ring_key}')")
-        r.check('a Render compare pane\'s annotations edge-on are drawn, from the least height',
-                bool(pane and pane['lifted'] and pane['pixels'] > 0), pane)
+        # Since 2.63.0 a pane draws them as thin lines (compare.js `lines: true`): one pixel at
+        # any zoom and from any side, with no ribbon to lift to a least height.
+        r.check('a Render compare pane\'s annotations edge-on are drawn, as lines one pixel wide',
+                bool(pane and pane['lines'] and pane['pixels'] > 0), pane)
 
 
 def locate(c: Chrome, r: Report, ctx):
