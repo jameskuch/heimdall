@@ -51,6 +51,7 @@ from sbfsem.service.dto import (
     CorrectionPullsDTO,
     DamagedSectionsDTO,
     DendriteDiameterDTO,
+    DensityDTO,
     DeviationMapDTO,
     EdgeDTO,
     FreshnessDTO,
@@ -2630,6 +2631,125 @@ def composition_cells_file(request: Request, fmt: str, body: CompositionCompareB
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return Response(content=content, media_type=_COMPOSITION_FILES[fmt], headers={
         "Content-Disposition": f'attachment; filename="composition-{body.side}-{len(body.cells)}-cells.{fmt}"'})
+
+
+# -- synapse density and direction -------------------------------------------
+_DENSITY_FILES = {
+    "csv": "text/csv; charset=utf-8",
+    "synapses.csv": "text/csv; charset=utf-8",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    **{f"{kind}.{ext}": media for kind in ("distance", "depth", "map", "polar")
+       for ext, media in (("png", "image/png"), ("pdf", "application/pdf"),
+                          ("svg", "image/svg+xml"))},
+}
+
+
+class DensityBody(CompositionBody):
+    """The composition's grouping, label map, groups and colors, the axon, and
+    the bins, map and direction of the density card."""
+
+    axon: str = Field("", max_length=1000, pattern=_AXON)
+    placement: str = Field("segment", pattern="^(annotation|segment)$")
+    step_um: float = Field(5.0, ge=0.5, le=100.0)
+    depth_step_pct: float = Field(5.0, ge=1.0, le=50.0)
+    map_bin_um: float = Field(5.0, ge=0.5, le=100.0)
+    map_smoothing: float = Field(1.0, ge=0.0, le=100.0)
+    map_group: str = Field("All synapses", max_length=200)
+    direction_from: str = Field("cell", pattern="^(cell|partner)$")
+    angle_bin_deg: float = Field(30.0, ge=5.0, le=90.0)
+    min_soma_um: float = Field(5.0, ge=0.0, le=50.0)
+    figures: bool = True
+
+    def options(self) -> dict:
+        checked = self.checked()
+        return {
+            **checked, "side": self.side, "axon": _axon(self.axon), "placement": self.placement,
+            "step_um": self.step_um, "depth_step_pct": self.depth_step_pct,
+            "direction_from": self.direction_from, "min_soma_um": self.min_soma_um,
+        }
+
+    def figure_options(self) -> dict:
+        return {"map_bin_um": self.map_bin_um, "map_smoothing": self.map_smoothing,
+                "map_group": self.map_group, "angle_bin_deg": self.angle_bin_deg}
+
+
+def _density_query(
+    side: str = Query("input", pattern="^(input|output|other)$"),
+    group_by: str = Query("class", pattern=_COMPOSITION_GROUPS),
+    ipl_method: str = Query("column", pattern=_IPL_METHODS),
+    axon: str = Query("", max_length=1000, pattern=_AXON),
+    placement: str = Query("segment", pattern="^(annotation|segment)$"),
+    step_um: float = Query(5.0, ge=0.5, le=100.0),
+    depth_step_pct: float = Query(5.0, ge=1.0, le=50.0),
+    map_bin_um: float = Query(5.0, ge=0.5, le=100.0),
+    map_smoothing: float = Query(1.0, ge=0.0, le=100.0),
+    map_group: str = Query("All synapses", max_length=200),
+    direction_from: str = Query("cell", pattern="^(cell|partner)$"),
+    angle_bin_deg: float = Query(30.0, ge=5.0, le=90.0),
+    min_soma_um: float = Query(5.0, ge=0.0, le=50.0),
+    figures: bool = True,
+) -> DensityBody:
+    return DensityBody(side=side, share="Share_pct", group_by=group_by, ipl_method=ipl_method, axon=axon,
+                       placement=placement, step_um=step_um, depth_step_pct=depth_step_pct,
+                       map_bin_um=map_bin_um, map_smoothing=map_smoothing, map_group=map_group,
+                       direction_from=direction_from, angle_bin_deg=angle_bin_deg,
+                       min_soma_um=min_soma_um, figures=figures)
+
+
+def _density_report(request: Request, source: str, neuron_id: int, body: DensityBody) -> DensityDTO:
+    options, figure = body.options(), body.figure_options()
+    return _composition_call(request, source, neuron_id, lambda svc, src: svc.density_report(
+        neuron_id, src, **options, **figure, figures=body.figures))
+
+
+def _density_download(request: Request, source: str, neuron_id: int, fmt: str,
+                      body: DensityBody) -> Response:
+    media = _DENSITY_FILES.get(fmt)
+    if media is None:
+        raise HTTPException(status_code=400, detail=f"format must be one of {sorted(_DENSITY_FILES)}")
+    options, figure = body.options(), body.figure_options()
+    content = _composition_call(request, source, neuron_id, lambda svc, src: svc.density_file(
+        neuron_id, src, fmt, **options, **figure))
+    src = _source(source)
+    # The volume travels with the ID (ground rule 11).
+    kind, _, ext = fmt.rpartition(".")
+    stem = f"{body.side}-density" + (f"-{kind}" if kind else "")
+    return Response(content=content, media_type=media, headers={
+        "Content-Disposition": f'attachment; filename="c{neuron_id}-{src}-{stem}.{ext}"'})
+
+
+@router.get("/neurons/{source}/{neuron_id}/density", response_model=DensityDTO)
+def density(request: Request, source: str, neuron_id: int,
+            body: DensityBody = Depends(_density_query)):
+    """Synapses per µm of dendritic cable on one side (``input``, ``output`` or
+    ``other``), by partner class, label, partner, synapse type or IPL stratum;
+    binned by path distance from the soma and by IPL depth; top-down maps of the
+    cable and the synapses; and each synapse's direction in the section plane
+    from the cell's soma or each loaded partner's, with the Rayleigh test.
+    ``axon`` lists where the axon starts: its cable and synapses are left out.
+    A label map, groups and colors go in the POST form of this route."""
+    return _density_report(request, source, neuron_id, body)
+
+
+@router.post("/neurons/{source}/{neuron_id}/density", response_model=DensityDTO)
+def density_named(request: Request, source: str, neuron_id: int, body: DensityBody):
+    """The GET route's answer, with a label map, a person's groups and colors."""
+    return _density_report(request, source, neuron_id, body)
+
+
+@router.get("/neurons/{source}/{neuron_id}/density.{fmt}")
+def density_file(request: Request, source: str, neuron_id: int, fmt: str,
+                 body: DensityBody = Depends(_density_query)):
+    """The density per group (``csv``), every synapse with its place and
+    direction (``synapses.csv``), every table (``xlsx``) or a figure
+    (``distance``, ``depth``, ``map`` or ``polar`` as ``.png``, ``.pdf`` or ``.svg``)."""
+    return _density_download(request, source, neuron_id, fmt, body)
+
+
+@router.post("/neurons/{source}/{neuron_id}/density.{fmt}")
+def density_named_file(request: Request, source: str, neuron_id: int, fmt: str, body: DensityBody):
+    """The GET file route's answer, with a label map, groups and colors."""
+    return _density_download(request, source, neuron_id, fmt, body)
 
 
 # -- connectivity (Graffinity) --------------------------------------------

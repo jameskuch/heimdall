@@ -1162,6 +1162,15 @@ export const api = {
   compositionCells: (body) => postJSON('/api/composition/cells', withCopies(body), 'comparing cells…'),
   compositionCellsFile: (fmt, body, filename) =>
     postDownload(`/api/composition/cells.${fmt}`, withCopies(body), filename),
+  /**
+   * Synapse density along the dendrites and each synapse's direction (density.js), by
+   * POST: the body carries the grouping, label map, groups, colors and the axon.
+   */
+  density: (source, id, body) =>
+    postJSON(`/api/neurons/${source}/${id}/density`, body, `synapse density of c${id}…`),
+  /** The tables (csv, synapses.csv, xlsx) or a figure (distance.svg, map.png, ...), saved as a download. */
+  densityFile: (source, id, fmt, body, filename) =>
+    postDownload(`/api/neurons/${source}/${id}/density.${fmt}`, body, filename),
   /** The cell's outputs onto a partner with an input from it nearby. */
   reciprocal: (source, id, radiusUm) =>
     getJSON(`/api/neurons/${source}/${id}/reciprocal-synapses${q({ search_radius_um: radiusUm })}`,

@@ -133,6 +133,11 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:partner-classes', 'sbfsem:composition'],
   },
   {
+    id: 'density-settings', label: 'Synapse density settings',
+    help: 'The Synapse density and direction card\'s choices: the side, grouping, bins, map and where directions are measured from',
+    keys: ['sbfsem:density'],
+  },
+  {
     id: 'axon-starts', label: 'Axon starts and Branches settings',
     help: 'Where you said each cell\'s axon starts (per volume and cell), left out of the Branches card and the Morphology card\'s field, and the Branches card\'s Sholl choices',
     keys: ['sbfsem:axon-starts', 'sbfsem:branches'],

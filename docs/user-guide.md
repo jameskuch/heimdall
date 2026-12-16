@@ -4621,6 +4621,7 @@ these are computed** under the card spells them all out. In short:
 | Unfinished branches | Cell-body annotations with at most one link that are not tagged Terminal in Viking. Off Edge ends count (the branch continues beyond what was traced); a stranded single annotation counts; synapse annotations never do |
 | Soma, soma volume | The largest annotation's major × minor diameters, and the volume of the soma's stack; see *Branches and field shape* below |
 | Primary dendrites, segments, branch order, Sholl peak | From the Branches card, the axon left out |
+| Synapses per 100 µm | The cell's inputs and outputs on its dendrites, each placed on the nearest link, per 100 µm of dendritic cable (the axon left out); the Loaded cells .csv gives them per µm. See *Synapse density and direction* below |
 
 All lengths follow the centerline as annotated: a broad process traced as
 large overlapping discs across several sections zigzags between their
@@ -5018,6 +5019,69 @@ any warnings (no first branch point found, for one).
 
 The API is `GET /api/neurons/{source}/{id}/synapse-distances` and
 `.../synapse-distances.{csv,xlsx,box.png,…}` ([api.md](api.md)).
+
+### Synapse density and direction
+
+Added in 2.97.0. How many synapses the cell has per µm of dendrite, by the
+Input composition card's groups, along the path from the soma, by IPL depth and
+seen from above; and which way each lies from a soma, with the Rayleigh test of
+whether the directions lean one way.
+
+- **Side** and **Group by** are the Input composition card's, with its label map
+  and your groups. By partner class, label or cell a synapse counts once per
+  partner (a contact); by synapse type or IPL stratum, once.
+- Each synapse is placed on the nearest link of the cell and counted **on the
+  soma**, **on the axon** (from where you say it starts on the Branches card) or
+  **on the dendrites**. The density is the dendrites' count over the dendritic
+  cable; **Per 100 µm, all cable** divides every synapse by all the cable.
+- **By distance** draws the dendritic cable in each bin of path distance from
+  the soma and each group's density there. **By depth** does the same by IPL
+  depth. A bin with less than 5 µm of dendrite has no density drawn (one synapse
+  on a micron of cable is a spike); the tables keep it.
+- **The map** shows the dendritic cable and one group's synapses from above, in
+  bins, smoothed as Patterson et al. (2020) did (Eilers and Goeman, λ = 1). The
+  bin size and the smoothing are under **Bins, map and direction settings**.
+- **Directions from this cell's soma**: each synapse's angle in the section
+  plane, 0° along +X and counterclockwise, a polar histogram per group with the
+  mean direction, and the Rayleigh test (n, mean angle, R, Z, p and the spread).
+  The **Dendritic cable** row is the dendrites' own directions: a field that is
+  not centered on the soma leans one way, and its synapses lean with it even when
+  they are spread evenly along it. Compare a group's angle and R with this row;
+  the polar figure draws it dashed.
+- **Directions from each partner's soma**: the angle from the presynaptic (or
+  postsynaptic) cell's soma to each contact, as Patterson et al. (2022) measured
+  starburst inputs onto a recursive monostratified ganglion cell. A partner must be
+  loaded (**Load N** loads the ones a row misses) and must have a soma: a piece of
+  a partner whose largest annotation is under 5 µm across is a fragment of
+  dendrite, and its contacts are left out. On c10912 (Inferior Monkey) the 41
+  starburst partners' contacts give n = 183 and p = 2.5 × 10⁻⁵, but only 7 of those
+  partners have a soma; their 88 contacts give a mean angle of 355.5°, R = 0.39,
+  p = 1 × 10⁻⁶.
+
+Downloads: the density table (.csv), every synapse with its group, region, path
+distance, IPL depth and angle (.csv), every table with the definitions (.xlsx),
+and each figure (.svg here; .png and .pdf from the API).
+
+In Python:
+
+```python
+from sbfsem.analysis import composition as cp
+from sbfsem.analysis import density as dn
+from sbfsem.analysis.branches import arbor
+from sbfsem.network.links import all_linked_neurons
+
+tree = arbor(neuron)                      # axon=[location_id, ...] to leave it out
+samples = dn.cable_samples(tree)
+places = dn.synapse_places(neuron, tree, placement="segment")
+inputs = cp.contacts(all_linked_neurons(neuron, client), side="input")
+keyed = dn.keyed_contacts(inputs, places, group_by="class")
+dn.density(keyed, dn.cable_totals(tree, samples), volume="Inferior Monkey", cell_id=neuron.id)
+dn.rayleigh(dn.directions(keyed, soma_xy=neuron.get_soma_xyz())["Angle_deg"])
+```
+
+`svc.density_report(...)` and `svc.density_file(...)` do it all in one call. The API is
+`GET`/`POST /api/neurons/{source}/{id}/density` and `.../density.{csv,xlsx,…}`
+([api.md](api.md)).
 
 ### Input composition
 

@@ -257,6 +257,13 @@ class Arbor:
     #: links left out and a process's first link starting where it leaves the soma.
     links: np.ndarray = field(default_factory=lambda: np.empty((0, 2, 3)), repr=False)
     link_axon: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=bool), repr=False)
+    #: Each of ``links``' two annotations (a process's first link: the soma's
+    #: first), and where along it from the first the link starts (0, or where
+    #: the process leaves the soma), for :mod:`sbfsem.analysis.density`.
+    link_nodes: np.ndarray = field(default_factory=lambda: np.empty((0, 2), dtype=np.int64), repr=False)
+    link_from: np.ndarray = field(default_factory=lambda: np.empty(0), repr=False)
+    #: The skeleton the tree was cut from (path lengths from the soma, the graph).
+    skeleton: object = field(default=None, repr=False, compare=False)
 
 
 def _exit_fraction(skeleton, outlines, soma_node: int, first: int) -> float:
@@ -450,9 +457,7 @@ def arbor(neuron, *, axon=(), soma_ratio: float = SOMA_RATIO,
     n_loops = int(reached_edges - (len(reached) - 1))
 
     # The links Sholl counts: none inside the soma, a process's first from its exit.
-    exit_point = {(u, v): xyz[u] + _exit_fraction(skeleton, outlines, u, v) * (xyz[v] - xyz[u])
-                  for u, v in roots}
-    link_rows, link_axon = [], []
+    link_rows, link_axon, link_nodes, link_from = [], [], [], []
     for a, b in skeleton.graph.edges():
         if a not in xyz or b not in xyz or a == b:
             continue
@@ -460,15 +465,16 @@ def arbor(neuron, *, axon=(), soma_ratio: float = SOMA_RATIO,
             continue
         if a in in_soma or b in in_soma:
             u, v = (a, b) if a in in_soma else (b, a)
-            p = exit_point.get((u, v))
-            if p is None:   # a link into the soma the tree reaches another way
-                f = _exit_fraction(skeleton, outlines, u, v)
-                p = xyz[u] + f * (xyz[v] - xyz[u])
-            link_rows.append((p, xyz[v]))
+            f = _exit_fraction(skeleton, outlines, u, v)
+            link_rows.append((xyz[u] + f * (xyz[v] - xyz[u]), xyz[v]))
             link_axon.append(v in axon_ids)
+            link_nodes.append((int(u), int(v)))
+            link_from.append(f)
             continue
         link_rows.append((xyz[a], xyz[b]))
         link_axon.append(a in axon_ids and b in axon_ids)
+        link_nodes.append((int(a), int(b)))
+        link_from.append(0.0)
     links = np.array(link_rows, dtype=float).reshape(-1, 2, 3)
 
     return Arbor(
@@ -477,6 +483,8 @@ def arbor(neuron, *, axon=(), soma_ratio: float = SOMA_RATIO,
         n_loops=max(n_loops, 0), axon_ids=frozenset(axon_ids), axon_starts=starts,
         axon_not_found=not_found, paths=paths, links=links,
         link_axon=np.array(link_axon, dtype=bool),
+        link_nodes=np.array(link_nodes, dtype=np.int64).reshape(-1, 2),
+        link_from=np.array(link_from, dtype=float), skeleton=skeleton,
     )
 
 

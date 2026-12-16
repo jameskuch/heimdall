@@ -63,6 +63,34 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.98.0 — 2026-12-15
+
+### Synapse density and direction
+
+- **The Analyses tab has a new card, Synapse density and direction.** It is the third analysis release of the plan of 2026-12-15 (A2 and A6, `docs/context/analysis-gaps-plan-2026-12-15.md`). Synapses are grouped as on the Input composition card (side, partner class, label, cell, synapse type, IPL stratum or your groups), each placed on the nearest link and counted on the soma, the axon (from where the Branches card says it starts) or the dendrites. The card shows:
+  - each group's density per 100 µm of dendrite, and per 100 µm of all the cable;
+  - the density by path distance from the soma and by IPL depth;
+  - the dendrites and one group's synapses seen from above, smoothed as Patterson et al. (2020) did (Eilers and Goeman, λ = 1);
+  - each synapse's direction in the section plane, from this cell's soma or from each partner's, as a polar histogram per group, with the Rayleigh test (n, mean angle, R, Z, p, spread).
+- **From the cell's own soma, the card gives the dendrites' own direction beside the synapses'.** A field that is not centered on its soma leans one way, and so do its synapses even when spread evenly along it. On c10912 (Inferior Monkey), all 537 inputs point to 66° with R 0.31 and p < 0.0001, and its dendrites point to 87° with R 0.31. The polar figure draws what an even spread would give, dashed.
+- **From each partner's soma, a partner must be loaded and must have a soma.** A row's **Load N** loads the partners it misses. A partner whose largest annotation is under 5 µm across is a piece of dendrite, and its contacts are left out. On c10912 (likely the recursive monostratified ganglion cell of Patterson et al. 2022), 7 of the 41 starburst partners have a soma (7.8 to 9.6 µm across, the other 34 at most 2.0 µm). Their 88 contacts give a mean angle of 355.5°, R 0.39, p = 1 × 10⁻⁶; all 41 together would give p = 2.5 × 10⁻⁵ from the fragments' centers.
+- **A bin with less than 5 µm of dendrite has no density drawn** in the distance and depth figures; the tables keep it.
+- **Downloads:** the density table (.csv); every synapse with its group, region, path distance, IPL depth and angle (.csv); every table with the definitions (.xlsx); and each figure (.svg; .png and .pdf from the API). The settings are kept in the browser (`sbfsem:density`, Settings → This browser).
+- **Morphology and Loaded cells add *Synapses per 100 µm*:** inputs and outputs on the dendrites, the axon left out. The Loaded cells .csv gives them per µm (`inputs_per_um_dendrite`, `outputs_per_um_dendrite`) beside `dendritic_cable_um`. `GET .../branches` carries the same three in its summary.
+- **Placing synapses on the nearest link is 15 times faster on a large cell.** Only the links that could be nearer than the nearest annotation are measured (c10912's 702 synapses: 1.16 s to 0.07 s). The placements are identical on six cells.
+- Server:
+  - `GET`/`POST /api/neurons/{source}/{id}/density`;
+  - `GET`/`POST .../density.{csv,synapses.csv,xlsx}` and `.../density.{distance,depth,map,polar}.{png,pdf,svg}`;
+  - a 400 for an angle bin that does not divide 360.
+
+  Library: `sbfsem.analysis.density`. `Arbor` gains `link_nodes`, `link_from` and `skeleton`.
+- Checked:
+  - `tests/unit/test_density.py` (new, 18): the cable, each region and the first path bin hand-worked on a small cell, contacts against synapses, the Rayleigh test against CircStat's formula, the cable's own direction, a partner with no soma;
+  - `tests/unit/test_web.py` +4: the routes, the files, partners without a soma, the 400s and 404;
+  - `tests/js/test_density.mjs` (new, 5);
+  - the card on c10912 in the browser.
+- `tools/check_app.py --only settings` listed the Settings tab's sections, and two were added since: Activity (2.94.0, open for an admin) and Render speeds (2.97.0). It now checks the rule instead (This server, Your settings and Activity open, the rest folded to a line): 24 of 24 with `--only analysis,settings`.
+
 ## 2.97.1 — 2026-12-15
 
 ### An admin's own polls are not written to the activity files

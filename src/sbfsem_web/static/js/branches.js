@@ -182,6 +182,9 @@ export function morphologyNumbers(body) {
     max_strahler: s.max_strahler ?? null, sholl_peak: s.sholl_peak ?? null,
     sholl_critical_radius_um: s.sholl_critical_radius_um ?? null,
     field_elongation: s.field_elongation ?? null,
+    dendritic_cable_um: s.dendritic_cable_um ?? null,
+    input_density_per_um: s.input_density_per_um ?? null,
+    output_density_per_um: s.output_density_per_um ?? null,
     axon: body?.axon ?? [],
   };
 }

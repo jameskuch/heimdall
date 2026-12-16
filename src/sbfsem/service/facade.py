@@ -43,6 +43,7 @@ from .. import progress
 from ..analysis import branches as branch_analysis
 from ..analysis import composition as composition_analysis
 from ..analysis import dendrite as dendrite_analysis
+from ..analysis import density as density_analysis
 from ..analysis import synapse as synapse_analysis
 from ..analysis import synapse_distance as distance_analysis
 from ..analysis.boundary import IPLBoundaries, load_ipl_boundaries, thickness_summary
@@ -169,6 +170,10 @@ from .dto import (
     DamagedSectionDTO,
     DamagedSectionsDTO,
     DendriteDiameterDTO,
+    DensityBinDTO,
+    DensityCableDTO,
+    DensityDTO,
+    DensityGroupDTO,
     DeviationAnnotationsDTO,
     DeviationBiasDTO,
     DeviationDTO,
@@ -206,6 +211,7 @@ from .dto import (
     NodeTableRowDTO,
     OutlineRuleDTO,
     PrimaryDendriteDTO,
+    RayleighDTO,
     ReciprocalDTO,
     ReciprocalPairDTO,
     RegistrationQualityDTO,
@@ -425,6 +431,12 @@ _IPL_METHOD_WORDS = {
     "column": "Along Z between the INL and GCL surfaces above and below (MATLAB's)",
     "normal": "Along the layers' normals",
 }
+
+
+def _check_angle_bin(degrees: float) -> None:
+    """A polar histogram's bin must divide the circle."""
+    if degrees <= 0 or abs(360.0 / degrees - round(360.0 / degrees)) > 1e-9:
+        raise ValueError(f"The angle bin must divide 360°, not {degrees:g}°: 10, 15, 20, 30, 45, 60 or 90")
 
 
 def _has_boundary(source) -> bool:
@@ -4770,7 +4782,29 @@ class SbfsemService:
             "field_elongation": field["elongation"],
         })
         synapse_fields = branch_analysis.synapse_fields(neuron, field["area_um2"] or None)
+        summary.update(self._dendrite_densities(neuron, tree))
         return neuron, tree, sholl, summary, field, synapse_fields
+
+    @staticmethod
+    def _dendrite_densities(neuron, tree) -> dict[str, float]:
+        """The dendritic cable, and the inputs and outputs on it per µm of it,
+        each synapse placed on the nearest link (the Morphology card's rows)."""
+        samples = density_analysis.cable_samples(tree)
+        cable = density_analysis.cable_totals(tree, samples)
+        places = density_analysis.synapse_places(neuron, tree, placement="segment")
+        kinds = ({int(r.ID): r.LocalName for r in neuron.synapses.itertuples(index=False)}
+                 if neuron.synapses is not None and not neuron.synapses.empty else {})
+        on = places[places["Region"] == "dendrite"]
+        sides = [composition_analysis.side_of(kinds[int(i)]) if int(i) in kinds else ""
+                 for i in on["SynapseID"]]
+        dendritic = cable["dendritic_um"]
+
+        def per_um(side: str) -> float:
+            n = sum(1 for x in sides if x == side)
+            return n / dendritic if dendritic > 0 else math.nan
+
+        return {"dendritic_cable_um": dendritic, "input_density_per_um": per_um("input"),
+                "output_density_per_um": per_um("output")}
 
     def branches(self, neuron_id: int, source, *, axon=(), sholl_step_um: float = 5.0,
                  sholl_mode: str = "plane", figures: bool = True,
@@ -4874,6 +4908,260 @@ class SbfsemService:
         title = f"c{neuron.id} {neuron.label or ''}".strip()
         fig = branch_analysis.branches_plot(tree, kind, sholl_table=sholl, field=field, title=title)
         return distance_analysis.figure_bytes(fig, figure_format)
+
+    def _density_parts(self, neuron_id: int, source, *, side: str = "input", group_by: str = "class",
+                       label_map=None, groups=None, ipl_method: str = "column", axon=(),
+                       placement: str = "segment", step_um: float = 5.0,
+                       depth_step_pct: float = 5.0, direction_from: str = "cell",
+                       min_soma_um: float = density_analysis.MIN_SOMA_UM,
+                       colors: dict[str, str] | None = None) -> dict:
+        """Everything :meth:`density_report` and :meth:`density_file` show:
+        the cable, each synapse's place, the density per group and per bin, and
+        each synapse's direction.  Partner somas come from the loaded partners
+        (in the same copy of the volume, so in the same frame); the rest are
+        listed as missing, and a partner whose largest annotation is under
+        ``min_soma_um`` across (a piece of dendrite, not a soma) as having none."""
+        if side not in composition_analysis.SIDES:
+            raise ValueError(f"side must be one of {sorted(composition_analysis.SIDES)}")
+        if direction_from not in density_analysis.DIRECTION_FROM:
+            raise ValueError(f"direction_from must be one of {sorted(density_analysis.DIRECTION_FROM)}")
+        neuron = self.neuron(neuron_id, source)
+        frames, _comps, _table, has_depth = self.composition_tables(
+            neuron_id, source, group_by=group_by, label_map=label_map, groups=groups,
+            ipl_method=ipl_method)
+        tree = branch_analysis.arbor(neuron, axon=[int(a) for a in axon or ()])
+        samples = density_analysis.cable_samples(tree)
+        cable = density_analysis.cable_totals(tree, samples)
+        places = density_analysis.synapse_places(neuron, tree, placement=placement)
+        keyed = density_analysis.keyed_contacts(frames[side], places, group_by=group_by)
+        table = density_analysis.density(keyed, cable, volume=str(neuron.source), cell_id=int(neuron.id))
+        named = [g for g, known in keyed.attrs["order"] if known]
+        bins = density_analysis.by_distance(keyed, samples, step_um=step_um, groups=named)
+        depth_bins = None
+        if has_depth and len(samples):
+            xyz = samples[["X_um", "Y_um", "Z_um"]].to_numpy(dtype=float)
+            sample_depth = np.asarray(self.boundaries(neuron.source).micron2ipl(xyz, ipl_method),
+                                      dtype=float) * 100.0
+            depth_bins = density_analysis.by_depth(keyed, samples, sample_depth,
+                                                   step_pct=depth_step_pct, groups=named)
+        partner_somas: dict[int, np.ndarray] = {}
+        missing: list[int] = []
+        no_soma: list[int] = []
+        partner_ids = sorted({int(p) for p in keyed["PartnerID"].dropna()}) if len(keyed) else []
+        warnings: list[str] = []
+        if direction_from == "partner":
+            for pid in partner_ids:
+                try:
+                    partner = self.neuron(pid, source)
+                except NeuronNotLoadedError:
+                    missing.append(pid)
+                    continue
+                xyz_soma = partner.get_soma_xyz()
+                if xyz_soma.size and density_analysis.soma_width_um(partner) >= min_soma_um:
+                    partner_somas[pid] = xyz_soma[:2]
+                else:
+                    no_soma.append(pid)
+        elif density_analysis.soma_width_um(neuron) < min_soma_um:
+            warnings.append(f"c{neuron.id}'s largest annotation is under {min_soma_um:g} µm across: "
+                            "it may have no soma to measure directions from")
+        directions = density_analysis.directions(
+            keyed, soma_xy=neuron.get_soma_xyz(), partner_somas=partner_somas,
+            direction_from=direction_from, volume=str(neuron.source), cell_id=int(neuron.id))
+        tests = density_analysis.direction_summary(directions, named)
+        cable_dir = (density_analysis.cable_direction(samples, neuron.get_soma_xyz())
+                     if direction_from == "cell" else None)
+        palette = composition_analysis.composition_colors(
+            table[table["Group"] != density_analysis.ALL], colors=colors, group_by=group_by)
+        return {"neuron": neuron, "tree": tree, "samples": samples, "cable": cable, "places": places,
+                "keyed": keyed, "table": table, "bins": bins, "depth_bins": depth_bins,
+                "directions": directions, "tests": tests, "cable_direction": cable_dir, "colors": palette,
+                "figure_groups": density_analysis._figure_groups(table, palette),
+                "partner_ids": partner_ids, "missing": missing, "no_soma": no_soma,
+                "warnings": warnings, "has_depth": has_depth}
+
+    @staticmethod
+    def _density_figure(parts: dict, kind: str, *, map_bin_um: float, map_smoothing: float,
+                        map_group: str, angle_bin_deg: float):
+        neuron = parts["neuron"]
+        side = composition_analysis.SIDES.get(parts["keyed"].attrs.get("side", ""), "").split(":")[0]
+        title = f"c{neuron.id} {neuron.label or ''} — {side}".strip()
+        colors, groups = parts["colors"], parts["figure_groups"]
+        if kind == "distance":
+            return density_analysis.binned_plot(parts["bins"], groups, colors, title=title)
+        if kind == "depth":
+            if parts["depth_bins"] is None:
+                raise ValueError(f"{neuron.source} has no IPL boundary markers, so no depth")
+            return density_analysis.binned_plot(parts["depth_bins"], groups, colors, axis="depth",
+                                                title=title)
+        if kind == "map":
+            maps = density_analysis.density_maps(parts["keyed"], parts["samples"], bin_um=map_bin_um,
+                                                 smoothing=map_smoothing, group=map_group)
+            return density_analysis.map_plot(maps, soma_xy=neuron.get_soma_xyz()[:2], title=title)
+        if kind == "polar":
+            frm = parts["directions"].attrs.get("direction_from", "cell")
+            where = "the cell's soma" if frm == "cell" else "each partner's soma"
+            return density_analysis.polar_plot(parts["directions"], parts["tests"], groups, colors,
+                                               bin_deg=angle_bin_deg, title=f"{title}, from {where}",
+                                               cable=parts["cable_direction"])
+        raise ValueError("figure must be distance, depth, map or polar")
+
+    def density_report(self, neuron_id: int, source, *, side: str = "input", group_by: str = "class",
+                       label_map=None, groups=None, colors=None, ipl_method: str = "column",
+                       axon=(), placement: str = "segment", step_um: float = 5.0,
+                       depth_step_pct: float = 5.0, map_bin_um: float = 5.0,
+                       map_smoothing: float = 1.0, map_group: str = density_analysis.ALL,
+                       direction_from: str = "cell", angle_bin_deg: float = 30.0,
+                       min_soma_um: float = density_analysis.MIN_SOMA_UM,
+                       figures: bool = True) -> DensityDTO:
+        """Synapse density along the dendrites, binned by path distance and IPL
+        depth, top-down maps and each synapse's direction from a soma with the
+        Rayleigh test (:mod:`sbfsem.analysis.density`), for the Analyses tab."""
+        import base64
+
+        _check_angle_bin(angle_bin_deg)
+        parts = self._density_parts(
+            neuron_id, source, side=side, group_by=group_by, label_map=label_map, groups=groups,
+            ipl_method=ipl_method, axon=axon, placement=placement, step_um=step_um,
+            depth_step_pct=depth_step_pct, direction_from=direction_from, min_soma_um=min_soma_um,
+            colors=colors)
+        neuron, tree, table, colors_of = parts["neuron"], parts["tree"], parts["table"], parts["colors"]
+        warnings: list[str] = list(parts["warnings"])
+        pngs = {"distance": "", "depth": "", "map": "", "polar": ""}
+        if figures:
+            for kind in pngs:
+                if kind == "depth" and parts["depth_bins"] is None:
+                    continue
+                try:
+                    fig = self._density_figure(parts, kind, map_bin_um=map_bin_um,
+                                               map_smoothing=map_smoothing, map_group=map_group,
+                                               angle_bin_deg=angle_bin_deg)
+                except ValueError as exc:
+                    warnings.append(str(exc))
+                    continue
+                pngs[kind] = base64.b64encode(distance_analysis.figure_bytes(fig, "png", dpi=110)).decode()
+
+        def bin_rows(frame) -> list[DensityBinDTO]:
+            if frame is None:
+                return []
+            return [DensityBinDTO(group=str(r.Group), start=float(r.From), end=float(r.To),
+                                  cable_um=float(r.Cable_um), count=int(r.Count), per_um=_finite(r.PerUm))
+                    for r in frame.itertuples(index=False)]
+
+        def color(name: str) -> str:
+            return "#222222" if name == density_analysis.ALL else colors_of.get(name, "")
+
+        keyed = parts["keyed"]
+        missing, no_soma = set(parts["missing"]), set(parts["no_soma"])
+
+        def partners_of(name: str, among: set[int]) -> list[int]:
+            rows = keyed if name == density_analysis.ALL or not len(keyed) else keyed[keyed["Group"] == name]
+            return sorted({int(p) for p in rows["PartnerID"].dropna()} & among) if len(rows) else []
+
+        return DensityDTO(
+            neuron_id=int(neuron.id), source=str(neuron.source), label=neuron.label or "",
+            side=side, group_by=group_by, unit=parts["keyed"].attrs.get("unit", "contact"),
+            placement=placement, direction_from=direction_from, step_um=float(step_um),
+            depth_step_pct=float(depth_step_pct), map_bin_um=float(map_bin_um),
+            map_smoothing=float(map_smoothing), map_group=map_group, angle_bin_deg=float(angle_bin_deg),
+            axon=list(tree.axon_starts), axon_not_found=list(tree.axon_not_found),
+            has_depth=bool(parts["has_depth"]),
+            cable=DensityCableDTO(**parts["cable"]),
+            groups=[DensityGroupDTO(
+                group=str(r.Group), identified=bool(r.Identified), count=int(r.Count),
+                dendrite=int(r.Dendrite), soma=int(r.Soma), axon=int(r.Axon), per_um=_finite(r.PerUm),
+                per_100um=_finite(r.Per100um), per_um_whole_cable=_finite(r.PerUmWholeCable),
+                color=color(str(r.Group)),
+            ) for r in table.itertuples(index=False)],
+            by_distance=bin_rows(parts["bins"]), by_depth=bin_rows(parts["depth_bins"]),
+            directions=[RayleighDTO(
+                group=str(r.Group), n=int(r.N), mean_angle_deg=_finite(r.MeanAngle_deg),
+                r=_finite(r.R), z=_finite(r.Z), p=_finite(r.P),
+                angular_deviation_deg=_finite(r.AngularDeviation_deg), color=color(str(r.Group)),
+                partners_missing=partners_of(str(r.Group), missing),
+                partners_without_soma=partners_of(str(r.Group), no_soma),
+            ) for r in parts["tests"].itertuples(index=False)],
+            n_partners=len(parts["partner_ids"]), partners_missing=list(parts["missing"]),
+            partners_without_soma=list(parts["no_soma"]), min_soma_um=float(min_soma_um),
+            cable_mean_angle_deg=_finite(parts["cable_direction"]["mean_deg"]) if parts["cable_direction"] else None,
+            cable_r=_finite(parts["cable_direction"]["r"]) if parts["cable_direction"] else None,
+            warnings=warnings,
+            distance_png=pngs["distance"], depth_png=pngs["depth"], map_png=pngs["map"],
+            polar_png=pngs["polar"],
+        )
+
+    def density_file(self, neuron_id: int, source, fmt: str, *, map_bin_um: float = 5.0,
+                     map_smoothing: float = 1.0, map_group: str = density_analysis.ALL,
+                     angle_bin_deg: float = 30.0, **options) -> bytes:
+        """The density per group (``csv``), every synapse with its place and
+        direction (``synapses.csv``), every table (``xlsx``) or a figure
+        (``distance``, ``depth``, ``map`` or ``polar`` as ``.png``, ``.pdf`` or ``.svg``)."""
+        _check_angle_bin(angle_bin_deg)
+        parts = self._density_parts(neuron_id, source, **options)
+        neuron = parts["neuron"]
+        if fmt == "csv":
+            return density_analysis.density_to_csv(parts["table"])
+        synapses = self._density_synapses(parts)
+        if fmt == "synapses.csv":
+            return density_analysis.synapses_to_csv(synapses)
+        if fmt == "xlsx":
+            from .. import __version__
+
+            frm = options.get("direction_from", "cell")
+            about = {
+                "Volume": neuron.source, "Cell": f"c{neuron.id}", "Label": str(neuron.label or ""),
+                "Made": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+                "SBFSEM-tools": __version__,
+                "Side": composition_analysis.SIDES.get(options.get("side", "input"), ""),
+                "Grouped by": composition_analysis.GROUPINGS.get(options.get("group_by", "class"), ""),
+                "Placement": options.get("placement", "segment"),
+                "Axon starts": ", ".join(str(a) for a in parts["tree"].axon_starts) or "none",
+                "Direction from": density_analysis.DIRECTION_FROM[frm],
+                "Partners not loaded": ", ".join(f"c{p}" for p in parts["missing"]) or "none",
+                "Partners with no soma": ", ".join(f"c{p}" for p in parts["no_soma"]) or "none",
+                **{f"Cable, {k.removesuffix('_um').replace('_', ' ')} (µm)": round(v, 3)
+                   for k, v in parts["cable"].items()},
+            }
+            tables = {"Density": parts["table"], "By distance": parts["bins"]}
+            if parts["depth_bins"] is not None:
+                tables["By depth"] = parts["depth_bins"]
+            tests = parts["tests"]
+            if parts["cable_direction"] is not None:
+                reference = parts["cable_direction"]
+                tests = pd.concat([tests, pd.DataFrame([{
+                    "Group": "Dendritic cable (reference, weighted by length)", "N": np.nan,
+                    "MeanAngle_deg": reference["mean_deg"], "R": reference["r"]}])], ignore_index=True)
+            tables["Rayleigh"] = tests
+            tables["Synapses"] = synapses
+            return density_analysis.density_to_xlsx(tables, about=about)
+        kind, _, figure_format = fmt.partition(".")
+        if kind not in ("distance", "depth", "map", "polar") or figure_format not in ("png", "pdf", "svg"):
+            raise ValueError("format must be csv, synapses.csv, xlsx, or distance/depth/map/polar "
+                             ".png, .pdf or .svg")
+        fig = self._density_figure(parts, kind, map_bin_um=map_bin_um, map_smoothing=map_smoothing,
+                                   map_group=map_group, angle_bin_deg=angle_bin_deg)
+        return distance_analysis.figure_bytes(fig, figure_format)
+
+    @staticmethod
+    def _density_synapses(parts: dict) -> pd.DataFrame:
+        """Every contact (synapse, when grouped by type or stratum) with its
+        group, place, depth and direction."""
+        keyed = parts["keyed"]
+        columns = ["Volume", "CellID", "Side", "Group", "SynapseID", "LocationID", "SynapseType",
+                   "PartnerID", "PartnerLabel", "PartnerClass", "Region", "PathDistance_um",
+                   "IPLDepth_pct", "X_um", "Y_um", "Z_um"]
+        out = keyed[[c for c in columns if c in keyed.columns]].copy()
+        angles = parts["directions"][["Group", "SynapseID", "PartnerID", "Angle_deg", "Distance2D_um"]]
+        if out.empty or angles.empty:
+            out["Angle_deg"] = np.nan
+            out["Distance2D_um"] = np.nan
+            return out
+        if parts["directions"].attrs.get("direction_from", "cell") == "cell":
+            out = out.merge(angles.drop(columns=["PartnerID"]).drop_duplicates(["Group", "SynapseID"]),
+                            on=["Group", "SynapseID"], how="left")
+        else:
+            out = out.merge(angles.drop_duplicates(["Group", "SynapseID", "PartnerID"]),
+                            on=["Group", "SynapseID", "PartnerID"], how="left")
+        return out
 
     def ie_ratio(self, neuron_id: int, source) -> IERatioDTO:
         return IERatioDTO(**synapse_analysis.ie_ratio(self.neuron(neuron_id, source)).as_dict())

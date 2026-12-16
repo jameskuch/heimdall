@@ -84,6 +84,7 @@ import { fillLinkedNeuronsCard, sortableHead, sortRows } from './linkedneurons.j
 import { fillSynapseDistanceCard } from './synapsedistance.js';
 import { fillCompositionCard } from './composition.js';
 import { axonParam, fillBranchesCard, morphologyNumbers, readAxon } from './branches.js';
+import { fillDensityCard } from './density.js';
 import { fillNetworkNumbersCard, fillReciprocalCard } from './connections.js';
 import {
   cellsToLoad, csvFilename, labelOptions, matchesCsv, nextSort, sortMatches, typeText, withLabel,
@@ -10290,6 +10291,13 @@ async function renderAnalyses() {
   // primary dendrites, and the shape of the dendritic and synapse fields, with
   // the axon left out where a person says it starts (2.95.0; the analysis
   // plan's A3, A7 and A8).
+  // The Synapse density card (below) is filled again when the axon changes here.
+  let densityCard = null;
+  const densityOptions = {
+    api, volumeName, iplMethod: currentIplMethod,
+    // Directions from the partners' somas need the partners loaded.
+    loadPartners: (ids) => loadCells(ids.map((id) => ({ source: record.source, id }))),
+  };
   const branchCard = card(`Branches and field shape — c${record.id} (${volumeName(record.source)})`,
     { name: 'an-branches', open: 'spacious' });
   branchCard.classList.add('wide');
@@ -10300,10 +10308,14 @@ async function renderAnalyses() {
       const chosen = renderer.selection;
       return chosen?.kind === 'annotation' && chosen.key === record.key ? chosen.locationId : null;
     },
-    // The Morphology card's field and branching leave the same axon out.
+    // The Morphology card's field and branching, and the density card, leave the same axon out.
     onAxonChange: () => {
       metricsCache.delete(record.key);
       fillMorphology().catch((error) => { if (!superseded()) fail(error); });
+      if (densityCard?.isConnected) {
+        fillDensityCard(densityCard, record, densityOptions)
+          .catch((error) => { if (!superseded()) fail(error); });
+      }
     },
   });
   if (superseded()) return;
@@ -10339,6 +10351,16 @@ async function renderAnalyses() {
       return chosen?.kind === 'annotation' && chosen.key === record.key ? chosen.locationId : null;
     },
   });
+  if (superseded()) return;
+
+  // Synapses per µm of dendrite, by group, path distance and IPL depth, the
+  // top-down maps, and each synapse's direction from a soma with the Rayleigh
+  // test (2.97.0; the analysis plan's A2 and A6).
+  densityCard = card(`Synapse density and direction — c${record.id} (${volumeName(record.source)})`,
+    { name: 'an-density', open: 'spacious' });
+  densityCard.classList.add('wide');
+  container.append(densityCard);
+  await fillDensityCard(densityCard, record, densityOptions);
   if (superseded()) return;
 
   // What the cell's inputs and outputs connect to, in counts and shares, by
@@ -10431,6 +10453,10 @@ const METRIC_ROWS = [
   { key: 'sholl_peak', label: 'Sholl peak', csv: 'sholl_peak',
     cell: (m) => (m.sholl_peak ? `${m.sholl_peak} at ${fmt(m.sholl_critical_radius_um)} µm` : '—'),
     help: `The most crossings of circles in the section plane 5 µm apart around the soma, and the radius where it is first reached. The Branches card draws the curve, and counts spheres or another step.${AXON_OUT}` },
+  { key: 'input_density_per_um', label: 'Synapses per 100 µm', csv: 'inputs_per_um_dendrite',
+    cell: (m) => (m.input_density_per_um == null ? '—'
+      : `${fmt(m.input_density_per_um * 100)} in · ${fmt(m.output_density_per_um * 100)} out`),
+    help: `Inputs and outputs placed on a dendrite (each on its nearest link), per 100 µm of dendritic cable: every link but the soma's own and the part of a process's first link inside the soma. The Synapse density card splits them by partner, type or depth and by distance from the soma.${AXON_OUT}` },
   { key: 'n_components', label: 'Fragments', csv: 'n_fragments',
     cell: (m) => String(m.n_components),
     help: 'Connected pieces of the annotation graph. More than one means Viking holds parts of this cell that are not linked to the rest: the lengths count every piece, but paths from the soma cannot reach them.' },
@@ -10461,6 +10487,8 @@ const METRIC_CSV_EXTRA = [
   ['extent_z_um', (m) => m.extent_um[2]],
   ['soma_minor_um', (m) => m.soma_minor_um], ['primary_diameter_um', (m) => m.primary_diameter_um],
   ['max_strahler', (m) => m.max_strahler], ['sholl_critical_radius_um', (m) => m.sholl_critical_radius_um],
+  ['outputs_per_um_dendrite', (m) => m.output_density_per_um],
+  ['dendritic_cable_um', (m) => m.dendritic_cable_um],
   ['axon_starts', (m) => (m.axon?.length ? m.axon.join(' ') : '')],
 ];
 

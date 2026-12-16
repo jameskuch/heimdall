@@ -194,6 +194,7 @@ web process grows by 97 MB for 0.5 s for 1.70 M triangles and 263 MB for
 | POST | `/api/stratification/export.xlsx` — the same chart's data as an Excel workbook (the same body; `statistics` and `annotations` are not read): a Summary sheet (a center and count column per cell by bin number, the statistics in percent, the settings) and a sheet per cell with every annotation's Location ID, section, X/Y/Z, radius, IPL depth (%), depth (µm) from the INL border and the IPL's thickness (µm) through it (since 2.31.0, both measured as `ipl_method` says), and whether it is counted or why not; the settings line, the Summary's settings and each sheet's title name the method |
 | GET | `/api/neurons/{source}/{id}/hull` — the dendritic field's convex hull in XY, its area, perimeter, equivalent diameter and moments ellipse (`major_um`, `minor_um`, `elongation`, `orientation_deg`); `?axon=` (Location IDs, commas) leaves the axon out (`n_left_out`, `axon_not_found`) |
 | GET | `/api/neurons/{source}/{id}/branches` — segments, orders, Sholl, the soma, primary dendrites and field shape (see *Branches* below) |
+| GET, POST | `/api/neurons/{source}/{id}/density` — synapses per µm of dendrite by group, distance and depth, the maps, and directions from a soma (see *Synapse density and direction* below) |
 | GET | `/api/neurons/{source}/{id}/morphometrics` — cable length (3-D and in-plane, total and dendritic), longest path from the soma, branch points, tips, fragments, extent; `?soma_fraction=0.8` |
 | GET | `/api/neurons/{source}/{id}/ie-ratio` — `ratio`, `inhibitory_fraction`, `n_excitatory`, `n_inhibitory`, and of those `n_inferred` (typed from the linked partner) and `n_assumed`; `n_untagged` postsynapses are in neither count |
 | GET | `/api/neurons/{source}/{id}/surface-area` |
@@ -404,6 +405,53 @@ The answer: `summary` (`n_segments`, `n_primary_dendrites`, `n_primary_stubs`,
 0.5 to 1.5 µm past the soma), `samples`, `annotations_in_window`, `segments`,
 `tips`, `cable_um`, `max_order`, `stub`, `axon`); `by_order`; `sholl`
 (`radius_um`, `intersections`). A number that cannot be had (a NaN) is `null`.
+
+The summary also carries `dendritic_cable_um`, `input_density_per_um` and
+`output_density_per_um` (2.97.0): the cell's inputs and outputs on its dendrites,
+each placed on the nearest link, over the dendritic cable (the axon left out).
+
+## Synapse density and direction
+
+| Method | Path |
+|---|---|
+| GET | `/api/neurons/{source}/{id}/density?side=input&group_by=class&ipl_method=&axon=&placement=segment&step_um=5&depth_step_pct=5&map_bin_um=5&map_smoothing=1&map_group=&direction_from=cell&angle_bin_deg=30&min_soma_um=5&figures=true` |
+| POST | `/api/neurons/{source}/{id}/density` (a JSON body: the same, and the composition's `label_map`, `groups` and `colors`) |
+| GET, POST | `/api/neurons/{source}/{id}/density.{fmt}`: `csv` (the density table), `synapses.csv` (each synapse's group, region, path distance, IPL depth and angle), `xlsx` (every table and the definitions), or `distance`, `depth`, `map` or `polar` as `.png`, `.pdf` or `.svg` |
+
+Synapses per µm of dendrite, and each synapse's direction from a soma
+(`sbfsem.analysis.density`, 2.97.0; the analysis plan's A2 and A6). Synapses are
+grouped as on the Input composition card (`side`, `group_by`, `label_map`,
+`groups`). A synapse is placed on the nearest link of the cell (`placement=segment`;
+`annotation` places it on the nearest annotation, the library's default) and counted
+on the soma, the axon (`axon`, as `/branches`) or the dendrites; the density is
+the dendrites' count over the dendritic cable. By partner class, label or cell it
+counts contacts (a synapse once per partner); by type or stratum, synapses.
+
+- `by_distance`: per `step_um` bin of path distance from the soma (along the
+  soma's shortest-path tree), the cable in the bin and each group's count and
+  per-µm density. Cable the tree does not reach is left out.
+- `by_depth`: the same per `depth_step_pct` bin of IPL depth (`ipl_method`);
+  `has_depth` is false for a volume with no IPL boundaries.
+- `map_png`: the dendritic cable and one group's synapses (`map_group`) in
+  `map_bin_um` bins seen from above, smoothed (Eilers and Goeman 2004, with
+  `map_smoothing` as λ; 0 is none); at most 400 bins a side.
+- `directions`: per group, the Rayleigh test of the angles (0° along +X,
+  counterclockwise): `n`, `mean_angle_deg`, `r`, `z`, `p` (CircStat's
+  approximation), `angular_deviation_deg`. `direction_from=cell` measures from the
+  cell's soma; `cable_mean_angle_deg` and `cable_r` are then the dendrites' own
+  directions, weighted by length: the synapses spread evenly along a field not
+  centered on the soma lean the same way, so compare the two.
+  `direction_from=partner` measures from each partner's soma, which needs the
+  partner loaded (`partners_missing`) and a soma at least `min_soma_um` across
+  (`partners_without_soma`: partner pieces that are only dendrite); each group
+  lists its own.
+- `angle_bin_deg` must divide 360 (a 400 otherwise).
+
+`cable` is `dendritic_um`, `axon_um`, `soma_um`, `whole_um` and `not_reached_um`;
+`groups` is `group`, `identified`, `count`, `dendrite`, `soma`, `axon`,
+`per_um`, `per_100um` and `per_um_whole_cable` (every synapse over every µm), with
+the `All synapses` row last. The downloads are named
+`c{id}-{source}-{side}-density[-kind].{ext}`.
 
 ## Input composition
 

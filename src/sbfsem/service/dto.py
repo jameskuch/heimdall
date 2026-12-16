@@ -1087,6 +1087,102 @@ class BranchesDTO(BaseModel):
     lengths_png: str = ""
 
 
+class DensityCableDTO(BaseModel):
+    """A cell's cable in µm, as :func:`sbfsem.analysis.density.cable_totals` splits it."""
+
+    dendritic_um: float
+    axon_um: float
+    soma_um: float
+    whole_um: float
+    not_reached_um: float
+
+
+class DensityGroupDTO(BaseModel):
+    """One group's synapses (or contacts) and their density on the dendrites."""
+
+    group: str
+    identified: bool
+    count: int
+    dendrite: int
+    soma: int
+    axon: int
+    per_um: float | None = None
+    per_100um: float | None = None
+    per_um_whole_cable: float | None = None
+    color: str = ""
+
+
+class DensityBinDTO(BaseModel):
+    """One bin of path distance (µm) or IPL depth (%): its cable, synapses and density."""
+
+    group: str
+    start: float
+    end: float
+    cable_um: float
+    count: int
+    per_um: float | None = None
+
+
+class RayleighDTO(BaseModel):
+    """The Rayleigh test on one group's directions."""
+
+    group: str
+    n: int
+    mean_angle_deg: float | None = None
+    r: float | None = None
+    z: float | None = None
+    p: float | None = None
+    angular_deviation_deg: float | None = None
+    color: str = ""
+    #: From partners' somas: this group's partners not loaded, and those with no soma.
+    partners_missing: list[int] = Field(default_factory=list)
+    partners_without_soma: list[int] = Field(default_factory=list)
+
+
+class DensityDTO(BaseModel):
+    """Synapse density along the dendrites and each synapse's direction from a
+    soma (:mod:`sbfsem.analysis.density`)."""
+
+    neuron_id: int
+    source: str
+    label: str = ""
+    side: str
+    group_by: str
+    #: ``contact`` or ``synapse``: what a group's count counts.
+    unit: str
+    placement: str
+    direction_from: str
+    step_um: float
+    depth_step_pct: float
+    map_bin_um: float
+    map_smoothing: float
+    map_group: str
+    angle_bin_deg: float
+    axon: list[int] = Field(default_factory=list)
+    axon_not_found: list[int] = Field(default_factory=list)
+    has_depth: bool = False
+    cable: DensityCableDTO
+    groups: list[DensityGroupDTO] = Field(default_factory=list)
+    by_distance: list[DensityBinDTO] = Field(default_factory=list)
+    by_depth: list[DensityBinDTO] = Field(default_factory=list)
+    directions: list[RayleighDTO] = Field(default_factory=list)
+    #: From partners' somas: how many partners, and those not loaded (no soma to measure from).
+    n_partners: int = 0
+    partners_missing: list[int] = Field(default_factory=list)
+    #: Loaded partners whose largest annotation is under ``min_soma_um`` across.
+    partners_without_soma: list[int] = Field(default_factory=list)
+    min_soma_um: float = 5.0
+    #: From the cell's soma: the dendrites' own direction (length-weighted), the reference.
+    cable_mean_angle_deg: float | None = None
+    cable_r: float | None = None
+    warnings: list[str] = Field(default_factory=list)
+    #: base64 PNGs, when asked for.
+    distance_png: str = ""
+    depth_png: str = ""
+    map_png: str = ""
+    polar_png: str = ""
+
+
 class ClosedCurveDTO(BaseModel):
     """One splined closed-curve outline (a cone pedicle, a soma section, ...)."""
 

@@ -5,6 +5,7 @@ import io
 import json
 import time
 
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -1895,3 +1896,89 @@ def test_branches_downloads(client):
     assert svg.headers["content-type"].startswith("image/svg+xml")
     assert client.get("/api/neurons/i/943/branches.box.png").status_code == 400
     assert client.get("/api/neurons/i/1/branches").status_code == 404
+
+
+def test_density_endpoint(client, faked_viking):
+    reply = client.get("/api/neurons/i/943/density")
+    assert reply.status_code == 200, reply.text
+    body = reply.json()
+    assert body["neuron_id"] == 943 and body["source"] == "NeitzInferiorMonkey"
+    assert body["side"] == "input" and body["group_by"] == "class" and body["unit"] == "contact"
+    cable = body["cable"]
+    assert cable["whole_um"] == pytest.approx(cable["dendritic_um"] + cable["axon_um"] + cable["soma_um"])
+    every = body["groups"][-1]
+    assert every["group"] == "All synapses"
+    assert every["count"] == every["dendrite"] + every["soma"] + every["axon"]
+    assert every["per_um"] == pytest.approx(every["dendrite"] / cable["dendritic_um"])
+    near = [b for b in body["by_distance"] if b["group"] == "All synapses"]
+    assert sum(b["count"] for b in near) <= every["dendrite"]
+    assert body["directions"][-1]["group"] == "All synapses"
+    assert body["distance_png"] and body["map_png"] and body["polar_png"]
+    # The morphology card's numbers come with the branches.
+    summary = client.get("/api/neurons/i/943/branches?figures=false&tables=false").json()["summary"]
+    assert summary["dendritic_cable_um"] == pytest.approx(cable["dendritic_um"])
+    assert summary["input_density_per_um"] == pytest.approx(
+        every["dendrite"] / cable["dendritic_um"], rel=1e-6) or every["count"] == 0
+
+
+def test_density_by_type_from_partners_and_with_the_axon_left_out(client, faked_viking):
+    by_type = client.get("/api/neurons/i/943/density?group_by=type&side=output&figures=false").json()
+    assert by_type["unit"] == "synapse" and by_type["side"] == "output"
+    # Nothing else is loaded, so no partner has a soma to measure from.
+    partners = client.get("/api/neurons/i/943/density?direction_from=partner&figures=false").json()
+    assert partners["direction_from"] == "partner"
+    assert len(partners["partners_missing"]) == partners["n_partners"]
+    assert partners["directions"][-1]["n"] == 0
+    branches = client.get("/api/neurons/i/943/branches?figures=false").json()
+    start = max(branches["primaries"], key=lambda p: p["cable_um"])["first_location_id"]
+    whole = client.get("/api/neurons/i/943/density?figures=false").json()
+    without = client.get(f"/api/neurons/i/943/density?figures=false&axon={start}").json()
+    assert without["axon"] == [start]
+    assert without["cable"]["axon_um"] > 0
+    assert without["cable"]["dendritic_um"] == pytest.approx(
+        whole["cable"]["dendritic_um"] - without["cable"]["axon_um"])
+    assert client.get("/api/neurons/i/943/density?angle_bin_deg=25").status_code == 400
+    assert client.get("/api/neurons/i/943/density?side=sideways").status_code == 422
+    assert client.get("/api/neurons/i/1/density").status_code == 404
+
+
+def test_density_downloads(client, faked_viking):
+    csv = client.get("/api/neurons/i/943/density.csv")
+    assert csv.status_code == 200
+    assert 'filename="c943-NeitzInferiorMonkey-input-density.csv"' in csv.headers["content-disposition"]
+    assert csv.text.startswith("Volume,CellID,Side,Group")
+    rows = client.get("/api/neurons/i/943/density.synapses.csv")
+    assert 'input-density-synapses.csv"' in rows.headers["content-disposition"]
+    assert "Angle_deg" in rows.text.splitlines()[0]
+    book = client.post("/api/neurons/i/943/density.xlsx",
+                       json={"side": "output", "group_by": "label", "label_map": {"x": "GC"}})
+    assert book.status_code == 200
+    sheets = pd.read_excel(io.BytesIO(book.content), sheet_name=None)
+    assert {"Density", "By distance", "Rayleigh", "Synapses", "About"} <= set(sheets)
+    for kind in ("distance", "map", "polar"):
+        figure = client.get(f"/api/neurons/i/943/density.{kind}.svg")
+        assert figure.status_code == 200 and figure.content.lstrip().startswith(b"<?xml")
+    assert client.get("/api/neurons/i/943/density.bogus").status_code == 400
+
+
+def test_density_from_partners_leaves_out_those_with_no_soma(client, faked_viking):
+    svc = client.app.state.service
+    partners = client.get("/api/neurons/i/943/density?direction_from=partner&figures=false").json()
+    if not partners["n_partners"]:
+        pytest.skip("the faked links name no partner")
+    pid = partners["partners_missing"][0]
+    # A partner loaded as one thin annotation: a piece of dendrite.
+    piece = pd.DataFrame([(1, pid, 10.0, 10.0, 100, 0.5)],
+                         columns=["ID", "ParentID", "VolumeX", "VolumeY", "Z", "Radius"])
+    piece["X"], piece["Y"] = piece["VolumeX"], piece["VolumeY"]
+    from sbfsem.core.structure import Neuron
+    svc.add_neuron(Neuron(pid, "i", nodes=piece, edges=pd.DataFrame(columns=["ID", "A", "B"]),
+                          volume_scale=(5.0, 5.0, 90.0)))
+    try:
+        again = client.get("/api/neurons/i/943/density?direction_from=partner&figures=false").json()
+        assert pid in again["partners_without_soma"] and pid not in again["partners_missing"]
+        wide = client.get("/api/neurons/i/943/density?direction_from=partner&figures=false"
+                          "&min_soma_um=0").json()
+        assert pid not in wide["partners_without_soma"]
+    finally:
+        svc.unload_neuron(pid, "i")

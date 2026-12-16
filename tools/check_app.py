@@ -4596,9 +4596,14 @@ def settings(c: Chrome, r: Report, ctx):
     sections = js(c, """[...document.querySelectorAll('#settings-panel .settings-section')].map((s) => ({
         name: s.dataset.drawer, open: s.classList.contains('open'),
         summary: s.querySelector('.drawer-summary').textContent }))""")
-    r.check('at 1440 x 900 (Regular) This server and Your settings are open, the rest folded to a line',
-            [(x['name'], x['open']) for x in sections] == [('settings-server', True), ('settings-you', True),
-             ('settings-browser', False), ('settings-volumes', False), ('settings-correction-log', False)]
+    # The rule, not a list, so a new section needs no change here: This server and Your settings
+    # open, Activity (2.94.0, an admin's; an open server makes everyone one) open, the rest folded.
+    meant = {'settings-server', 'settings-you', 'settings-activity'}
+    r.check('at 1440 x 900 (Regular) This server and Your settings are open, the rest folded to a line, '
+            'and an admin\'s Activity open',
+            [x['name'] for x in sections[:2]] == ['settings-server', 'settings-you']
+            and {'settings-browser', 'settings-volumes', 'settings-activity'} <= {x['name'] for x in sections}
+            and all(x['open'] == (x['name'] in meant) for x in sections)
             and all(x['summary'] for x in sections if not x['open']), sections)
     account = js(c, "document.getElementById('settings-account').textContent")
     r.check('Your settings say who is signed in (an open server: nobody, sign-in off), no Sign out',
