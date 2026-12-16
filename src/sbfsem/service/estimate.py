@@ -588,6 +588,31 @@ class CostEstimator:
             while len(self._seen) > self.CELLS_KEPT:
                 self._seen.popitem(last=False)
 
+    def known_build_mb(self, neuron: Neuron, options: dict, *,
+                       memory_limit_mb: float) -> float | None:
+        """The build's peak (the answer's ``peak_mb``) when this copy of the cell is
+        already counted for good and nothing need be rasterized to answer, else
+        ``None``.  For the build gate, which prices a job as it is submitted and
+        must not wait on a raster (2.107.1: a cell traced from a segmentation is
+        priced by its surface, ``SbfsemService.estimate_peak_mb``).  A Hybrid of a
+        cell with discs is never answered here: its price is the gate's own."""
+        method = str(options.get("method", "cylinder"))
+        if method not in CURVE_METHODS:
+            return None
+        with self._lock:
+            cell = self._cells.get(self._cell_key(neuron, method == "closedcurve"))
+        if cell is None or not cell.reference_made or not cell.snapshot():
+            return None
+        if method == "hybrid":
+            nodes = neuron.get_cell_nodes()
+            if "TypeCode" not in nodes.columns or bool((nodes["TypeCode"] == 1).any()):
+                return None
+        answer = self.estimate(neuron, options, memory_limit_mb=memory_limit_mb)
+        if (not answer.get("applies") or answer.get("empty") or answer.get("pending")
+                or answer.get("approximate") or answer.get("peak_mb") is None):
+            return None
+        return float(answer["peak_mb"])
+
     def _cell(self, neuron: Neuron, discs: bool) -> _Cell:
         key = self._cell_key(neuron, discs)
         with self._lock:

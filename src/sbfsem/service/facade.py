@@ -801,6 +801,20 @@ def requested_copy(tag: str | None):
 #: to 0.18 um, 2026-10-15), and 29 to 38 on c2628 at 0.05 to 0.025 um
 #: (2026-10-16); it was 16 when the raster was the whole box.
 CURVE_BYTES_PER_VOXEL = 50.0
+#: A Closed curve or Hybrid build of a cell traced from a segmentation (webKnossos)
+#: is priced at this many times the build peak its render estimate says, once the
+#: estimate has counted the cell (2.107.1): its outlines fill a few percent of
+#: their box, so the raster's ``CURVE_BYTES_PER_VOXEL`` priced it 2 to 3.75 times
+#: what it took.  Measured 2026-12-16 on this Mac, the process's peak with the
+#: loaded cell in it, against the estimate: c5163688 at 0.1 um 2,768 MB (estimate
+#: 2,673, 0.97; the raster 10,262), with Join bodies 5 um 4,624 (4,667, 1.01;
+#: 17,340), at 0.2 um 1,167 (1.08), with Join bodies 1,792 (1.23), Smooth outlines
+#: 0.25 um 1,890 (1.21), no Outline blur 1,593 (1.05), at 0.3 um 868 (1.11);
+#: c8605791 at 0.1 um 652 (1.23), at 0.05 um 1,150 (1.14), with both 2,602 (1.16).
+#: The estimate is held up to 4.5 % short on triangles, so the least of these (0.97)
+#: is 1.16 times its build at this margin.  The lesser of the two prices is taken:
+#: a small cell's raster may weigh less than the surface model's 450 MB start.
+TRACED_PRICE_MARGIN = 1.2
 #: ``build_curve_volume``'s own ceiling on the raster's tiles.
 CURVE_MAX_VOXELS = 300_000_000
 #: The most a closed-curve build reaches under ``build_curve_volume``'s
@@ -2208,6 +2222,25 @@ class SbfsemService:
     #: triangles) stand in for the raster's count and a one-field Hybrid's plan:
     #: the render estimate prices pixels it has not rastered with this same price
     #: (``CostEstimator``), and given the plan's numbers it is the gate's to the MB.
+    def _traced_build_mb(self, neuron: Neuron, method: str,
+                         options: Mapping[str, Any] | None, pixel_size_um: float) -> float | None:
+        """A Closed curve or Hybrid build of a cell traced from a segmentation, priced
+        ``TRACED_PRICE_MARGIN`` over the build peak its render estimate says, when the
+        estimate has counted this copy of the cell and needs no raster to answer;
+        ``None`` otherwise, and the raster's price stands (a job is priced as it is
+        submitted, and never waits on a raster for it)."""
+        if _traced_um(neuron) is None:
+            return None
+        opts = {**dict(options or {}), "method": canonical_method(method),
+                "pixel_size_um": float(pixel_size_um)}
+        try:
+            peak = self._estimator.known_build_mb(neuron, opts,
+                                                  memory_limit_mb=BUILD_BUDGET_MB or 9000.0)
+        except Exception:  # noqa: BLE001 - the raster's price stands
+            log.warning("c%s: no traced price from the estimate", neuron.id, exc_info=True)
+            return None
+        return None if peak is None else TRACED_PRICE_MARGIN * peak
+
     def estimate_peak_mb(self, neuron_id: int, source, *, method: str = "cylinder",
                          pixel_size_um: float = 0.05, pathway: str = "original",
                          meshlab: str = "none", meshlab_depth: int = 9,
@@ -2273,6 +2306,14 @@ class SbfsemService:
                 # (``CURVE_TIE_BYTES_PER_VOXEL``); only Closed curve joins them.
                 if curves and float((curve_options or {}).get("curve_tie_um") or 0.0) > 0:
                     estimate += min(voxels * CURVE_TIE_BYTES_PER_VOXEL * blur / 1e6, CURVE_TIE_MAX_MB)
+                # A cell traced from a segmentation draws far fewer triangles than its
+                # raster's voxels suggest: priced by its surface once its estimate knows
+                # it, when that is less (a small cell's raster price may be less than
+                # the surface model's 450 MB start; it is never raised).
+                traced = (self._traced_build_mb(neuron, method, curve_options, pixel_size_um)
+                          if voxels > 0 else None)
+                if traced is not None:
+                    estimate = min(estimate, traced)
             if "TypeCode" in cells.columns:
                 n = int((cells["TypeCode"] == 1).sum())
         # What the outline half holds, the raster and the surface made of it: a

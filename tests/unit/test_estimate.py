@@ -316,6 +316,93 @@ def test_the_build_gate_prices_outline_blur_under_closed_curve_alone(service):
     assert gate("hybrid", curve_blur="none") == gate("hybrid")
 
 
+def _as_traced(monkeypatch):
+    """The fixture cell read as a cell traced from a segmentation at 40 nm."""
+    from sbfsem.service import facade
+
+    monkeypatch.setattr(estimate, "traced_um", lambda neuron: 0.04)
+    monkeypatch.setattr(facade, "_traced_um", lambda neuron: 0.04)
+
+
+def test_the_build_gate_prices_a_traced_cell_by_its_surface_once_its_estimate_knows_it(
+        monkeypatch):
+    """2.107.1: a webKnossos cell's outlines fill a few percent of their box, and the
+    raster's 50 bytes a voxel priced c5163688 at 0.1 um at 10,262 MB (alone, past the
+    9,000 builds get) where it peaked at 2,768; with Join bodies 5 um 17,340 against
+    4,624.  Once its estimate has counted it, the gate prices its surface instead."""
+    from sbfsem.service.facade import TRACED_PRICE_MARGIN
+
+    svc = SbfsemService(offline=True)
+    svc.add_neuron(read_legacy_json(FIXTURE))
+    try:
+        options = {"curve_tie_um": 5.0}
+
+        def gate(pixel=0.02, **more):
+            return svc.estimate_peak_mb(CELL, SOURCE, method="closedcurve", pixel_size_um=pixel,
+                                        curve_options={**options, **more})
+
+        small_cell = gate()
+        _as_traced(monkeypatch)
+        made = _counting_rasters(monkeypatch)
+        answer = _estimate(svc, 0.02, **options)
+        assert len(made) == 2, made     # the estimate's reference and its detail
+        made.clear()
+        # This small, dense cell's raster weighs less than its surface model: never raised.
+        assert small_cell < TRACED_PRICE_MARGIN * answer["peak_mb"]
+        assert gate() == small_cell
+        # A sparse one's raster weighs more (c5163688: 50 bytes a voxel, 10,262 MB at
+        # 0.1 um against a 2,768 MB peak), as this one's does at a thousand times the rate.
+        from sbfsem.service import facade
+
+        monkeypatch.setattr(facade, "CURVE_BYTES_PER_VOXEL", 1000 * facade.CURVE_BYTES_PER_VOXEL)
+        fresh = SbfsemService(offline=True)
+        fresh.add_neuron(read_legacy_json(FIXTURE))
+        try:
+            sparse = fresh.estimate_peak_mb(CELL, SOURCE, method="closedcurve", pixel_size_um=0.02,
+                                            curve_options=options)
+            assert sparse > TRACED_PRICE_MARGIN * answer["peak_mb"]
+            assert made == [], "before any estimate: the raster's price, and no raster made"
+        finally:
+            fresh.close()
+        made.clear()
+        assert gate() == pytest.approx(TRACED_PRICE_MARGIN * answer["peak_mb"], abs=0.5)
+        assert gate() < sparse
+        # Joins and the smoothing priced as the estimate prices them, at any pixel.
+        plain = _estimate(svc, 0.05)
+        assert gate(0.05, curve_tie_um=0.0) == pytest.approx(TRACED_PRICE_MARGIN * plain["peak_mb"], abs=0.5)
+        assert gate(0.05) > gate(0.05, curve_tie_um=0.0)
+        smooth = _estimate(svc, 0.05, curve_avg_paths=0.25, **options)
+        assert gate(0.05, curve_avg_paths=0.25) == pytest.approx(
+            TRACED_PRICE_MARGIN * smooth["peak_mb"], abs=0.5)
+        # A Hybrid of it draws its outlines alone, and is priced the same way once known.
+        hybrid = svc.render_estimate(CELL, SOURCE, memory_limit_mb=9000.0, method="hybrid",
+                                     pixel_size_um=0.05)
+        made.clear()
+        assert svc.estimate_peak_mb(CELL, SOURCE, method="hybrid", pixel_size_um=0.05,
+                                    curve_options={}) == pytest.approx(
+            TRACED_PRICE_MARGIN * hybrid["peak_mb"], abs=0.5)
+        assert made == [], "the gate never rasterizes"
+    finally:
+        svc.close()
+
+
+def test_a_viking_cell_and_a_refused_raster_keep_the_gates_price(service, monkeypatch):
+    from sbfsem.service import facade
+
+    def gate():
+        return service.estimate_peak_mb(CELL, SOURCE, method="closedcurve", pixel_size_um=0.02,
+                                        curve_options={"curve_tie_um": 5.0})
+
+    before = gate()
+    _estimate(service, 0.02, curve_tie_um=5.0)
+    assert gate() == before, "a Viking cell is priced by its raster"
+    # A raster past the limit is refused before anything is allocated: it weighs its start.
+    monkeypatch.setattr(facade, "CURVE_MAX_VOXELS", 1)
+    refused = gate()
+    _as_traced(monkeypatch)
+    assert gate() == refused
+
+
 def test_other_methods_get_only_the_build_gates_memory(service):
     answer = _estimate(service, 0.05, method="cylinder")
     assert answer["applies"] is False

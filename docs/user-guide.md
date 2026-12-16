@@ -147,6 +147,14 @@ Viking (Find, Update from Viking, the network, who annotated it, synapses) is no
 offered for such a cell or answers that the volume has none. Its microns are the
 dataset's voxels times its voxel size, as Viking's are.
 
+The cost chip counts what such a cell's tracing resolves (2.105.0): a finer size
+shows more of each 40 nm outline, and the chip says so, within about 5 % of the
+triangles built. Once the chip has counted a cell, the server's build queue
+weighs a Closed curve or Hybrid build of it by that surface too (2.107.1), not by
+the box its outlines span: the largest, c5163688, at 0.1 µm with Join bodies 5 µm
+is weighed 5.6 GB, not 17.3 GB, for a peak of 4.6 GB, so it builds beside others
+instead of alone.
+
 ### Cells edited in Viking
 
 Annotations are cached on the server so a cell loads in a fraction of a
@@ -2094,7 +2102,9 @@ What to read in it:
   gaps: c1178 at 0.1 µm (5 ties) about nothing, c2628 at 0.1 µm (397 ties) 2.5 s;
   and memory, because the first contour is kept for the second pass (c2628 at 0.1
   µm 741 → 1,259 MB, at 0.025 µm, 11 million triangles, 3,231 → 5,835 MB). The
-  build gate prices it at 35 bytes a voxel of the raster.
+  build gate prices it at 35 bytes a voxel of the raster; a cell traced from a
+  segmentation, once its cost chip has counted it, at 260 bytes a triangle of the
+  surface the chip expects (2.107.1).
 - **The inner sheet of a cavity is not a body.** c2628 at 0.1 µm keeps 8 of them,
   8 to 128 triangles each, inside the cell; the measure tool counts the one more than
   0.3 µm from the outer sheet as a second body.

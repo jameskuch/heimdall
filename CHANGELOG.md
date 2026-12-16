@@ -67,6 +67,25 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.107.1 — 2026-12-16
+
+### The build queue weighs a webKnossos cell's Closed curve build by its surface
+
+- **The queue weighed a Closed curve build at 50 bytes a voxel of its raster, and a webKnossos cell's outlines fill only a few percent of their box.** So it charged these builds 2 to 3.75 times what they take. The largest cell, c5163688, at 0.1 µm was weighed 10,262 MB, past the 9,000 MB builds get, so it ran alone; it peaked at 2,768 MB. With Join bodies 5 µm, where the viewer starts, it was weighed 17,340 MB for a 4,624 MB peak. The user's yes of 2026-12-16, after 2.105.0 measured it.
+- **Now, once the cell's render estimate has counted it, a Closed curve or Hybrid build of a cell traced from a segmentation is weighed at 1.2 times the build peak that estimate gives** (`SbfsemService._traced_build_mb`, `CostEstimator.known_build_mb`). Join bodies, Smooth outlines and Outline blur are priced as the estimate prices them. The lesser of this and the raster's price is taken: a small cell's raster may weigh less than the surface model's 450 MB start, and no price goes up. The queue never rasterizes to price a job: until the estimate has counted the cell (the cost chip asks for it, and its 0.1 µm reference follows in the background, 6.7 s for c8605791 on this Mac), the raster's price stands. Viking cells are unchanged.
+- **Measured on this Mac**, each the process's peak with the loaded cell in it. The estimate ran 0.97 to 1.23 times the real peak; at 1.2 times it, the least is 1.16 times its build:
+
+  | Build | Peak | Weighed before | Weighed now |
+  |---|---|---|---|
+  | c5163688, 0.1 µm | 2,768 MB | 10,262 MB | 3,208 MB |
+  | c5163688, 0.1 µm, Join bodies 5 µm | 4,624 MB | 17,340 MB | 5,600 MB |
+  | c5163688, 0.2 µm | 1,167 MB | 3,200 MB | 1,655 MB |
+  | c5163688, 0.2 µm, Join bodies 5 µm | 1,792 MB | 5,334 MB | 2,653 MB |
+  | c8605791, 0.1 µm | 652 MB | 1,137 MB | 966 MB |
+  | c8605791, 0.05 µm | 1,150 MB | 2,494 MB | 1,594 MB |
+
+  Also measured, estimate against peak: c5163688 at 0.2 µm with Smooth outlines 0.25 µm 1.21, with no Outline blur 1.05; c8605791 at 0.05 µm with both Join bodies and Smooth outlines 1.16.
+
 ## 2.107.0 — 2026-12-16
 
 ### Connectivity by type: who connects to whom, how strongly, and which partners cells share
