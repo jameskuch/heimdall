@@ -447,3 +447,100 @@ def test_one_damaged_stos_costs_its_section_and_not_the_cell():
         result = reg.live_offsets(make_neuron(), registration, maps=maps)
         mapped = result.offsets.set_index("ID")["mapped"]
         assert bool(mapped[1]) and not bool(mapped[2])    # 936 mapped, the disc on 900 not
+
+
+# -- Nasal Monkey's SliceToVolume1 (added in Viking 2026-12-16) ----------------------
+#: The shape of NasalMonkey.xml as served on 2026-12-16: a <Volume> whose sections list
+#: their mosaics first, then one flat stos group onto section 1177, two of its entries
+#: (2353, 2354) files of an older 1/32-scale registration with pixelspacing 32.
+NASAL_XML = (
+    '<?xml version="1.0" ?>\n<Volume Name="NM"\n        num_stos="2350"\n'
+    '        num_sections="2351"\n        InputChecksum=""\n'
+    '        path="http://v2486.host.s.uw.edu/Neitz/NM"\n'
+    '        host="http://v2486.host.s.uw.edu/Neitz"\n        DefaultSection="1177">\n'
+    '\t<Scale UnitsOfMeasure="nm"\n\t       UnitsPerPixel="5"/>\n'
+    '\t<Section Number="2354"\n\t         Path="SEM\\2354"\n\t         Name="2354">\n'
+    '\t\t<Transform FilePostfix="png"\n\t\t           FilePrefix=""\n'
+    '\t\t           Path="SEM\\Grid_Cel128_Mes8_Mes8_Thr0.25_it10_sp4.mosaic"\n'
+    '\t\t           Name="Grid"\n\t\t           UseForVolume="true"/>\n\t</Section>\n'
+    '<stos GroupName="SliceToVolume1" controlSection="1177" mappedSection="1672" '
+    'path="SEM\\SliceToVolume1\\1672-1177_ctrl-SEM_Leveled_map-SEM_Leveled.stos" '
+    'pixelspacing="1" type="Brute"/>\n'
+    '<stos GroupName="SliceToVolume1" controlSection="1177" mappedSection="2353" '
+    'path="SEM\\SliceToVolume32\\2353-1177.stos" pixelspacing="32" type="Brute"/>\n'
+    '</Volume>\n'
+)
+
+
+def test_nasal_monkeys_vikingxml_is_a_flat_registration_onto_1177():
+    base, entries = reg.parse_vikingxml(NASAL_XML)
+    assert base == "http://v2486.host.s.uw.edu/Neitz/NM"
+    by_z = {e.mapped: e for e in entries}
+    assert sorted(by_z) == [1672, 2353]
+    assert {e.control for e in entries} == {1177} and {e.group for e in entries} == {"SliceToVolume1"}
+    assert by_z[1672].path == "SEM/SliceToVolume1/1672-1177_ctrl-SEM_Leveled_map-SEM_Leveled.stos"
+    assert (by_z[2353].path, by_z[2353].pixel_spacing) == ("SEM/SliceToVolume32/2353-1177.stos", 32.0)
+
+
+def test_nasal_monkey_reads_its_registration():
+    from sbfsem.core.volumes import Volumes
+
+    volume = Volumes.from_str("NeitzNasalMonkey").info
+    assert volume.vikingxml_url == "http://v2486.host.s.uw.edu/Neitz/NM/NasalMonkey.xml"
+
+
+def test_a_listed_stos_that_answers_404_once_is_asked_again(served, monkeypatch):
+    server, _ = served
+    misses = {"/Test/SEM/SliceToVolume1/900-914.stos": 1}
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        if misses.get(request.url.path):
+            misses[request.url.path] -= 1
+            server.requests.append((request.url.path, None))
+            return httpx.Response(404)
+        return server(request)
+
+    with httpx.Client(transport=httpx.MockTransport(flaky), base_url="http://vol.test") as client:
+        registration = reg.VolumeRegistration("http://vol.test/Test/volume.xml", client=client)
+        registration.retry_waits_s = (0.0, 0.0)
+        assert sorted(registration.transforms([936, 900, 850])) == [850, 900, 936]
+        assert [p for p, _ in server.requests].count("/Test/SEM/SliceToVolume1/900-914.stos") == 2
+        # One that stays missing is asked three times in all, then left out.
+        misses["/Test/SEM/SliceToVolume1/850-914.stos"] = 99
+        again = reg.VolumeRegistration("http://vol.test/Test/volume.xml", client=client)
+        again.retry_waits_s = (0.0, 0.0)
+        server.requests.clear()
+        assert sorted(again.transforms([850])) == []
+        assert [p for p, _ in server.requests].count("/Test/SEM/SliceToVolume1/850-914.stos") == 3
+
+
+#: Nasal Monkey's 2351, a full-scale rigid shift, and 2353, a 1/32-scale one (2026-12-16).
+STOS_RIGID_2351 = (
+    "a.png\nb.png\n0\n0\n1 1 36288 34176\n1 1 36256 34496\n"
+    "Rigid2DTransform_double_2_2 vp 3 -0.0 -2815.099365234375 1851.2239990234375 fp 2 0.0 0.0\n"
+    "two_user_supplied_masks:\n"
+)
+STOS_RIGID_2353 = (
+    "a.png\nb.png\n0\n0\n1 1 1134 1068\n1 1 1133 1079\n"
+    "Rigid2DTransform_double_2_2 vp 3 -0.0 -88.85087585449219 59.23233413696289 fp 2 0.0 0.0\n"
+)
+
+
+def test_a_rigid_stos_maps_as_viking_maps_it():
+    shift = reg.parse_stos(STOS_RIGID_2351)
+    assert shift.kind == "Rigid2DTransform_double_2_2"
+    points = np.array([[16917.0, 24154.0], [0.0, 0.0], [np.nan, 5.0]])
+    out = shift(points)
+    np.testing.assert_allclose(out[:2], points[:2] + [-2815.099365234375, 1851.2239990234375])
+    assert np.isnan(out[2, 0])
+    # Viking never scales a rigid shift by the entry's pixel spacing.
+    np.testing.assert_allclose(reg.parse_stos(STOS_RIGID_2353, 32.0)([[100.0, 200.0]]),
+                               [[100.0 - 88.85087585449219, 200.0 + 59.23233413696289]])
+    # Turned about its center, then shifted: Viking's GeometryTests case
+    # (``vp 3 0.3 150.5 -75.25 fp 2 2048 1024`` takes (0, 0) to (544.58, -634.74)).
+    turned = reg.parse_stos(STOS_RIGID_2351.replace(
+        "vp 3 -0.0 -2815.099365234375 1851.2239990234375 fp 2 0.0 0.0",
+        "vp 3 0.3 150.5 -75.25 fp 2 2048 1024"))
+    np.testing.assert_allclose(turned([[0.0, 0.0]]), [[544.58, -634.74]], atol=0.01)
+    with pytest.raises(reg.RegistrationError):
+        reg.parse_stos(STOS_RIGID_2351.replace("vp 3 -0.0", "vp 2"))

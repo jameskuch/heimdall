@@ -22,6 +22,8 @@ composing.  The stos transforms are parsed as Viking's
 * ``GridTransform_double_2_2``: a regular grid over the mapped image, control
   points in row order, each cell split along its bottom-right/top-left
   diagonal.
+* ``Rigid2DTransform_double_2_2`` (2.172.0, for Nasal Monkey's six): a turn about
+  a center and a shift, never scaled by the pixel spacing (:class:`RigidTransform`).
 
 A point is mapped by barycentric interpolation in the triangle holding it.  A
 point outside every triangle is left where it is stored (Viking falls back to
@@ -58,6 +60,7 @@ __all__ = [
     "RegistrationError",
     "StosEntry",
     "SectionTransform",
+    "RigidTransform",
     "VolumeRegistration",
     "parse_stos",
     "parse_vikingxml",
@@ -196,6 +199,40 @@ class SectionTransform:
         return out
 
 
+class RigidTransform:
+    """A stos ``Rigid2DTransform_double_2_2`` as Viking applies it.
+
+    Viking's ``TransformFactory.ParseRigidTransform`` and ``RigidTransform.cs``
+    (github.com/jamesra/Viking, ``dev``, read 2026-12-16): ``vp 3 angle tx ty
+    fp 2 cx cy`` maps a section point ``p`` to ``R(angle) (p - c) + c + t``, and
+    with an angle of 0 to ``p + t``.  Unlike a grid or mesh it is never scaled by
+    the entry's ``pixelspacing``, and the images' sizes on lines 5 and 6 are not
+    used.  Every point maps; none is outside.
+
+    Nasal Monkey's SliceToVolume1 has six (1292, 1393, 2351 to 2354, 2026-12-16).
+    On 2351 and 2352 this lands the annotations about 4 um from the grids of the
+    sections beside them.  2353 and 2354 are files of an older registration at
+    1/32 scale (``pixelspacing="32"``); unscaled, as Viking reads them, they land
+    about 13 um off, and 1292, a partial section, about 120 um off in Y.
+    """
+
+    def __init__(self, kind: str, angle: float, offset, center):
+        self.kind = kind
+        self.angle = float(angle)
+        self.offset = np.asarray(offset, dtype=float)
+        self.center = np.asarray(center, dtype=float)
+
+    def __call__(self, points) -> np.ndarray:
+        """Volume pixels for ``(N, 2)`` section pixels; a point that is not finite stays NaN."""
+        pts = np.atleast_2d(np.asarray(points, dtype=float))
+        if self.angle == 0.0:
+            return pts + self.offset
+        c, s = np.cos(self.angle), np.sin(self.angle)
+        d = pts - self.center
+        turned = np.column_stack([d[:, 0] * c - d[:, 1] * s, d[:, 0] * s + d[:, 1] * c])
+        return turned + self.center + self.offset
+
+
 def _parameters(line: str) -> tuple[str, np.ndarray, np.ndarray]:
     parts = line.split()
     name = parts[0]
@@ -211,7 +248,7 @@ def _parameters(line: str) -> tuple[str, np.ndarray, np.ndarray]:
     return name, block("vp"), block("fp")
 
 
-def parse_stos(text: str, pixel_spacing: float = 1.0) -> SectionTransform:
+def parse_stos(text: str, pixel_spacing: float = 1.0) -> SectionTransform | RigidTransform:
     """One stos file, as Viking's ``TransformFactory.ParseStos`` reads it.
 
     A file that cannot be read -- a blank transform line, a count that runs
@@ -234,7 +271,7 @@ def parse_stos(text: str, pixel_spacing: float = 1.0) -> SectionTransform:
         raise RegistrationError(f"a stos file that cannot be read ({type(exc).__name__}: {exc})") from exc
 
 
-def _parse_stos(text: str, pixel_spacing: float) -> SectionTransform:
+def _parse_stos(text: str, pixel_spacing: float) -> SectionTransform | RigidTransform:
     lines = text.splitlines()
     if len(lines) < 7:
         raise RegistrationError("a stos file has fewer than seven lines")
@@ -269,6 +306,11 @@ def _parse_stos(text: str, pixel_spacing: float) -> SectionTransform:
                 simplices += [[bl, br, tl], [br, tr, tl]]
         return SectionTransform(name, mapped, control, np.array(simplices),
                                 grid=(grid_w, grid_h, float(width), float(height)))
+    if kind == "rigid2dtransform_double_2_2":
+        if len(vp) != 3 or len(fp) != 2:
+            raise RegistrationError(
+                f"a rigid transform with {len(vp)} variable and {len(fp)} fixed parameters")
+        return RigidTransform(name, vp[0], vp[1:3], fp[0:2])
     raise RegistrationError(f"stos transform {name} is not supported")
 
 
@@ -321,7 +363,7 @@ class VolumeRegistration:
         self.stale_note = ""
         self._xml_checked = 0.0
         self._stos: dict[int, _Stos] = {}
-        self._parsed: dict[tuple[int, str | None], SectionTransform] = {}
+        self._parsed: dict[tuple[int, str | None], SectionTransform | RigidTransform] = {}
         self._lock = threading.RLock()
         self._client: httpx.Client | None = client
         self._owns_client = client is None
@@ -345,6 +387,27 @@ class VolumeRegistration:
             return self._http().get(url, headers=headers)
         except httpx.HTTPError as exc:
             raise RegistrationError(f"{url}: {exc}") from exc
+
+    #: Seconds to wait before asking again for a stos file the VikingXML lists
+    #: that did not answer 200 or 304.  Nasal Monkey's host answered 404 for
+    #: listed files that were there a moment later (sections 0, 1672 and 2340,
+    #: 2026-12-16, 12 requests at once); a section left out is drawn at its
+    #: stored position, 100 um and more from its neighbors in that volume.
+    retry_waits_s: tuple[float, ...] = (0.5, 2.0)
+
+    def _get_retrying(self, url: str, last_modified: str | None = None) -> httpx.Response:
+        waits = list(self.retry_waits_s)
+        while True:
+            try:
+                response = self._get(url, last_modified)
+            except RegistrationError:
+                if not waits:
+                    raise
+            else:
+                if response.status_code in (200, 304) or not waits:
+                    return response
+                log.info("%s answered HTTP %s; asked again", url, response.status_code)
+            time.sleep(waits.pop(0))
 
     # -- the VikingXML ------------------------------------------------------------
     def load(self, *, force: bool = False) -> None:
@@ -426,7 +489,7 @@ class VolumeRegistration:
             if held is not None else True
         if held is None or force or expired or held.xml != self.xml_last_modified:
             try:
-                response = self._get(url, held.last_modified if held else None)
+                response = self._get_retrying(url, held.last_modified if held else None)
             except RegistrationError:
                 if held is None:
                     raise
@@ -447,7 +510,7 @@ class VolumeRegistration:
             self._stos[z] = held
         return held
 
-    def transforms(self, sections, *, force: bool = False) -> dict[int, tuple[SectionTransform, str | None]]:
+    def transforms(self, sections, *, force: bool = False) -> dict[int, tuple[SectionTransform | RigidTransform, str | None]]:
         """``{z: (map, stos Last-Modified)}`` for the sections that have a stos file.
 
         The control section maps to itself.  A section the VikingXML does not
@@ -455,7 +518,7 @@ class VolumeRegistration:
         """
         self.load(force=force)
         wanted = sorted({int(z) for z in sections})
-        out: dict[int, tuple[SectionTransform, str | None]] = {}
+        out: dict[int, tuple[SectionTransform | RigidTransform, str | None]] = {}
         todo = [z for z in wanted if z in self.entries]
 
         def one(z: int):

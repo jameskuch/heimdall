@@ -307,11 +307,19 @@ end. Rest it on a switch for what the switch does, with a drawing above the
 words.
 
 The switch is there only for the volumes whose transforms are read here
-(`has_transforms` in `/api/volumes`): Inferior Monkey, Cped, RPC1 and RPC2.
-RC1's registration is chained and is not composed here, and Nasal, Temporal and
+(`has_transforms` in `/api/volumes`): Inferior Monkey, Nasal Monkey, Cped, RPC1
+and RPC2. RC1's registration is chained and is not composed here, and Temporal and
 RC2 list no stos this tool can fetch, so their cells are drawn at their stored
 positions and their panels have no switch (a session saved with it on still
 loads, at the stored positions).
+
+Nasal Monkey's transforms (its `SliceToVolume1` group, every section onto section
+1177) are read since 2.172.0. Its stored positions carry an old scale drift that
+grows away from section 1177, so the switch moves its cells far: tens of µm near
+1177 and up to about 280 µm at the ends of the volume (c11782 143 µm at the
+median, c8 28 µm). That is where Viking draws them now, and where the section
+correction expects them: with the switch off, the correction leaves most of a
+Nasal cell where it is.
 
 #### Viking's section correction
 

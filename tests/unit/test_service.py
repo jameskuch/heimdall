@@ -368,8 +368,8 @@ def test_volume_listing_says_which_volumes_have_current_transforms(service):
     the viewer hides the transforms switch for the others."""
     listed = {v.name: v.has_transforms for v in service.list_volumes()}
     assert {name for name, has in listed.items() if has} == {
-        "NeitzInferiorMonkey", "NeitzCped", "RPC1", "RPC2"}
-    for name in ("NeitzNasalMonkey", "NeitzTemporalMonkey", "RC1", "RC2", "DemoVolume"):
+        "NeitzInferiorMonkey", "NeitzNasalMonkey", "NeitzCped", "RPC1", "RPC2"}
+    for name in ("NeitzTemporalMonkey", "RC1", "RC2", "DemoVolume"):
         assert listed[name] is False, name
     for volume in Volumes:
         assert service.volume_info(volume.source).has_transforms is (volume.vikingxml_url is not None)

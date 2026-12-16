@@ -94,6 +94,18 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.172.0 — 2026-12-16
+
+### Nasal Monkey's cells are drawn through its current section transforms
+
+- **Nasal Monkey had no registration correction, only the section correction, and that one hardly moved anything.** Viking added its `SliceToVolume1` stos group to `NasalMonkey.xml` (2,350 sections onto section 1177, the files of 2023), but the volume had no VikingXML address here: it had listed no stos when the volumes were checked on 2026-09-23. It is read now, like Inferior Monkey's, Cped's, RPC1's and RPC2's, and the panel shows the Current transforms switch for it.
+- Its stored `VolumeX`/`VolumeY` carry nornir's scale drift away from section 1177 (1.3 times the section's own X/Y at section 967, 2.7 times at 2237), which the transforms undo, so its cells move far: c11782 143 µm at the median and 280 µm at most, c8 28 and 68 µm. The steps between linked annotations on neighboring sections shrink: c11782's median from 0.307 to 0.045 µm, c8's from 0.205 to 0.096 µm.
+- The section correction now moves them too. Viking's service places each annotation through the current transforms, and one placed more than 20 µm from where the cell has it is left alone, so on the stored positions it had moved 1 of c11782's 816 annotations; it now moves 814 (median 0.08 µm), and 6,016 of c8's 6,233 instead of 1,135.
+- A stos `Rigid2DTransform_double_2_2` is read, as Viking reads it: turned about its center and shifted, never scaled by the entry's pixel spacing. Six of Nasal's sections have one (1292, 1393, 2351 to 2354). Other volumes' sections with one were left at their stored positions before and are mapped now.
+- A stos file the VikingXML lists that answers anything but 200 or 304 is asked twice more (after 0.5 and 2 s) before its section is left at its stored positions: Nasal's host answered 404 for files that were there a moment later.
+- Renders of Nasal cells build again by themselves: the surface's key already holds the registration's moves. No `GEOMETRY_VERSION` change.
+- In Viking's own transforms, 42 of Nasal's sections sit more than 2 µm from their neighbors, 20 of them more than 10 µm (1007 by 53 µm, 1393 by 191). Cells crossing them show a step there, as in Viking.
+
 ## 2.171.0 — 2026-12-16
 
 ### Every button that acts on the enabled cells says "enabled"

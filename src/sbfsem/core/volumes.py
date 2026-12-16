@@ -82,8 +82,9 @@ class VolumeInfo:
     #: The VikingXML that lists the volume's section-to-volume stos files
     #: (sbfsem.io.registration), when it is a flat registration read here and
     #: checked against the stored positions (2026-09-23).  ``None``: RC1's is
-    #: chained, Nasal's lists no stos, Temporal's answered 404, RC2's stos
-    #: paths answered 404.
+    #: chained, Temporal's answered 404, RC2's stos paths answered 404.  Nasal's
+    #: listed no stos until Viking added its ``SliceToVolume1`` group (2026-12-16:
+    #: 2,350 sections onto section 1177); it is read since 2.172.0.
     vikingxml_url: str | None = None
     #: Whether the web viewer starts this volume with Flip Z on, until someone
     #: sets it by hand on the volume (a display default only: no geometry, file
@@ -132,6 +133,10 @@ _INFO: dict[str, VolumeInfo] = {
         has_custom_transform=True,
         custom_transform_columns=("X", "Y"),
         aliases=("nasal", "n", "neitznasal", "neitznasalmonkey"),
+        # Its stored VolumeX/VolumeY carry nornir's scale drift away from section
+        # 1177 (1.3x the section's X/Y at section 967, 2.7x at 2237), which the
+        # SliceToVolume1 transforms undo: c11782 moves 143 um at the median.
+        vikingxml_url="http://v2486.host.s.uw.edu/Neitz/NM/NasalMonkey.xml",
     ),
     "NeitzTemporalMonkey": VolumeInfo(
         name="NeitzTemporalMonkey",
