@@ -3018,12 +3018,26 @@ reads as what the look is.
 
 **From the render.** The right-click menu of a cell (on the render or its row) has
 the same list under **Visualizations**. Choosing one draws that cell so and, with
-more than one cell loaded, offers **Apply "…" to all N cells** where the menu was;
-any other click (or Esc) takes the offer away, and only the one cell changed. Beside
-it, **Appearance only** (2.165.0) gives every cell the look's appearance (what is
-shown, colors, finish and opacity) and leaves each cell's render technique and options
-its own; the cell the look was chosen on goes back to the render it had, and no other
-surface is built again. **Apply this cell's visualization to** at the foot of the cell
+more than one cell loaded, offers four choices where the menu was (2.167.0; before,
+**Apply "…" to all N cells** and, since 2.165.0, **Appearance only**):
+
+- **Apply all appearance+render** and **Apply selected appearance+render** give every
+  loaded cell, or the cells whose boxes are ticked in the list, the whole look: what is
+  shown, colors, finish and opacity, and its render technique and options.
+- **Apply all appearance only** and **Apply selected appearance only** give them the
+  look's appearance and leave each cell's render its own; the cell the look was chosen
+  on goes back to the render it had, and no other surface is built again.
+
+The cell the look was chosen on is always among the cells a choice acts on; the
+selected pair is greyed until another cell's box is ticked. An appearance+render choice
+that would change the render of cells given a render of their own (one other than their
+default, as the list marks them) asks once first, naming them: **Override** gives them
+the look's render too, **Keep their render** gives them its appearance only. Any other
+click (or Esc) takes the offer or the question away, and only the one cell changed.
+Where the look changed that cell's render, **Keep c…'s render** gives it back its own
+render with the look's appearance. The same offer, below the dropdown, follows a look
+chosen from an open row's **Look** dropdown, with one cell loaded too (Keep c…'s render
+alone). **Apply this cell's visualization to** at the foot of the cell
 panel copies an open cell's appearance to the selected cells or all of them, each
 keeping its own render (only IPL-depth coloring goes with it, and only the cells it
 changes are built again).

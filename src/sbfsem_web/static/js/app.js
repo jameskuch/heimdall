@@ -6096,8 +6096,15 @@ const serverCopy = new ServerCopy({
 function visualizationContext() {
   return {
     apply: (record, vis) => applyVisualization(record, vis),
-    applyAll: (vis, options) => applyVisualizationToAll(vis, options),
+    applyTo: (record, vis, plan, choice) => applyLookTo(record, vis, plan, choice),
+    keepRender: (record, vis) => keepLookRender(record, vis),
+    renderChanged: (record) => lookBefore?.key === record.key && lookBefore.changed,
     records: () => [...state.neurons.values()],
+    // The rows' boxes: the cells Apply acts on (state.selection).
+    selected: () => selectedRecords().map((r) => r.key),
+    // A render of its own: other than its default, as the cell list marks it.
+    ownRender: (key) => { const r = state.neurons.get(key); return !!r && cellCustom(r).custom; },
+    lookChanges: (key, vis) => lookChangesRender(key, vis),
     status: (text) => { statusEl.textContent = text; statusEl.className = 'status'; },
     flare: (text) => flareStatus(text),
     hasBoundary: (source) => volumeHasBoundary(source),
@@ -6252,7 +6259,7 @@ async function applyVisualization(record, vis) {
   dismissApplyAll();
   const before = (state.neurons.get(record.key) ?? record).render;
   const { live, build } = setLook(record, vis);
-  lookBefore = { key: live.key, render: before };
+  lookBefore = { key: live.key, render: before, changed: build };
   applyScene(vis);
   const placed = applyLookPlacement(vis, [live.source]);
   renderNeuronList();
@@ -6264,34 +6271,68 @@ async function applyVisualization(record, vis) {
 }
 
 /**
- * Give every loaded cell a visualization's look (the right-click menu's follow-up).  With
- * `appearanceOnly` (2.165.0) every cell keeps its own render, the one the look was just
- * chosen for going back to the render it had: only what is shown, colors, finish and
- * opacity change, and no surface is built again.
+ * The look just chosen for `record` with its own render back (2.167.0): the offer's Keep its
+ * render, from the Look dropdown or the right-click menu.  The appearance stays the look's.
  */
-async function applyVisualizationToAll(vis, { appearanceOnly = false } = {}) {
-  const records = [...state.neurons.values()];
-  const back = appearanceOnly ? lookBefore : null;
+async function keepLookRender(record, vis) {
+  const back = lookBefore?.key === record.key ? lookBefore : null;
   lookBefore = null;
+  const live = state.neurons.get(record.key);
+  if (!back || !live) return;
+  const build = setRenderOptions(live.key, back.render);
+  renderNeuronList();
+  persist();
+  statusEl.textContent = `Drawing c${live.id} in its own render…`;
+  statusEl.className = 'status';
+  await drawLook(live, build);
+  statusEl.textContent = `c${live.id} is drawn with "${vis.name}"'s appearance, in its own render`;
+}
+
+/** Whether `vis`'s render would change how cell `key` is built (its technique or options, as the build reads them). */
+function lookChangesRender(key, vis) {
+  const live = state.neurons.get(key);
+  if (!live) return false;
+  const look = visualizationLook(vis, live, { hasBoundary: volumeHasBoundary });
+  const render = normalizeRender(keptHybrid(look.render, live.summary));
+  return effectiveSignature(live.render) !== effectiveSignature(render);
+}
+
+/**
+ * Give more cells the look just chosen for `record` (the offer's four choices, 2.167.0): the
+ * cells in `plan.whole` take the whole look, those in `plan.appearance` its appearance alone,
+ * each keeping its render (`record` going back to the render it had).  Only cells whose render
+ * changed are built again.
+ */
+async function applyLookTo(record, vis, { whole = [], appearance = [] }, choice = null) {
+  const back = lookBefore?.key === record.key ? lookBefore : null;
+  lookBefore = null;
+  const wholeKeys = new Set(whole);
+  const chosen = new Set([...whole, ...appearance]);
+  const records = [...state.neurons.values()].filter((r) => chosen.has(r.key));
   const build = new Set();
-  for (const record of records) {
-    const own = back?.key === record.key ? back.render : null;
-    if (setLook(record, vis, { appearanceOnly, render: own }).build) build.add(record.key);
+  for (const r of records) {
+    const appearanceOnly = !wholeKeys.has(r.key);
+    const own = appearanceOnly && back?.key === r.key ? back.render : null;
+    if (setLook(r, vis, { appearanceOnly, render: own }).build) build.add(r.key);
   }
   applyScene(vis);
   const placed = applyLookPlacement(vis, records.map((r) => r.source));
   renderNeuronList();
   persist();
-  const what = appearanceOnly ? `"${vis.name}"'s appearance` : `"${vis.name}"`;
-  statusEl.textContent = `Drawing ${records.length} cells with ${what}…`;
+  const n = records.length;
+  const kept = records.length - wholeKeys.size;
+  const what = !wholeKeys.size ? `"${vis.name}"'s appearance` : `"${vis.name}"`;
+  statusEl.textContent = `Drawing ${n} cells with ${what}…`;
   statusEl.className = 'status';
-  for (const record of records) {
-    const live = state.neurons.get(record.key);
+  for (const r of records) {
+    const live = state.neurons.get(r.key);
     if (live) await drawLook(live, build.has(live.key));
   }
-  statusEl.textContent = appearanceOnly
-    ? `${records.length} cells are drawn with ${what}, each in its own render${placed}`
-    : `${records.length} cells are drawn as "${vis.name}"${placed}${vis.retired ? `: ${vis.retired}` : ''}`;
+  const which = choice?.scope === 'selected' ? ' selected' : '';
+  statusEl.textContent = !wholeKeys.size
+    ? `${n}${which} cells are drawn with ${what}, each in its own render${placed}`
+    : `${n}${which} cells are drawn as "${vis.name}"`
+      + `${kept ? `, ${kept} of them in their own render` : ''}${placed}${vis.retired ? `: ${vis.retired}` : ''}`;
 }
 
 /** Copy one cell's display and color settings onto the given cells. */

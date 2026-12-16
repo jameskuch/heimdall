@@ -278,9 +278,12 @@ fieldset.groupbox legend {
 .vis-offer {
   position: fixed; z-index: 60; padding: 4px; border-radius: 6px;
   background: var(--panel); border: 1px solid var(--line); box-shadow: 0 6px 18px rgb(0 0 0 / 0.3);
-  display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(100vw - 16px);
+  display: flex; flex-wrap: wrap; gap: 4px; max-width: min(440px, calc(100vw - 16px));
 }
 .vis-offer button { font-size: 12px; padding: 3px 10px; }
+/* 2.167.0: the four choices two by two (all, selected), and the override question above its answers. */
+.vis-offer button[data-choice$="-render"], .vis-offer button[data-choice$="-appearance"] { flex: 1 1 calc(50% - 4px); }
+.vis-offer-question { flex: 1 1 100%; font-size: 12px; padding: 2px 4px 4px; }
 .vis-manager {
   position: fixed; z-index: 60; width: min(360px, calc(100vw - 16px)); max-height: min(70vh, 520px);
   display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;

@@ -449,3 +449,74 @@ export function fileName(list) {
   const base = list.length === 1 ? slug(list[0].name) : `${list.length}-visualizations`;
   return `${base}.sbfsem-vis.json`;
 }
+
+// -- applying a look to more cells (2.167.0) -----------------------------------------------
+// The user's words (2026-12-16): offer "Apply all appearance+render", "Apply selected
+// appearance+render", "Apply all appearance only" and "Apply selected appearance only"; and
+// "if a cell has been set to a specific render, ask to override for cells that have been
+// assigned a specific render type".
+
+/**
+ * The offer after a look is chosen for one cell: `[{ id, label, scope, appearanceOnly, n,
+ * disabled, title }]`.  `total` is the loaded cells, `selected` the keys ticked in the list,
+ * `key` the cell the look was chosen for.  The all pair needs another cell loaded; the selected
+ * pair is shown with them and greyed until a cell other than this one is ticked.  The cell the
+ * look was chosen for is always among the cells a choice acts on.
+ */
+export function lookChoices({ total, selected = [], key }) {
+  if (total < 2) return [];
+  const others = [...new Set(selected)].filter((k) => k !== key).length;
+  const sel = others + 1;
+  const none = 'Tick the boxes of cells in the list to choose them';
+  const whole = 'what is shown, colors, finish and opacity, and its render technique and options';
+  const looks = 'what is shown, colors, finish and opacity only: each cell keeps its own render technique '
+    + 'and options, so no surface is built again';
+  return [
+    { id: 'all-render', label: 'Apply all appearance+render', scope: 'all', appearanceOnly: false, n: total,
+      disabled: false, title: `The whole look on all ${total} cells: ${whole}` },
+    { id: 'selected-render', label: 'Apply selected appearance+render', scope: 'selected', appearanceOnly: false,
+      n: sel, disabled: !others,
+      title: others ? `The whole look on the ${sel} selected cells (this one with them): ${whole}` : none },
+    { id: 'all-appearance', label: 'Apply all appearance only', scope: 'all', appearanceOnly: true, n: total,
+      disabled: false, title: `The look on all ${total} cells, ${looks}` },
+    { id: 'selected-appearance', label: 'Apply selected appearance only', scope: 'selected',
+      appearanceOnly: true, n: sel, disabled: !others,
+      title: others ? `The look on the ${sel} selected cells (this one with them), ${looks}` : none },
+  ];
+}
+
+/** The keys a choice acts on, in the list's order: every loaded cell, or the selected and `key`. */
+export function choiceTargets(choice, { keys, selected = [], key }) {
+  if (choice.scope === 'all') return [...keys];
+  const chosen = new Set([...selected, key]);
+  return [...keys].filter((k) => chosen.has(k));
+}
+
+/**
+ * The cells to ask about before an appearance+render apply: of `targets`, those other than
+ * `key` with a render of their own (`own(k)`, the cell list's mark: a render other than its
+ * default) that the look's render would change (`changes(k)`).  None for appearance only.
+ */
+export function overrideAsk(choice, targets, { key, own, changes }) {
+  if (choice.appearanceOnly) return [];
+  return targets.filter((k) => k !== key && own(k) && changes(k));
+}
+
+/**
+ * What each target gets: `{ whole, appearance }`, lists of keys.  Appearance only gives every
+ * target the appearance; otherwise every target takes the whole look but the `asked` cells
+ * when the person keeps their render (`override` false).
+ */
+export function applyPlan(choice, targets, { asked = [], override = true } = {}) {
+  if (choice.appearanceOnly) return { whole: [], appearance: [...targets] };
+  const kept = override ? new Set() : new Set(asked);
+  return { whole: targets.filter((k) => !kept.has(k)), appearance: targets.filter((k) => kept.has(k)) };
+}
+
+/** The question for the `asked` cells (their labels, `cN`), shortened past `max` names. */
+export function overrideText(labels, max = 6) {
+  const n = labels.length;
+  const named = n > max ? `${labels.slice(0, max).join(', ')} and ${n - max} more` : labels.join(', ');
+  return `${n === 1 ? '1 cell has' : `${n} cells have`} a render of ${n === 1 ? 'its' : 'their'} own `
+    + `(${named}). Override ${n === 1 ? 'it' : 'them'} with the look's render?`;
+}

@@ -3,7 +3,9 @@
 // cells", and a small window to delete, share and import them.  The rules are
 // visualizations.js; app.js gives this what it acts through:
 //
-//   ctx = { apply(record, vis), applyAll(vis, { appearanceOnly }), records(), status(text), flare(text),
+//   ctx = { apply(record, vis), applyTo(record, vis, plan, choice), keepRender(record, vis),
+//           renderChanged(record), records(), selected(), ownRender(key), lookChanges(key, vis),
+//           status(text), flare(text),
 //           hasBoundary(source), fail(error), keep(kind, fn), where() }
 //
 // Since 2.119.0 the saved ones are kept on the server under the person's sign-in, and this
@@ -11,7 +13,8 @@
 // on the copy and sends it (personalsync.js); `ctx.where()` says where they are kept.
 
 import {
-  BUILT_IN, fileName, fromCell, fromFile, loadSaved, matching, storeSaved, toFile, withSaved, withoutNamed,
+  BUILT_IN, applyPlan, choiceTargets, fileName, fromCell, fromFile, loadSaved, lookChoices, matching, overrideAsk,
+  overrideText, storeSaved, toFile, withSaved, withoutNamed,
 } from './visualizations.js';
 
 /** Make a change on the saved looks: through the server's copy where the page has one. */
@@ -100,7 +103,12 @@ export function visualizationSelect(record, ctx) {
     if (value === ACTIONS.save) { saveLook(record, ctx); ctx.changed?.(); return; }
     if (value === ACTIONS.manage) { openManager(select, record, ctx); return; }
     const vis = list.find((v) => v.id === value);
-    if (vis) await ctx.apply(record, vis);
+    if (!vis) return;
+    // Below the dropdown, as the right-click menu's offer is where the menu was (2.167.0).
+    const box = select.getBoundingClientRect();
+    const drawing = ctx.apply(record, vis);
+    offerLook(vis, record, ctx, { x: box.left, y: box.bottom + 4 });
+    await drawing;
   });
   return select;
 }
@@ -115,7 +123,7 @@ export function visualizationItems(record, ctx, { x, y }) {
   const items = list.map((vis) => [`${now?.id === vis.id ? '✓ ' : ''}${vis.name}`, async () => {
     // Offered at once, while the cell is drawn: applying sets the look before it waits on the build.
     const drawing = ctx.apply(record, vis);
-    if (ctx.records().length > 1) offerApplyAll(vis, ctx, { x, y });
+    offerLook(vis, record, ctx, { x, y });
     await drawing;
   }]);
   items.push(['Save this cell\'s look as…', () => { saveLook(record, ctx); ctx.changed?.(); }]);
@@ -132,39 +140,25 @@ export function dismissApplyAll() {
 }
 
 /**
- * Buttons near (`x`, `y`) that apply `vis` to every loaded cell, the whole look or its
- * appearance alone (each cell's render kept, 2.165.0); they go with any
- * click elsewhere, or Esc (asked for: "this disappears if a user clicks anywhere
- * else -- assume they only wanted to apply to the one cell").
+ * What follows a look chosen for `record` (2.167.0), near (`x`, `y`): with other cells loaded,
+ * the look to all of them or to the selected ones, whole (appearance+render) or its appearance
+ * alone; and where the look changed `record`'s render, Keep its render (the look's appearance,
+ * the cell's own render).  Nothing when there is nothing to offer.
  */
-export function offerApplyAll(vis, ctx, { x, y }) {
+export function offerLook(vis, record, ctx, { x, y }) {
+  const choices = lookChoices({ total: ctx.records().length, selected: ctx.selected?.() ?? [], key: record.key });
+  const keep = !!ctx.renderChanged?.(record);
+  if (choices.length || keep) offerApplyAll(vis, record, ctx, { x, y }, { choices, keep });
+}
+
+/** A box of buttons near (`x`, `y`) that goes with any click elsewhere, or Esc; `onGone` when it does. */
+function offerBox(x, y, children, { label = '', onGone = null } = {}) {
   dismissApplyAll();
-  const n = ctx.records().length;
   const box = document.createElement('div');
   box.className = 'vis-offer';
   box.setAttribute('role', 'dialog');
-  const choice = (text, title, options) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = text;
-    button.title = title;
-    button.addEventListener('click', async (event) => {
-      event.stopPropagation();
-      dismissApplyAll();
-      await ctx.applyAll(vis, options);
-    });
-    return button;
-  };
-  const whole = choice(`Apply "${vis.name}" to all ${n} cells`,
-    'The whole look: what is shown, colors, finish and opacity, and its render technique and options, '
-    + 'so every cell is built again as the look says', {});
-  whole.className = 'primary';
-  // 2.165.0: the look's appearance alone, each cell's render (technique and options) its own.
-  const looks = choice('Appearance only',
-    'What is shown, colors, finish and opacity only: every cell keeps its own render technique and options '
-    + '(this one goes back to the render it had), so no surface is built again', { appearanceOnly: true });
-  looks.className = 'vis-offer-appearance';
-  box.append(whole, looks);
+  if (label) box.setAttribute('aria-label', label);
+  box.append(...children);
   document.body.append(box);
   offer = box;
   const rect = box.getBoundingClientRect();
@@ -178,13 +172,93 @@ export function offerApplyAll(vis, ctx, { x, y }) {
   const gone = () => {
     document.removeEventListener('pointerdown', away, true);
     document.removeEventListener('keydown', key, true);
-    if (offer === box) dismissApplyAll();
+    if (offer === box) { dismissApplyAll(); onGone?.(); }
   };
+  box.addEventListener('vis-offer-done', () => {
+    document.removeEventListener('pointerdown', away, true);
+    document.removeEventListener('keydown', key, true);
+  });
   // After the click that chose it has finished.
   setTimeout(() => {
     document.addEventListener('pointerdown', away, true);
     document.addEventListener('keydown', key, true);
   }, 0);
+  return box;
+}
+
+/** A button for an offer box: `act` runs after the box is gone. */
+function offerButton(text, title, className, act, { disabled = false } = {}) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = text;
+  button.title = title;
+  if (className) button.className = className;
+  button.disabled = disabled;
+  button.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    const box = button.closest('.vis-offer');
+    box?.dispatchEvent(new Event('vis-offer-done'));
+    dismissApplyAll();
+    await act();
+  });
+  return button;
+}
+
+/**
+ * The look's offer near (`x`, `y`): James's four choices (`choices`, lookChoices), each applying
+ * `vis` to all or to the selected cells, whole or its appearance alone (each cell's render kept);
+ * and with `keep`, one that gives `record` back its own render.  They go with any click
+ * elsewhere, or Esc (asked for: "this disappears if a user clicks anywhere else -- assume they
+ * only wanted to apply to the one cell").
+ */
+export function offerApplyAll(vis, record, ctx, { x, y }, { choices = [], keep = false } = {}) {
+  const buttons = choices.map((choice) => {
+    const button = offerButton(choice.label, choice.title, '', () => applyChoice(vis, record, ctx, choice, { x, y }),
+      { disabled: choice.disabled });
+    button.dataset.choice = choice.id;
+    if (choice.id === 'all-render') button.classList.add('primary');
+    return button;
+  });
+  if (keep) {
+    const own = offerButton(`Keep c${record.id}'s render`,
+      `The look's appearance only on c${record.id}: what is shown, colors, finish and opacity, `
+      + 'with the render technique and options it had', 'vis-offer-keep', () => ctx.keepRender(record, vis));
+    own.dataset.choice = 'keep';
+    buttons.push(own);
+  }
+  offerBox(x, y, buttons, { label: `Apply "${vis.name}" to more cells` });
+}
+
+/**
+ * One of the four choices: its cells, and before an appearance+render apply that would change
+ * the render of cells given one of their own, the question (asked for, 2026-12-16): Override,
+ * or Keep their render (they take the appearance only).  Esc or a click elsewhere applies
+ * nothing more.
+ */
+export async function applyChoice(vis, record, ctx, choice, { x, y }) {
+  const keys = ctx.records().map((r) => r.key);
+  const targets = choiceTargets(choice, { keys, selected: ctx.selected?.() ?? [], key: record.key });
+  const asked = overrideAsk(choice, targets, {
+    key: record.key,
+    own: (k) => !!ctx.ownRender?.(k),
+    changes: (k) => ctx.lookChanges ? !!ctx.lookChanges(k, vis) : true,
+  });
+  if (!asked.length) {
+    await ctx.applyTo(record, vis, applyPlan(choice, targets), choice);
+    return;
+  }
+  const labels = asked.map((k) => `c${ctx.records().find((r) => r.key === k)?.id ?? k}`);
+  const text = document.createElement('div');
+  text.className = 'vis-offer-question';
+  text.textContent = overrideText(labels);
+  const go = (override) => () => ctx.applyTo(record, vis, applyPlan(choice, targets, { asked, override }), choice);
+  const yes = offerButton('Override', `Every cell takes "${vis.name}"'s render, theirs too`, 'primary', go(true));
+  yes.dataset.choice = 'override';
+  const no = offerButton('Keep their render',
+    `Those cells take "${vis.name}"'s appearance only and keep their own render; the others take the whole look`,
+    '', go(false));
+  no.dataset.choice = 'keep-theirs';
+  offerBox(x, y, [text, yes, no], { label: 'Override their own render?' });
 }
 
 let manager = null;

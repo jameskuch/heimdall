@@ -263,6 +263,70 @@ test('every material a built-in look names is a built-in finish (materials.js)',
   }
 });
 
+// -- applying a look to more cells (2.167.0): the user's four choices and the override question --
+const KEYS = ['V/1', 'V/2', 'V/3', 'V/4'];
+const byId = (choices) => Object.fromEntries(choices.map((c) => [c.id, c]));
+
+test('one cell loaded: no choice to apply to more cells', () => {
+  assert.deepEqual(V.lookChoices({ total: 1, selected: ['V/1'], key: 'V/1' }), []);
+});
+
+test('the four choices in the user\'s words and order, all before selected in each pair', () => {
+  const choices = V.lookChoices({ total: 4, selected: ['V/1', 'V/3'], key: 'V/1' });
+  assert.deepEqual(choices.map((c) => c.label), ['Apply all appearance+render', 'Apply selected appearance+render',
+    'Apply all appearance only', 'Apply selected appearance only']);
+  const c = byId(choices);
+  assert.equal(c['all-render'].appearanceOnly, false);
+  assert.equal(c['all-appearance'].appearanceOnly, true);
+  assert.equal(c['selected-render'].scope, 'selected');
+  assert.equal(c['all-render'].n, 4);
+  assert.equal(c['selected-appearance'].n, 2);
+  assert.ok(choices.every((x) => !x.disabled));
+});
+
+test('selected is greyed until a cell other than this one is ticked', () => {
+  for (const selected of [[], ['V/2']]) {
+    const c = byId(V.lookChoices({ total: 4, selected, key: 'V/2' }));
+    assert.equal(c['selected-render'].disabled, true, String(selected));
+    assert.equal(c['selected-appearance'].disabled, true);
+    assert.match(c['selected-render'].title, /Tick the boxes/);
+    assert.equal(c['all-render'].disabled, false);
+  }
+});
+
+test('targets: all the loaded cells, or the selected ones with the cell the look was chosen for, in list order', () => {
+  const [all, sel] = V.lookChoices({ total: 4, selected: ['V/4', 'V/2'], key: 'V/3' });
+  assert.deepEqual(V.choiceTargets(all, { keys: KEYS, selected: ['V/4'], key: 'V/3' }), KEYS);
+  assert.deepEqual(V.choiceTargets(sel, { keys: KEYS, selected: ['V/4', 'V/2'], key: 'V/3' }), ['V/2', 'V/3', 'V/4']);
+  // A selected key no longer loaded is left out.
+  assert.deepEqual(V.choiceTargets(sel, { keys: KEYS, selected: ['V/9'], key: 'V/1' }), ['V/1']);
+});
+
+test('the question: cells with a render of their own that the look would change, never the chosen cell', () => {
+  const c = byId(V.lookChoices({ total: 4, selected: KEYS, key: 'V/1' }));
+  const own = (k) => k !== 'V/2';               // V/2 has its default render
+  const changes = (k) => k !== 'V/4';           // V/4 already has the look's render
+  assert.deepEqual(V.overrideAsk(c['all-render'], KEYS, { key: 'V/1', own, changes }), ['V/3']);
+  assert.deepEqual(V.overrideAsk(c['all-render'], KEYS, { key: 'V/1', own: () => false, changes }), []);
+  // Appearance only changes no render: nothing to ask.
+  assert.deepEqual(V.overrideAsk(c['all-appearance'], KEYS, { key: 'V/1', own: () => true, changes: () => true }), []);
+});
+
+test('the plan: Override gives every target the whole look; Keep their render gives the asked cells the appearance', () => {
+  const c = byId(V.lookChoices({ total: 4, selected: [], key: 'V/1' }));
+  assert.deepEqual(V.applyPlan(c['all-render'], KEYS), { whole: KEYS, appearance: [] });
+  assert.deepEqual(V.applyPlan(c['all-render'], KEYS, { asked: ['V/3'], override: true }), { whole: KEYS, appearance: [] });
+  assert.deepEqual(V.applyPlan(c['all-render'], KEYS, { asked: ['V/3', 'V/4'], override: false }),
+    { whole: ['V/1', 'V/2'], appearance: ['V/3', 'V/4'] });
+  assert.deepEqual(V.applyPlan(c['all-appearance'], KEYS), { whole: [], appearance: KEYS });
+});
+
+test('the question names the cells, shortened past six', () => {
+  assert.equal(V.overrideText(['c5']), '1 cell has a render of its own (c5). Override it with the look\'s render?');
+  assert.equal(V.overrideText(['c5', 'c6']), '2 cells have a render of their own (c5, c6). Override them with the look\'s render?');
+  assert.match(V.overrideText(['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']), /\(c1, c2, c3, c4, c5, c6 and 2 more\)/);
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

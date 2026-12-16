@@ -6393,6 +6393,10 @@ def placement(c: Chrome, r: Report, ctx):
     c.settle(1)
 
 
+FOUR = ['Apply all appearance+render', 'Apply selected appearance+render', 'Apply all appearance only',
+        'Apply selected appearance only']
+
+
 def visualizations(c: Chrome, r: Report, ctx):
     """The Visualizations menu (2026-10-19): the open row's Look dropdown, the right-click submenu
     with its "apply to all cells" follow-up, Save, and the manager's file and delete."""
@@ -6414,15 +6418,17 @@ def visualizations(c: Chrome, r: Report, ctx):
             and 'Inferior' in row['sub'], row)
     js(c, """(() => { const s = document.querySelector('.neuron-item.expanded .vis-select');
         s.value = 'crystal-skeleton-rings'; s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
-    drawn = c.wait_for("/is drawn as/.test(document.getElementById('status').textContent)", 120)
+    # The cell drawn with it, not the status line's words: they can be replaced ("ready") before they are read, which
+    # failed this check in 2 runs of 5 on 2026-12-16 and once against production, the look right each time.
+    drawn = c.wait_for("""(() => { const rec = window.sbfsem.state.neurons.get(%s); const R = window.sbfsem.renderer;
+        return rec.render.method === 'hybrid' && R.discs.has(rec.key) && R.skeletons.has(rec.key)
+          && !/Drawing c|…/.test(document.getElementById('status').textContent); })()""" % json.dumps(first), 120)
     look = js(c, """(() => { const rec = window.sbfsem.state.neurons.get(%s); const R = window.sbfsem.renderer;
         return { surface: rec.display.showSurface, skeleton: R.skeletons.has(rec.key), rings: R.discs.has(rec.key),
                  color: rec.display.discColor, method: rec.render.method,
                  shown: document.querySelector('.neuron-item.expanded .vis-select').selectedOptions[0].textContent,
                  status: document.getElementById('status').textContent.slice(0, 160) }; })()"""
               % json.dumps(first))
-    # Failed once in a full run against production (2026-12-16): the look right, the status line never saying it was
-    # drawn in 120 s, while c943's surface had come back in a second; not seen since.  The detail has the status line.
     r.check('choosing Crystal\'s look draws the skeleton and yellow rings with the surface off, and the row names it',
             drawn and bool(look) and not look['surface'] and look['skeleton'] and look['rings']
             and look['color'] == '#edec4f' and look['method'] == 'hybrid' and look['shown'].startswith('Crystal'), look)
@@ -6438,8 +6444,8 @@ def visualizations(c: Chrome, r: Report, ctx):
     js(c, """[...document.querySelectorAll('#ctx-menu button')].find((b) => b.textContent.trim() === 'Emphasis · Skeleton').click()""")
     c.settle(1)
     offer = js(c, "[...document.querySelectorAll('.vis-offer button')].map((b) => b.textContent)")
-    r.check('choosing one from it offers to apply it to all cells, whole or its appearance only (2.165.0)',
-            offer == ['Apply "Emphasis · Skeleton" to all 2 cells', 'Appearance only'], offer)
+    r.check('choosing one from it offers the four choices: all or selected, appearance+render or appearance only '
+            '(2.167.0)', (offer or [])[:4] == FOUR, offer)
     c.wait_for("/is drawn as/.test(document.getElementById('status').textContent)", 120)
     js(c, "document.getElementById('viewport').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))")
     c.settle(1)
@@ -6447,22 +6453,68 @@ def visualizations(c: Chrome, r: Report, ctx):
     width = {w[0]: w[1] for w in widths or []}
     r.check('a click anywhere else takes the offer away, and only that cell has the look',
             js(c, "!document.querySelector('.vis-offer')") and width.get(1178) == 0.15 and width.get(ctx.cell) == 0, widths)
-    js(c, """(() => { const head = [...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s)
-        .querySelector('.neuron-head'); const b = head.getBoundingClientRect();
-        head.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 60, clientY: b.top + 8 }));
-        [...document.querySelectorAll('#ctx-menu button')].find((x) => x.textContent.trim() === 'Emphasis · Annotations').click();
-        setTimeout(() => document.querySelector('.vis-offer button').click(), 50); })()""" % json.dumps(second))
-    allof = c.wait_for("/2 cells are drawn as/.test(document.getElementById('status').textContent)", 180)
-    rings = js(c, "[...window.sbfsem.state.neurons.values()].map((r) => [r.display.showDiscs, r.display.discOpacity, r.opacity])")
-    r.check('its button applies the look to every cell', allof and rings == [[True, 1, 0.12], [True, 1, 0.12]], rings)
-    # Appearance only (2.165.0): the first cell (the small one) in Closed curve, then Crystal's look (Hybrid) chosen
-    # on the second and given to both as appearance only: each keeps its render (the second its Voxel remesh, method
-    # `cylinder`), the second going back to its own.
+    # The four choices and the question (2.167.0, the user's words of 2026-12-16): a third cell, a small one of another
+    # volume, in its default render; the first in Crystal's Hybrid, a render of its own.  Its row's box ticked alone.
+    # It takes the open cell's style as it loads (displayTemplate): Crystal's, no surface, so none is drawn yet.
+    third = load(c, ctx.traced, source=ctx.traced_source, mesh=False)
     rclick = """(() => { const head = [...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s)
         .querySelector('.neuron-head'); const b = head.getBoundingClientRect();
         head.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 60, clientY: b.top + 8 }));
         [...document.querySelectorAll('#ctx-menu button')].find((x) => x.textContent.trim().replace(/^✓ /, '') === %s).click();
         %s })()"""
+    box = "[...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s).querySelector('input.sel')"
+
+    def select_only(keys):
+        for k in (first, second, third):
+            if bool(js(c, f'({box % json.dumps(k)}).checked')) != (k in keys):
+                real_click(c, box % json.dumps(k))
+                c.settle(1)
+        return sorted(js(c, f'[...{STATE}.selection]') or [])
+
+    def choose(choice):
+        real_click(c, f"document.querySelector('.vis-offer button[data-choice=\"{choice}\"]')")
+        c.settle(1)
+
+    def looks():
+        return {r_[0]: r_[1:] for r_ in js(c, """[...window.sbfsem.state.neurons.values()].map((r) => [r.key, r.render.method,
+            r.display.showDiscs, r.display.discOpacity, r.opacity, r.display.skeletonWidth])""") or []}
+
+    ticked = select_only({first})
+    js(c, rclick % (json.dumps(second), json.dumps('Emphasis · Annotations'), ''))
+    c.settle(1)
+    offer = js(c, """[...document.querySelectorAll('.vis-offer button')].map((b) => [b.dataset.choice, b.disabled])""") or []
+    r.check('with a cell ticked in the list, the selected pair is offered too',
+            ticked == [first] and [o[0] for o in offer][:4] == ['all-render', 'selected-render', 'all-appearance',
+                                                                'selected-appearance']
+            and not any(o[1] for o in offer), [ticked, offer])
+    before = looks()
+    choose('selected-render')
+    question = js(c, "document.querySelector('.vis-offer-question')?.textContent") or ''
+    r.check('Apply selected appearance+render asks first about the selected cell with a render of its own',
+            question.startswith('1 cell has a render of its own') and f'c{ctx.cell}' in question
+            and f'c{ctx.traced}' not in question, question)
+    choose('keep-theirs')
+    kept = c.wait_for("/2 selected cells are drawn as .*1 of them in their own render/"
+                      ".test(document.getElementById('status').textContent)", 180)
+    after = looks()
+    r.check('... Keep their render: it takes the appearance and keeps its Hybrid; the cell not selected is untouched',
+            kept and after[first][0] == 'hybrid' and after[first][1:4] == after[second][1:4] == [True, 1, 0.12]
+            and after[third] == before[third], [before, after, js(c, "document.getElementById('status').textContent")])
+    js(c, rclick % (json.dumps(second), json.dumps('Emphasis · Annotations'), ''))
+    c.settle(1)
+    choose('all-render')
+    question = js(c, "document.querySelector('.vis-offer-question')?.textContent") or ''
+    r.check('Apply all appearance+render asks about the cells with a render of their own only (not the one in its '
+            'default)', f'c{ctx.cell}' in question and f'c{ctx.traced}' not in question, question)
+    choose('override')
+    allof = c.wait_for("/^3 cells are drawn as/.test(document.getElementById('status').textContent)", 240)
+    after = looks()
+    r.check('... Override: every cell takes the whole look, the render too',
+            allof and len({a[0] for a in after.values()}) == 1 and after[first][0] != 'hybrid'
+            and all(a[1:4] == [True, 1, 0.12] for a in after.values()), after)
+    # Appearance only (2.165.0): the first cell (the small one) in Closed curve, then Crystal's look (Hybrid) chosen
+    # on the second and given to both as appearance only: each keeps its render (the second its Voxel remesh, method
+    # `cylinder`), the second going back to its own.
     js(c, rclick % (json.dumps(first), json.dumps('James · Closed curve in clay, skeleton and rings'), ''))
     c.wait_for("/is drawn as/.test(document.getElementById('status').textContent)", 180)
     js(c, "document.getElementById('viewport').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))")
@@ -6472,19 +6524,35 @@ def visualizations(c: Chrome, r: Report, ctx):
     js(c, """(() => { const api = window.sbfsem.api; window.__asked = [];
         if (!api.__askSpy) { const mesh = api.mesh; api.__askSpy = true;
           api.mesh = (source, id, ...rest) => { window.__asked.push(id); return mesh(source, id, ...rest); }; } })()""")
-    js(c, rclick % (json.dumps(second), json.dumps('Crystal · Skeleton and rings, no surface'),
-                    "setTimeout(() => [...document.querySelectorAll('.vis-offer button')]"
-                    ".find((b) => b.textContent === 'Appearance only').click(), 50);"))
-    kept = c.wait_for("/each in its own render/.test(document.getElementById('status').textContent)", 180)
+    js(c, rclick % (json.dumps(second), json.dumps('Crystal · Skeleton and rings, no surface'), ''))
+    c.settle(1)
+    choose('all-appearance')
+    kept = c.wait_for("/^3 cells are drawn with .* each in its own render/.test(document.getElementById('status').textContent)",
+                      180)
     after = js(c, """[...window.sbfsem.state.neurons.values()].map((r) => [r.id, r.render.method, r.display.showSurface,
         r.display.discColor, r.opacity])""")
     r.check('Appearance only gives every cell the look\'s appearance and leaves each its own render',
             kept and [a[:2] for a in after or []] == before
             and all(a[2:] == [False, '#edec4f', 0.92] for a in after or [])
-            and sorted(m for _, m in before or []) == ['closedcurve', 'cylinder'], [before, after])
+            and dict(before or []).get(int(ctx.cell)) == 'closedcurve', [before, after])
     asked = js(c, 'window.__asked') or []
-    r.check('... and builds no surface for the cell whose render it was not chosen on',
-            int(ctx.cell) not in asked, asked)
+    r.check('... and builds no surface for the cells whose render it was not chosen on',
+            int(ctx.cell) not in asked and int(ctx.traced) not in asked, asked)
+    # Apply selected appearance only: the first and the cell the look is chosen on, the third left as it is.
+    select_only({first})
+    widths = looks()
+    js(c, "window.__asked = []")
+    js(c, rclick % (json.dumps(second), json.dumps('Emphasis · Skeleton'), ''))
+    c.settle(1)
+    choose('selected-appearance')
+    some = c.wait_for("/^2 selected cells are drawn with .* each in its own render/"
+                      ".test(document.getElementById('status').textContent)", 180)
+    now = looks()
+    r.check('Apply selected appearance only: the selected cells take the appearance in their own render, the rest '
+            'nothing', some and now[first][4] == now[second][4] == 0.15 and now[third] == widths[third]
+            and [now[k][0] for k in (first, second)] == [widths[k][0] for k in (first, second)]
+            and int(ctx.cell) not in (js(c, 'window.__asked') or []), [widths, now])
+    before = js(c, "[...window.sbfsem.state.neurons.values()].map((r) => [r.id, r.render.method])")
     # The open cell's "Apply this cell's visualization to: all cells" keeps each render too, and with no
     # render changed it builds nothing again (2.165.0; it rebuilt every cell before).
     js(c, "window.__asked = []")
@@ -6519,12 +6587,31 @@ def visualizations(c: Chrome, r: Report, ctx):
     doc = json.loads(file) if file else {}
     r.check('the manager saves it to a file that says what the look is (only what differs from the defaults)',
             doc.get('kind') == 'sbfsem-visualizations' and doc['visualizations'][0]['name'] == 'Check look'
-            and doc['visualizations'][0]['display'].get('discOpacity') == 1, doc)
+            # Emphasis · Skeleton's appearance, the last given to this cell (Apply selected appearance only).
+            and doc['visualizations'][0]['display'].get('skeletonWidth') == 0.15, doc)
     js(c, "window.sbfsem.serverCopy.settled()", wait=True)
     server = js(c, "fetch('/api/personal').then((r) => r.json()).then((d) => d.items.looks.value.map((v) => v.name))",
                 wait=True)
     r.check('and deletes it, here and on the server', js(c, "localStorage.getItem('sbfsem.visualizations.v1')") == '[]'
             and server == [], server)
+    # The open row's Look dropdown (2.167.0): a look that changes the cell's render offers Keep its render, below
+    # the dropdown, which leaves the look's appearance and gives the cell back its Closed curve.
+    js(c, """(() => { const s = document.querySelector('.neuron-item.expanded .vis-select');
+        s.value = 'jk-hybrid-glass-depth'; s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+    c.settle(1)
+    offer = js(c, "[...document.querySelectorAll('.vis-offer button')].map((b) => b.textContent)") or []
+    r.check("a look chosen from the row's dropdown offers the four choices and to keep the cell's render",
+            offer == [*FOUR, f"Keep c{ctx.cell}'s render"], offer)
+    choose('keep')
+    # Its own render back and drawn: the status line's words can be gone again by the time it is read (2.166.0's
+    # list says what it did there too), so the cell itself is waited on.
+    kept = c.wait_for("""(() => { const rec = window.sbfsem.state.neurons.get(%s);
+        return rec.render.method === 'closedcurve' && window.sbfsem.renderer.meshes.has(rec.key)
+          && !/Drawing c/.test(document.getElementById('status').textContent); })()""" % json.dumps(first), 180)
+    own = js(c, """(() => { const rec = window.sbfsem.state.neurons.get(%s);
+        return [rec.render.method, rec.display.material, rec.opacity]; })()""" % json.dumps(first))
+    r.check("Keep its render leaves the look's appearance and the cell's own render",
+            kept and own == ['closedcurve', 'Glass', 0.8], [own, js(c, "document.getElementById('status').textContent")])
 
 
 def namedrenders(c: Chrome, r: Report, ctx):
