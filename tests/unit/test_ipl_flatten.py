@@ -172,6 +172,11 @@ def test_the_option_is_off_everywhere_by_default_and_a_view_option():
                SbfsemService.boundary_mesh, SbfsemService.vessel_mesh, SbfsemService.skeleton,
                SbfsemService.synapse_mesh):
         assert inspect.signature(fn).parameters["ipl_flatten"].default is False, fn.__qualname__
+        # 2.124.0: how is the volume's own way, unless one is named.
+        assert inspect.signature(fn).parameters["ipl_flatten_by"].default == "volume", fn.__qualname__
+    by = render_schema.field_by_key("ipl_flatten_by")
+    assert by.default == "volume" and by.app_value() == "volume" and not by.in_render
+    assert [v for v, _ in by.choices] == ["volume", "warp", "tilt"]
 
 
 def test_a_volume_without_boundary_markers_is_not_flattened():
@@ -283,3 +288,87 @@ def test_an_attached_render_never_keeps_the_flattening(client):
     assert reply.status_code == 200
     assert "ipl_flatten" not in reply.json()["render"]
     client.delete("/api/neurons/i/943/render-prefs")
+
+
+# -- tilt (2.124.0): the volume turned, rigid, its IPL's plane level -------------------
+def _tilt():
+    from sbfsem.analysis.boundary import load_ipl_tilt
+
+    return load_ipl_tilt(SOURCE)
+
+
+def test_with_no_setting_a_volume_flattens_by_warp_as_before(client):
+    """Byte-identical: a flattened request that names no way is today's warp."""
+    plain = client.get("/api/neurons/i/943/mesh?ipl_flatten=true&ipl_method=normal").json()
+    warp = client.get("/api/neurons/i/943/mesh?ipl_flatten=true&ipl_method=normal&ipl_flatten_by=warp").json()
+    assert plain["vertices"] == warp["vertices"] and plain["ipl_flatten_by"] == "warp"
+    assert plain["ipl_flatten_tilt_deg"] is None
+    assert client.get("/api/neurons/i/943/mesh?ipl_flatten=true&ipl_flatten_by=bend").status_code == 422
+
+
+def test_a_tilted_cell_is_turned_rigidly_and_says_so(client):
+    tilt = _tilt()
+    plain = client.get("/api/neurons/i/943/mesh").json()
+    flat = client.get("/api/neurons/i/943/mesh?ipl_flatten=true&ipl_flatten_by=tilt").json()
+    assert flat["ipl_flatten_by"] == "tilt" and flat["mesh_id"] is None
+    assert flat["ipl_flatten_tilt_deg"] == pytest.approx(tilt.angle_deg)
+    assert flat["ipl_flatten_um"] == pytest.approx(tilt.gcl_z_um) and flat["ipl_flatten_um"] < 0
+    # Nothing is left out, and the surface keeps its area and every edge its length.  (Not
+    # its signed volume: this tube build is open, so that moves with where it lies.)
+    assert flat["n_vertices"] == plain["n_vertices"] and flat["ipl_flatten_dropped"] == 0
+    assert flat["surface_area_um2"] == pytest.approx(plain["surface_area_um2"], rel=1e-6)
+    p = np.asarray(plain["vertices"], dtype=float).reshape(-1, 3)
+    v = np.asarray(flat["vertices"], dtype=float).reshape(-1, 3)
+    np.testing.assert_allclose(v, tilt.apply(p), atol=3e-4)  # both rounded to the wire's 1e-4 µm
+    faces = np.asarray(flat["faces"], dtype=np.int64).reshape(-1, 3)
+    np.testing.assert_allclose(np.linalg.norm(v[faces[:, 0]] - v[faces[:, 1]], axis=1),
+                               np.linalg.norm(p[faces[:, 0]] - p[faces[:, 1]], axis=1), atol=5e-4)
+
+
+def test_tilted_sheets_skeleton_and_markers_follow(client):
+    tilt = _tilt()
+    for layer in ("INL", "GCL"):
+        raw = client.get(f"/api/volumes/i/boundary/{layer}/mesh").json()
+        sheet = client.get(f"/api/volumes/i/boundary/{layer}/mesh?ipl_flatten=true&ipl_flatten_by=tilt").json()
+        r = np.asarray(raw["vertices"], dtype=float).reshape(-1, 3)
+        np.testing.assert_allclose(np.asarray(sheet["vertices"], dtype=float).reshape(-1, 3), tilt.apply(r),
+                                   atol=3e-4)
+    raw = client.get("/api/neurons/i/943/skeleton").json()
+    flat = client.get("/api/neurons/i/943/skeleton?ipl_flatten=true&ipl_flatten_by=tilt").json()
+    pts = np.concatenate([np.asarray(s["points_um"], dtype=float).reshape(-1, 3) for s in raw["segments"]])
+    got = np.concatenate([np.asarray(s["points_um"], dtype=float).reshape(-1, 3) for s in flat["segments"]])
+    np.testing.assert_allclose(got, tilt.apply(pts), atol=1e-9)
+    np.testing.assert_allclose(flat["soma_xyz_um"], tilt.apply(np.array([raw["soma_xyz_um"]]))[0], atol=1e-9)
+    types = client.get("/api/neurons/i/943").json()
+    for entry in types.get("synapse_counts", [])[:1]:
+        name = entry["local_name"]
+        mesh = client.get(f"/api/neurons/i/943/synapses/{name}/mesh?ipl_flatten=true&ipl_flatten_by=tilt").json()
+        assert mesh["ipl_flatten_by"] == "tilt" and mesh["ipl_flatten_dropped"] == 0
+
+
+def test_a_tilted_export_names_its_angle(client):
+    tilt = _tilt()
+    reply = client.get("/api/neurons/i/943/export/obj?ipl_flatten=true&ipl_flatten_by=tilt")
+    assert reply.status_code == 200
+    angle = round(tilt.angle_deg, 2)
+    assert f"-ipl-tilt-{angle:g}deg.obj" in reply.headers["content-disposition"]
+    assert "INL plane at Z = 0" in reply.text and f"# ipl_tilt_deg {angle}" in reply.text
+
+
+def test_the_volumes_own_way_is_its_site_admins_choice(tmp_path):
+    from sbfsem.service.facade import SbfsemService
+    from sbfsem.service.volume_settings import VolumeSettingsStore
+
+    store = VolumeSettingsStore(tmp_path)
+    svc = SbfsemService(offline=True, volume_settings=store)
+    assert svc.flatten_way(SOURCE) == "warp" and svc.flatten_way(SOURCE, "tilt") == "tilt"
+    store.change(SOURCE, {"flatten": "tilt"}, builtin=svc.builtin_volume_settings(SOURCE), user="a")
+    assert svc.flatten_way(SOURCE) == "tilt" and svc.flatten_way(SOURCE, "warp") == "warp"
+    info = svc.volume_info(SOURCE)
+    assert info.flatten == "tilt" and info.display_defaults["ipl_flatten"] is True
+    assert info.ipl_tilt_deg == pytest.approx(12.82, abs=0.01)
+    mesh = Mesh(np.array([[100.0, 100, 50], [110, 100, 50], [100, 110, 50]]), np.array([[0, 1, 2]]))
+    flat = svc.flatten(mesh, SOURCE)
+    assert flat.meta["ipl_flatten"]["by"] == "tilt"
+    np.testing.assert_allclose(flat.vertices, _tilt().apply(mesh.vertices))
+    assert svc.volume_info("rpc1").ipl_tilt_deg is None

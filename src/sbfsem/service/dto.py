@@ -80,8 +80,10 @@ class VolumeInfoDTO(BaseModel):
     #: section transforms (where it has them: ``has_transforms``).
     default_registration: bool = False
     #: The Display settings the web viewer starts this volume with until they
-    #: are set by hand on it (kept per volume in the browser): today only
-    #: ``flip_z``, on for RC2.  Every key the viewer keeps per volume is listed.
+    #: are set by hand on it (kept per volume in the browser): ``flip_z``, on for
+    #: RC2, and (2.124.0) ``ipl_flatten``, on where a site admin chose how the
+    #: volume is flattened (``flatten``).  Every key the viewer keeps per volume is
+    #: listed.
     display_defaults: dict[str, bool] = Field(default_factory=dict)
     #: Where the volume sits in the retina (2.117.0): ``eccentricity_mm``,
     #: ``quadrant``, ``eye`` and ``source``; ``None`` when none is given.
@@ -104,6 +106,13 @@ class VolumeInfoDTO(BaseModel):
     #: volume's Reviewers in Viking too from 2.92.0 to 2.112.x).  The web API
     #: fills it in; the library's lists leave it ``False``.
     may_place: bool = False
+    #: How the volume's IPL is laid flat when a person turns Flatten IPL on (2.124.0):
+    #: ``tilt`` or ``warp``, set by a site admin, and Flatten IPL then starts on
+    #: (``display_defaults["ipl_flatten"]``).  ``None``: warp, off until turned on.
+    flatten: str | None = None
+    #: How far the plane fitted through the volume's IPL boundary markers is tilted
+    #: from the XY plane, in degrees: what Tilt turns it by.  ``None`` without markers.
+    ipl_tilt_deg: float | None = None
 
 
 class VolumeFactsDTO(BaseModel):
@@ -428,17 +437,24 @@ class MeshDTO(BaseModel):
     voxel2_asked_um: float | None = None
     voxel2_coarsened: bool | None = None
     voxel2_reason: str | None = None
-    #: A render drawn on the flattened IPL axis (``ipl_flatten``): Z is each
-    #: vertex's IPL depth fraction times this many µm, the volume's median IPL
-    #: thickness along the normals, so the INL is at 0 and the GCL here.  The
-    #: area and volume above are the flattened surface's.  ``None`` for a mesh
-    #: in the volume's own Z.
+    #: A render drawn with its IPL laid flat (``ipl_flatten``).  Under warp, Z is
+    #: each vertex's IPL depth fraction times this many µm, the volume's median IPL
+    #: thickness along the normals, so the INL is at 0 and the GCL here.  Under tilt
+    #: (2.124.0), the surface is turned with its volume so the plane fitted through
+    #: the IPL markers is level, the INL's plane at 0, and this is where the GCL's
+    #: plane lies (below 0 where the GCL is under the INL).  The area and volume
+    #: above are the flattened surface's.  ``None`` for a mesh in the volume's own Z.
     ipl_flatten_um: float | None = None
-    #: How the flattened render's depth was measured (``column`` or ``normal``).
+    #: How the flattened render's depth was measured (``column`` or ``normal``; a
+    #: warp's: a tilt measures no depth).
     ipl_flatten_method: str | None = None
     #: What a flattened mesh left out for having no IPL depth: a surface's
-    #: vertices, a synapse mesh's markers.
+    #: vertices, a synapse mesh's markers (none under tilt).
     ipl_flatten_dropped: int | None = None
+    #: How the IPL was laid flat (2.124.0): ``warp`` or ``tilt``.
+    ipl_flatten_by: str | None = None
+    #: Under tilt, the angle the volume was turned by, in degrees.
+    ipl_flatten_tilt_deg: float | None = None
 
 
 class DeviationDTO(BaseModel):

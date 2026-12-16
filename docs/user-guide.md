@@ -7,21 +7,24 @@ The interface opens on the 3D render tab with nothing loaded.
 Since 2.86.0 there is no title bar, and since 2.118.0 no bar along the bottom either. The
 status line heads a see-through list at the top of the view, on every tab and in full
 screen, with the render queue under it (*Loading neurons*). Over the 3D render the list
-hangs just below the readout and the marker table, however far they reach; on the other
-tabs it sits at the top of the tab. It takes no room of its own, and clicks pass through it
-but on its buttons. While the page has nothing to say (*ready*) it is faint.
+hangs just below the readout and the marker table, however far they reach; on Render
+compare, Annotations and Analyses, just below the row of controls along the top (the panes'
+heads, the cell picker and filter, the Cell box), which it covered before 2.127.0; on the
+other tabs it sits at the top of the tab. It takes no room of its own, and clicks pass
+through it but on its buttons. While the page has nothing to say (*ready*) it is faint.
 
 - **▾** lists what the status line said before: the last 50 messages, each with its time,
   newest last (a progress line that only moved on, *c1178: building… 34 %* then *61 %*, is
   kept once; errors are red). Esc or a click elsewhere closes it.
+- Next, a button for each panel moved into a window of its own: a click brings that window
+  to the front, and the **↩** beside it puts the panel back where it was. Closing the window
+  puts it back too. They come before the message (since 2.127.0), so a new message never
+  moves them.
 - The **status line** says what the page is doing and what it last did. It is one line;
-  hover it for the whole message. It starts at the list's left edge, so ▾ stays where it is
-  while the message changes.
-- After it, a button for each panel moved into a window of its own: a click brings that
-  window to the front, and the **↩** beside it puts the panel back where it was. Closing the
-  window puts it back too.
-- Pointed at (or with its history open), the line also shows the **size tier** the page is
-  laid out for and **Full screen**.
+  hover it for the whole message. A long message gives way to the buttons before it, and ▾
+  and the buttons stay where they are while it changes.
+- Pointed at (or with its history open), the line shows the **size tier** the page is laid
+  out for and **Full screen** just under its right end, without moving anything on it.
 
 The count of selected cells (*2 of 2 selected*) stays at the foot of the cell list.
 
@@ -562,13 +565,19 @@ unless you set one), seeded for its annotations (Hybrid for a cell with discs an
 traced outlines, Closed curve for one traced only in outlines). A cell drawn
 with anything else is marked **◆**; its hover names what differs ("Its own
 render: Technique, Join gaps µm"). **Remember for c262** keeps the render the
-ticked cells are drawn with now, in this browser, and every later load of them
-starts from it: before an attached render and the startup default. Apply first
-to remember what the panel says. **Reset to default** forgets what is
-remembered for the ticked cells and rebuilds each with its default. A cell drawn
-with other settings because the asked ones failed shows *auto* instead of ◆
-(*When a render fails*, below). Remembered renders are kept per volume and ID,
-since an ID is numbered per volume.
+ticked cells are drawn with now, and every later load of them starts from it:
+before an attached render and the startup default. Apply first to remember what
+the panel says. **Reset to default** forgets what is remembered for the ticked
+cells and rebuilds each with its default. A cell drawn with other settings
+because the asked ones failed shows *auto* instead of ◆ (*When a render fails*,
+below). Remembered renders are kept per volume and ID, since an ID is numbered
+per volume. Since 2.125.0 they are kept on the server under your sign-in, as the
+named renders and Looks are (2.119.0): a cell remembered on one computer loads
+with that render on every computer you sign in on, and Reset forgets it on all
+of them. A cell loaded while the page is still starting waits up to 3 s for the
+server's copy. The renders a browser remembered before 2.125.0 join the server's
+the first time it meets your sign-in (a cell both remember keeps the server's).
+With nobody signed in they stay in the browser, as before.
 
 **Several renders for one cell: the Render list** (2.114.0). An open cell's second
 line has a **Render** dropdown beside its Look (each on a line of its own when the
@@ -868,10 +877,21 @@ cell is drawn the other way up when flattened (Flip Z turns it back). The note
 under the box gives each volume's thickness; a Snapshot carries the same lines
 under the picture; an export of a flattened cell is flattened too, its file name
 ending `-ipl-flat-<µm>um` and its comments (OBJ, PLY, STL header, GLB extras,
-DAE) saying what Z is. The pick readout gives the depth from the INL. It starts
-off at every page load and is off in Cped, RPC1 and RPC2, which have no boundary
-markers. A workspace saved while it is on opens flattened (since 2.77.0); the
-browser's own session still starts with it off.
+DAE) saying what Z is. The pick readout gives the depth from the INL. It is off
+in Cped, RPC1 and RPC2, which have no boundary markers. A workspace saved while it
+is on opens flattened (since 2.77.0).
+
+Since 2.124.0 a site admin chooses, per volume, how its IPL is laid flat (Settings →
+Volume alignment): **Warp**, as above, or **Tilt**: the whole volume turned, rigid,
+so the plane fitted through its INL and GCL markers is level, the INL's plane at
+Z = 0. A tilt keeps every shape and length, and keeps what bends the boundaries have;
+the tilts are Inferior Monkey 12.82°, Temporal 7.63°, Nasal 3.22°, RC2 0.45° and RC1
+0.28°. Each cell is laid flat its own volume's way; the note gives each volume's way
+(a tilt's angle and where its GCL plane lies), the readout under a tilt says *Z … µm
+from the INL plane*, and a tilted export's name ends `-ipl-tilt-<°>deg`. Flatten
+IPL is now kept per volume, as Flip Z is: a volume starts flattened where its admin
+chose a way, otherwise off, and what you set on a volume is kept for it in this
+browser, so switching volumes shows each one's own.
 
 **Mark damaged sections** (since 2.43.0) draws a thin magenta ring where each
 cell crosses a damaged section of its volume. A damaged section is one the
@@ -3025,11 +3045,39 @@ The MATLAB `RenderApp` keyboard navigation is preserved alongside it:
 | `q` `e` | roll about the view axis, 15° (shift, or `Q` `E`: 90°) |
 | `z` / `Z` | zoom in / out |
 | `m` | reset the view (since 2.26.1 wherever the focus is, not only after a click in the render; not while typing in a box or with a dropdown focused) |
+| `1`–`5` | what every loaded cell shows (since 2.126.0; see [Show presets](#show-presets-keys-1-to-5)) |
 | `[` `]` `PageUp` `PageDown` `Home` `End` | step the Position shift slice, while it is on |
 | `p` | turn about the point under the pointer from now on, or about the middle of the view again (see below; also wherever the focus is) |
 | `f` | full screen on or off (see below) |
 | `c` | copy the picked point as “X Y Z downsample” for Viking's Goto Location (on a webKnossos cell, “X, Y, Z” for webKnossos's Position box) |
 | `i` | copy the Location ID the readout names (the annotation under the pointer) for Viking's Goto Location ID (none on a webKnossos cell) |
+
+### Show presets: keys 1 to 5
+
+Since 2.126.0 the number keys switch, for every loaded cell at once, which of its
+surface, its annotations and its skeleton are shown:
+
+| Key | Shows |
+|---|---|
+| `1` | the skeleton |
+| `2` | the skeleton and the annotations |
+| `3` | the surface, the annotations and the skeleton |
+| `4` | the surface and the annotations |
+| `5` | the surface |
+
+Nothing else changes: the wireframe, the annotation wireframe, the synapses and the
+Position shift stay as each cell has them, so do its colors and widths, and a hidden
+cell stays hidden. Each press is one step for Undo. The same five are in a cell's
+right-click menu under **Show, every cell**, the one every cell shows now ticked.
+The keys work in the 3D render only, and not while you type in a box, with a list or
+menu open, in GraphApp, or in move mode, where `1` to `7` choose the axis.
+
+They draw at once because what they show is fetched ahead: a second after the last
+cell is drawn, each cell's skeleton, and its annotations when they are off, is asked
+for in the background, one cell at a time, and kept. On Inferior Monkey c1178 the
+skeleton took 0.7 s to arrive the first time it was shown before; drawing it from
+what is in hand takes 13 ms. The annotation wireframe and the synapse markers are not
+fetched ahead (the presets do not show them); once shown, each is kept.
 
 ### Where a turn pivots, and choosing the point
 
@@ -3084,7 +3132,7 @@ with Sync cameras (see *The pivot point* under [Render compare](#render-compare)
 
 ### Full screen
 
-**Full screen**, at the end of the status line when it is pointed at (or `f` with the render
+**Full screen**, under the end of the status line when it is pointed at (or `f` with the render
 focused), fills the screen through the browser's Fullscreen API, on every tab. The
 browser's own full screen does the same: **F11** in Chrome, Edge and Firefox on Windows
 and Linux; on macOS **⌃⌘F** in Chrome, Edge and Safari and **⌘⇧F** (or ⌃⌘F) in Firefox;
@@ -5853,6 +5901,8 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   cell's hover shows it as a hint, not a value. Once set, every export of the volume's
   cells names it: the SWC header's `# RETINA` line, the cell JSON's `retina`, the notes
   of every mesh and wireframe file, and the About sheet of every analysis workbook.
+  The *Flatten* column (since 2.124.0) is read-only too, set in Volume alignment by a site
+  admin: *Tilt* with its angle, *Warp*, or — (warp, off until turned on).
 - **Volume alignment** (since 2.113.0; a site admin's) places each volume for everyone,
   Viking's and webKnossos's alike: what is saved here is where every person starts. On the
   left, a volume's nine degrees of freedom: *Move* (µm), *Turn* (°, about X, then Y, then
@@ -5869,6 +5919,12 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   speed. A cell is read as a copy of its own, so the 3D render's cells are left as they are.
   The list of cells is kept in this browser. Display only, like every placement: no surface
   is built again, and every measurement stays in the volume's own µm.
+  **Flatten IPL** (since 2.124.0), under the boxes: *Off*, *Tilt* (with the angle it turns
+  the volume) or *Warp*, greyed with the reason in a volume with no boundary markers. It is
+  part of the volume's draft and saved with it: where it is Tilt or Warp, every person's
+  Flatten IPL starts on for that volume and lays it flat that way. Two switches over the
+  view: *IPL sheets* draws each volume's INL and GCL in its color, and *Flatten (preview)*
+  draws each volume laid flat as its Flatten (the draft included) says, before it is saved.
 - **Activity** (since 2.94.0; a site admin's, the names in `SBFSEM_ADMIN_USERS`) shows who
   is asking the server what, as it happens, asked every 2 s while it is open (*Pause* stops
   that, *Refresh* asks once). *People* has a line per person seen since the server started,

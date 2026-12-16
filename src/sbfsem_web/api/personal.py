@@ -1,4 +1,5 @@
-"""Named renders and saved Looks kept on the server under the person's sign-in (2.119.0).
+"""Named renders, saved Looks and Remembered renders kept on the server under the person's
+sign-in (2.119.0; Remembered renders since 2.125.0).
 
 ``GET /api/personal``
     ``{"me", "items": {kind: {"value", "rev", "updated"}}}``: everything the person

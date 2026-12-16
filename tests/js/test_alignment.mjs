@@ -17,7 +17,7 @@ const load = (name) => import(pathToFileURL(path.join(jsDir, name)).href);
 const {
   CELLS_KEY, MAX_CELLS, VOLUME_COLORS, volumeColor, wrapDegrees, quarterTurn, isInverted, withInvertZ,
   anchoredAt, draftChanged, alignableVolumes, alignmentSummary, parseIds, cleanCells, readCells, writeCells, addCells,
-  removeCell, sourcesOf,
+  removeCell, sourcesOf, FLATTEN_WAYS, flattenText, cleanFlatten,
 } = await load('alignment.js');
 const { applyPlacement, normalizePlacement } = await load('placement.js');
 
@@ -138,6 +138,20 @@ test('the folded section says what is placed, what is not saved and what is on t
   assert.equal(alignmentSummary(list, 1, 3), '1 of 3 volumes placed for everyone · 1 draft not saved · 3 cells on its view');
   assert.equal(alignmentSummary(list.slice(1)), 'no volumes placed for everyone');
   assert.equal(alignmentSummary([], 0, 1), 'no volume to place · 1 cell on its view');
+  // 2.124.0: the volumes a site admin chose a Flatten for.
+  const flat = [{ ...list[0], flatten: 'tilt' }, { ...list[1], flatten: 'warp' }, { ...list[2], flatten: 'bend' }];
+  assert.equal(alignmentSummary(flat), '1 of 3 volumes placed for everyone · 2 volumes flattened');
+});
+
+test('Flatten in words, and what a volume keeps (2.124.0)', () => {
+  assert.deepEqual(FLATTEN_WAYS, ['tilt', 'warp']);
+  assert.equal(flattenText('tilt', 12.8234), 'Tilt 12.82°');
+  assert.equal(flattenText('tilt'), 'Tilt');
+  assert.equal(flattenText('warp', 3), 'Warp');
+  assert.equal(flattenText(null), 'Off');
+  assert.equal(cleanFlatten('tilt'), 'tilt');
+  assert.equal(cleanFlatten(''), null);
+  assert.equal(cleanFlatten('bend'), null);
 });
 
 test('each volume in view has its own color, in order, and the palette wraps', () => {

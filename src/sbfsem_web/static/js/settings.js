@@ -80,8 +80,11 @@ export const STORAGE_GROUPS = [
   },
   {
     id: 'cell-renders', label: 'Remembered renders',
-    help: 'The renders you kept for single cells with Remember, which each later load of them starts from',
-    keys: ['sbfsem:cell-renders'],
+    help: 'This browser\'s copy of the renders you kept for single cells with Remember, which each later load '
+      + 'of them starts from.  Signed in, they are kept on the server and come back at the next start: '
+      + 'Reset to default forgets one everywhere',
+    // sbfsem:server-copy:*: whose copy this is and whether a change waits to be sent (personalsync.js, 2.125.0).
+    keys: ['sbfsem:cell-renders', 'sbfsem:server-copy:cell-renders'],
   },
   {
     id: 'named-renders', label: 'Named renders',
@@ -995,6 +998,9 @@ export const VOLUME_COLUMNS = Object.freeze([
   ['Placement', 'Where the volume sits in the world frame volumes share (moved, turned, scaled about an anchor), '
     + 'for everyone: for display only, never a measurement. Only a site admin places a volume, in Settings → '
     + 'Volume alignment'],
+  ['Flatten', 'How the volume’s IPL is laid flat when Flatten IPL is on, and whether it starts on: Tilt (the '
+    + 'volume turned, rigid, so its IPL’s fitted plane is level; with the angle) or Warp (both boundaries flat, '
+    + 'cells stretched). — is warp, off until turned on. Set by a site admin in Settings → Volume alignment'],
 ]);
 
 /**
@@ -1008,8 +1014,10 @@ export const VOLUME_EDITS = Object.freeze({
   'Flip Z': { key: 'flip_z', kind: 'bool', label: 'Flip Z' },
   Retina: { key: 'retina', kind: 'retina', label: 'Retina position' },
   Note: { key: 'note', kind: 'text', label: 'Note' },
-  // Shown and marked here, set only in Volume alignment, by a site admin (2.113.0).
+  // Shown and marked here, set only in Volume alignment, by a site admin (2.113.0, 2.124.0).
   Placement: { key: 'placement', kind: 'placement', label: 'Placement', readOnly: true },
+  Flatten: { key: 'flatten', kind: 'choice', label: 'Flatten IPL', readOnly: true,
+    choices: Object.freeze([['tilt', 'Tilt'], ['warp', 'Warp']]) },
 });
 
 const EDIT_BY_KEY = Object.fromEntries(Object.values(VOLUME_EDITS).map((e) => [e.key, e]));
@@ -1074,6 +1082,7 @@ export function retinaValue({ eccentricity = '', quadrant = '', eye = '', source
 export function settingText(key, value) {
   const edit = EDIT_BY_KEY[key];
   if (edit?.kind === 'bool' || typeof value === 'boolean') return value ? 'On' : 'Off';
+  if (key === 'flatten' && value == null) return 'Not set';
   if (edit?.kind === 'choice') return edit.choices.find(([v]) => v === value)?.[1] ?? String(value);
   if (key === 'note') return value ? `“${value}”` : '(none)';
   if (key === 'placement') return value ? placementText(normalizePlacement(value)) : 'its own frame';
@@ -1146,6 +1155,22 @@ export function damagedCell(facts, { max = 30 } = {}) {
     text: `${n} · ${shown}`, class: 'settings-damaged',
     title: `${n} damaged section${n === 1 ? '' : 's'}: ${runs}${set}`,
   };
+}
+
+/** The card's Flatten cell (2.124.0): how a site admin set the volume's IPL to be laid flat. */
+export function flattenCell(v) {
+  const deg = Number.isFinite(v?.ipl_tilt_deg) ? `${v.ipl_tilt_deg.toFixed(2)}°` : '';
+  if (!v?.has_boundary) return { text: '—', title: 'No IPL boundary markers: nothing to lay flat' };
+  if (v.flatten === 'tilt') {
+    return { text: `Tilt ${deg}`.trim(), title: `Flatten IPL starts on for ${v.display_name}, turning it ${deg} `
+      + 'so its IPL’s fitted plane is level (rigid), as a site admin set it in Settings → Volume alignment' };
+  }
+  if (v.flatten === 'warp') {
+    return { text: 'Warp', title: `Flatten IPL starts on for ${v.display_name}, warped so both boundaries are flat, `
+      + 'as a site admin set it in Settings → Volume alignment' };
+  }
+  return { text: '—', title: `Flatten IPL starts off for ${v.display_name} and warps when turned on`
+    + `${deg ? `; its IPL is tilted ${deg}` : ''}` };
 }
 
 /**
@@ -1255,6 +1280,7 @@ export function volumeRows(volumes, { facts = {}, ipl = {}, settings = null } = 
             title: `Everyone sees ${v.display_name} ${placementText(normalizePlacement(v.placement))}, set by a `
               + 'site admin in Settings → Volume alignment' }
           : { text: '—', title: `${v.display_name} is in its own frame for everyone` },
+        flattenCell(v),
       ],
     };
     // What was changed from the built-in value is marked, and says by whom; a Reviewer's
@@ -1871,7 +1897,7 @@ export class SettingsPanel {
     this.alignment = new AlignmentPanel({
       api: this.api, volumes: () => this.volumes() || [], makeView: this.makeAlignView,
       storage: globalThis.localStorage ?? null,
-      onSaved: (source) => this.onVolumesChange?.(source, ['placement']),
+      onSaved: (source, answer) => this._alignmentSaved(source, answer),
       onChange: () => this.drawers?.alignment?.summary(this.alignment.summary()),
     });
     const alignment = this._section('alignment', 'Volume alignment', this.alignment.build(),
@@ -2218,6 +2244,21 @@ export class SettingsPanel {
         }
       } });
     return el('span', { class: 'settings-retina' }, [mm, quadrant, eye, source, save, said]);
+  }
+
+  /**
+   * Volume alignment saved `source` for everyone: the page draws it so, and the Volumes card
+   * shows its Placement and Flatten (2.124.0) and the history with the change.
+   */
+  async _alignmentSaved(source, answer) {
+    if (answer && this.volumeSettings?.volumes) {
+      const { values, builtin, changed, editable, right, inert } = answer;
+      this.volumeSettings.volumes[source] = { values, builtin, changed, editable, right, inert };
+      this.volumeSettings.history = [...[...(answer.changes || [])].reverse(),
+        ...(this.volumeSettings.history || [])];
+    }
+    await this.onVolumesChange?.(source, ['placement', 'flatten']);
+    this._drawVolumes();
   }
 
   /** Change `source`'s settings for everyone, then show the card and the page with them. */

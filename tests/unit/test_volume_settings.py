@@ -30,7 +30,7 @@ from sbfsem_web.auth import UserStore
 from sbfsem_web.viking import VIKING_COOKIE
 
 BUILTIN = {"flip_z": False, "default_correction": "neighbor", "default_registration": True, "note": "",
-           "placement": None, "retina": None}
+           "placement": None, "retina": None, "flatten": None}
 
 
 # --- the store ---------------------------------------------------------------
@@ -136,7 +136,7 @@ def test_a_placement_is_kept_whole_with_its_matrix_and_the_identity_is_no_change
 
 def test_the_parameter_list_names_every_editable_key_and_each_status():
     assert set(EDITABLE) == {"flip_z", "default_correction", "default_registration", "note", "placement",
-                             "retina"}
+                             "retina", "flatten"}
     assert {p.status for p in PARAMETERS} == {"editable", "read-only", "candidate"}
     keys = [p.key for p in PARAMETERS]
     assert len(keys) == len(set(keys))
@@ -171,13 +171,13 @@ def test_the_service_s_defaults_follow_the_changes_and_the_library_s_do_not(tmp_
                         volume_settings=store)
     assert svc.builtin_volume_settings("RC2") == {"flip_z": True, "default_correction": "neighbor",
                                                   "default_registration": True, "note": "",
-                                                  "placement": None, "retina": None}
+                                                  "placement": None, "retina": None, "flatten": None}
     store.change("RC2", {"flip_z": False, "default_correction": "off", "note": "hi"},
                  builtin=svc.builtin_volume_settings("RC2"), user="a")
     store.change("RPC1", {"default_registration": False},
                  builtin=svc.builtin_volume_settings("RPC1"), user="a")
     info = svc.volume_info("RC2")
-    assert info.display_defaults == {"flip_z": False}
+    assert info.display_defaults == {"flip_z": False, "ipl_flatten": False}
     assert info.default_correction == "off" and info.note == "hi"
     assert svc.default_correction("RC2") == "off" and svc.default_correction("RC1") == "neighbor"
     assert svc.default_registration("RPC1") is False and svc.default_registration("RPC2") is True
@@ -185,7 +185,7 @@ def test_the_service_s_defaults_follow_the_changes_and_the_library_s_do_not(tmp_
     # The library alone: the volume table, untouched.
     bare = SbfsemService(offline=True)
     assert bare.volume_settings is None
-    assert bare.volume_info("RC2").display_defaults == {"flip_z": True}
+    assert bare.volume_info("RC2").display_defaults == {"flip_z": True, "ipl_flatten": False}
     assert bare.default_correction("RC2") == "off" and bare.default_registration("RC2") is False
     assert Volumes.RC2.flip_z is True
 
@@ -287,7 +287,7 @@ def test_a_reviewer_changes_the_volume_they_review_and_no_other(viking):
     [entry] = body["changes"]
     assert entry["right"] == "Review" and entry["user_id"] == "id-7" and entry["viking_name"] == "RC1"
     rc1 = next(v for v in viking.get("/api/volumes").json() if v["name"] == "RC1")
-    assert rc1["display_defaults"] == {"flip_z": True}
+    assert rc1["display_defaults"] == {"flip_z": True, "ipl_flatten": False}
     # Annotate is not enough, and a volume not granted is refused by the gate.
     refused = viking.put("/api/volumes/RC2/settings", json={"changes": {"flip_z": False}})
     assert refused.status_code == 403 and "Review" in refused.json()["detail"]
@@ -383,6 +383,34 @@ def test_a_site_admin_places_a_volume_for_everyone_and_a_reviewer_may_not(viking
     history = viking.get("/api/volumes/settings").json()["history"]
     assert [(e["volume"], e["key"], e["new"] is None) for e in history] == [
         ("RC1", "placement", True), ("RC2", "placement", False), ("RC1", "placement", False), ("RC1", "note", False)]
+
+
+def test_a_site_admin_chooses_how_a_volume_is_flattened_and_it_starts_on(viking, monkeypatch):
+    # 2.124.0: tilt or warp, a site admin's alone, as placement is; Flatten IPL then starts on.
+    rc1 = next(v for v in viking.get("/api/volumes").json() if v["name"] == "RC1")
+    assert rc1["flatten"] is None and rc1["display_defaults"]["ipl_flatten"] is False
+    assert rc1["ipl_tilt_deg"] == pytest.approx(0.28, abs=0.01)
+    refused = viking.put("/api/volumes/RC1/settings", json={"changes": {"flatten": "tilt"}})
+    assert refused.status_code == 403 and "flatten" in refused.json()["detail"]
+    monkeypatch.setenv(admin.ADMIN_ENV, "reviewer")
+    answer = viking.put("/api/volumes/RC1/settings", json={"changes": {"flatten": "tilt"}})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["values"]["flatten"] == "tilt" and answer.json()["changes"][0]["right"] == "site admin"
+    rc1 = next(v for v in viking.get("/api/volumes").json() if v["name"] == "RC1")
+    assert rc1["flatten"] == "tilt" and rc1["display_defaults"] == {"flip_z": False, "ipl_flatten": True}
+    bad = viking.put("/api/volumes/RC1/settings", json={"changes": {"flatten": "bend"}})
+    assert bad.status_code == 400 and "tilt or warp" in bad.json()["detail"]
+    cleared = viking.put("/api/volumes/RC1/settings", json={"changes": {"flatten": None}})
+    assert cleared.status_code == 200 and cleared.json()["values"]["flatten"] is None
+
+
+def test_a_volume_without_ipl_markers_takes_no_flattening(tmp_path):
+    store = VolumeSettingsStore(tmp_path)
+    with pytest.raises(VolumeSettingsError, match="no IPL boundary markers"):
+        store.change("RPC1", {"flatten": "warp"}, builtin=BUILTIN, user="a", has_boundary=False)
+    # Null is the built-in, so it is no change and needs no markers.
+    assert store.change("RPC1", {"flatten": None}, builtin=BUILTIN, user="a", has_boundary=False) == []
+    assert clean_value("flatten", "warp") == "warp"
 
 
 def test_placing_a_volume_is_not_for_its_reviewers_in_viking(viking, monkeypatch):

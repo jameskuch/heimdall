@@ -304,7 +304,9 @@
             <span class="sel-render">triple-click select</span><span class="sel-graph">click select</span> &middot;
             shift/ctrl/alt-drag roll/pitch/yaw &middot;
             <kbd>q</kbd>/<kbd>e</kbd> roll &middot; <kbd>z</kbd>/<kbd>Z</kbd> zoom &middot;
-            <kbd>m</kbd> reset &middot; <kbd>&#8984;Z</kbd> undo &middot; <kbd>c</kbd> copy Viking &middot; <kbd>i</kbd> copy Location ID
+            <kbd>m</kbd> reset &middot; <kbd>&#8984;Z</kbd> undo &middot; <kbd>c</kbd> copy Viking &middot; <kbd>i</kbd> copy Location ID &middot;
+            <span title="What every loaded cell shows: 1 skeleton, 2 skeleton and annotations, 3 surface, annotations and skeleton, 4 surface and annotations, 5 surface. The rest stays as it is.">
+            <kbd>1</kbd>&ndash;<kbd>5</kbd> show</span>
           </div>
         </div>
         <!-- The panels rise from the toolbar as vertical columns, each only
@@ -939,17 +941,22 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
       <!-- What the page is doing and what it said (2.118.0): one see-through list at the top of
            the view, on every tab, in place of the bar along the bottom of the window (2.86.0 to
            2.117.0), which the user asked to be removed on 2026-12-16 with everything it showed
-           moved here.  Its line is the status line, with ▾ for what it said before, a button
-           per panel in a window of its own, the size tier and Full screen (statusbar.js); under
-           it the render queue (loadprogress.js).  Over the 3D render it hangs below the readout. -->
+           moved here.  Its line is ▾ for what the status line said before, a button per panel
+           in a window of its own (before the text, so a message never moves them, 2.127.0), the
+           status line, and on hover the size tier and Full screen under it (statusbar.js); under
+           it the render queue (loadprogress.js).  It hangs below the readout over the 3D render,
+           and below the row of controls along the top of Render compare, Annotations and
+           Analyses (2.127.0, app.js keepActivityBelowControls). -->
       <div id="activity" class="activity" role="region" aria-label="Status">
         <div class="activity-head">
           <button id="status-history" class="activity-btn" type="button" aria-expanded="false" aria-controls="status-log"
                   title="What the status line said before: the last 50 messages, with their times">&#9662;</button>
-          <span id="status" class="status" role="status" aria-live="polite">ready</span>
           <div id="taskbar" class="taskbar" role="group" aria-label="Panels in windows of their own"></div>
-          <button id="tier-chip" class="activity-btn tier-chip" type="button">Regular</button>
-          <button id="fullscreen-btn" class="activity-btn" type="button">Full screen</button>
+          <span id="status" class="status" role="status" aria-live="polite">ready</span>
+          <span class="activity-more">
+            <button id="tier-chip" class="activity-btn tier-chip" type="button">Regular</button>
+            <button id="fullscreen-btn" class="activity-btn" type="button">Full screen</button>
+          </span>
         </div>
         <div id="status-log" class="status-log" role="log" aria-label="Status history" hidden></div>
         <!-- The render queue (loadprogress.js, 2.103.0): what the 3D render is still

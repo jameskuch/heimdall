@@ -194,7 +194,7 @@ test('a render of its own is told from its start, by what the build reads', () =
   // The cell's own depth coloring is not its render.
   assert.equal(rp.customRender({ ...base, color_by_strata: true }, base).custom, false);
   assert.match(rp.customText(own, false), /^Its own render: Outline detail, Join gaps µm\. For this session/);
-  assert.match(rp.customText(own, true), /Remembered for this cell in this browser/);
+  assert.match(rp.customText(own, true), /Remembered for this cell: it loads with these settings/);
 });
 
 test('a remembered render is kept per volume and ID, and forgotten', () => {

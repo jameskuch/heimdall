@@ -6,13 +6,17 @@
 // The boxes are a volume's draft: changed, it is drawn at once on the view, and saved for everyone
 // only by Save.  The view (alignview.js, a Renderer3D) is made by `makeView`, so this module, like
 // settings.js, loads under node.  alignment.js is the pure half.
+//
+// Stage 2 (2.124.0): a volume's Flatten (Off, Tilt or Warp) is part of its draft and saved with
+// its placement: how its IPL is laid flat when a person turns Flatten IPL on, and whether it
+// starts on.  The view's Flatten (preview) draws every volume as its draft says.
 
 import {
   normalizePlacement, keptPlacement, placementText, readPlacement, LIMITS,
 } from './placement.js';
 import {
-  MAX_CELLS, addCells, alignableVolumes, alignmentSummary, anchoredAt, draftChanged, isInverted, parseIds, quarterTurn,
-  readCells, removeCell, withInvertZ, writeCells,
+  MAX_CELLS, addCells, alignableVolumes, alignmentSummary, anchoredAt, cleanFlatten, draftChanged, flattenText,
+  isInverted, parseIds, quarterTurn, readCells, removeCell, withInvertZ, writeCells,
 } from './alignment.js';
 
 /** The four rows of boxes: which part of a placement each is, its label, unit and step. */
@@ -28,8 +32,18 @@ export const BOX_ROWS = Object.freeze([
 ]);
 
 export const ALIGN_HELP = 'Where each volume is drawn for everyone, in the frame the volumes share: moved, '
-  + 'turned and scaled about an anchor (nine degrees of freedom). Display only: no surface is built again, '
-  + 'and every measurement stays in the volume’s own µm. Only a site admin may place a volume.';
+  + 'turned and scaled about an anchor (nine degrees of freedom), and how its IPL is laid flat. Display only: '
+  + 'no surface is built again, and every measurement stays in the volume’s own µm. Only a site admin may '
+  + 'place a volume.';
+
+/** Flatten's choices: the value kept (null for Off), its words and its help. */
+export const FLATTEN_CHOICES = Object.freeze([
+  ['', 'Off', 'Flatten IPL starts off for this volume, and warps when a person turns it on (as before 2.124.0)'],
+  ['tilt', 'Tilt', 'Flatten IPL starts on: the whole volume turned, rigid, so the plane fitted through its INL and '
+    + 'GCL markers is level, the INL’s plane at Z = 0. Cells keep their shape'],
+  ['warp', 'Warp', 'Flatten IPL starts on: each point’s Z its IPL depth times the volume’s median IPL thickness, '
+    + 'so both boundaries are flat and the INL is at Z = 0; cells stretch'],
+]);
 
 const AXES = ['X', 'Y', 'Z'];
 
@@ -67,6 +81,7 @@ export class AlignmentPanel {
     this.storage = storage;
     this.doc = doc;
     this.drafts = new Map();   // source -> placement (normalized) or null: the boxes' value
+    this.flattens = new Map(); // source -> 'tilt' | 'warp' | null: the Flatten choice's draft
     this.source = null;        // the volume the boxes show
     this.view = null;
     this.cells = readCells(storage);
@@ -76,7 +91,8 @@ export class AlignmentPanel {
 
   /** The folded section's line (alignment.js alignmentSummary). */
   summary() {
-    return alignmentSummary(this.volumes(), this.drafts.size, this.cells.length);
+    return alignmentSummary(this.volumes(), new Set([...this.drafts.keys(), ...this.flattens.keys()]).size,
+      this.cells.length);
   }
 
   // -- what is saved ---------------------------------------------------------------------------
@@ -98,6 +114,33 @@ export class AlignmentPanel {
   /** The boxes' value for `source`: its draft, else what is saved. */
   draft(source) {
     return this.drafts.has(source) ? this.drafts.get(source) : this.saved(source);
+  }
+
+  /** How everyone's Flatten IPL lays `source` flat now: `'tilt'`, `'warp'` or null (Off). */
+  savedFlatten(source) {
+    return cleanFlatten(this._list().find((v) => v.name === source)?.flatten);
+  }
+
+  /** The Flatten choice for `source`: its draft, else what is saved. */
+  flattenDraft(source) {
+    return this.flattens.has(source) ? this.flattens.get(source) : this.savedFlatten(source);
+  }
+
+  _volume(source) {
+    return this._list().find((v) => v.name === source) || null;
+  }
+
+  /** `source`'s Flatten in words, with the angle a tilt turns it. */
+  _flattenWords(source, way) {
+    return flattenText(way, this._volume(source)?.ipl_tilt_deg);
+  }
+
+  /** Whether `source` has a draft of either kind. */
+  _changed(source) {
+    if (!source) return false;
+    return draftChanged(this.saved(source), this.draft(source))
+      || (this.draft(source)?.note || '') !== (this.saved(source)?.note || '')
+      || this.flattenDraft(source) !== this.savedFlatten(source);
   }
 
   // -- the elements ----------------------------------------------------------------------------
@@ -133,6 +176,10 @@ export class AlignmentPanel {
       title: 'Turn and scale the volume about the middle of its cells on the view: the anchor becomes that '
         + 'point (in its own µm), and Move is set so the volume does not jump',
       onclick: () => this._anchorAtMiddle() });
+    this.flatten = el(d, 'select', { id: 'align-flatten', 'aria-label': 'How the volume’s IPL is laid flat',
+      onchange: (e) => this._setFlatten(e.target.value || null) },
+    FLATTEN_CHOICES.map(([value, label, help]) => el(d, 'option', { value, text: label, title: help })));
+    this.flattenNote = el(d, 'span', { class: 'settings-text muted align-flatten-note', id: 'align-flatten-note' });
     this.note = el(d, 'input', { type: 'text', id: 'align-note', maxlength: LIMITS.note,
       placeholder: 'Why, for the history (kept with the placement)', class: 'align-note',
       onchange: () => this._typed() });
@@ -141,7 +188,7 @@ export class AlignmentPanel {
       title: 'Keep this placement on the server: everyone who opens the volume starts with it, at once',
       onclick: () => this.save() });
     this.revertButton = el(d, 'button', { type: 'button', id: 'align-revert', text: 'Revert',
-      title: 'Put the boxes back to what everyone sees now', onclick: () => this._apply(this.saved(this.source)) });
+      title: 'Put the boxes and Flatten back to what everyone sees now', onclick: () => this.revert() });
     this.ownButton = el(d, 'button', { type: 'button', id: 'align-own', text: 'Its own frame',
       title: 'Empty the boxes: the volume drawn where Viking (or its source) puts it. Save makes that everyone’s',
       onclick: () => this._apply(null) });
@@ -162,6 +209,10 @@ export class AlignmentPanel {
     this.chips = el(d, 'div', { class: 'align-cells', id: 'align-cells' });
     this.axes = el(d, 'input', { type: 'checkbox', id: 'align-axes', checked: true,
       onchange: (e) => this.view?.setAxes(e.target.checked) });
+    this.sheets = el(d, 'input', { type: 'checkbox', id: 'align-sheets',
+      onchange: (e) => this.view?.setSheets(e.target.checked) });
+    this.preview = el(d, 'input', { type: 'checkbox', id: 'align-flat-preview',
+      onchange: (e) => this.view?.setPreview(e.target.checked) });
     this.canvas = el(d, 'div', { class: 'align-canvas', id: 'align-canvas' });
     this.viewNote = el(d, 'p', { class: 'settings-text muted', id: 'align-view-note' });
 
@@ -175,6 +226,10 @@ export class AlignmentPanel {
           [this.invert, ' Invert Z']),
         this.middle,
       ]),
+      el(d, 'div', { class: 'row', title: 'How the volume’s IPL is laid flat when a person turns Flatten IPL on '
+        + '(Display), and whether it starts on. Flatten (preview) on the view draws it so' }, [
+        el(d, 'label', { for: 'align-flatten', text: 'Flatten IPL' }), this.flatten, this.flattenNote,
+      ]),
       el(d, 'div', { class: 'row' }, [this.note]),
       this.problem,
       el(d, 'div', { class: 'row settings-actions' }, [this.saveButton, this.revertButton, this.ownButton]),
@@ -187,6 +242,10 @@ export class AlignmentPanel {
       el(d, 'div', { class: 'row' }, [
         el(d, 'button', { type: 'button', text: 'Reset view', onclick: () => this.view?.resetView() }),
         el(d, 'label', { class: 'check' }, [this.axes, ' Axes']),
+        el(d, 'label', { class: 'check', title: 'Each volume’s INL and GCL boundary sheets, in its color (the INL '
+          + 'the stronger), drawn as its cells are' }, [this.sheets, ' IPL sheets']),
+        el(d, 'label', { class: 'check', title: 'Draw each volume laid flat as its Flatten says, the draft included '
+          + '(Off: as it is); the server lays it flat, nothing is built again' }, [this.preview, ' Flatten (preview)']),
       ]),
       this.canvas,
       this.viewNote,
@@ -216,7 +275,13 @@ export class AlignmentPanel {
     for (const [source, draft] of [...this.drafts]) {
       if (!draftChanged(this.saved(source), draft)) this.drafts.delete(source);
     }
-    for (const v of list) this.view?.setPlacement(v.name, this.draft(v.name));
+    for (const [source, way] of [...this.flattens]) {
+      if (way === this.savedFlatten(source)) this.flattens.delete(source);
+    }
+    for (const v of list) {
+      this.view?.setPlacement(v.name, this.draft(v.name));
+      this.view?.setFlatten?.(v.name, this.flattenDraft(v.name));
+    }
     if (chosen) this.choose(chosen);
     else this._draw();
   }
@@ -238,11 +303,17 @@ export class AlignmentPanel {
     this.invert.checked = isInverted(p);
     this.note.value = p?.note || '';
     const saved = this.source ? this.saved(this.source) : null;
-    const changed = this.source ? draftChanged(saved, p) : false;
+    const moved = this.source ? draftChanged(saved, p) : false;
+    const way = this.source ? this.flattenDraft(this.source) : null;
+    const savedWay = this.source ? this.savedFlatten(this.source) : null;
+    const changed = this._changed(this.source);
     this.savedLine.textContent = this.source
-      ? `For everyone now: ${saved ? placementText(saved) : 'its own frame'}`
-        + (changed ? `. Draft, not saved: ${p ? placementText(p) : 'its own frame'}` : '')
+      ? `For everyone now: ${saved ? placementText(saved) : 'its own frame'}; Flatten IPL `
+        + `${this._flattenWords(this.source, savedWay)}`
+        + (moved ? `. Draft, not saved: ${p ? placementText(p) : 'its own frame'}` : '')
+        + (way !== savedWay ? `. Flatten draft, not saved: ${this._flattenWords(this.source, way)}` : '')
       : 'No volume to place.';
+    this._drawFlatten(way);
     this.saveButton.disabled = !this.source || !changed || this.saving;
     this.revertButton.disabled = !changed;
     this.ownButton.disabled = !this.source || !p;
@@ -253,12 +324,30 @@ export class AlignmentPanel {
     this.onChange?.();
   }
 
+  /** The Flatten choice as `way` sets it: greyed, with the reason, where the volume has no markers. */
+  _drawFlatten(way) {
+    const volume = this.source ? this._volume(this.source) : null;
+    const marked = !!volume?.has_boundary;
+    this.flatten.value = way || '';
+    this.flatten.disabled = !this.source || !marked || this.saving;
+    const tilt = Number.isFinite(volume?.ipl_tilt_deg) ? volume.ipl_tilt_deg : null;
+    for (const option of this.flatten.options || []) {
+      if (option.value === 'tilt') option.textContent = flattenText('tilt', tilt);
+    }
+    this.flattenNote.textContent = !volume ? '' : !marked ? 'No IPL boundary markers: nothing to lay flat'
+      : tilt != null ? `Its IPL is tilted ${tilt.toFixed(2)}°` : '';
+    this.flatten.title = !marked && volume ? `${volume.display_name || volume.name} has no IPL boundary markers` : '';
+  }
+
   _drawTable() {
     const d = this.doc;
     this.tableBody.replaceChildren(...this._list().map((v) => {
       const saved = this.saved(v.name);
       const draft = this.draft(v.name);
-      const changed = draftChanged(saved, draft);
+      const changed = this._changed(v.name);
+      const way = this.flattenDraft(v.name);
+      const savedWay = this.savedFlatten(v.name);
+      const flat = (w) => (v.has_boundary ? ` · Flatten ${this._flattenWords(v.name, w)}` : '');
       const color = this.view?.colorOf(v.name);
       const row = el(d, 'tr', {
         class: [v.name === this.source ? 'selected' : '', changed ? 'settings-changed' : ''].filter(Boolean).join(' ') || null,
@@ -267,8 +356,8 @@ export class AlignmentPanel {
       }, [
         el(d, 'td', {}, [color ? el(d, 'span', { class: 'align-swatch', style: `background:${color}` }) : null,
           v.display_name || v.name]),
-        el(d, 'td', { text: saved ? placementText(saved) : 'its own frame' }),
-        el(d, 'td', { text: changed ? (draft ? placementText(draft) : 'its own frame') : '—' }),
+        el(d, 'td', { text: `${saved ? placementText(saved) : 'its own frame'}${flat(savedWay)}` }),
+        el(d, 'td', { text: changed ? `${draft ? placementText(draft) : 'its own frame'}${flat(way)}` : '—' }),
       ]);
       return row;
     }));
@@ -302,6 +391,24 @@ export class AlignmentPanel {
     this._draw();
   }
 
+  /** `way` becomes the chosen volume's Flatten draft, drawn by the view's preview at once. */
+  _setFlatten(way) {
+    if (!this.source) return;
+    const clean = cleanFlatten(way);
+    if (clean === this.savedFlatten(this.source)) this.flattens.delete(this.source);
+    else this.flattens.set(this.source, clean);
+    this.view?.setFlatten?.(this.source, clean);
+    this._draw();
+  }
+
+  /** The chosen volume's boxes and Flatten put back to what everyone sees now. */
+  revert() {
+    if (!this.source) return;
+    this.flattens.delete(this.source);
+    this.view?.setFlatten?.(this.source, this.savedFlatten(this.source));
+    this._apply(this.saved(this.source));
+  }
+
   /** The anchor moved to the middle of the volume's cells, Move set so nothing jumps. */
   _anchorAtMiddle() {
     const middle = this.view?.middleOf(this.source);
@@ -315,16 +422,22 @@ export class AlignmentPanel {
     if (!source || this.saving) return;
     const draft = this.draft(source);
     const name = this._name(source);
+    const changes = { placement: keptPlacement(draft) ?? null };
+    // A volume without markers takes no Flatten; null for one that has them is Off.
+    if (this._volume(source)?.has_boundary) changes.flatten = this.flattenDraft(source);
     this.saving = true;
     this.saveButton.disabled = true;
     this.status.textContent = `Saving ${name}…`;
     try {
-      const answer = await this.api.changeVolumeSettings(source, { placement: keptPlacement(draft) ?? null });
+      const answer = await this.api.changeVolumeSettings(source, changes);
       this.drafts.delete(source);
+      this.flattens.delete(source);
       await this.onSaved?.(source, answer);
       const now = answer?.values?.placement;
+      const way = cleanFlatten(answer?.values?.flatten);
       this.status.textContent = (answer?.changes || []).length
-        ? `${name} is placed for everyone: ${now ? placementText(normalizePlacement(now)) : 'its own frame'}.`
+        ? `${name} is placed for everyone: ${now ? placementText(normalizePlacement(now)) : 'its own frame'}; `
+          + `Flatten IPL ${this._flattenWords(source, way)}.`
         : `${name}: nothing changed.`;
     } catch (error) {
       this.status.textContent = `Not saved: ${error?.detail || error?.message || error}`;
@@ -339,8 +452,14 @@ export class AlignmentPanel {
   /** The section was opened or folded: the view is made the first time, and draws only while open. */
   opened(open) {
     if (open && !this.view && this.makeView) {
-      this.view = this.makeView(this.canvas, { onChange: (states) => { this.states = states; this._draw(); } });
-      for (const v of this._list()) this.view?.setPlacement(v.name, this.draft(v.name));
+      this.view = this.makeView(this.canvas, {
+        onChange: (states) => { this.states = states; this._draw(); },
+        hasBoundary: (source) => !!this._volume(source)?.has_boundary,
+      });
+      for (const v of this._list()) {
+        this.view?.setPlacement(v.name, this.draft(v.name));
+        this.view?.setFlatten?.(v.name, this.flattenDraft(v.name));
+      }
       this.view?.open();
       this.view?.show(this.cells);
     }

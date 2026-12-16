@@ -147,7 +147,7 @@ export function renderChoices({ render, base, remembered = null, named = [], def
   if (remembered && !drawnWith(remembered, base)) {
     choices.push({
       id: 'remembered', label: 'Remembered', options: remembered, group: 'cell',
-      title: 'The render Remember keeps for this cell in this browser: it loads with it',
+      title: 'The render Remember keeps for this cell: it loads with it',
     });
   }
   named.forEach((e, i) => choices.push({

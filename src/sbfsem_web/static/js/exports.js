@@ -3,7 +3,7 @@
 // how the cells of a volume are split into the archives the bulk SWC route will
 // take.
 
-import { EXPORT_KEYS, pick, normalizeRender } from './renderoptions.js';
+import { EXPORT_KEYS, flattenWay, pick, normalizeRender } from './renderoptions.js';
 
 /**
  * The query an export of a cell's mesh carries, so the file is the surface on
@@ -13,7 +13,8 @@ import { EXPORT_KEYS, pick, normalizeRender } from './renderoptions.js';
  * (a cell clipped to isolate its ON or OFF arbors was exported whole), with
  * `iplMethod`, how the page measures the clip's depth, when it is given.  Depth
  * coloring is a look, not geometry, and stays out.  `flatten`: the view is
- * flattened on the IPL, and so is the file (`ipl_flatten`, with the method).
+ * flattened on the IPL, and so is the file (`ipl_flatten`, with the way,
+ * `'warp'` or `'tilt'`, true for warp, and a warp's method).
  */
 export function exportQuery(render, iplMethod = undefined, flatten = false) {
   const full = normalizeRender(render);
@@ -21,8 +22,8 @@ export function exportQuery(render, iplMethod = undefined, flatten = false) {
   return {
     ...pick(full, EXPORT_KEYS),
     ...(clipped ? { clip_ipl: full.clip_ipl, keep_above: full.keep_above } : {}),
-    ...((clipped || flatten) && iplMethod ? { ipl_method: iplMethod } : {}),
-    ...(flatten ? { ipl_flatten: true } : {}),
+    ...((clipped || (flatten && flattenWay(flatten) === 'warp')) && iplMethod ? { ipl_method: iplMethod } : {}),
+    ...(flatten ? { ipl_flatten: true, ipl_flatten_by: flattenWay(flatten) } : {}),
   };
 }
 

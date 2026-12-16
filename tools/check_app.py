@@ -197,7 +197,8 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
   the bit, and the rings are not drawn; a click on the surface writes its depth from the INL and no Viking place;
   Export → OBJ asks for ``ipl_flatten=true`` and its ``ipl_method`` and names the file ``-ipl-flat-<µm>um.obj``
   (``api.download`` caught: nothing is fetched or saved); unticked, every Z comes back to the bit and the rings with
-  them; opening GraphApp turns it off; a reload starts it unticked, before and after Restore; in Cped the box is greyed.
+  them; opening GraphApp turns it off; ticked by hand it is kept for the volume, so a reload starts it ticked, before
+  and after Restore (2.124.0; unticked before), and unticked it is kept off; in Cped the box is greyed.
 * ``annodepth`` -- annotations seen edge-on in Orthographic view stay in view by default (2026-10-27), on a dark
   and a light page: with Show annotations ticked, the page's Orthographic box and XZ1 button, the rings and
   outlines add pixels to the picture (each surface hidden for the count) from the least height; "one pixel" is
@@ -1204,12 +1205,31 @@ TIERS_AT = {(1024, 560): 'compact', (1190, 620): 'compact', (1280, 560): 'compac
 
 
 def real_click(c: Chrome, expr: str) -> None:
-    """A click of the mouse on what `expr` names (a gesture, which window.open needs)."""
+    """A click of the mouse on what `expr` names (a gesture, which window.open needs), once it holds still:
+    since 2.118.0 a panel's ↩ is on the status line, after its text."""
+    steady(c, expr, interval=0.15)
     x, y = js(c, f"(() => {{ const b = ({expr}).getBoundingClientRect(); return [b.left + b.width / 2, "
                  f"b.top + b.height / 2]; }})()")
     for kind, b in (('mouseMoved', 0), ('mousePressed', 1), ('mouseReleased', 0)):
         c.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left', buttons=b, clickCount=1)
         time.sleep(0.03)
+
+
+def steady(c: Chrome, expr: str, timeout: float = 5.0, interval: float = 0.3) -> bool:
+    """Wait until what `expr` names stays where it is for `interval` s: `real_click` and `_click_js` measure,
+    then click, and a click into a layout still moving misses (Settings' right column moves 15 px left about
+    0.1 s after the tab opens, as a site admin's sections show and the page takes a scrollbar, 2.113.0;
+    Render compare's layer editor and pane heads as they open and fill)."""
+    rect = f"(() => {{ const b = ({expr})?.getBoundingClientRect(); return b ? [b.left, b.top, b.width, b.height] : null; }})()"
+    end = time.time() + timeout
+    last = js(c, rect)
+    while time.time() < end:
+        time.sleep(interval)
+        now = js(c, rect)
+        if now is not None and now == last:
+            return True
+        last = now
+    return False
 
 
 def cell_list_overlay(c: Chrome, r: Report, ctx, docked: dict) -> None:
@@ -3262,7 +3282,11 @@ def _pane_el(pane: int, inside: str = '') -> str:
 
 
 def _click_js(c: Chrome, expression: str) -> None:
-    where = _xy(c, expression)
+    """A real click on what `expression` names, once it is in view and holds still (`steady`)."""
+    if _xy(c, expression) is None:
+        raise RuntimeError(f'nothing to click: {expression}')
+    steady(c, expression, interval=0.15)
+    where = _xy(c, expression, scroll=False)
     if where is None:
         raise RuntimeError(f'nothing to click: {expression}')
     c.click(*where)
@@ -3874,6 +3898,7 @@ def comparememory(c: Chrome, r: Report, ctx):
     c.settle(2)
     r.check('a layer\'s editor has an annotations box', js(c, f'!!{pane}.annotationsBox && !{pane}.editor.hidden'))
     _click_js(c, f'{pane}.annotationsBox')
+    r.check('its box ticks the layer\'s annotations', bool(c.wait_for(f'{pane}.annotationsBox.checked', 5)))
     js(c, f"""(() => {{ const p = {pane}; p.opacityInput.value = '0.3';
         p.opacityInput.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()""")
     js(c, f'{COMPARE}.setLayerColor({pane}.layers[1], "#009e73")')
@@ -3883,6 +3908,7 @@ def comparememory(c: Chrome, r: Report, ctx):
     js(c, """(() => { const s = document.getElementById('compare-sync'); s.checked = false;
         s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
     _click_js(c, f'{_pane_el(2)}.shiftBox')
+    r.check('pane 3\'s Position shift box ticks', bool(c.wait_for(f'{_pane_el(2)}.shift === true', 5)))
     js(c, f'{COMPARE}.setZRange({_pane_el(2)}, "1", "4")')
     user = js(c, "fetch('/api/admin/whoami').then((r) => r.json()).then((j) => j.user ?? '')", wait=True)
     kept = c.wait_for(f"""(() => {{ try {{ const all = JSON.parse(localStorage.getItem('sbfsem:compare-settings'));
@@ -3900,11 +3926,16 @@ def comparememory(c: Chrome, r: Report, ctx):
         color: a.color, opacity: a.opacity, annotations: a.annotations,
         first: v.panes[0].layers[0].config.annotations, tube: v.panes[1].layers[0].config.tech,
         shift: v.panes[2].shift, z: v.panes[2].zRange, built: v.panes.some((p) => p.layers.some((l) => l.mesh)) }}; }})()""")
+    # Failed once in a full run against production (2026-12-16) with pane 3's shift off and everything else back,
+    # and passed six times since: on a failure, what was kept for pane 3 and what the status line said.
+    why = js(c, f"""(() => {{ let kept = null; try {{ kept = JSON.parse(localStorage.getItem('sbfsem:compare-settings'))
+        [{json.dumps(user)}].panes[2].shift; }} catch (e) {{}} return {{ kept,
+        status: document.getElementById('status').textContent.slice(0, 160) }}; }})()""")
     r.check('after a reload Render compare is as it was left: 3 panes, the second layer green at 0.3 with its '
             'annotations, Tube in pane 2, Sync cameras off, pane 3\'s shift and Z range; nothing built',
             back and got == {'panes': 3, 'select': '3', 'sync': False, 'synced': False, 'color': '#009e73',
                              'opacity': 0.3, 'annotations': True, 'first': False, 'tube': 'tube', 'shift': True,
-                             'z': {'min': 1, 'max': 4}, 'built': False}, got)
+                             'z': {'min': 1, 'max': 4}, 'built': False}, [got, why])
     boot(c, ctx.url)            # a clean page for the next section
 
 
@@ -5425,9 +5456,15 @@ def panels(c: Chrome, r: Report, ctx):
     js(c, "document.querySelector('[data-view=settings]').click()")
     c.wait_for("document.querySelectorAll('.settings-section').length >= 5", 15)
     c.settle(1)
+    # Volume alignment stays in the page: its view is a WebGL canvas of the page (2.113.0).
     sec = js(c, """(() => { const all = [...document.querySelectorAll('.settings-section')];
-        return [all.length, all.filter((d) => d.querySelector(':scope > .drawer-bar > .drawer-pop')).length]; })()""")
-    r.check('every Settings section has a ⧉', sec[0] >= 5 and sec[0] == sec[1], sec)
+        const pops = (d) => !!d.querySelector(':scope > .drawer-bar > .drawer-pop');
+        const align = all.filter((d) => d.dataset.drawer === 'settings-alignment');
+        const rest = all.filter((d) => d.dataset.drawer !== 'settings-alignment');
+        return { sections: all.length, rest: rest.length, popping: rest.filter(pops).length,
+                 alignment: align.map(pops) }; })()""")
+    r.check('every Settings section has a ⧉ but Volume alignment, whose view is the page\'s',
+            sec['rest'] >= 5 and sec['popping'] == sec['rest'] and sec['alignment'] in ([], [False]), sec)
 
     # Refused: the next page puts a panel the browser will not open again in the page, and says so.
     # (This headless Chrome opens a window as a page loads, so the refusal is a stand-in.)
@@ -5457,8 +5494,9 @@ def panels(c: Chrome, r: Report, ctx):
         a.wait_for("!document.getElementById('strata-stats-rows')", 15)
         js(a, "document.querySelector('[data-view=settings]').click()")
         a.wait_for("!!document.querySelector('[data-drawer=\"settings-server\"] .drawer-pop')", 15)
-        a.settle(2)     # the tab lays out as its sections fill
-        real_click(a, "document.querySelector('[data-drawer=\"settings-server\"] .drawer-pop')")
+        server_pop = "document.querySelector('[data-drawer=\"settings-server\"] .drawer-pop')"
+        steady(a, server_pop)       # the tab lays out as its sections fill
+        real_click(a, server_pop)
         a.wait_for("!document.querySelector('.settings-server-body')", 15)
         boot(a, ctx.url, keep=True)
         back = a.wait_for("!document.getElementById('strata-stats-rows') && !document.querySelector('.settings-server-body')"
@@ -6094,8 +6132,11 @@ def visualizations(c: Chrome, r: Report, ctx):
     look = js(c, """(() => { const rec = window.sbfsem.state.neurons.get(%s); const R = window.sbfsem.renderer;
         return { surface: rec.display.showSurface, skeleton: R.skeletons.has(rec.key), rings: R.discs.has(rec.key),
                  color: rec.display.discColor, method: rec.render.method,
-                 shown: document.querySelector('.neuron-item.expanded .vis-select').selectedOptions[0].textContent }; })()"""
+                 shown: document.querySelector('.neuron-item.expanded .vis-select').selectedOptions[0].textContent,
+                 status: document.getElementById('status').textContent.slice(0, 160) }; })()"""
               % json.dumps(first))
+    # Failed once in a full run against production (2026-12-16): the look right, the status line never saying it was
+    # drawn in 120 s, while c943's surface had come back in a second; not seen since.  The detail has the status line.
     r.check('choosing Crystal\'s look draws the skeleton and yellow rings with the surface off, and the row names it',
             drawn and bool(look) and not look['surface'] and look['skeleton'] and look['rings']
             and look['color'] == '#edec4f' and look['method'] == 'hybrid' and look['shown'].startswith('Crystal'), look)
@@ -6279,6 +6320,119 @@ def namedrenders(c: Chrome, r: Report, ctx):
     js(c, "window.sbfsem.serverCopy.settled()", wait=True)
     gone = js(c, "fetch('/api/personal').then((r) => r.json()).then((d) => d.items['named-renders'].value)", wait=True)
     r.check('on the server too', gone == {}, gone)
+
+
+def remembered(c: Chrome, r: Report, ctx):
+    """Remember (2.56.0) kept on the server under the person's sign-in (2.125.0): a cell
+    remembered on one page loads with it on a page that stored nothing (another computer), and
+    Reset to default forgets it there too."""
+    r.start('remembered: a render remembered for a cell follows the sign-in to another computer')
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    js(c, RESET_PERSONAL, wait=True)
+    key = load(c, ctx.cell, source=ctx.source)
+    rec = f'{STATE}.neurons.get({json.dumps(key)})'
+    select_only(c, [key])
+    set_control(c, 'voxel2-um', '0.2')
+    js(c, "document.getElementById('apply-selected').click()")
+    built = c.wait_for(f"{rec}.render.voxel2_um === 0.2 && window.sbfsem.renderer.meshes.has({json.dumps(key)})"
+                       " && /^Rebuilt|already use/.test(document.getElementById('status').textContent)", 240)
+    r.check('a render of its own is built', bool(built))
+    c.settle(2)
+    js(c, "document.getElementById('rp-remember').click()")
+    js(c, "window.sbfsem.serverCopy.settled()", wait=True)
+    said = js(c, "document.getElementById('status').textContent")
+    on_server = js(c, """fetch('/api/personal').then((r) => r.json()).then((d) =>
+        Object.entries(d.items['cell-renders'].value).map(([k, v]) => [k, v.voxel2_um]))""", wait=True)
+    r.check('Remember keeps it on the server, by volume and ID, and says where',
+            on_server == [[f'{ctx.source}:{ctx.cell}', 0.2]] and 'on any computer you sign in on' in (said or ''),
+            [on_server, said])
+    # Another computer: a page that stored nothing loads the cell with it.
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    key = load(c, ctx.cell, source=ctx.source)
+    rec = f'{STATE}.neurons.get({json.dumps(key)})'
+    got = js(c, f'{rec}.render.voxel2_um')
+    r.check('a page that stored nothing loads the cell with the remembered render', got == 0.2, got)
+    select_only(c, [key])
+    js(c, "document.getElementById('rp-reset').click()")
+    reset = c.wait_for(f"{rec}.render.voxel2_um !== 0.2 && window.sbfsem.renderer.meshes.has({json.dumps(key)})", 240)
+    js(c, "window.sbfsem.serverCopy.settled()", wait=True)
+    gone = js(c, "fetch('/api/personal').then((r) => r.json()).then((d) => d.items['cell-renders'].value)", wait=True)
+    r.check('Reset to default rebuilds it with its default and forgets it on the server', bool(reset) and gone == {},
+            [js(c, f'{rec}.render.voxel2_um'), gone])
+
+
+def showpresets(c: Chrome, r: Report, ctx):
+    """Show presets (2.126.0): keys 1 to 5 switch what every cell shows of its surface,
+    annotations and skeleton, drawn from the layers fetched ahead once a cell is drawn; one
+    Undo step; not while typing or on another tab; the right-click Show submenu."""
+    r.start('showpresets: keys 1 to 5, what every cell shows, drawn from layers fetched ahead')
+    boot(c, ctx.url)
+    key = load(c, ctx.cell, source=ctx.source)
+    k = json.dumps(key)
+    rec = f'{STATE}.neurons.get({k})'
+    layers = """(() => { const R = window.sbfsem.renderer, d = %s.display;
+        return { surface: d.showSurface, discs: R.discs.has(%s), skeleton: R.skeletons.has(%s),
+                 status: document.getElementById('status').textContent }; })()""" % (rec, k, k)
+    asked = "performance.getEntriesByType('resource').filter((e) => /\\/skeleton(\\?|$)/.test(e.name)).length"
+    r.check('the skeleton is fetched ahead though it is not shown',
+            bool(c.wait_for(f"window.sbfsem.cacheInfo().skeletons >= 1 && !window.sbfsem.renderer.skeletons.has({k})", 30)),
+            js(c, 'window.sbfsem.cacheInfo()'))
+    before = js(c, asked)
+
+    def press(name: str) -> dict:
+        js(c, 'document.activeElement?.blur?.()')
+        c.key(name)
+        c.settle(2)
+        return js(c, layers)
+
+    one = press('1')
+    r.check('1 shows the skeleton alone', one['skeleton'] and not one['discs'] and not one['surface']
+            and one['status'].startswith('1 · Skeleton, on 1 cell'), one)
+    r.check('drawn from what was fetched ahead: no skeleton request', js(c, asked) == before, [before, js(c, asked)])
+    three = press('3')
+    r.check('3 shows the surface, the annotations and the skeleton',
+            three['skeleton'] and three['discs'] and three['surface'], three)
+    five = press('5')
+    r.check('5 shows the surface alone', not five['skeleton'] and not five['discs'] and five['surface'], five)
+    c.settle(2)
+    js(c, "document.getElementById('undo-btn').click()")
+    c.settle(3)
+    back = js(c, layers)
+    r.check('one Undo puts the preset before back', back['skeleton'] and back['discs'] and back['surface'], back)
+    # Typing a 2 in a box types it.
+    js(c, "(() => { const b = document.getElementById('neuron-id'); b.value = ''; b.focus(); })()")
+    c.key('2')
+    c.settle(1)
+    typed = [js(c, "document.getElementById('neuron-id').value"), js(c, layers)]
+    r.check('a 2 typed in a box is typed, not a preset', typed[0] == '2' and typed[1]['discs'] and typed[1]['skeleton'],
+            typed)
+    js(c, "document.getElementById('neuron-id').value = ''")
+    # On another tab the keys do nothing.
+    js(c, "[...document.querySelectorAll('[role=tab]')].find((t) => /Analyses/.test(t.textContent)).click()")
+    c.settle(2)
+    off = press('1')
+    js(c, "[...document.querySelectorAll('[role=tab]')].find((t) => /3D render/.test(t.textContent)).click()")
+    c.settle(2)
+    r.check('on another tab a 1 does nothing', off['surface'] and off['discs'], off)
+    # The right-click menu's Show submenu, the one shown ticked.
+    js(c, """(() => { const head = [...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s)
+        .querySelector('.neuron-head'); const b = head.getBoundingClientRect();
+        head.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
+          clientX: b.left + 60, clientY: b.top + 8 })); })()""" % k)
+    c.settle(1)
+    items = js(c, """(() => { const p = [...document.querySelectorAll('#ctx-menu .ctx-parent')]
+        .find((x) => x.firstChild?.textContent.startsWith('Show, every cell'));
+        return p ? [...p.querySelectorAll('.ctx-sub button')].map((b) => b.textContent.trim()) : null; })()""")
+    r.check('the right-click menu lists the five, the one shown ticked',
+            items == ['Skeleton (1)', 'Skeleton and annotations (2)', '✓ Surface, annotations and skeleton (3)',
+                      'Surface and annotations (4)', 'Surface (5)'], items)
+    js(c, """[...[...document.querySelectorAll('#ctx-menu .ctx-parent')]
+        .find((x) => x.firstChild?.textContent.startsWith('Show, every cell')).querySelectorAll('.ctx-sub button')][1].click()""")
+    c.settle(2)
+    two = js(c, layers)
+    r.check('and choosing one shows it', two['skeleton'] and two['discs'] and not two['surface'], two)
 
 
 # -- locate ------------------------------------------------------------------------
@@ -7729,18 +7883,25 @@ def flatten(c: Chrome, r: Report, ctx):
     c.settle(3)
     r.check('back in the 3D render, its rings are drawn', rings_drawn())
 
-    # A reload: the box is the page's, off at every load, Restore included.
+    # A reload (2.124.0): Flatten IPL is kept per volume, as Flip Z is, so a page reloaded
+    # flattened comes back flattened, Restore included.  Off at every load before 2.122.0.
     flat_to(True)
+    flat_span = span('surface')
+    kept = js(c, "JSON.parse(localStorage.getItem('sbfsem:volume-display') || '{}')[%s]" % json.dumps(ctx.source))
+    r.check('ticked by hand, it is kept for the volume', (kept or {}).get('ipl_flatten') is True, kept)
     time.sleep(1.0)
     boot(c, ctx.url, keep=True)
     c.wait_for("!document.getElementById('restore-banner').hidden", 30)
-    r.check('after a reload of a flattened page the box is unticked, before Restore', js(c, f'{box}.checked') is False)
+    r.check('after a reload of a flattened page the box is still ticked, before Restore', js(c, f'{box}.checked') is True)
     js(c, "document.getElementById('restore-yes').click()")
     c.wait_for(f'{R}.meshes.has({k})', 240)
     c.settle(3)
-    r.check('and after it, the cell restored in its own Z',
-            js(c, f'{box}.checked') is False and span('surface') == before['surface'],
-            (js(c, f'{box}.checked'), before['surface'], span('surface')))
+    r.check('and after it, the cell restored flattened',
+            js(c, f'{box}.checked') is True and span('surface') == flat_span,
+            (js(c, f'{box}.checked'), flat_span, span('surface')))
+    r.check('unticked, the cell is in its own Z again', flat_to(False) and span('surface') == before['surface'])
+    kept = js(c, "JSON.parse(localStorage.getItem('sbfsem:volume-display') || '{}')[%s]" % json.dumps(ctx.source))
+    r.check('and it is kept off for the volume', (kept or {}).get('ipl_flatten') is False, kept)
 
     # A volume with no IPL boundary markers: the box is greyed, with why.
     has_cped = js(c, "[...document.getElementById('volume').options].some((o) => o.value === 'NeitzCped')")
@@ -8649,8 +8810,11 @@ def blur(c: Chrome, r: Report, ctx):
 def alignment(c: Chrome, r: Report, ctx):
     """Settings → Volume alignment (2.113.0): a site admin places volumes for everyone beside a
     bare-bones view of cells from several volumes.  It saves --other-source's placement for
-    everyone on the server it checks, and always puts it back (its own frame)."""
-    r.start('alignment: Settings → Volume alignment, a site admin\'s, with its bare-bones view (2.113.0)')
+    everyone on the server it checks, and always puts it back (its own frame).  2.124.0: --source's
+    Flatten (Off, Tilt, Warp), the view's IPL sheets and Flatten (preview), Flatten saved for
+    everyone and the page's Flatten IPL following it, and Flatten IPL kept per volume; --source's
+    Flatten is always put back (Off)."""
+    r.start('alignment: Settings → Volume alignment, a site admin\'s, with its bare-bones view (2.113.0, 2.124.0)')
     c.emulate('mac', 1440, 900)
     boot(c, ctx.url)
     _dismiss_offer(c)
@@ -8728,11 +8892,131 @@ def alignment(c: Chrome, r: Report, ctx):
             anchored['anchor'] != [0, 0, 0] and max(abs(a - b) for a, b in zip(before, after, strict=True)) < 0.01,
             {'anchor': anchored['anchor'], 'before': before, 'after': after})
 
-    # -- saved for everyone, then put back --------------------------------------------------------------
+    # -- Flatten (2.124.0): a draft, the IPL sheets and the preview ---------------------------------------
+    home = ctx.source
+    tilt = js(c, "fetch('/api/volumes').then((x) => x.json()).then((l) => l.find((v) => v.name === %s).ipl_tilt_deg)"
+              % json.dumps(home), wait=True)
+    js(c, "document.querySelector('.align-table tr[data-source=%s]').click()" % json.dumps(home))
+    choice = js(c, """(() => { const f = document.getElementById('align-flatten');
+        return { disabled: f.disabled, value: f.value, options: [...f.options].map((o) => o.textContent),
+          note: document.getElementById('align-flatten-note').textContent }; })()""")
+    r.check('Flatten offers Off, Tilt with the angle the server fitted, and Warp',
+            not choice['disabled'] and choice['value'] == ''
+            and choice['options'] == ['Off', f'Tilt {tilt:.2f}°', 'Warp'] and f'{tilt:.2f}°' in choice['note'],
+            {**choice, 'tilt': tilt})
+
+    def flatten_to(way):
+        js(c, """(() => { const f = document.getElementById('align-flatten'); f.value = %s;
+            f.dispatchEvent(new Event('change')); })()""" % json.dumps(way))
+
+    def switch(box, on):
+        js(c, """(() => { const b = document.getElementById(%s); b.checked = %s;
+            b.dispatchEvent(new Event('change')); })()""" % (json.dumps(box), 'true' if on else 'false'))
+
+    # How far the volume's INL sheet spans in Z on the view, in its own µm (placement aside).
+    spread = """(() => { const o = window.sbfsem.alignment.view.renderer.context?.get(%s);
+        if (!o) return null; o.geometry.computeBoundingBox(); const b = o.geometry.boundingBox;
+        return b.max.z - b.min.z; })()""" % json.dumps(f'sheet:{home}:INL')
+    switch('align-sheets', True)
+    sheeted = c.wait_for("""(() => { const k = [...(window.sbfsem.alignment.view.renderer.context?.keys() || [])];
+        return %s.every((e) => k.includes(e)); })()""" % json.dumps(
+        [f'sheet:{s_}:{layer}' for s_ in (home, src) for layer in ('INL', 'GCL')]), 30)
+    raw = js(c, spread)
+    r.check('IPL sheets draws each volume\'s INL and GCL on the view', sheeted and raw, raw)
+    flatten_to('tilt')
+    draft = js(c, """(() => ({ line: document.querySelector('.align-saved').textContent,
+        save: document.getElementById('align-save').disabled,
+        cell: document.querySelector('.align-table tr[data-source=%s] td:last-child').textContent }))()"""
+               % json.dumps(home))
+    r.check('Tilt is a draft, offered to save', 'Flatten draft, not saved: Tilt' in draft['line']
+            and not draft['save'] and 'Flatten Tilt' in draft['cell'], draft)
+    switch('align-flat-preview', True)
+    by = """(() => { const v = window.sbfsem.alignment.view;
+        return Object.fromEntries([...v.meshes].map(([k, m]) => [k, m.ipl_flatten_by || null])); })()"""
+    turned = c.wait_for("""(() => { const v = window.sbfsem.alignment.view;
+        return v.meshes.get(%s)?.ipl_flatten_by === 'tilt' && v.sheetFlat.get(%s)?.includes('tilt')
+          && !!v.renderer.context.get(%s); })()""" % (
+        json.dumps(f'{home}/{ctx.cell}'), json.dumps(f'sheet:{home}:INL'), json.dumps(f'sheet:{home}:INL')), 60)
+    c.settle(1)
+    tilted = js(c, spread)
+    ways = js(c, by)
+    r.check('Flatten (preview) draws the volume by its draft (tilt), the other as it is (Off)',
+            turned and ways.get(f'{home}/{ctx.cell}') == 'tilt' and ways.get(f'{src}/{other}') is None, ways)
+    r.check('tilted, its INL sheet spans far less of Z', tilted is not None and raw and tilted < 0.6 * raw,
+            {'raw': raw, 'tilted': tilted})
+    flatten_to('warp')
+    warped_ok = c.wait_for("""(() => { const v = window.sbfsem.alignment.view;
+        return v.meshes.get(%s)?.ipl_flatten_by === 'warp' && v.sheetFlat.get(%s)?.includes('warp'); })()""" % (
+        json.dumps(f'{home}/{ctx.cell}'), json.dumps(f'sheet:{home}:INL')), 60)
+    c.settle(1)
+    warped = js(c, spread)
+    r.check('Warp lays the INL sheet flat at one Z', warped_ok and warped is not None and warped < 0.5,
+            {'warped': warped})
+    js(c, "document.getElementById('align-revert').click()")
+    reverted = js(c, """(() => ({ value: document.getElementById('align-flatten').value,
+        cell: document.querySelector('.align-table tr[data-source=%s] td:last-child').textContent }))()"""
+                  % json.dumps(home))
+    r.check('Revert puts Flatten back to what everyone has (Off)', reverted['value'] == ''
+            and reverted['cell'] == '—', reverted)
+    switch('align-flat-preview', False)
+    switch('align-sheets', False)
+    gone = c.wait_for("![...(window.sbfsem.alignment.view.renderer.context?.keys() || [])]"
+                      ".some((k) => k.startsWith('sheet:'))", 10)
+    r.check('IPL sheets off takes the sheets away', gone)
+
+    # -- Flatten saved for everyone, then put back -----------------------------------------------------
     local = urllib.parse.urlparse(ctx.url).hostname in ('127.0.0.1', 'localhost', '::1')
     if not local:
         r.check('the save is checked only against a server on this machine', True, ctx.url)
         return
+    try:
+        js(c, "document.querySelector('.align-table tr[data-source=%s]').click()" % json.dumps(home))
+        main_source = js(c, "document.getElementById('volume').value")
+        flatten_to('tilt')
+        js(c, "document.getElementById('align-save').click()")
+        saved = c.wait_for("/Flatten IPL Tilt/.test(document.getElementById('align-status').textContent)", 15)
+        listed = js(c, """fetch('/api/volumes').then((x) => x.json()).then((l) => {
+            const v = l.find((e) => e.name === %s); return { flatten: v.flatten, on: v.display_defaults.ipl_flatten }; })"""
+                    % json.dumps(home), wait=True)
+        r.check('Save keeps Tilt for everyone, and Flatten IPL starts on for the volume',
+                saved and listed == {'flatten': 'tilt', 'on': True}, listed)
+        if main_source == home:
+            on = c.wait_for("document.getElementById('ctx-flatten').checked", 15)
+            r.check('this page\'s Flatten IPL follows the volume\'s new default', on)
+        column = js(c, """(() => { const t = document.querySelector('.settings-volumes table');
+            const i = [...t.querySelectorAll('thead th')].findIndex((h) => h.textContent.trim() === 'Flatten');
+            const row = [...t.querySelectorAll('tbody tr')].find((tr) => tr.textContent.includes(%s));
+            return i < 0 || !row ? null : row.children[i].textContent; })()"""
+                    % json.dumps(js(c, "window.sbfsem.alignment._volume(%s).display_name" % json.dumps(home))))
+        r.check('the Volumes card says Tilt and the angle', column == f'Tilt {tilt:.2f}°', column)
+        flatten_to('')
+        js(c, "document.getElementById('align-save').click()")
+        off = c.wait_for("/Flatten IPL Off/.test(document.getElementById('align-status').textContent)", 15)
+        r.check('Off and Save put it back for everyone', off)
+        if main_source == home:
+            r.check('and this page\'s Flatten IPL goes off with it',
+                    c.wait_for("!document.getElementById('ctx-flatten').checked", 15))
+    finally:
+        js(c, """fetch('/api/volumes/' + %s + '/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ changes: { flatten: null } }) }).then((x) => x.status)""" % json.dumps(home), wait=True)
+
+    # -- Flatten IPL kept per volume (2.124.0) -------------------------------------------------------------
+    main_source = js(c, "document.getElementById('volume').value")
+    js(c, "localStorage.removeItem('sbfsem:volume-display')")
+    js(c, """(() => { const b = document.getElementById('ctx-flatten'); b.checked = true;
+        b.dispatchEvent(new Event('change')); })()""")
+    kept = c.wait_for("JSON.parse(localStorage.getItem('sbfsem:volume-display') || '{}')[%s]?.ipl_flatten === true"
+                      % json.dumps(main_source), 10)
+    r.check('Flatten IPL set by hand is kept for the volume in view', kept,
+            js(c, "localStorage.getItem('sbfsem:volume-display')"))
+    js(c, """(() => { const b = document.getElementById('ctx-flatten'); b.checked = false;
+        b.dispatchEvent(new Event('change')); })()""")
+    c.wait_for("JSON.parse(localStorage.getItem('sbfsem:volume-display') || '{}')[%s]?.ipl_flatten === false"
+               % json.dumps(main_source), 10)
+    js(c, "localStorage.removeItem('sbfsem:volume-display')")
+
+    # -- the placement drafted above, saved for everyone, then put back ---------------------------------
+    js(c, "document.querySelector('.align-table tr[data-source=%s]').click()" % json.dumps(src))
     try:
         js(c, "document.getElementById('align-note').value = 'check_app alignment'")
         js(c, "document.getElementById('align-note').dispatchEvent(new Event('change'))")
@@ -8812,6 +9096,8 @@ SECTIONS = {
     'shiftpulls': shiftpulls,
     'visualizations': visualizations,
     'namedrenders': namedrenders,
+    'remembered': remembered,
+    'showpresets': showpresets,
     'locate': locate,
     'hover': hover,
     'download': download,

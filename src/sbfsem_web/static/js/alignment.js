@@ -178,13 +178,32 @@ export function removeCell(cells, source, id) {
 export function alignmentSummary(volumes, drafts = 0, cells = 0) {
   const list = alignableVolumes(volumes);
   const placed = list.filter((v) => v.placement && draftChanged(null, v.placement)).length;
+  const flattened = list.filter((v) => FLATTEN_WAYS.includes(v.flatten)).length;
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   return [
     list.length ? `${placed ? `${placed} of ${list.length}` : 'no'} volume${placed && list.length === 1 ? '' : 's'} `
       + 'placed for everyone' : 'no volume to place',
+    flattened ? `${plural(flattened, 'volume', 'volumes')} flattened` : '',
     drafts ? `${plural(drafts, 'draft', 'drafts')} not saved` : '',
     cells ? `${plural(cells, 'cell', 'cells')} on its view` : '',
   ].filter(Boolean).join(' · ');
+}
+
+// -- flattening (2.124.0, the plan's stage 2) ------------------------------------------------
+
+/** How a site admin may set a volume's IPL to be laid flat; null is Off (warp, off until turned on). */
+export const FLATTEN_WAYS = Object.freeze(['tilt', 'warp']);
+
+/** A volume's Flatten in words: `Off`, `Warp`, or `Tilt` with the angle it turns (`deg`, if known). */
+export function flattenText(way, deg = null) {
+  if (way === 'tilt') return Number.isFinite(deg) ? `Tilt ${deg.toFixed(2)}°` : 'Tilt';
+  if (way === 'warp') return 'Warp';
+  return 'Off';
+}
+
+/** `way` as a volume keeps it: `'tilt'`, `'warp'` or null. */
+export function cleanFlatten(way) {
+  return FLATTEN_WAYS.includes(way) ? way : null;
 }
 
 /** The volumes the cells are in, in the order they first appear. */

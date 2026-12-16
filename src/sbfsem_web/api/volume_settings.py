@@ -13,8 +13,8 @@
     may change them; and the last changes, newest first.
 
 ``PUT /api/volumes/{source}/settings``
-    A Reviewer's on that volume, or a site admin's (``placement`` a site admin's
-    only, :data:`~sbfsem.service.volume_settings.ADMIN_KEYS`): ``{"changes": {"flip_z":
+    A Reviewer's on that volume, or a site admin's (``placement`` and ``flatten`` a site
+    admin's only, :data:`~sbfsem.service.volume_settings.ADMIN_KEYS`): ``{"changes": {"flip_z":
     true, "note": "..."}}`` (``null`` puts the built-in value back).  Sent as
     ``application/json`` only, as the admin tools are, so a page elsewhere cannot
     press it for a signed-in reviewer.  Each change is kept for everyone and
@@ -24,8 +24,9 @@ Who may change a volume's settings: a Viking user whose permissions on it includ
 ``Review`` (or ``Admin``/``Administrator``, which production has not shown), and a
 site admin (``SBFSEM_ADMIN_USERS``, a request from the machine itself, or anyone
 when no sign-in is configured: :func:`.admin.is_admin`).  A built-in account that is
-not an admin may look, not change.  Where a volume is drawn (``placement``) is a
-site admin's alone (:func:`place_right`, 2.113.0), for a webKnossos volume too.
+not an admin may look, not change.  Where a volume is drawn (``placement``) and how
+its IPL is laid flat (``flatten``, 2.124.0) are a site admin's alone (:func:`place_right`,
+2.113.0), for a webKnossos volume too.
 """
 
 from __future__ import annotations
@@ -154,7 +155,8 @@ def change_volume_settings(request: Request, source: str, body: Any = _BODY):
     # A volume from outside Viking keeps only where it is drawn (2.113.0).
     if isinstance(found, ExternalVolume) and set(changes) - set(ADMIN_KEYS):
         raise HTTPException(status_code=404, detail=(
-            f"{found.display_name} has no settings to change here but its placement"))
+            f"{found.display_name} has no settings to change here but where it is drawn "
+            f"({', '.join(ADMIN_KEYS)})"))
     volume = found
     svc = service(request)
     store = svc.volume_settings
@@ -179,7 +181,8 @@ def change_volume_settings(request: Request, source: str, body: Any = _BODY):
             volume.source, changes, builtin=svc.builtin_volume_settings(volume),
             user=user if isinstance(user, str) else right, user_id=getattr(session, "user_id", "") or "",
             right=right, viking_name=getattr(volume, "viking_name", None),
-            has_transforms=getattr(volume, "vikingxml_url", None) is not None)
+            has_transforms=getattr(volume, "vikingxml_url", None) is not None,
+            has_boundary=bool(getattr(volume, "has_boundary", False)))
     except VolumeSettingsError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     for entry in entries:

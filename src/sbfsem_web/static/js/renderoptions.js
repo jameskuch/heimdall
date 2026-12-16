@@ -75,23 +75,34 @@ export function normalizeRender(options) {
  * page's one setting: `normal` or `column`) when the render clips or colors by
  * IPL depth, which is when the server reads it; otherwise `options` itself, so
  * a surface that neither clips nor colors is the same request and cache entry
- * whichever the method.  `flatten`: the cell is drawn on the flattened IPL
- * (`flatQuery`), which reads the method too.  Never stored on a cell: neither
- * is one of its render options (the schema's `inRender: false`).
+ * whichever the method.  `flatten`: the cell is drawn with its IPL laid flat
+ * (`flatQuery`: false, or `'warp'`, `'tilt'`; true is warp).  Never stored on a
+ * cell: none of them is one of its render options (the schema's `inRender: false`).
  */
 export function withIplMethod(options, method, flatten = false) {
-  if (flatten) return { ...options, ...flatQuery(method, true) };
-  return drawsIplDepth(options) ? { ...options, ipl_method: method } : options;
+  const depth = drawsIplDepth(options) ? { ipl_method: method } : {};
+  if (flatten) return { ...options, ...depth, ...flatQuery(method, flatten) };
+  return drawsIplDepth(options) ? { ...options, ...depth } : options;
+}
+
+/** How a flattened request lays the IPL flat (2.124.0): `'tilt'`, else `'warp'` (true included). */
+export function flattenWay(flatten) {
+  return flatten === 'tilt' ? 'tilt' : 'warp';
 }
 
 /**
  * What a request adds when the view is flattened on the IPL (`flatten`, the
- * Display panel's one choice for the whole view): `ipl_flatten` and the page's
- * depth `method`, which places every point on the flattened axis; `{}` when it
- * is not, so an unflattened request is the one it always was.
+ * Display panel's one choice for the whole view, laid flat as the cell's volume
+ * is set: `'warp'` or `'tilt'`, true for warp): `ipl_flatten`, the way
+ * (`ipl_flatten_by`), and for a warp the page's depth `method`, which places
+ * every point on the flattened axis (a tilt turns the volume and measures no
+ * depth); `{}` when it is not, so an unflattened request is the one it always was.
  */
 export function flatQuery(method, flatten) {
-  return flatten ? { ipl_flatten: true, ipl_method: method } : {};
+  if (!flatten) return {};
+  const by = flattenWay(flatten);
+  return by === 'tilt' ? { ipl_flatten: true, ipl_flatten_by: 'tilt' }
+    : { ipl_flatten: true, ipl_method: method, ipl_flatten_by: 'warp' };
 }
 
 /** Whether a render is cut or colored by IPL depth: Clip IPL set (0 included), or Color by strata. */

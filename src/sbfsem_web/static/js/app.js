@@ -133,6 +133,7 @@ import { dismissApplyAll, visualizationItems, visualizationSelect } from './vism
 import { deleteNamed, namedRenders, renameNamed, renderChoices, saveNamed } from './namedrenders.js';
 import { ServerCopy } from './personalsync.js';
 import { renderItems, renderSelect } from './rendermenu.js';
+import { SHOW_PRESETS, presetChanges, presetForKey, presetShown, presetStatus } from './showpresets.js';
 import { bindHelp, hideHelp, setHelp } from './helphover.js';
 import { ENDED as PIVOT_ENDED, pivotAtPointer } from './pivot.js';
 import { DAMAGED_COLOR, damagedText } from './damaged.js';
@@ -360,10 +361,15 @@ function volumeHasBoundary(source) {
 // -- the flattened IPL (Display → Flatten IPL) ---------------------------------
 // James Anderson's request of 2026-10-22: every cell drawn with its volume's INL and
 // GCL flat, its Z the IPL depth times the volume's median IPL thickness along the
-// normals (the INL at 0), at 1:1 with X and Y.  One choice for the whole view, made
-// in the Display panel and off at every page load: it hides what is drawn in section
-// coordinates (rings, outlines, the annotation wireframe, the Position shift layer,
-// manual moves, markers), which a flattened Z cannot carry.
+// normals (the INL at 0), at 1:1 with X and Y: a warp.  Since 2.124.0 (the
+// volume-alignment plan's stage 2) a site admin may choose, per volume, a tilt instead:
+// the whole volume turned, rigid, so the plane fitted through its IPL markers is level,
+// the INL's plane at 0 (`/api/volumes` `flatten`).  One switch for the whole view, made
+// in the Display panel, each cell laid flat its own volume's way; kept per volume as
+// Flip Z is (volumedisplay.js), on from the start where the volume's admin chose a way.
+// It hides what is drawn in section coordinates (rings, outlines, the annotation
+// wireframe, the Position shift layer, manual moves, markers), which a flattened Z
+// cannot carry.
 let iplFlat = false;
 
 // Display → Mark damaged sections: a ring where each cell crosses a damaged section of
@@ -376,14 +382,56 @@ let damagedOn = false;
 // lets it go with the cell's other extras).
 const damagedCache = new Map();
 
-/** Whether `record` is drawn on the flattened IPL: the view is, and its volume has boundary markers. */
+/** How `source`'s IPL is laid flat when the view is flattened: its site admin's way, else `'warp'`. */
+function flattenWayOf(source) {
+  return state.volumes.find((v) => v.name === source)?.flatten === 'tilt' ? 'tilt' : 'warp';
+}
+
+/**
+ * How `record` is drawn on the flattened IPL: `'warp'` or `'tilt'` (its volume's way) when
+ * the view is flattened and its volume has boundary markers, else false.
+ */
 function flatFor(record) {
-  return iplFlat && !!record && volumeHasBoundary(record.source);
+  return iplFlat && !!record && volumeHasBoundary(record.source) ? flattenWayOf(record.source) : false;
 }
 
 /** What a request for a layer of `source` adds in the flattened view (`flatQuery`; {} otherwise). */
 function flatParams(source) {
-  return flatQuery(currentIplMethod(), iplFlat && volumeHasBoundary(source));
+  return flatQuery(currentIplMethod(), iplFlat && volumeHasBoundary(source) ? flattenWayOf(source) : false);
+}
+
+/** Whether `source` is shown flattened: what was set by hand on it in this browser, else its default. */
+function volumeFlattenWanted(source) {
+  if (!source || !volumeHasBoundary(source)) return false;
+  return !!effectiveDisplay(state.volumes, readChoices(browserStore('localStorage')), source).ipl_flatten;
+}
+
+/**
+ * Show `source`'s own Flatten IPL (2.124.0): on where its site admin chose a way or this
+ * browser turned it on, off otherwise.  Every cell is drawn again only if that changes it.
+ */
+async function applyVolumeFlatten(source) {
+  const want = volumeFlattenWanted(source);
+  // GraphApp draws the annotations where they are: a volume's default never flattens it.
+  if (want === iplFlat || (want && graphOn)) return;
+  const name = volumeLongName(source);
+  await setIplFlat(want, { why: want
+    ? `IPL flattened, as ${name} is set (${flattenWayOf(source)}; Display → Flatten IPL)`
+    : `IPL no longer flattened, as ${name} is set (Display → Flatten IPL)` });
+}
+
+/**
+ * A site admin saved how `source` is flattened (Settings → Volume alignment): the volume in
+ * view shows its Flatten IPL afresh, and its cells and sheets lie as the new way lays them.
+ */
+async function volumeFlattenChanged(source) {
+  const before = iplFlat;
+  if (source === state.source) await applyVolumeFlatten(source);
+  if (!iplFlat || before !== iplFlat) return;
+  const sheets = display?.flattenChanged();
+  for (const record of [...state.neurons.values()].filter((r) => r.source === source)) await rebuildOne(record);
+  await sheets;
+  await updateFlatNote();
 }
 
 /** A cell's Z range as the renderer takes it: none while the cell is flattened, where Z is IPL depth. */
@@ -935,7 +983,11 @@ async function boot() {
   display = new DisplayPanel({
     renderer, api, state,
     flatParams: (source) => flatParams(source),
-    onFlatten: (on) => setIplFlat(on),
+    // Set by hand: kept for the volume the Volume menu names (2.124.0), once it took.
+    onFlatten: async (on) => {
+      await setIplFlat(on);
+      if (iplFlat === !!on) rememberVolumeDisplay(state.source, { ipl_flatten: !!on });
+    },
     hasBoundary: (source) => volumeHasBoundary(source),
     onChange: () => persist(),
     onStatus: (message, kind) => {
@@ -1016,9 +1068,13 @@ async function boot() {
       refreshVolumeNotes();
       if (source === state.source && keys.includes('flip_z')) applyVolumeDisplay(source, ['flip_z']);
       if (keys.includes('placement')) applyPlacements();
+      if (keys.includes('flatten')) await volumeFlattenChanged(source);
     },
-    // Volume alignment's bare-bones view (2.113.0): a 3D view of its own, many volumes' cells.
-    makeAlignView: (container, { onChange }) => new AlignView(container, { api, onChange }),
+    // Volume alignment's bare-bones view (2.113.0): a 3D view of its own, many volumes' cells,
+    // laid flat (2.124.0) by the page's IPL depth method where a volume warps.
+    makeAlignView: (container, { onChange, hasBoundary }) => new AlignView(container, {
+      api, onChange, hasBoundary, iplMethod: () => currentIplMethod(),
+    }),
     iplThickness: (source, { ask = true } = {}) => (ask || iplThickness.has(source) ? askIplThickness(source) : null),
     // The account the server stamped the page with (no longer shown in a title bar).
     account: { user: stampedUser() },
@@ -1060,8 +1116,11 @@ async function boot() {
       if (fallback) setSource(fallback.name);
     }
     select.value = state.source;
+    // The volume's own Flatten IPL (2.124.0): no cell is drawn yet, so nothing is drawn again.
+    iplFlat = volumeFlattenWanted(state.source);
     // Flatten IPL is off in a volume with no boundary markers, now that the list says which.
     display?.syncFlatten(iplFlat);
+    if (iplFlat) updateFlatNote();
     // Each volume where its placement puts it: this person's, else the volume's own.
     applyPlacements();
   } catch (error) {
@@ -1217,7 +1276,8 @@ function applySessionShell(saved, { seed = true } = {}) {
   // left for the default volume and only the GCL saw the saved one.
   if (saved.source) switchVolume(saved.source, { quiet: true });
   applyUiFlags(saved.ui);
-  settleVolumeDisplay(saved, { seed });
+  // A workspace sets Flatten IPL itself (its page field), before its cells.
+  settleVolumeDisplay(saved, { seed, flatten: seed });
 }
 
 // -- what a page load would bring back ---------------------------------------
@@ -1411,6 +1471,8 @@ async function restoreSession(saved, { workspace = false, automatic = false } = 
         if (retired) statusEl.textContent = `c${entry.id}: ${retired}`;
         let render = kept.render && keptHybrid(normalizeRender(kept.render), detail.summary);
         if (renders !== 'saved') {
+          // A Remembered render may be on its way from the server (personalsync.js).
+          if (renders === 'start') await serverCopy.ready();
           render = (renders === 'start' ? startingRender(detail, base)
             : renderForAnnotations(detail.summary, base)).render;
           if (!entry.render || effectiveSignature(normalizeRender(entry.render)) !== effectiveSignature(render)) {
@@ -2200,7 +2262,8 @@ function keptHybrid(render, summary) {
  * afterward, still win.  `note` says why when the start differs from `base`.
  */
 function startingRender(detail, base) {
-  // Remembered for the cell in this browser (the render options' Remember, 2.56.0).
+  // Remembered for the cell (the render options' Remember, 2.56.0), on the server under the
+  // person's sign-in since 2.125.0; this browser's copy is read here (personalsync.js).
   let kept = null;
   try {
     kept = rememberedFor(window.localStorage, detail.summary.source, detail.summary.id, { raw: true });
@@ -2210,7 +2273,7 @@ function startingRender(detail, base) {
   if (kept) {
     return {
       render: keptHybrid(normalizeRender(kept), detail.summary),
-      note: `loaded with the render remembered for it in this browser${retired(kept)}`,
+      note: `loaded with the render remembered for it${retired(kept)}`,
     };
   }
   if (detail.attached_render) {
@@ -2284,6 +2347,8 @@ async function loadCells(entries) {
       cell.name(detail.summary?.label);
       let settings = {};
       if (!listed) {
+        // A Remembered render may be on its way from the server (personalsync.js).
+        await serverCopy.ready();
         const start = startingRender(detail, render);
         settings = { render: start.render, display: cellDisplay };
         if (start.note) progress(`c${id}: ${start.note}`);
@@ -3110,10 +3175,10 @@ function updatePanelHeader() {
   const rememberBtn = $('rp-remember');
   rememberBtn.disabled = !chosen.length;
   rememberBtn.textContent = chosen.length ? `Remember for ${cells}` : 'Remember';
-  rememberBtn.dataset.help = 'Load the ticked cells with the render they are drawn with now, in this '
-    + 'browser, every time they are loaded: before a render attached on the server and the '
-    + 'startup default. Apply first to remember what the panel says. ◆ marks a cell whose '
-    + 'render is its own; Reset to default forgets it.';
+  rememberBtn.dataset.help = 'Load the ticked cells with the render they are drawn with now, every time '
+    + `they are loaded ${serverCopy.on ? 'on any computer you sign in on' : 'in this browser'}: before a render `
+    + 'attached on the server and the startup default. Apply first to remember what the panel says. ◆ marks '
+    + 'a cell whose render is its own; Reset to default forgets it.';
   const resetBtn = $('rp-reset');
   resetBtn.disabled = !chosen.length;
   resetBtn.dataset.help = 'Forget the render remembered for the ticked cells and rebuild each '
@@ -3121,13 +3186,13 @@ function updatePanelHeader() {
     + 'startup default (Voxel remesh unless you set one), seeded for its annotations.';
 }
 
-/** Remember each cell's current render in this browser (renderpanel.js). */
+/** Remember each cell's current render (renderpanel.js), under the person's sign-in (personalsync.js). */
 function rememberRenders(records) {
   if (!records.length) return;
-  let kept = true;
-  for (const record of records) {
-    kept = rememberRender(window.localStorage, record.source, record.id, record.render) && kept;
-  }
+  const renders = records.map((record) => [record.source, record.id, record.render]);
+  // One change for all of them: one write to the server.
+  const kept = serverCopy.change('cell-renders', (store) => renders
+    .map(([source, id, render]) => rememberRender(store, source, id, render)).every(Boolean));
   if (!kept) {
     statusEl.textContent = 'Could not remember: this browser will not keep site data '
       + '(a private window, or storage turned off)';
@@ -3135,7 +3200,7 @@ function rememberRenders(records) {
     return;
   }
   statusEl.textContent = `${describeCells(records)} will load with ${records.length === 1 ? 'its' : 'their'} `
-    + 'current render in this browser';
+    + `current render ${serverCopy.on ? 'on any computer you sign in on' : 'in this browser'}`;
   statusEl.className = 'status';
   renderNeuronListWhenIdle();
   updateScopeNote();
@@ -3144,7 +3209,10 @@ function rememberRenders(records) {
 /** Forget what is remembered for the cells and rebuild each with its default. */
 async function resetRenders(records) {
   if (!records.length) return;
-  for (const record of records) forgetRender(window.localStorage, record.source, record.id);
+  const cells = records.map((record) => [record.source, record.id]);
+  // Forgotten on the server too; `some`: a change to send when any cell had one.
+  serverCopy.change('cell-renders', (store) => cells
+    .map(([source, id]) => forgetRender(store, source, id)).some(Boolean));
   // One Apply per default: cells of one kind share one, traced cells get their own.
   const groups = new Map();
   for (const record of records) {
@@ -3557,7 +3625,7 @@ async function iplMethodChanged() {
   strataFor = null;
   if (state.view === 'strata') drawStratification();
   const depthDrawn = [...state.neurons.values()].filter((r) => (
-    drawsIplDepth(normalizeRender(r.render)) || flatFor(r)));
+    drawsIplDepth(normalizeRender(r.render)) || flatFor(r) === 'warp'));
   // The flattened sheets lie where the method puts them too.
   const sheets = iplFlat ? display?.flattenChanged() : null;
   for (const record of depthDrawn) await rebuildOne(record);
@@ -3608,7 +3676,9 @@ async function setIplFlat(on, { why = '' } = {}) {
   await updateFlatNote();
   const skipped = records.filter((r) => on && !volumeHasBoundary(r.source));
   // Flared, so the busy line's "ready" does not take it straight away.
-  flareStatus((why || (on ? 'IPL flattened: Z is depth from the INL, scaled 1:1 (Display panel)'
+  flareStatus((why || (on ? (flattenWayOf(state.source) === 'tilt'
+    ? 'IPL flattened: the volume turned so its IPL is level (tilt; Display panel)'
+    : 'IPL flattened: Z is depth from the INL, scaled 1:1 (Display panel)')
     : 'IPL no longer flattened: cells drawn in their volumes\' own Z'))
     + (skipped.length ? `; ${describeCells(skipped)} not flattened (no IPL boundary markers)` : ''));
 }
@@ -3624,8 +3694,12 @@ function askIplThickness(source) {
   return iplThickness.get(source);
 }
 
-/** source -> the µm its cells are flattened by, as the server reported it. */
+/**
+ * `source|way` -> the µm its flattened cells report (`ipl_flatten_um`): a warp's thickness,
+ * or where a tilt puts the GCL's plane.
+ */
 const flatThicknessOf = new Map();
+const flatKey = (source, way) => `${source}|${way}`;
 
 /**
  * The flattened view's lines, as the Display panel's note and a snapshot's caption
@@ -3636,18 +3710,35 @@ function flatLines({ short = false } = {}) {
   if (!iplFlat) return [];
   const sources = [...new Set([...state.neurons.values()].map((r) => r.source))];
   if (!sources.length) sources.push(state.source);
-  const lines = [short
-    ? 'Z = depth from the INL x the median IPL thickness along the normals, 1:1.'
-    : `Flattened IPL: Z = depth from the INL (measured ${iplMethodWords()}) `
-      + 'x the volume\'s median IPL thickness along the normals; X/Y:Z 1:1.'];
+  const lines = [];
+  const ways = new Set(sources.filter((s) => volumeHasBoundary(s)).map((s) => flattenWayOf(s)));
+  if (!ways.size || ways.has('warp')) {
+    lines.push(short
+      ? 'Z = depth from the INL x the median IPL thickness along the normals, 1:1.'
+      : `Flattened IPL: Z = depth from the INL (measured ${iplMethodWords()}) `
+        + 'x the volume\'s median IPL thickness along the normals; X/Y:Z 1:1.');
+  }
+  if (ways.has('tilt')) {
+    lines.push(short
+      ? 'Tilt: the volume turned, rigid, so its IPL\'s fitted plane is level, the INL\'s at Z = 0.'
+      : 'Flattened IPL by tilt: the volume turned, rigid, so the plane fitted through its INL and GCL '
+        + 'markers is level, the INL\'s plane at Z = 0; shapes and lengths kept.');
+  }
   for (const source of sources) {
+    const name = volumeLongName(source);
     if (!volumeHasBoundary(source)) {
-      lines.push(`${volumeLongName(source)}: not flattened (no IPL boundary markers).`);
+      lines.push(`${name}: not flattened (no IPL boundary markers).`);
       continue;
     }
-    const t = flatThicknessOf.get(source);
-    lines.push(t == null ? `${volumeLongName(source)}: …`
-      : `${volumeLongName(source)}: INL at Z = 0, GCL at Z = ${t.toFixed(2)} µm.`);
+    const way = flattenWayOf(source);
+    const t = flatThicknessOf.get(flatKey(source, way));
+    if (way === 'tilt') {
+      const deg = state.volumes.find((v) => v.name === source)?.ipl_tilt_deg;
+      lines.push(`${name}: tilted${deg != null ? ` ${deg.toFixed(2)}°` : ''}; INL plane at Z = 0`
+        + `${t != null ? `, GCL plane at Z = ${t.toFixed(2)} µm` : ''}.`);
+    } else {
+      lines.push(t == null ? `${name}: …` : `${name}: INL at Z = 0, GCL at Z = ${t.toFixed(2)} µm.`);
+    }
   }
   return lines;
 }
@@ -3663,10 +3754,11 @@ async function updateFlatNote() {
   const sources = new Set([...state.neurons.values()].map((r) => r.source));
   if (!sources.size) sources.add(state.source);
   for (const source of sources) {
-    if (!volumeHasBoundary(source) || flatThicknessOf.has(source)) continue;
+    const key = flatKey(source, 'warp');
+    if (!volumeHasBoundary(source) || flattenWayOf(source) !== 'warp' || flatThicknessOf.has(key)) continue;
     try {
       const t = await askIplThickness(source);
-      if (t?.normal_um?.median != null) flatThicknessOf.set(source, t.normal_um.median);
+      if (t?.normal_um?.median != null) flatThicknessOf.set(key, t.normal_um.median);
     } catch { /* the note says … for it */ }
   }
   display?.setFlattenNote(note());
@@ -3932,9 +4024,12 @@ async function drawToScene(record, {
     renderer.setMesh(record.key, mesh, {
       color: record.color, opacity: record.opacity, material: materialSpec(d0.material),
     });
-    // The thickness a flattened surface was scaled by, for the readout, the files and the note.
+    // The thickness a flattened surface was scaled by (a tilt's: where its GCL plane lies), and
+    // how it was laid flat, for the readout, the files and the note.
     record.flatThickness = mesh.ipl_flatten_um ?? null;
-    if (record.flatThickness != null) flatThicknessOf.set(record.source, record.flatThickness);
+    record.flatBy = mesh.ipl_flatten_by ?? (record.flatThickness != null ? 'warp' : null);
+    record.flatTilt = mesh.ipl_flatten_tilt_deg ?? null;
+    if (record.flatThickness != null) flatThicknessOf.set(flatKey(record.source, record.flatBy), record.flatThickness);
     // Whichever draw puts the surface on screen ends the waiting points, the
     // one that made them or not: a draw that hit this tab's cache has none of
     // its own, and the retired build before it left its points for this draw to
@@ -3961,6 +4056,9 @@ async function drawToScene(record, {
     }
     askExtras();  // a surface this tab had: asked now, side by side
     await refreshExtras(record, { early });
+    // What the show presets draw and this draw did not ask for (the skeleton, mostly),
+    // asked for while nothing else is, so a preset draws at once (2.126.0).
+    fetchLayersAhead(record);
     // After refreshExtras, so the freshly built synapse and skeleton objects
     // inherit the neuron's visibility rather than defaulting to shown.
     renderer.setStyle(record.key, { visible: record.visible });
@@ -4238,6 +4336,85 @@ function fetchExtrasEarly(record) {
       sig: JSON.stringify(params), data: await api.annotationWire(record.source, record.id, params),
     }),
   }, (name) => caches[name].has(record.key));
+}
+
+// -- the show presets' layers, fetched ahead (2.126.0) --------------------------------
+// Keys 1 to 5 switch every cell's surface, annotations and skeleton (showpresets.js).
+// The annotations were fetched with a cell's first draw since 2.103.0 (they are on); the
+// skeleton was fetched the first time it was shown: 0.7 s for Inferior c1178 on this Mac,
+// where drawing it from data in hand took 13 ms.  So once a cell is drawn its skeleton,
+// and its annotations and outlines when its draw did not want them, are asked for, one
+// cell at a time, a second after the last draw, and kept as the draw keeps them.  Not
+// the annotation wireframe (1.9 MB for c1178, 4.6 MB for RPC1 c2628, 0.1 to 2.5 s of the
+// server's) or the synapse markers (1.4 MB for c1178's postsynapses, per size and shape):
+// the presets do not show them.  Not on the flattened IPL, whose skeleton is its own.
+const aheadQueue = [];
+let aheadTimer = null;
+let aheadRunning = false;
+const AHEAD_DELAY_MS = 1000;
+
+function fetchLayersAhead(record) {
+  if (!aheadQueue.includes(record.key)) aheadQueue.push(record.key);
+  clearTimeout(aheadTimer);
+  aheadTimer = setTimeout(runLayersAhead, AHEAD_DELAY_MS);
+}
+
+async function runLayersAhead() {
+  if (aheadRunning) return;
+  aheadRunning = true;
+  try {
+    while (aheadQueue.length) {
+      const key = aheadQueue.shift();
+      const record = state.neurons.get(key);
+      if (!record || flatFor(record) || loadsOf(record.source, record.id).running) continue;
+      const gen = loadGeneration(key);
+      const caches = extraCaches();
+      const pending = startExtras({ nodes: true, outlines: hasClosedCurves(record), skeleton: true }, {
+        nodes: () => askNodes(record),
+        outlines: () => askOutlines(record),
+        skeleton: () => askSkeleton(record),
+      }, (name) => caches[name].has(key));
+      await adoptExtras(pending, caches, key, () => loadGeneration(key) !== gen);
+    }
+  } finally {
+    aheadRunning = false;
+  }
+}
+
+/**
+ * Show a preset on every loaded cell (showpresets.js, 2.126.0): its surface, its
+ * annotations and its skeleton as the preset says, everything else as it was.  One Undo
+ * step; drawn from the layers fetched ahead.
+ */
+async function applyShowPreset(preset) {
+  const records = [...state.neurons.values()];
+  if (!records.length) {
+    flareStatus('Load a cell first: keys 1 to 5 choose what the loaded cells show');
+    return;
+  }
+  const changes = presetChanges(preset);
+  const redraw = [];
+  // An undo step of its own, as Reset view's: a change still in the merge window is
+  // one before it, and presses in quick succession are a step each, not one drag.
+  pushHistoryNow();
+  for (const record of records) {
+    const { changed, refetch } = setDisplay(record.key, changes);
+    if (!changed) continue;
+    renderer.setSurface(record.key, changes.showSurface);
+    if (refetch) redraw.push(record);
+  }
+  persist();
+  pushHistoryNow();
+  statusEl.textContent = presetStatus(preset, records.length);
+  statusEl.className = 'status';
+  await Promise.all(redraw.map((record) => refreshExtrasFor(record)));
+  renderNeuronListWhenIdle();
+}
+
+/** The right-click menu's Show submenu: the presets, the one every cell shows ticked. */
+function showPresetItems() {
+  const now = presetShown([...state.neurons.values()].map((r) => normalizeDisplay(r.display)));
+  return SHOW_PRESETS.map((p) => [`${now === p ? '✓ ' : ''}${p.label} (${p.key})`, () => applyShowPreset(p)]);
 }
 
 /** The caches a cell's extras are drawn from, by the names `extrasWanted` gives them. */
@@ -4676,7 +4853,9 @@ async function showPick({ point, key, copied }) {
     const t = record.flatThickness;
     writeGroups($('pick-text'), `${volumeLongName(record.source)} c${record.id}`,
       `µm ${point.x.toFixed(2)}, ${point.y.toFixed(2)}`,
-      `depth ${point.z.toFixed(2)} µm from the INL${t != null ? ` (GCL at ${t.toFixed(2)})` : ''}`);
+      record.flatBy === 'tilt'
+        ? `Z ${point.z.toFixed(2)} µm from the INL plane${t != null ? ` (GCL plane at ${t.toFixed(2)})` : ''}, tilted`
+        : `depth ${point.z.toFixed(2)} µm from the INL${t != null ? ` (GCL at ${t.toFixed(2)})` : ''}`);
     clearPositionField(record.source, ' (the IPL is flattened)');
     $('pick-location').textContent = 'Location ID —';
     if (key) selectNeuron(key);
@@ -6246,24 +6425,48 @@ function initStatusBar() {
     onTier: () => { activateView('settings'); settings?.showLayout(); },
   });
   showTier();
-  keepActivityBelowReadouts();
+  keepActivityBelowControls();
 }
 
 /**
- * Over the 3D render the status list hangs below the readout and the marker table, which
- * wrap and grow with what is picked and selected: `--readouts-bottom` on `.views` is how far
- * down they reach (0 while they are in a window of their own, or the tab is not shown).
+ * The row of controls along the top of each tab that the status list hangs below (2.127.0).
+ * At the top of the view it lay over them and took their clicks: Render compare's +, ▾ and
+ * shift in the first pane's head, the Annotations tab's filter and cell picker, the Analyses
+ * tab's Cell box.  Over the 3D render, the readout and the marker table, which wrap and grow
+ * with what is picked and selected.  A tab not named keeps it at the top: Settings' Fold all
+ * and Open all are at the sides; Connectivity's query bar is under it, but below the query
+ * are the results' Metric, Scale and Order, which it would cover instead.
  */
-function keepActivityBelowReadouts() {
-  const readouts = document.querySelector('#view-render .readouts');
+const ACTIVITY_BELOW = {
+  render: '.readouts',
+  compare: '.compare-head',
+  table: '.table-tools',
+  stats: '.analyses-head',
+};
+
+/**
+ * Keep `--activity-top` on `.views` at how far down the shown tab's row reaches (0 while it
+ * is in a window of its own, or the tab has none), as the tabs change, the rows wrap and the
+ * window is resized.
+ */
+function keepActivityBelowControls() {
   const views = document.querySelector('.views');
-  if (!readouts || !views || typeof ResizeObserver === 'undefined') return;
+  if (!views || typeof ResizeObserver === 'undefined') return;
   const place = () => {
-    const shown = readouts.isConnected && readouts.ownerDocument === document && readouts.getClientRects().length;
-    const bottom = shown ? readouts.getBoundingClientRect().bottom - views.getBoundingClientRect().top : 0;
-    views.style.setProperty('--readouts-bottom', `${Math.max(0, Math.round(bottom))}px`);
+    const view = views.querySelector(':scope > .view.active');
+    const selector = ACTIVITY_BELOW[view?.id.replace(/^view-/, '')];
+    const row = selector ? view.querySelector(selector) : null;
+    const shown = row && row.ownerDocument === document && row.getClientRects().length;
+    const bottom = shown ? row.getBoundingClientRect().bottom - views.getBoundingClientRect().top : 0;
+    views.style.setProperty('--activity-top', `${Math.max(0, Math.round(bottom))}px`);
   };
-  new ResizeObserver(place).observe(readouts);
+  const observer = new ResizeObserver(place);
+  // A tab shown or hidden changes its view's size; a row that wraps changes its own.
+  for (const view of views.querySelectorAll(':scope > .view')) observer.observe(view);
+  for (const [name, selector] of Object.entries(ACTIVITY_BELOW)) {
+    const row = document.querySelector(`#view-${name} ${selector}`);
+    if (row) observer.observe(row);
+  }
   window.addEventListener('resize', place);
   place();
 }
@@ -6998,6 +7201,8 @@ function contextMenuFor({
   submenu('Visualizations', visualizationItems(record, visualizationContext(), { x: clientX, y: clientY }));
   // Its default, remembered and named renders, as the open row's Render list (2.114.0).
   submenu('Renders', renderItems(record, renderMenuContext()));
+  // What every cell shows of its surface, annotations and skeleton, as keys 1 to 5 (2.126.0).
+  submenu('Show, every cell', showPresetItems());
   submenu('Change Transparency', [1, 0.75, 0.5, 0.25, 0.1].map((v) => [
     `${Math.round(v * 100)}%`, () => {
       record.opacity = v;
@@ -8427,9 +8632,16 @@ function exportRequest(record, fmt, extra = {}) {
   const live = state.neurons.get(record.key) ?? record;
   // A surface or its wireframe is written as drawn, flattened too; an SWC or the
   // JSON carries the annotations where Viking has them.
-  const flat = flatFor(live) && fmt !== 'swc' && fmt !== 'json';
-  const t = flat ? (live.flatThickness ?? flatThicknessOf.get(live.source)) : null;
-  const tag = flat ? `-ipl-flat${t != null ? `-${Number(t.toFixed(4))}um` : ''}` : '';
+  const flat = fmt !== 'swc' && fmt !== 'json' ? flatFor(live) : false;
+  let tag = '';
+  if (flat === 'tilt') {
+    // As the server names it: the angle the volume was turned by, to 0.01°.
+    const deg = live.flatBy === 'tilt' ? live.flatTilt : state.volumes.find((v) => v.name === live.source)?.ipl_tilt_deg;
+    tag = `-ipl-tilt${deg != null ? `-${Number(Number(deg).toFixed(2))}deg` : ''}`;
+  } else if (flat) {
+    const t = live.flatBy === 'warp' ? live.flatThickness : flatThicknessOf.get(flatKey(live.source, 'warp'));
+    tag = `-ipl-flat${t != null ? `-${Number(t.toFixed(4))}um` : ''}`;
+  }
   return {
     url: api.exportUrl(live.source, live.id, fmt,
       { ...exportOptions(live, flat), ...(fmt === 'swc' ? SWC_APP_OPTIONS : {}), ...extra }),
@@ -8477,6 +8689,17 @@ document.addEventListener('keydown', (event) => {
   }
   if (state.view !== 'render' || !renderer || target === renderer.webgl?.domElement) return;
   renderer.handleKey(event);
+});
+// Keys 1 to 5: the show presets (2.126.0), in the 3D render, not while typing or in a
+// list, a menu or a dialog, and not in move mode, whose 1 to 7 choose the axis.
+document.addEventListener('keydown', (event) => {
+  const preset = presetForKey(event);
+  if (!preset || event.repeat || event.defaultPrevented) return;
+  const target = event.target;
+  if (isTypingTarget(target) || target?.closest?.('select, [role="listbox"], [role="combobox"], [role="menu"], dialog')) return;
+  if (state.view !== 'render' || !renderer || graphOn || moves?.active) return;
+  event.preventDefault();
+  applyShowPreset(preset);
 });
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
@@ -12092,7 +12315,10 @@ function rememberVolumeDisplay(source, values) {
  * all).  This browser's own older session keeps a Flip Z it had on, as the
  * choice for the volume it was saved on; a workspace someone sent does not.
  */
-function settleVolumeDisplay(saved, { seed = true } = {}) {
+function settleVolumeDisplay(saved, { seed = true, flatten = true } = {}) {
+  // The volume's own Flatten IPL (2.124.0), which no saved session holds: set before the
+  // cells come back (synchronously, as setIplFlat sets it first), so each is built once.
+  if (flatten) applyVolumeFlatten(state.source).catch(fail);
   const shown = saved?.ui?.display;
   const keys = unsettledKeys(shown);
   if (!keys.length) return;
@@ -12117,6 +12343,9 @@ function switchVolume(source, { quiet = false } = {}) {
   $('volume').value = source;
   // Boundary sheets and vasculature belong to one volume.
   display?.volumeChanged();
+  // Flatten IPL is kept per volume too (2.124.0); a restore settles it itself, and an undo,
+  // whose snapshot does not hold it, leaves it as it is.
+  if (!quiet) applyVolumeFlatten(source).catch(fail);
   clearFind();
   syncFind();
   if (!lastPick) clearPositionField(source);

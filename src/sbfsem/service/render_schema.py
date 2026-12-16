@@ -410,7 +410,7 @@ _HELP: dict[str, str] = {
         "Cuts every mesh at a stratification depth (0 = INL border, 1 = GCL border), keeping the side above or below: for isolating ON from OFF arbors. The depth is measured as the Settings tab says: along the layers' normals (the default), or straight along Z as MATLAB did. It lives with the render settings because the cut is applied on the server when the mesh is built; applied by Apply to selected / all. Above keeps the depths from the cut to the GCL (1), below those from the INL (0) to the cut. Needs the volume to have IPL boundary markers."
     ),
     "ipl_flatten": (
-        "Draws every cell with its volume's INL and GCL flat: each point's Z becomes its IPL depth, measured as the Settings tab says, times the volume's median IPL thickness along the layers' normals (Inferior Monkey 27.7 µm, RC2 42.1 µm), so the INL is at Z = 0 and the GCL at that thickness in every volume, and X/Y:Z stays 1:1. Z is then depth from the INL in µm on an IPL of that one thickness; a cell's own IPL may be thinner or thicker there. The boundary sheets lie flat at 0 and at the thickness, and vessels and synapses follow. Annotation rings, markers, arrows and section slices are drawn in section coordinates, so they are hidden while the view is flattened. A point with no depth (beyond the boundary markers' fits) is left out. Needs IPL boundary markers: Cped, RPC1 and RPC2 have none."
+        "Draws every cell with its volume's IPL laid flat, each volume the way a site admin set it in Settings → Volume alignment (warp where none is set). Warp: each point's Z becomes its IPL depth, measured as the Settings tab says, times the volume's median IPL thickness along the layers' normals (Inferior Monkey 27.7 µm, RC2 42.1 µm), so the INL is at Z = 0 and the GCL at that thickness in every volume, and X/Y:Z stays 1:1; a cell's own IPL may be thinner or thicker there, so cells stretch, and a point with no depth (beyond the boundary markers' fits) is left out. Tilt: the whole volume is turned, rigid, so the plane fitted through its INL and GCL markers is level, the INL's plane at Z = 0 (Inferior Monkey is tilted 12.8°): cells keep their shape, and the boundaries keep what bends they have. The boundary sheets, vessels and synapses follow. Annotation rings, markers, arrows and section slices are drawn in section coordinates, so they are hidden while the view is flattened. Kept per volume, as Flip Z is: a volume starts flattened where its admin chose a way, and this browser keeps what you set on each volume. Needs IPL boundary markers: Cped, RPC1 and RPC2 have none."
     ),
 }
 
@@ -1013,6 +1013,17 @@ FIELDS: tuple[Field, ...] = (
         scope="view", wire=_VIEW, ui=False, in_render=False,
         ui_reason="one choice for the whole view, the Display panel's: every cell is drawn on "
                   "the flattened axis or none is, as their layers are",
+    ),
+    # 2.124.0, the volume-alignment plan's stage 2: how a flattened view lays each volume's IPL
+    # flat.  ``volume``: as the volume's site admin chose (Settings → Volume alignment), warp
+    # where none is, which is every flattened view before 2.122.0.
+    Field(
+        "ipl_flatten_by", "enum", "Flatten by", "volume",
+        choices=(("volume", "as the volume is set"), ("warp", "warp: both boundaries flat, cells stretched"),
+                 ("tilt", "tilt: the volume turned, rigid, its IPL's plane level")),
+        server_enum=True, scope="view", wire=_VIEW, ui=False, in_render=False,
+        ui_reason="each volume's, set by a site admin in Settings → Volume alignment and sent by "
+                  "the page with Flatten IPL; the admin's preview names one",
     ),
 )
 

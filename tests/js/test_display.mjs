@@ -282,7 +282,7 @@ test('Flatten IPL: the sheets shown are fetched again flattened, the hidden ones
   display.flattenChanged();
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(asked.at(-1), ['INL', { ipl_flatten: true, ipl_method: 'normal' }], 'the INL sheet, flattened');
-  assert.equal(display.contextFlat.get('boundary:INL'), 'flat:normal');
+  assert.equal(display.contextFlat.get('boundary:INL'), 'flat:warp:normal');
   assert.ok(!display.contextLoaded.has('vessels'), 'the hidden vessels are let go, to be asked flattened');
   assert.ok(renderer.calls.some((c) => c[0] === 'sheetRemove' && c[1] === 'vessels'), 'and taken off the renderer');
   // Shown again as it already is: no request.
@@ -290,7 +290,11 @@ test('Flatten IPL: the sheets shown are fetched again flattened, the hidden ones
   await display._toggleBoundary('INL', byId('ctx-inl'));
   assert.equal(asked.length, before);
   assert.equal(D.flatTag({}), '');
-  assert.equal(D.flatTag({ ipl_flatten: true, ipl_method: 'column' }), 'flat:column');
+  assert.equal(D.flatTag({ ipl_flatten: true, ipl_method: 'column' }), 'flat:warp:column');
+  // 2.124.0: a tilted sheet is another sheet than a warped one.
+  assert.equal(D.flatTag({ ipl_flatten: true, ipl_flatten_by: 'tilt' }), 'flat:tilt:');
+  assert.notEqual(D.flatTag({ ipl_flatten: true, ipl_flatten_by: 'tilt' }),
+    D.flatTag({ ipl_flatten: true, ipl_flatten_by: 'warp' }));
 });
 
 test('Flatten IPL is off in a volume with no boundary markers, unless it is on', () => {

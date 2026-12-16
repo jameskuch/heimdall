@@ -20,10 +20,12 @@ Only defaults may be changed (the user's decision, 2026-12-08): Flip Z, the
 section correction and the live registration a load gets when it names none,
 a note, (2.89.0) the volume's placement in the world frame where volumes
 meet (:mod:`sbfsem.core.placement`: translation, rotation and scale, identity by
-default), and (2.117.0) where the volume sits in the retina
-(:mod:`sbfsem.core.retina`).  None of them changes the geometry built from a given setting (the
-correction and the registration a cell was loaded with are in its copy tag and
-the mesh key already; a placement is drawn, never built), so no
+default), (2.117.0) where the volume sits in the retina
+(:mod:`sbfsem.core.retina`), and (2.124.0) how its IPL is laid flat (``flatten``: tilt or
+warp).  None of them changes the geometry built from a given setting (the correction and
+the registration a cell was loaded with are in its copy tag and the mesh key already; a
+placement is drawn, never built; a flattening is applied to the built surface on its way
+out, never kept in the mesh cache), so no
 ``GEOMETRY_VERSION`` bump is needed.  A change
 reaches the web app and the API's defaults; the library's volume table and its
 MATLAB-faithful defaults are not touched (CLAUDE.md ground rule 1).
@@ -55,6 +57,7 @@ except ImportError:  # pragma: no cover - not on the server
 __all__ = [
     "ADMIN_KEYS",
     "EDITABLE",
+    "FLATTEN_CHOICES",
     "NOTE_MAX",
     "PARAMETERS",
     "EDIT_PERMISSIONS",
@@ -201,6 +204,10 @@ PARAMETERS: tuple[VolumeParameter, ...] = (
                     "How thick the IPL is between the INL and GCL boundary markers, along the "
                     "layers' normals (median); measured on request, about a second",
                     "measured", "read-only", unit="µm", api="GET /api/volumes/{source}/ipl-thickness"),
+    VolumeParameter("ipl_tilt_deg", "IPL tilt", "number",
+                    "How far the plane fitted through the volume's INL and GCL boundary markers is "
+                    "tilted from the XY plane: what Flatten IPL by tilt turns the volume by (2.124.0); "
+                    "none without markers", "measured", "read-only", unit="°", api=_VOLUMES),
     VolumeParameter("has_boundary", "IPL markers", "boolean",
                     "Whether the volume has INL and GCL boundary markers: IPL depth, stratification "
                     "and Flatten IPL need them", "volume table", "read-only", api=_VOLUMES),
@@ -234,6 +241,14 @@ PARAMETERS: tuple[VolumeParameter, ...] = (
                     "given. Every export names it once set: the SWC and mesh headers, the cell JSON and the "
                     "analyses' workbooks. A Reviewer on the volume, or a site admin, sets it (since 2.117.0)",
                     "server", "editable", unit="mm", api=_VOLUMES),
+    VolumeParameter("flatten", "Flatten IPL", "choice",
+                    "How the volume's IPL is laid flat when a person turns Flatten IPL on, and whether "
+                    "it starts on (2.124.0): tilt (the whole volume turned, rigid, so the plane fitted "
+                    "through its INL and GCL markers is level, the INL at Z = 0) or warp (each point's Z "
+                    "its IPL depth times the volume's median IPL thickness, so both boundaries are flat "
+                    "and cells stretch). Null: warp, off until the person turns it on, as before. Set by "
+                    "a site admin only, in Settings → Volume alignment; a volume without IPL boundary "
+                    "markers takes none", "server", "editable", choices=("tilt", "warp"), api=_VOLUMES),
     VolumeParameter("invert", "Light background", "boolean",
                     "The Display panel's Light background; each browser keeps its own today",
                     "browser", "candidate"),
@@ -252,7 +267,10 @@ EDITABLE: tuple[str, ...] = tuple(p.key for p in PARAMETERS if p.status == "edit
 #: where a volume is drawn for everyone.  A volume's Reviewers keep the rest of
 #: :data:`EDITABLE`.  These are also the only keys kept for a volume from outside
 #: Viking (a webKnossos volume), whose other defaults are fixed.
-ADMIN_KEYS: tuple[str, ...] = ("placement",)
+ADMIN_KEYS: tuple[str, ...] = ("placement", "flatten")
+
+#: How a volume's IPL may be laid flat (``flatten``): :data:`sbfsem.analysis.boundary.FLATTEN_BY`.
+FLATTEN_CHOICES: tuple[str, ...] = ("tilt", "warp")
 
 _BY_KEY = {p.key: p for p in PARAMETERS}
 
@@ -289,7 +307,7 @@ class VolumeSettingsError(ValueError):
     """A change that cannot be made: an unknown parameter, or a value it does not take."""
 
 
-def clean_value(key: str, value: Any, *, has_transforms: bool = True) -> Any:
+def clean_value(key: str, value: Any, *, has_transforms: bool = True, has_boundary: bool = True) -> Any:
     """``value`` as parameter ``key`` keeps it, or a :class:`VolumeSettingsError` saying why not."""
     if key not in EDITABLE:
         known = ", ".join(EDITABLE)
@@ -301,6 +319,13 @@ def clean_value(key: str, value: Any, *, has_transforms: bool = True) -> Any:
             raise VolumeSettingsError(
                 "This volume's section transforms are not read here, so its cells are always at "
                 "their stored positions: there is no live registration to switch")
+        return value
+    if key == "flatten":
+        if value not in FLATTEN_CHOICES:
+            raise VolumeSettingsError(f"flatten takes {' or '.join(FLATTEN_CHOICES)}, or null, not {value!r}")
+        if not has_boundary:
+            raise VolumeSettingsError(
+                "This volume has no IPL boundary markers, so there is no IPL to lay flat")
         return value
     if key == "placement":
         try:
@@ -431,7 +456,7 @@ class VolumeSettingsStore:
 
     def change(self, volume: str, changes: Mapping[str, Any], *, builtin: Mapping[str, Any],
                user: str, user_id: str = "", right: str = "", viking_name: str | None = None,
-               has_transforms: bool = True) -> list[dict[str, Any]]:
+               has_transforms: bool = True, has_boundary: bool = True) -> list[dict[str, Any]]:
         """Set each of ``changes`` (key -> value; ``None`` puts the built-in back) for ``volume``.
 
         All are checked before any is kept.  Returns the audit entries written, one
@@ -442,7 +467,8 @@ class VolumeSettingsStore:
             if key not in EDITABLE:
                 clean_value(key, value)  # raises, naming the ones that can be changed
             cleaned[key] = (builtin.get(key) if value is None
-                            else clean_value(key, value, has_transforms=has_transforms))
+                            else clean_value(key, value, has_transforms=has_transforms,
+                                             has_boundary=has_boundary))
         if not cleaned:
             raise VolumeSettingsError("No change was sent")
         entries: list[dict[str, Any]] = []

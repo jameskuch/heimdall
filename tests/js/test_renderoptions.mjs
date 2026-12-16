@@ -741,14 +741,35 @@ test('a flattened view asks for every surface flattened, by the page\'s method, 
   const both = ro.withIplMethod(ro.normalizeRender({ clip_ipl: 0.4, color_by_strata: true }), 'column', true);
   assert.equal(both.clip_ipl, 0.4);
   assert.equal(both.ipl_method, 'column');
-  // The context layers' query.
-  assert.deepEqual(ro.flatQuery('normal', true), { ipl_flatten: true, ipl_method: 'normal' });
+  // The context layers' query: true is a warp, the way every flattened view was drawn before 2.122.0.
+  assert.deepEqual(ro.flatQuery('normal', true), { ipl_flatten: true, ipl_method: 'normal', ipl_flatten_by: 'warp' });
+  assert.deepEqual(ro.flatQuery('normal', 'warp'), ro.flatQuery('normal', true));
   assert.deepEqual(ro.flatQuery('normal', false), {});
   // Off by default, and not a cell's render option.
   assert.ok(!('ipl_flatten' in ro.DEFAULT_RENDER));
   assert.equal(ro.FIELD_BY_KEY.ipl_flatten.inRender, false);
   assert.equal(ro.FIELD_BY_KEY.ipl_flatten.default, false);
   assert.equal(ro.FIELD_BY_KEY.ipl_flatten.scope, 'view');
+});
+
+test('a tilted volume asks for its surfaces turned, and the cache tells tilt from warp (2.124.0)', () => {
+  const plain = ro.normalizeRender({});
+  const tilt = ro.withIplMethod(plain, 'normal', 'tilt');
+  assert.equal(tilt.ipl_flatten, true);
+  assert.equal(tilt.ipl_flatten_by, 'tilt');
+  assert.ok(!('ipl_method' in tilt), 'a tilt measures no depth, so a change of method asks for nothing again');
+  assert.notEqual(ro.effectiveSignature(tilt), ro.effectiveSignature(ro.withIplMethod(plain, 'normal', 'warp')));
+  assert.equal(ro.effectiveSignature(tilt), ro.effectiveSignature(ro.withIplMethod(plain, 'column', 'tilt')));
+  // Clipped by IPL depth, a tilted cell still says how the depth is measured.
+  const clipped = ro.withIplMethod(ro.normalizeRender({ clip_ipl: 0.4 }), 'column', 'tilt');
+  assert.equal(clipped.ipl_method, 'column');
+  assert.deepEqual(ro.flatQuery('normal', 'tilt'), { ipl_flatten: true, ipl_flatten_by: 'tilt' });
+  assert.equal(ro.flattenWay(true), 'warp');
+  assert.equal(ro.flattenWay('tilt'), 'tilt');
+  // The schema's: the volume's own way unless one is named, never a cell's option.
+  assert.equal(ro.FIELD_BY_KEY.ipl_flatten_by.default, 'volume');
+  assert.equal(ro.FIELD_BY_KEY.ipl_flatten_by.inRender, false);
+  assert.ok(!('ipl_flatten_by' in ro.DEFAULT_RENDER));
 });
 
 // -- run -------------------------------------------------------------------------

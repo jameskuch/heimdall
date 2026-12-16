@@ -1,6 +1,6 @@
 // The render options panel's decisions (2.56.0): which controls show at a
 // level, what the panel's title and notes say, whether a cell's render is one of
-// its own, the renders remembered for cells in this browser, and the technique
+// its own, the renders remembered for cells (on the server since 2.125.0), and the technique
 // pickers' groups.  Pure: no DOM, so node tests it (tests/js/test_renderpanel.mjs).
 //
 // The panel shows the 3D render's options by step (Technique, Detail and fit,
@@ -198,12 +198,14 @@ export function customRender(render, base) {
 export function customText({ changes }, remembered) {
   const what = changes.length ? `: ${changes.join(', ')}` : '';
   const kept = remembered
-    ? ' Remembered for this cell in this browser: it loads with these settings.'
+    ? ' Remembered for this cell: it loads with these settings.'
     : ' For this session: Remember keeps it for the next time the cell is loaded.';
   return `Its own render${what}.${kept}`;
 }
 
-// -- renders remembered for cells, in this browser ----------------------------------
+// -- renders remembered for cells ---------------------------------------------------
+// Kept on the server under the person's sign-in since 2.125.0, this browser's store its copy
+// (personalsync.js, `mergeRemembered`).
 export const REMEMBER_KEY = 'sbfsem:cell-renders';
 
 /** A cell's key in the store: its volume and its ID together (CLAUDE.md rule 11). */
@@ -252,6 +254,22 @@ export function remember(storage, source, id, options) {
   const all = readStore(storage);
   all[cellKey(source, id)] = keptOptions(options);
   return writeStore(storage, all);
+}
+
+/**
+ * Two copies of the remembered renders as one (2.125.0): the server's, and a browser's kept
+ * before the server kept them, or that the server did not take.  Every cell of both; a cell
+ * both have keeps the server's.  What is not a render reads as none.
+ */
+export function mergeRemembered(server, local) {
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  const out = {};
+  for (const [key, kept] of [...Object.entries(obj(local)), ...Object.entries(obj(server))]) {
+    if (kept && typeof kept === 'object' && !Array.isArray(kept)) out[key] = kept;
+  }
+  // The server's first, in its order, then the browser's others.
+  return Object.fromEntries([...Object.keys(obj(server)), ...Object.keys(obj(local))]
+    .filter((key, i, all) => all.indexOf(key) === i && key in out).map((key) => [key, out[key]]));
 }
 
 /** Forget a cell's remembered render; true when there was one and it is gone. */

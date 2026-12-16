@@ -53,8 +53,9 @@ from ..core.transforms import viking2micron
 from ..core.volumes import Volumes, validate_source
 from .regularize import regularize_data_3d
 
-__all__ = ["BoundarySurface", "IPLBoundaries", "IPLDepth", "IPL_METHODS", "ipl_method",
-           "load_boundary", "load_ipl_boundaries", "thickness_summary"]
+__all__ = ["BoundarySurface", "IPLBoundaries", "IPLDepth", "IPLTilt", "IPL_METHODS", "FLATTEN_BY",
+           "flatten_by", "fit_tilt", "ipl_method", "load_boundary", "load_ipl_boundaries", "load_ipl_tilt",
+           "thickness_summary"]
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +79,20 @@ _FOOT_TOLERANCE_UM = 1e-4
 _FOOT_MAX_STEPS = 40
 #: Points per batch of the nearest-point solve: its temporaries stay near 50 MB.
 _FOOT_BATCH = 250_000
+
+
+#: How a view is laid flat on the IPL (2.124.0): ``warp`` moves each point to its
+#: depth fraction times one thickness, so both boundaries are flat and cells
+#: stretch (:meth:`IPLBoundaries.flatten`, 2.33.0); ``tilt`` turns the whole volume,
+#: rigid, so the plane through its markers is level (:meth:`IPLBoundaries.level`).
+FLATTEN_BY = ("warp", "tilt")
+
+
+def flatten_by(by: str) -> str:
+    """``by`` checked against :data:`FLATTEN_BY`."""
+    if by not in FLATTEN_BY:
+        raise ValueError(f"a view is flattened by {' or '.join(FLATTEN_BY)}, not {by!r}")
+    return by
 
 
 def ipl_method(method: str) -> str:
@@ -332,6 +347,127 @@ class IPLDepth:
     thickness_um: np.ndarray
 
 
+@dataclass(frozen=True)
+class IPLTilt:
+    """The one rigid turn that levels a volume's IPL (:func:`fit_tilt`).
+
+    The INL and GCL markers are fitted as two parallel planes; ``normal`` is their
+    unit normal, pointed from the INL toward the GCL.  ``rotation`` (3 × 3, for
+    column vectors) is the smallest turn that brings ``normal`` onto ``+Z`` or
+    ``−Z``, whichever is nearer, so the GCL stays on the side of the INL it was
+    (no mirror: Warp puts the GCL at +Z in every volume, Tilt does not).
+    ``angle_deg`` is that turn's angle, the IPL's tilt from the XY plane.  The turn
+    is about ``pivot_um``, the point of the fitted INL plane over the markers'
+    centroid, and that point is then put at Z = 0, so the INL plane lies at Z = 0
+    as it does under Warp; the GCL plane lies at ``gcl_z_um`` (signed: below 0 where
+    the GCL is under the INL), the IPL's thickness between the two planes.
+    ``rms_um`` is the markers' root-mean-square distance in Z from the two planes.
+    Rigid: lengths, angles and handedness are kept, and every point has a place (a
+    warp leaves out a point with no depth).
+    """
+
+    source: str
+    angle_deg: float
+    normal: tuple[float, float, float]
+    pivot_um: tuple[float, float, float]
+    gcl_z_um: float
+    rotation: np.ndarray
+    rms_um: float
+    n_markers: int
+
+    def apply(self, xyz) -> np.ndarray:
+        """``xyz`` (µm, N × 3) turned: ``R · (x − p) + (p_x, p_y, 0)``."""
+        pts = np.asarray(xyz, dtype=float).reshape(-1, 3)
+        pivot = np.asarray(self.pivot_um, dtype=float)
+        out = (pts - pivot) @ self.rotation.T
+        out[:, 0] += pivot[0]
+        out[:, 1] += pivot[1]
+        return out
+
+    def as_dict(self) -> dict:
+        """The fit as JSON: the angle, the normal, the pivot, where the GCL plane lies,
+        the 3 × 3 turn (rows), the fit's RMS and how many markers it read."""
+        return {
+            "angle_deg": round(float(self.angle_deg), 4),
+            "normal": [round(float(v), 6) for v in self.normal],
+            "pivot_um": [round(float(v), 4) for v in self.pivot_um],
+            "gcl_z_um": round(float(self.gcl_z_um), 4),
+            "rotation": [[round(float(v), 9) for v in row] for row in self.rotation],
+            "rms_um": round(float(self.rms_um), 4),
+            "n_markers": int(self.n_markers),
+        }
+
+
+def fit_tilt(inl_um, gcl_um, source: str = "") -> IPLTilt:
+    """The rigid turn that levels the IPL whose boundary markers are ``inl_um`` and
+    ``gcl_um`` (µm, N × 3 each): :class:`IPLTilt`.
+
+    The two layers are fitted together as parallel planes, ``z = a·x + b·y + c``
+    with one slope ``(a, b)`` and an offset ``c`` for each layer, by least squares
+    in Z: one plane through all of them would lean toward wherever one layer has
+    more markers than the other.  The 2026-12-16 plan's *Tilt*
+    (``docs/context/volume-alignment-plan-2026-12-16.md``, stage 2).
+    """
+    inl = np.asarray(inl_um, dtype=float).reshape(-1, 3)
+    gcl = np.asarray(gcl_um, dtype=float).reshape(-1, 3)
+    inl = inl[np.isfinite(inl).all(axis=1)]
+    gcl = gcl[np.isfinite(gcl).all(axis=1)]
+    if len(inl) < 3 or len(gcl) < 3:
+        raise ValueError(f"{source or 'the volume'}: a tilt needs at least 3 markers of each IPL layer "
+                         f"(INL {len(inl)}, GCL {len(gcl)})")
+    pts = np.vstack([inl, gcl])
+    center = pts.mean(axis=0)
+    rel = pts - center
+    design = np.zeros((len(pts), 4))
+    design[:, 0] = rel[:, 0]
+    design[:, 1] = rel[:, 1]
+    design[: len(inl), 2] = 1.0
+    design[len(inl):, 3] = 1.0
+    coef, *_ = np.linalg.lstsq(design, rel[:, 2], rcond=None)
+    a, b, c_inl, c_gcl = (float(v) for v in coef)
+    rms = float(np.sqrt(np.mean((design @ coef - rel[:, 2]) ** 2)))
+    if np.isclose(c_gcl, c_inl, rtol=0.0, atol=1e-9):
+        raise ValueError(f"{source or 'the volume'}: the INL and GCL markers fit one plane, not two")
+    side = 1.0 if c_gcl > c_inl else -1.0
+    root = float(np.sqrt(a * a + b * b + 1.0))
+    normal = side * np.array([-a, -b, 1.0]) / root
+    target = np.array([0.0, 0.0, side])
+    axis = np.cross(normal, target)
+    sin = float(np.linalg.norm(axis))
+    cos = float(np.clip(normal @ target, -1.0, 1.0))
+    if sin < 1e-15:
+        rotation = np.eye(3)
+    else:
+        k = np.array([[0.0, -axis[2], axis[1]], [axis[2], 0.0, -axis[0]], [-axis[1], axis[0], 0.0]])
+        # Rodrigues, with the axis left unnormalized: R = I + K + K²·(1 − cos)/sin².
+        rotation = np.eye(3) + k + (k @ k) * ((1.0 - cos) / (sin * sin))
+    pivot = center + np.array([0.0, 0.0, c_inl])
+    return IPLTilt(
+        source=source, angle_deg=float(np.degrees(np.arccos(cos))),
+        normal=(float(normal[0]), float(normal[1]), float(normal[2])),
+        pivot_um=(float(pivot[0]), float(pivot[1]), float(pivot[2])),
+        gcl_z_um=(c_gcl - c_inl) / root,
+        rotation=rotation, rms_um=rms, n_markers=int(len(pts)),
+    )
+
+
+@functools.lru_cache(maxsize=16)
+def load_ipl_tilt(source: str) -> IPLTilt:
+    """The tilt of a volume's IPL (:func:`fit_tilt`) from the boundary markers shipped
+    with the package, the ones :func:`load_ipl_boundaries` fits: no surface is fitted,
+    so it costs a few milliseconds."""
+    volume = Volumes.from_str(source)
+    if not volume.has_boundary:
+        raise ValueError(f"{volume.source} has no IPL boundary markers")
+    layers = {}
+    for layer in ("INL", "GCL"):
+        markers = read_boundary_markers(volume.source, layer)
+        if markers is None:
+            raise FileNotFoundError(f"No cached {layer} boundary markers for {volume.source}")
+        layers[layer] = viking2micron(np.asarray(markers, dtype=float).reshape(-1, 3), volume.source)
+    return fit_tilt(layers["INL"], layers["GCL"], volume.source)
+
+
 @dataclass
 class IPLBoundaries:
     """The INL and GCL surfaces together, and the depth conversion between them."""
@@ -442,6 +578,18 @@ class IPLBoundaries:
         out = pts.copy()
         out[:, 2] = self.micron2ipl(pts, method) * thickness_um
         return out
+
+    @functools.cached_property
+    def tilt(self) -> IPLTilt:
+        """The rigid turn that levels this volume's IPL (:func:`fit_tilt`), from both
+        layers' markers in µm."""
+        return fit_tilt(self.inl.marker_xyz_um(), self.gcl.marker_xyz_um(), self.source)
+
+    def level(self, xyz) -> np.ndarray:
+        """Each XYZ point (µm) turned with the whole volume so its IPL is level
+        (:attr:`tilt`), the INL plane at Z = 0: the 2026-12-16 plan's *Tilt*, a rigid
+        alternative to :meth:`flatten`'s warp.  No point is left out."""
+        return self.tilt.apply(xyz)
 
     def strata_cdata(self, vertices, fill_nan: bool = True, method: str = "column") -> np.ndarray:
         """Per-vertex IPL depth for coloring a render.  Ports ``getStrataCData``."""

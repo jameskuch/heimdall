@@ -584,7 +584,7 @@ def test_the_export_routes_declare_the_views_clip_as_the_mesh_route_does(client)
         return {p["name"]: p["schema"] for p in paths[path]["get"]["parameters"]}
 
     mesh = declared("/api/neurons/{source}/{neuron_id}/mesh")
-    clip_keys = {"clip_ipl", "keep_above", "clip_z", "ipl_method", "ipl_flatten"}
+    clip_keys = {"clip_ipl", "keep_above", "clip_z", "ipl_method", "ipl_flatten", "ipl_flatten_by"}
     view_keys = {f.key for f in schema.FIELDS if f.scope == "view"}
     assert clip_keys <= view_keys, "the clip is still a view field of the schema"
     assert clip_keys <= set(mesh), "and the mesh route still takes all three"
@@ -1037,10 +1037,11 @@ def test_the_web_app_corrects_every_volume_by_the_field(client):
 
 def test_the_volume_list_says_which_volumes_start_flipped(client):
     # The page starts RC2 with Flip Z on until it is set by hand there.
+    # Since 2.124.0 Flatten IPL too, off where no site admin chose how the volume is flattened.
     volumes = {v["name"]: v for v in client.get("/api/volumes").json()}
-    assert volumes["RC2"]["display_defaults"] == {"flip_z": True}
+    assert volumes["RC2"]["display_defaults"] == {"flip_z": True, "ipl_flatten": False}
     for name in ("NeitzInferiorMonkey", "RC1", "RPC1", "RPC2", "DemoVolume"):
-        assert volumes[name]["display_defaults"] == {"flip_z": False}, name
+        assert volumes[name]["display_defaults"] == {"flip_z": False, "ipl_flatten": False}, name
 
 
 def test_an_old_environment_naming_a_retired_mode_is_the_field(monkeypatch):

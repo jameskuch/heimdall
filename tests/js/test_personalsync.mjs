@@ -19,6 +19,7 @@ const jsDir = process.env.SBFSEM_JS_DIR
 const load = (name) => import(pathToFileURL(path.join(jsDir, name)).href);
 const ps = await load('personalsync.js');
 const nr = await load('namedrenders.js');
+const rp = await load('renderpanel.js');
 const vis = await load('visualizations.js');
 
 const cases = [];
@@ -37,7 +38,7 @@ function browser() {
 
 /** The server's side: one person's documents, with revisions; `down` refuses every request. */
 function server({ me = 'alice' } = {}) {
-  const docs = { 'named-renders': { value: {}, rev: 0 }, looks: { value: [], rev: 0 } };
+  const docs = { 'named-renders': { value: {}, rev: 0 }, looks: { value: [], rev: 0 }, 'cell-renders': { value: {}, rev: 0 } };
   const s = { docs, me, down: false, puts: 0, refuse: null };
   const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
   s.fetch = async (url, init = {}) => {
@@ -210,6 +211,45 @@ test('a change made while the first answer is awaited is made again on the serve
   assert.equal(srv.docs['named-renders'].rev, 4);
 });
 
+test('Remembered renders follow the sign-in: remembered on one computer, loaded with on another, forgotten on both (2.125.0)', async () => {
+  const srv = server();
+  const a = computer(srv);
+  // Remembered before 2.125.0, in this browser alone: the first start carries it to the server.
+  rp.remember(a.storage, 'RC2', 1178, voxel(0.2));
+  await a.copy.start(); await a.copy.settled();
+  assert.deepEqual(Object.keys(srv.docs['cell-renders'].value), ['RC2:1178']);
+  a.copy.change('cell-renders', (store) => rp.remember(store, 'RPC1', 262, voxel(0.1)));
+  await a.copy.settled();
+  const b = computer(srv);
+  await b.copy.start(); await b.copy.settled();
+  assert.equal(rp.rememberedFor(b.storage, 'RC2', 1178).voxel2_um, 0.2);
+  assert.equal(rp.rememberedFor(b.storage, 'RPC1', 262).voxel2_um, 0.1);
+  // Reset to default on b: forgotten on the server, so a's next look has it gone.
+  b.copy.change('cell-renders', (store) => [['RC2', 1178]].map(([s, i]) => rp.forget(store, s, i)).some(Boolean));
+  await b.copy.settled();
+  a.copy.asked = -Infinity;
+  await a.copy.refresh(); await a.copy.settled();
+  assert.equal(rp.rememberedFor(a.storage, 'RC2', 1178), null);
+  assert.equal(rp.rememberedFor(a.storage, 'RPC1', 262).voxel2_um, 0.1);
+});
+
+test('a cell\'s load waits for the first answer, but never longer than READY_MS', async () => {
+  const srv = server();
+  srv.docs['cell-renders'] = { value: { 'RC2:1178': voxel(0.3) }, rev: 1 };
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const slow = async (url, init) => { await gate; return srv.fetch(url, init); };
+  const storage = browser();
+  const copy = new ps.ServerCopy({ storage, fetch: slow });
+  assert.equal(await copy.ready(5), false, 'never asked: at once');
+  copy.start();
+  assert.equal(await copy.ready(20), false, 'no answer within the wait: the load goes on');
+  const waiting = copy.ready(2000);
+  release();
+  assert.equal(await waiting, true);
+  assert.equal(rp.rememberedFor(storage, 'RC2', 1178).voxel2_um, 0.3, 'read after the wait: the server\'s');
+});
+
 test('the merges: a name once, what is not a render or a look left out', () => {
   const server = { 'RC2:1': [{ name: 'a', options: {}, saved: '2026-12-01' }, { bad: true }] };
   const local = { 'RC2:1': [{ name: 'A', options: { x: 1 }, saved: '2026-11-01' }, { name: 'b', options: {} }], 'RC2:2': 'no' };
@@ -221,6 +261,10 @@ test('the merges: a name once, what is not a render or a look left out', () => {
     [{ name: 'dim', render: {}, display: {}, opacity: 1 }, { name: 'Glow', render: {}, display: {}, opacity: 1 }]);
   assert.deepEqual(looks.map((v) => [v.name, v.opacity]), [['Dim', 0.4], ['Glow', 1]]);
   assert.deepEqual(vis.withoutNamed(looks, ['GLOW']).map((v) => v.name), ['Dim']);
+  // A cell both remember keeps the server's; the browser's others join, what is not a render left out.
+  assert.deepEqual(rp.mergeRemembered({ 'RC2:1': { a: 1 } }, { 'RC2:1': { a: 2 }, 'RC2:2': { b: 1 }, 'RC2:3': 'no' }),
+    { 'RC2:1': { a: 1 }, 'RC2:2': { b: 1 } });
+  assert.deepEqual(rp.mergeRemembered(null, undefined), {});
 });
 
 test('reconcile: whose copy it is decides between taking the server\'s and merging', () => {

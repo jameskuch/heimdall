@@ -303,6 +303,12 @@ test('a flattened view\'s export is flattened as drawn, by the page\'s method', 
   const clipped = X.exportQuery({ clip_ipl: 0.3 }, 'column', true);
   assert.equal(clipped.clip_ipl, 0.3);
   assert.equal(clipped.ipl_method, 'column');
+  assert.equal(flat.ipl_flatten_by, 'warp', 'true is a warp, as before 2.124.0');
+  // A tilted volume's file is turned as drawn, and names no depth method unless clipped.
+  const tilt = X.exportQuery({}, 'normal', 'tilt');
+  assert.equal(tilt.ipl_flatten_by, 'tilt');
+  assert.ok(!('ipl_method' in tilt));
+  assert.equal(X.exportQuery({ clip_ipl: 0.3 }, 'normal', 'tilt').ipl_method, 'normal');
 });
 
 test('fileSize', () => {

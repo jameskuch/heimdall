@@ -23,7 +23,7 @@ const $ = byId;
 
 /** A context request's flattening as one string ('' for none): what a loaded sheet is kept by. */
 export function flatTag(flat) {
-  return flat && flat.ipl_flatten ? `flat:${flat.ipl_method ?? ''}` : '';
+  return flat && flat.ipl_flatten ? `flat:${flat.ipl_flatten_by ?? 'warp'}:${flat.ipl_method ?? ''}` : '';
 }
 
 /**

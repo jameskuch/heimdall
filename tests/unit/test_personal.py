@@ -36,7 +36,12 @@ def test_each_person_has_their_own_document_of_each_kind(store):
     assert store.read("ALICE ", "named-renders").value == {"RC2/1178": [{"name": "fine soma", "options": {}}]}
     assert store.read("bob", "named-renders").value == {}
     store.write("alice", "looks", [{"name": "dim"}], 0)
-    assert set(store.read_all("alice")) == {"named-renders", "looks"}
+    assert set(store.read_all("alice")) == {"named-renders", "looks", "cell-renders"}
+    # Remembered renders (2.125.0): an object of cells, as the browser keeps them.
+    store.write("alice", "cell-renders", {"RC2:1178": {"method": "cylinder", "voxel2_um": 0.2}}, 0)
+    assert store.read("alice", "cell-renders").value == {"RC2:1178": {"method": "cylinder", "voxel2_um": 0.2}}
+    with pytest.raises(PersonalError):
+        store.write("alice", "cell-renders", [], 1)
     assert store.read_all("alice")["looks"].value == [{"name": "dim"}]
 
 
@@ -105,6 +110,7 @@ def test_the_routes_keep_a_persons_documents_and_answer_a_stale_write_with_what_
     assert got["me"] == "local"
     assert got["items"]["named-renders"] == {"value": {}, "rev": 0, "updated": None}
     assert got["items"]["looks"]["value"] == []
+    assert got["items"]["cell-renders"] == {"value": {}, "rev": 0, "updated": None}
     named = {"RC2/1178": [{"name": "export", "options": {"technique": "voxel2"}, "saved": "2026-12-16T00:00:00Z"}]}
     put = client.put("/api/personal/named-renders", json={"value": named, "rev": 0})
     assert put.status_code == 200, put.text

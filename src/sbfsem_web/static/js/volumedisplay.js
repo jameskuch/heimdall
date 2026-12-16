@@ -19,6 +19,12 @@
 // volume's own default replaces it.  Its Flip Z on was a choice, so this
 // browser's own session keeps it for the volume it was saved on.
 //
+// Flatten IPL is kept per volume the same way (2.124.0, the volume-alignment plan's
+// stage 2): a volume starts with it on where a site admin chose how its IPL is laid
+// flat (`display_defaults.ipl_flatten`), and once you set it by hand on a volume this
+// browser keeps that.  It is the page's own switch, not in the Display snapshot, so
+// the snapshot's rules below (a restore, an undo) are Flip Z's alone.
+//
 // Pure: storage is passed in, so node can test it.
 
 /** Where this browser keeps the settings set by hand, by volume: `{ RC2: { flip_z: false } }`. */
@@ -27,8 +33,14 @@ export const STORE_KEY = 'sbfsem:volume-display';
 /** The Display snapshot keys kept per volume. */
 export const PER_VOLUME_KEYS = Object.freeze(['flip_z']);
 
+/** Kept per volume too, outside the Display snapshot: the page's Flatten IPL (2.124.0). */
+export const VIEW_KEYS = Object.freeze(['ipl_flatten']);
+
+/** Every key kept per volume. */
+export const KEPT_KEYS = Object.freeze([...PER_VOLUME_KEYS, ...VIEW_KEYS]);
+
 /** What a volume the server lists no default for starts with (the panel's own default). */
-export const FALLBACK = Object.freeze({ flip_z: false });
+export const FALLBACK = Object.freeze({ flip_z: false, ipl_flatten: false });
 
 const plainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -43,7 +55,7 @@ export function cleanChoices(raw) {
   for (const [source, values] of Object.entries(raw)) {
     if (!plainObject(values)) continue;
     const kept = {};
-    for (const key of PER_VOLUME_KEYS) {
+    for (const key of KEPT_KEYS) {
       if (typeof values[key] === 'boolean') kept[key] = values[key];
     }
     if (Object.keys(kept).length) out[source] = kept;
@@ -78,7 +90,7 @@ export function volumeDefaults(volumes, source) {
   const listed = (volumes || []).find((v) => v.name === source)?.display_defaults;
   const out = { ...FALLBACK };
   if (plainObject(listed)) {
-    for (const key of PER_VOLUME_KEYS) {
+    for (const key of KEPT_KEYS) {
       if (typeof listed[key] === 'boolean') out[key] = listed[key];
     }
   }
@@ -95,7 +107,7 @@ export function remember(choices, source, values) {
   const out = cleanChoices(choices);
   if (!source) return out;
   const kept = { ...(out[source] || {}) };
-  for (const key of PER_VOLUME_KEYS) {
+  for (const key of KEPT_KEYS) {
     if (typeof values?.[key] === 'boolean') kept[key] = values[key];
   }
   if (Object.keys(kept).length) out[source] = kept;

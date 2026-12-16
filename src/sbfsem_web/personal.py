@@ -1,7 +1,8 @@
 """What one person keeps for themself on the server, under their sign-in (2.119.0).
 
-Named renders (a cell's renders under names, ``namedrenders.js``) and saved Looks
-(``visualizations.js``) were kept in each browser alone, so a person moved them between
+Named renders (a cell's renders under names, ``namedrenders.js``), saved Looks
+(``visualizations.js``) and, since 2.125.0, Remembered renders (the one render a cell loads
+with, ``renderpanel.js``) were kept in each browser alone, so a person moved them between
 computers by exporting a file and importing it (the user's report of 2026-12-16).  They
 are kept here now, one document per person and kind, and each browser keeps a copy of
 its own, which it takes from here at each start (``personalsync.js``).
@@ -10,8 +11,8 @@ its own, which it takes from here at each start (``personalsync.js``).
 "value"}``; ``<person>`` is the hash the inbox uses (``inbox._key``: the name case-folded),
 so any name a sign-in gives is a safe folder, and the store's listing and its totals pass
 over it as they pass over ``.inbox``.  ``value`` is the browser's own document, as the
-page keeps it in its ``localStorage``: an object of cells for named renders, a list for
-Looks.  The server checks only its type and size; the page reads it with the same rules
+page keeps it in its ``localStorage``: an object of cells for named and Remembered renders,
+a list for Looks.  The server checks only its type and size; the page reads it with the same rules
 that read its own copy.
 
 A write names the revision it was made on (``rev``).  Another page's write since then
@@ -36,7 +37,7 @@ from .saves import MIN_FREE_BYTES, QuotaError, SaveError, SaveStore, _write_atom
 #: The folder inside the saves directory.
 PERSONAL_NAME = ".personal"
 #: The kinds kept, and the JSON type each one's value must be.
-KINDS: dict[str, type] = {"named-renders": dict, "looks": list}
+KINDS: dict[str, type] = {"named-renders": dict, "looks": list, "cell-renders": dict}
 #: The most one person's document of one kind may hold, as the JSON the page sends.
 MAX_DOC_BYTES = 4 * 1024 * 1024
 

@@ -660,7 +660,7 @@ test('every changeable column is a column, and a note has its own', () => {
   const names = VOLUME_COLUMNS.map(([n]) => n);
   for (const name of Object.keys(VOLUME_EDITS)) assert.ok(names.includes(name), name);
   assert.deepEqual(Object.values(VOLUME_EDITS).map((e) => e.key).sort(),
-    ['default_correction', 'default_registration', 'flip_z', 'note', 'placement', 'retina']);
+    ['default_correction', 'default_registration', 'flatten', 'flip_z', 'note', 'placement', 'retina']);
   const col = names.indexOf('Note');
   const [inf, nasal] = volumeRows([{ ...VOLUMES[0], note: 'Cut 2019' }, VOLUMES[1]]);
   assert.deepEqual(inf.cells[col], { text: 'Cut 2019', class: 'settings-volume-note', title: 'Cut 2019' });
@@ -714,6 +714,25 @@ test('the Placement column says where everyone sees a volume, and its change in 
   assert.match(mine.cells[col].class, /settings-changed/);
   assert.match(mine.cells[col].title, /site admin in Settings → Volume alignment/);
   assert.match(VOLUME_COLUMNS[col][1], /Only a site admin places a volume, in Settings → Volume alignment/);
+});
+
+test('the Flatten column says how a site admin set a volume to be laid flat (2.124.0)', () => {
+  const col = VOLUME_COLUMNS.findIndex(([n]) => n === 'Flatten');
+  assert.ok(col >= 0);
+  const marked = { ...VOLUMES[0], has_boundary: true, ipl_tilt_deg: 12.82 };
+  const rows = volumeRows([{ ...marked, flatten: 'tilt' }, { ...marked, flatten: 'warp' }, marked,
+    { ...VOLUMES[1], has_boundary: false }]);
+  assert.deepEqual(rows.map((r) => r.cells[col].text), ['Tilt 12.82°', 'Warp', '—', '—']);
+  assert.match(rows[2].cells[col].title, /starts off .* warps when turned on; its IPL is tilted 12.82°/);
+  assert.match(rows[3].cells[col].title, /No IPL boundary markers/);
+  assert.equal(VOLUME_EDITS.Flatten.readOnly, true, 'set only in Volume alignment');
+  assert.equal(settingText('flatten', 'tilt'), 'Tilt');
+  assert.equal(settingText('flatten', null), 'Not set');
+  const settings = { volumes: { NeitzInferiorMonkey: { editable: true, values: { flatten: 'tilt' }, builtin: {},
+    changed: { flatten: { by: 'jkuchen', at: '2026-12-16T10:00:00Z' } } } } };
+  const [mine] = volumeRows([{ ...marked, flatten: 'tilt' }], { settings });
+  assert.equal(mine.cells[col].edit, undefined, 'no control for Flatten');
+  assert.match(mine.cells[col].class, /settings-changed/);
 });
 
 test('a changed default is marked with who set it and what is built in', () => {

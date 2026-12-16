@@ -48,19 +48,21 @@ body {
    queue.  One column, top center over the view on every tab: the status line (▾ its
    history, a button per panel in a window of its own, the size tier and Full screen), the
    history when open, and the render queue under it.  It takes no room of its own and lets
-   clicks through but on its buttons.  Over the 3D render it hangs below the readout row,
-   in the queue's look; on the other tabs it takes the page's colors. */
+   clicks through but on its buttons.  It hangs below the row of controls along the top of
+   the tab, whose clicks its line took (2.127.0; app.js keepActivityBelowControls): the 3D
+   render's readout and marker table, Render compare's pane heads, the Annotations and
+   Analyses tabs' tools.  Over the 3D render it is in the queue's look; on the other tabs it
+   takes the page's colors. */
 .activity {
-  position: absolute; top: 6px; left: 50%; transform: translateX(-50%); z-index: 6;
+  position: absolute; top: calc(var(--activity-top, 0px) + 6px); left: 50%; transform: translateX(-50%); z-index: 6;
   width: min(440px, calc(100% - 24px));
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   pointer-events: none;
 }
-/* Below the readout and the marker table, however far they reach (app.js keepActivityBelowReadouts). */
-.views:has(> #view-render.active) > .activity { top: calc(var(--readouts-bottom, 42px) + 6px); }
 /* The line starts at the list's left edge, as the queue's title does, so ▾ stays where it is
    while the text changes and while the tier and Full screen come and go. */
 .activity-head {
+  position: relative;
   align-self: flex-start;
   display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0;
   padding: 1px 4px 1px 2px; border-radius: var(--radius);
@@ -75,12 +77,19 @@ body {
 #status-history { width: 20px; padding: 0; font-size: 10px; }
 #status-history[aria-expanded="true"] { border-color: var(--accent); }
 /* The size tier and Full screen are asked for rarely: shown while the line is pointed at,
-   focused or its history open. */
-.activity .tier-chip, .activity #fullscreen-btn { display: none; }
-.activity-head:hover .tier-chip, .activity-head:hover #fullscreen-btn,
-.activity-head:focus-within .tier-chip, .activity-head:focus-within #fullscreen-btn,
-.activity.history-open .tier-chip, .activity.history-open #fullscreen-btn { display: inline-block; }
-.taskbar { display: flex; gap: 4px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+   focused or its history open, under the line's right end, so nothing on the line moves
+   under the pointer (2.127.0).  In the line they took their room from the status and the
+   panels' buttons: a ↩ slid 93 px away as the pointer reached it, and a second one was cut
+   off. */
+.activity-more {
+  position: absolute; top: 100%; right: 0; z-index: 1;
+  display: none; gap: 4px; padding-top: 3px;
+}
+.activity-head:hover .activity-more, .activity-head:focus-within .activity-more,
+.activity.history-open .activity-more { display: flex; }
+/* The panels' buttons come before the status text, so a message never moves them, and keep
+   their size: the text gives way (its tooltip and ▾ keep it; 2.127.0). */
+.taskbar { display: flex; gap: 4px; flex: none; }
 .taskbar:empty { display: none; }
 .taskbar-btn { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
 /* A panel in a window of its own: its title brings the window to the front, ↩ brings it back. */

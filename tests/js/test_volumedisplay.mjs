@@ -36,19 +36,19 @@ const VOLUMES = [
 ];
 
 test('a volume starts from its own default, and one the server lists none for from the panel’s', () => {
-  assert.deepEqual(V.effectiveDisplay(VOLUMES, {}, 'RC2'), { flip_z: true });
-  assert.deepEqual(V.effectiveDisplay(VOLUMES, {}, 'NeitzInferiorMonkey'), { flip_z: false });
-  assert.deepEqual(V.effectiveDisplay(VOLUMES, {}, 'RPC1'), { flip_z: false });
-  assert.deepEqual(V.effectiveDisplay(VOLUMES, {}, 'NotAVolume'), { flip_z: false });
-  assert.deepEqual(V.effectiveDisplay(null, null, 'RC2'), { flip_z: false }, 'no list yet: the panel’s default');
+  assert.deepEqual(V.effectiveDisplay(VOLUMES, {}, 'RC2'), { flip_z: true, ipl_flatten: false });
+  assert.deepEqual(V.effectiveDisplay(VOLUMES, {}, 'NeitzInferiorMonkey'), { flip_z: false, ipl_flatten: false });
+  assert.deepEqual(V.effectiveDisplay(VOLUMES, {}, 'RPC1'), { flip_z: false, ipl_flatten: false });
+  assert.deepEqual(V.effectiveDisplay(VOLUMES, {}, 'NotAVolume'), { flip_z: false, ipl_flatten: false });
+  assert.deepEqual(V.effectiveDisplay(null, null, 'RC2'), { flip_z: false, ipl_flatten: false }, 'no list yet: the panel’s default');
 });
 
 test('what is set by hand on a volume wins over its default, and only on that volume', () => {
   let choices = V.remember({}, 'RC2', { flip_z: false });
   choices = V.remember(choices, 'NeitzInferiorMonkey', { flip_z: true });
-  assert.deepEqual(V.effectiveDisplay(VOLUMES, choices, 'RC2'), { flip_z: false });
-  assert.deepEqual(V.effectiveDisplay(VOLUMES, choices, 'NeitzInferiorMonkey'), { flip_z: true });
-  assert.deepEqual(V.effectiveDisplay(VOLUMES, choices, 'RC1'), { flip_z: false }, 'another volume is untouched');
+  assert.deepEqual(V.effectiveDisplay(VOLUMES, choices, 'RC2'), { flip_z: false, ipl_flatten: false });
+  assert.deepEqual(V.effectiveDisplay(VOLUMES, choices, 'NeitzInferiorMonkey'), { flip_z: true, ipl_flatten: false });
+  assert.deepEqual(V.effectiveDisplay(VOLUMES, choices, 'RC1'), { flip_z: false, ipl_flatten: false }, 'another volume is untouched');
   const before = { RC2: { flip_z: true } };
   V.remember(before, 'RC2', { flip_z: false });
   assert.deepEqual(before, { RC2: { flip_z: true } }, 'remember returns a new object');
@@ -85,7 +85,7 @@ test('an older session’s Flip Z on is kept for its volume; off was the old def
   // Off on RC2: the old default, so RC2's own (on) applies.
   const seeded = V.seedFromSession({}, 'RC2', { flip_z: false });
   assert.deepEqual(seeded, {});
-  assert.deepEqual(V.effectiveDisplay(VOLUMES, seeded, 'RC2'), { flip_z: true });
+  assert.deepEqual(V.effectiveDisplay(VOLUMES, seeded, 'RC2'), { flip_z: true, ipl_flatten: false });
   // A choice already made on the volume is not replaced by an old session.
   assert.deepEqual(V.seedFromSession({ RC1: { flip_z: false } }, 'RC1', { flip_z: true }), { RC1: { flip_z: false } });
   // A session this build saved holds nothing to seed.
@@ -100,12 +100,34 @@ test('an undo that puts Flip Z back is kept for the volume; one that matches it 
   const off = V.remember({}, 'RC2', { flip_z: false });
   const undone = V.choiceAfterUndo(VOLUMES, off, 'RC2', { flip_z: true });
   assert.deepEqual(undone, { flip_z: true });
-  assert.deepEqual(V.effectiveDisplay(VOLUMES, V.remember(off, 'RC2', undone), 'RC2'), { flip_z: true });
+  assert.deepEqual(V.effectiveDisplay(VOLUMES, V.remember(off, 'RC2', undone), 'RC2'), { flip_z: true, ipl_flatten: false });
   // Undoing a volume switch lands on what the volume shows already: nothing to keep.
   assert.equal(V.choiceAfterUndo(VOLUMES, {}, 'NeitzInferiorMonkey', { flip_z: false }), null);
   assert.equal(V.choiceAfterUndo(VOLUMES, {}, 'RC2', { flip_z: true }), null);
   assert.equal(V.choiceAfterUndo(VOLUMES, {}, 'RC2', { invert: true }), null, 'a step with no Flip Z');
   assert.equal(V.choiceAfterUndo(VOLUMES, {}, 'RC2', undefined), null);
+});
+
+test('Flatten IPL is kept per volume: on where a site admin chose a way, else as set by hand (2.124.0)', () => {
+  const listed = [
+    { name: 'RC1', display_defaults: { flip_z: false, ipl_flatten: true } },
+    { name: 'RC2', display_defaults: { flip_z: true, ipl_flatten: false } },
+  ];
+  assert.deepEqual(V.effectiveDisplay(listed, {}, 'RC1'), { flip_z: false, ipl_flatten: true });
+  assert.deepEqual(V.effectiveDisplay(listed, {}, 'RC2'), { flip_z: true, ipl_flatten: false });
+  let choices = V.remember({}, 'RC1', { ipl_flatten: false });
+  choices = V.remember(choices, 'RC1', { flip_z: true });
+  assert.deepEqual(choices, { RC1: { ipl_flatten: false, flip_z: true } }, 'both kept for the volume');
+  assert.deepEqual(V.effectiveDisplay(listed, choices, 'RC1'), { flip_z: true, ipl_flatten: false });
+  assert.deepEqual(V.effectiveDisplay(listed, choices, 'RC2'), { flip_z: true, ipl_flatten: false });
+  const store = new MemoryStorage();
+  V.writeChoices(store, choices);
+  assert.deepEqual(V.readChoices(store), choices);
+  // Not in the Display snapshot: a restore and an undo are Flip Z's alone.
+  assert.deepEqual(V.unsettledKeys(undefined), ['flip_z']);
+  assert.deepEqual(V.seedFromSession({}, 'RC1', { ipl_flatten: true }), {});
+  assert.equal(V.choiceAfterUndo(listed, {}, 'RC1', { ipl_flatten: false }), null);
+  assert.deepEqual(V.KEPT_KEYS, ['flip_z', 'ipl_flatten']);
 });
 
 test('a saved camera moves with a Flip Z the volume turned, as a click on the box moves it', () => {

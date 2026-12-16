@@ -296,8 +296,14 @@ class Chrome:
         """Load the app; `stored` is what the Display checkbox would have saved."""
         seed = (f"try {{ localStorage.setItem('{STORAGE_KEY}', '{stored}'); }} catch (e) {{}}"
                 if stored else f"try {{ localStorage.removeItem('{STORAGE_KEY}'); }} catch (e) {{}}")
-        self.send('Page.addScriptToEvaluateOnNewDocument',
-                  source=f'{PROBE}\n{seed}\n{extra_script}')
+        # One goto's scripts at a time: Chrome runs every script added this way on every page it loads
+        # after, so the Viking section's stand-in window.open (`SPY_OPEN`, no location.replace) went on
+        # into every later section of a run and broke each panel's window (2.116.1).
+        if getattr(self, '_goto_script', None):
+            self.send('Page.removeScriptToEvaluateOnNewDocument', identifier=self._goto_script)
+        added = self.send('Page.addScriptToEvaluateOnNewDocument',
+                          source=f'{PROBE}\n{seed}\n{extra_script}')
+        self._goto_script = (added or {}).get('identifier')
         self.send('Page.navigate', url=url)
         if not self.wait_for("document.readyState === 'complete'", 30):
             raise RuntimeError('the page did not finish loading')

@@ -1,9 +1,10 @@
-// Named renders and saved Looks kept on the server under the person's sign-in (2.119.0).
+// Named renders, saved Looks and Remembered renders kept on the server under the person's
+// sign-in (2.119.0; Remembered renders, 2.125.0).
 //
 // The user's report of 2026-12-16: they were kept in each browser alone, so moving to
 // another computer meant exporting a file and importing it there.  The server now keeps one
 // document of each kind per person (api/personal.py), and this browser's store
-// (`sbfsem:cell-named-renders`, `sbfsem.visualizations.v1`) is a copy of it:
+// (`sbfsem:cell-named-renders`, `sbfsem.visualizations.v1`, `sbfsem:cell-renders`) is a copy of it:
 //
 // - At the start, and again when the tab is looked at after REFRESH_MS, the page asks for
 //   the server's.  The copy is replaced by it, unless this browser holds what the server
@@ -17,12 +18,16 @@
 //   change is sent, the copy is the server's.
 // - With nobody signed in on a server that has sign-in, or a server from before 2.119.0, the
 //   page keeps them in this browser alone, as before.
+// - A cell's load reads its Remembered render, so a load waits for the first answer (`ready`,
+//   at most READY_MS): on a computer that has never remembered it, a cell loaded at once still
+//   loads with the render remembered on another.
 //
 // `sbfsem:server-copy:<kind>` records whose copy this browser holds and whether a change
 // is waiting to be sent; the Settings tab clears it with the copy.  Pure but the fetch and the
 // storage it is given: node tests it (tests/js/test_personalsync.mjs).
 
 import { NAMED_KEY, mergeNamed } from './namedrenders.js';
+import { REMEMBER_KEY, mergeRemembered } from './renderpanel.js';
 import { STORE_KEY, mergeSaved } from './visualizations.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -31,6 +36,13 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 export const KINDS = Object.freeze({
   'named-renders': Object.freeze({ key: NAMED_KEY, empty: () => ({}), ok: isObject, merge: mergeNamed }),
   looks: Object.freeze({ key: STORE_KEY, empty: () => [], ok: Array.isArray, merge: mergeSaved }),
+  // Remembered renders (2.125.0): the one render each cell loads with.
+  'cell-renders': Object.freeze({ key: REMEMBER_KEY, empty: () => ({}), ok: isObject, merge: mergeRemembered }),
+});
+
+/** What each kind is called in the status line. */
+const KIND_WORDS = Object.freeze({
+  'named-renders': 'named renders', looks: 'saved looks', 'cell-renders': 'remembered renders',
 });
 
 /** Where this browser records whose copy it holds, and whether a change waits to be sent. */
@@ -38,6 +50,8 @@ export const copyKey = (kind) => `sbfsem:server-copy:${kind}`;
 
 /** The server's is asked for again when the tab is looked at this long after the last time. */
 export const REFRESH_MS = 30000;
+/** The longest a cell's load waits for the first answer before it reads this browser's copy. */
+export const READY_MS = 3000;
 /** How many times a change is made again on what another page wrote, before it gives up. */
 const MAX_TRIES = 5;
 
@@ -110,6 +124,8 @@ export class ServerCopy {
     this.failed = {};
     this.asked = -Infinity;
     this.asking = null;
+    /** The first answer, once asked for (`ready`). */
+    this.first = null;
     /** Changes made while the first answer is awaited: made again on the server's copy after it. */
     this.held = [];
   }
@@ -151,6 +167,7 @@ export class ServerCopy {
   start() {
     if (this.asking) return this.asking;
     this.asking = this._start().finally(() => { this.asking = null; });
+    this.first ??= this.asking.catch(() => false);
     return this.asking;
   }
 
@@ -199,6 +216,17 @@ export class ServerCopy {
     }
     if (changed) this.onChange();
     return true;
+  }
+
+  /**
+   * Resolves once the first answer is in and the copies are in step (true when they follow the
+   * server), or after `ms`, whichever is first; at once when the page never asked.
+   */
+  ready(ms = READY_MS) {
+    if (!this.first) return Promise.resolve(this.on);
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve(false), ms); });
+    return Promise.race([this.first, late]).finally(() => clearTimeout(timer));
   }
 
   /** Ask again when the tab is looked at, at most once each REFRESH_MS, and never while sending. */
@@ -289,7 +317,7 @@ export class ServerCopy {
   _fail(kind, why) {
     this.failed[kind] = true;
     this._mark(kind, true);
-    const what = kind === 'looks' ? 'saved looks' : 'named renders';
+    const what = KIND_WORDS[kind] ?? kind;
     this.onError(`Kept in this browser only for now: the server did not keep your ${what} (${why}). `
       + 'It is sent again when the page next starts.');
   }

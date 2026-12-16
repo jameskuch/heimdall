@@ -378,12 +378,14 @@ def test_volume_listing_says_which_volumes_have_current_transforms(service):
 
 def test_volume_listing_says_which_volumes_start_flipped(service):
     """`display_defaults` lists every key the viewer keeps per volume; Flip Z is on
-    for RC2 alone (James Anderson, 2026-10-30), whose GCL lies above its INL."""
+    for RC2 alone (James Anderson, 2026-10-30), whose GCL lies above its INL.  Since
+    2.124.0 Flatten IPL too, on only where a site admin chose how a volume is flattened."""
     listed = {v.name: v.display_defaults for v in service.list_volumes()}
-    assert all(set(d) == {"flip_z"} for d in listed.values()), listed
+    assert all(set(d) == {"flip_z", "ipl_flatten"} for d in listed.values()), listed
     assert {name for name, d in listed.items() if d["flip_z"]} == {"RC2"}
+    assert not any(d["ipl_flatten"] for d in listed.values()), listed
     for volume in Volumes:
-        assert service.volume_info(volume.source).display_defaults == {"flip_z": volume.flip_z}
+        assert service.volume_info(volume.source).display_defaults == {"flip_z": volume.flip_z, "ipl_flatten": False}
 
 def test_node_and_edge_dtos(service):
     nodes = service.nodes(943, "i")
