@@ -1986,6 +1986,8 @@ function bindEvents() {
     volumeName,
   });
   $('compare-report').addEventListener('click', () => reportDialog.open());
+  // A Difference of two layers (2.173.0) adds a pane: the Panes dropdown follows.
+  compare.onPaneCount = (count) => { $('compare-panes').value = String(count); };
   // The same rendering under several registrations (registrationdialog.js): set up, then Compare.
   const registrationDialog = new RegistrationDialog($('compare-registrations-dialog'), {
     compare,

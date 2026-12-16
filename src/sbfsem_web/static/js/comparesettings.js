@@ -89,7 +89,11 @@ export function keptLayer(config) {
     annotations: !!config.annotations,
     a: config.a,
     b: config.b,
+    // 2.173.0: the layer of each pane a Difference measures (the first before), and its threshold.
+    aLayer: config.aLayer ?? 0,
+    bLayer: config.bLayer ?? 0,
     scale: config.scale ?? null,
+    over: config.over ?? null,
     registration: normalizeRegistration(config.registration),
     // Another loaded cell the layer shows (2.89.0), by its key; null: the compared cell.
     cell: cellKey(config.cell),
@@ -107,6 +111,7 @@ const positive = (value) => {
   const v = typeof value === 'number' ? value : Number.NaN;
   return Number.isFinite(v) && v > 0 ? v : null;
 };
+const nonNegative = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
 const index = (value, below) => (Number.isInteger(value) && value >= 0 && value < below ? value : null);
 
 // How Render compare draws the error (2.81.0, the legend's Display panel): the page's one look
@@ -141,7 +146,10 @@ export function restoredLayer(raw, slot = 0) {
     annotations: !diff && bool(raw.annotations, false),
     a: index(raw.a, MAX_PANES) ?? 0,
     b: index(raw.b, MAX_PANES) ?? 1,
+    aLayer: index(raw.aLayer, MAX_LAYERS) ?? 0,
+    bLayer: index(raw.bLayer, MAX_LAYERS) ?? 0,
     scale: positive(raw.scale),
+    over: nonNegative(raw.over),
     registration: diff ? null : normalizeRegistration(raw.registration),
     cell: diff ? null : cellKey(raw.cell),
   };

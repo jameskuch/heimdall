@@ -463,7 +463,10 @@ globalThis.fetch = async (url, init = {}) => {
     return newJob('diff', () => server.failDiff ? { status: 'error', detail: 'diff died', failed_stage: 'distances' } : ({ status: 'done', result: {
       mesh_id: server.meshId(body.a), n_vertices: 3, n_faces: 1, distance_um: [0.1, -0.1, 0],
       mean_abs_um: 0.1, rms_um: 0.1, p95_abs_um: 0.1, max_abs_um: 0.1, mean_signed_um: 0, scale_um: 0.2,
-      sample_spacing_um: 0.05, n_samples: 10, deviation_a: null, deviation_b: null } }));
+      sample_spacing_um: 0.05, n_samples: 10, deviation_a: null, deviation_b: null,
+      mesh_id_b: server.meshId(body.b), n_vertices_b: 3,
+      // Asked both ways (every Difference since 2.173.0): B's vertices against A too.
+      ...(body.both ? { distance_b_um: [-0.3, 0.2, 0.05] } : {}) } }));
   }
   if (method === 'GET' && /\/api\/mesh-jobs\//.test(pathname)) {
     const job = server.jobs.get(pathname.split('/').pop());
@@ -849,7 +852,7 @@ test('a Difference needs two technique panes: with fewer it refuses, says why, s
   setTech(view, 1, 'diff');
   await view.build(record);
   assert.equal(view.panes[1].state, 'error-measure');
-  assert.match(banner(view.panes[1]).textContent, /needs two different technique panes/);
+  assert.match(banner(view.panes[1]).textContent, /needs two technique layers to compare/);
   assert.equal(posts('mesh-diff-job').length, 0);
 });
 
@@ -1055,7 +1058,98 @@ test('a Difference whose two sources resolve to one pane measures against anothe
   assert.equal(view.panes[2].state, 'ready');
   const body = posts('mesh-diff-job')[0][2];
   assert.notEqual(JSON.stringify(body.a), JSON.stringify(body.b));
-  assert.deepEqual(view.panes[2].layers[0].diffSources, { a: 1, b: 2 });
+  assert.deepEqual(view.panes[2].layers[0].diffSources, { a: 'pane 1', b: 'pane 2' });
+});
+
+test('a Difference of two layers of one pane (2.173.0): added after the last pane, measured both ways, Swap at once', async () => {
+  resetServer();
+  const { view } = makeView(1);
+  const pane = view.panes[0];
+  view.addLayer(pane);
+  editKnob(view, L(view, 0, 1), 'smooth_iterations', L(view, 0, 1).config.options.smooth_iterations + 3);
+  await view.build(record);
+  assert.equal(pane.state, 'ready');
+  const [a, b] = [L(view, 0, 0), L(view, 0, 1)];
+  // The layer editor offers it where the pane has another layer.
+  view._openEditor(a);
+  assert.match(pane.differenceButton.textContent, /Difference with layer 2/);
+  pane.differenceButton.click();
+  await idle(view);
+  assert.equal(view.panes.length, 2, 'a Difference pane after the last');
+  const diff = L(view, 1);
+  assert.equal(diff.config.tech, 'diff');
+  assert.deepEqual([diff.config.a, diff.config.aLayer, diff.config.b, diff.config.bLayer], [0, 0, 0, 1]);
+  assert.deepEqual(posts('mesh-diff-job').at(-1)[2], { a: a.builtOptions, b: b.builtOptions, both: true });
+  assert.equal(view.panes[1].state, 'ready');
+  assert.deepEqual(diff.diffSources, { a: 'pane 1 layer 1', b: 'pane 1 layer 2' });
+  assert.equal(diff.mesh, a.mesh, 'layer 1\'s surface, colored');
+  const legend = diff.legend.textContent;
+  assert.match(legend, /pane 1 layer 1 against pane 1 layer 2: red where pane 1 layer 1 lies outside/);
+  assert.match(legend, /differs by > 0\.050 µm over/, 'the threshold is the resolution by default');
+  // The editor lists every layer of the other panes, two of one pane among them.
+  view._openEditor(diff);
+  const sides = view.panes[1].editor.find((c) => /diff-side-a/.test(c.className))[0];
+  assert.deepEqual(sides.options.map((o) => o.value), ['0:0', '0:1']);
+  // Swap: B against A from the same result, no other job.
+  const jobs = posts('mesh-diff-job').length;
+  assert.equal(view.swapDifference(diff), true);
+  assert.equal(posts('mesh-diff-job').length, jobs, 'no new measurement');
+  assert.equal(diff.mesh, b.mesh, 'layer 2\'s surface now');
+  assert.deepEqual(Array.from(diff.diff.distance_um), [-0.3, 0.2, 0.05]);
+  assert.deepEqual(diff.diffSources, { a: 'pane 1 layer 2', b: 'pane 1 layer 1' });
+  assert.equal(view.panes[1].state, 'ready', 'still current');
+  assert.match(diff.legend.textContent, /pane 1 layer 2 against pane 1 layer 1/);
+  // Asking again for the same two layers uses that pane, turned back round.
+  view.differenceOfLayers(a, b);
+  await idle(view);
+  assert.equal(view.panes.length, 2);
+  assert.deepEqual(diff.diffSources, { a: 'pane 1 layer 1', b: 'pane 1 layer 2' });
+  assert.equal(posts('mesh-diff-job').length, jobs, 'still none');
+  // A threshold typed in the editor changes the line.
+  diff.config.over = 0.5;
+  view._paintDiff(diff, { keepCamera: true });
+  assert.match(diff.legend.textContent, /differs by > 0\.500 µm/);
+});
+
+test('Save and Open keep a swapped Difference of two layers of one pane, current, and Swap still needs no job', async () => {
+  resetServer();
+  const { view } = makeView(1);
+  view.addLayer(view.panes[0]);
+  editKnob(view, L(view, 0, 1), 'smooth_iterations', L(view, 0, 1).config.options.smooth_iterations + 3);
+  await view.build(record);
+  view.differenceOfLayers(L(view, 0, 0), L(view, 0, 1));
+  await idle(view);
+  view.swapDifference(L(view, 1));
+  const held = await savedAndRead(view);
+  const { view: other } = makeView(1);
+  const jobs = server.n;
+  const result = await other.openSaved(held, record);
+  assert.equal(result.current, true);
+  assert.equal(other.panes.length, 2);
+  const diff = other.panes[1].layers[0];
+  assert.deepEqual([diff.config.a, diff.config.aLayer, diff.config.b, diff.config.bLayer], [0, 1, 0, 0]);
+  assert.deepEqual(diff.diffSources, { a: 'pane 1 layer 2', b: 'pane 1 layer 1' });
+  assert.equal(diff.state, 'ready');
+  assert.equal(diff.mesh.mesh_id, other.panes[0].layers[1].mesh.mesh_id, 'layer 2\'s surface');
+  assert.equal(other.swapDifference(diff), true);
+  assert.deepEqual(diff.diffSources, { a: 'pane 1 layer 1', b: 'pane 1 layer 2' });
+  assert.equal(diff.state, 'ready');
+  assert.equal(server.n, jobs, 'nothing built or measured');
+});
+
+test('a Difference kept from before 2.173.0 (no layers) measures each pane\'s first layer', async () => {
+  resetServer();
+  const { view } = makeView(3);
+  view.addLayer(view.panes[0]);
+  setTech(view, 2, 'diff');
+  const config = view.panes[2].layers[0].config;
+  delete config.aLayer;
+  delete config.bLayer;
+  config.a = 0;
+  config.b = 1;
+  await view.build(record);
+  assert.equal(view.panes[2].state, 'ready');
+  assert.deepEqual(view.panes[2].layers[0].diffSources, { a: 'pane 1 layer 1', b: 'pane 2' });
 });
 
 test('a failed Difference says it has no map, not that the surface is unchanged', async () => {
@@ -2727,8 +2821,9 @@ test('a default Compare is what it always was: one layer a pane, the same reques
   await view.build(record);
   assert.deepEqual(meshJobs().map((c) => `${c[2].method}/${c[2].pathway}`).sort(),
     ['curvemesh/original', 'cylinder/original', 'cylinder/voxel2']);
-  // The Difference measures what panes 1 and 2 hold, the snapshots they were built from.
-  assert.deepEqual(posts('mesh-diff-job')[0][2], { a: L(view, 0).builtOptions, b: L(view, 1).builtOptions });
+  // The Difference measures what panes 1 and 2 hold, the snapshots they were built from, both ways
+  // since 2.173.0 (Swap then needs no other job).
+  assert.deepEqual(posts('mesh-diff-job')[0][2], { a: L(view, 0).builtOptions, b: L(view, 1).builtOptions, both: true });
   // Each pane's one layer is drawn under its own key, first in the draw order, plain.
   for (const pane of view.panes.slice(0, 3)) {
     const key = pane.layers[0].key;
@@ -4312,7 +4407,7 @@ test('a Difference retried after its panes\' settings moved on still measures th
   const pane = view.panes[3];
   assert.equal(pane.state, 'error-measure');
   const [a, b] = [L(view, 0), L(view, 1)];
-  const held = { a: a.builtOptions, b: b.builtOptions };
+  const held = { a: a.builtOptions, b: b.builtOptions, both: true };
   editKnob(view, a, 'smooth_iterations', a.builtOptions.smooth_iterations + 6);
   server.failDiff = false;
   pane.card.retryButton.click();

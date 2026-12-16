@@ -76,6 +76,7 @@ import {
   MAX_LAYERS, MAX_PANES, MIN_PANES, GHOST_OPACITY, DISC_COLOR, DISC_OPACITY,
   newLayerStyle, nextColor, clampOpacity, wireColorFor, shortName, pickOptions, stableKey, meshKey,
   worstState, moveItem, normalizeZRange, normalizeHex, MeshCache, WorkQueues,
+  diffSide, diffSideValue, parseDiffSide, diffSideName, reversedDiff, diffSummary,
 } from './comparelayers.js';
 import {
   normalizeRegistration, registrationTag, registrationOfTag, registrationLabel, registrationShort,
@@ -170,6 +171,11 @@ const POPUPS_OF_THE_EDITOR = ['.color-pop', '.sel-pop'];
  * can differ from the layer's (the cell was reloaded, the cache evicted and the
  * surface rebuilt differently); painting a result over a different mesh would
  * be a wrong picture, so ids and vertex counts must both agree. */
+/** A Difference's side as its legend names it: "pane 2 layer 1", or a number kept before 2.173.0. */
+function sideText(value) {
+  return typeof value === 'number' ? `pane ${value}` : String(value ?? 'the other');
+}
+
 function sameSurface(mesh, result) {
   return !!mesh && !!result
     && (mesh.mesh_id ?? null) === (result.mesh_id ?? null)
@@ -432,7 +438,10 @@ export class CompareView {
       annotations: false,       // draw the annotations of the copy the layer is built from
       a: 0,                     // diff sources: pane numbers
       b: 1,
+      aLayer: 0,                // ... and the layer in each (2.173.0; two of one pane are two sources)
+      bLayer: 0,
       scale: null,              // diff color scale, null = server suggestion
+      over: null,               // diff's "differs by more than" µm, null = its resolution
       // Which copy of the cell the layer is built from (registrations.js): null is the cell
       // as the page loaded it, else { live, corrections }, that registration's own copy.
       registration: null,
@@ -937,7 +946,7 @@ export class CompareView {
       return { problem: `Choose 1 to ${most} registrations ${target === 'layers' ? 'for one pane' : 'for the grid'}.` };
     }
     const base = {
-      ...source.config, options: { ...source.config.options }, error: source.config.error, a: 0, b: 1, scale: null,
+      ...source.config, options: { ...source.config.options }, error: source.config.error, a: 0, b: 1, aLayer: 0, bLayer: 0, scale: null, over: null,
     };
     const what = techniqueName(source.config.options);
     if (target === 'layers') {
@@ -1292,7 +1301,8 @@ export class CompareView {
       + 'saved for the layer’s cell under names in its Render list, and the one Remember keeps: '
       + 'picking one gives the layer its options, Voxel size and all, and the layer is called by '
       + 'its name while its options stay the same. A Difference is a pane of its own: it '
-      + 'needs a pane with one layer.');
+      + 'needs a pane with one layer, and measures any two layers of the other panes (two of one pane too: '
+      + '“Difference with layer N” in a layer’s editor makes one).');
     this._fillTechniques(tech, this._techValue(layer), layer);
     tech.addEventListener('change', () => this._techniquePicked(layer, tech.value));
     pane.techSelect = tech;
@@ -1308,6 +1318,8 @@ export class CompareView {
     pane.moveRight = null;
     pane.duplicateButton = null;
     pane.removeButton = null;
+    pane.differenceButton = null;
+    pane.diffSwapButton = null;
     if (diff) {
       this._diffControls(layer, row);
     } else {
@@ -1424,6 +1436,25 @@ export class CompareView {
         + 'least one.');
       pane.removeButton.addEventListener('click', () => this.removeLayer(layer));
       row('', pane.moveLeft, pane.moveRight, pane.duplicateButton, pane.removeButton);
+      // 2.173.0: where the pane has another layer, the difference between the two surfaces, in a
+      // Difference pane after the last (this layer colored by its distance to that one).
+      pane.differenceButton = null;
+      const others = pane.layers.filter((l) => l !== layer && l.config.tech !== 'diff');
+      if (others.length) {
+        const k = this._layerIndex(layer);
+        const target = pane.layers.slice(k + 1).find((l) => others.includes(l)) ?? others[0];
+        const j = this._layerIndex(target) + 1;
+        pane.differenceButton = textButton(`Difference with layer ${j}`, 'diff-of-layers',
+          `Where this layer’s surface and layer ${j}’s differ: a Difference pane after the last shows this `
+          + `surface colored by its signed distance to layer ${j}’s, red outside it and blue inside, with `
+          + 'the numbers under it; Swap there turns it round. Measured now if both are built, else at Compare.');
+        pane.differenceButton.addEventListener('click', () => {
+          this._closePop();
+          const done = this.differenceOfLayers(layer, target);
+          if (done.problem) this.onStatus(done.problem, 'error');
+        });
+        row('', pane.differenceButton);
+      }
       row('', pane.retryButton);
       if (this.optionsPanel) {
         const all = textButton('All options…', '', 'Open the render options of this layer in a '
@@ -2276,29 +2307,38 @@ export class CompareView {
     return this._outdated || !this._meshCurrent(layer);
   }
 
-  /** Which two technique layers (the first of two panes) a Difference measures, or why none. */
+  /** Which two technique layers a Difference measures, or why none.  A side is any layer of any
+   * other technique pane (`diffSide`): two layers of one pane are two sides like two panes' (2.173.0). */
   _diffSources(layer) {
-    const tech = this.panes.filter((p) => !this._isDiff(p)).map((p) => p.layers[0]);
-    const src = (i) => {
-      const pane = this.panes[i];
-      return pane && !this._isDiff(pane) ? pane.layers[0] : tech[0];
+    const own = layer.pane;
+    const tech = this.panes.filter((p) => p !== own && !this._isDiff(p)).flatMap((p) => p.layers);
+    const src = (key) => {
+      const side = diffSide(layer.config, key);
+      const pane = this.panes[side.pane];
+      return pane && pane !== own && !this._isDiff(pane) ? pane.layers[side.layer] ?? pane.layers[0] : tech[0];
     };
-    const a = src(layer.config.a);
-    const picked = src(layer.config.b);
+    const a = src('a');
+    const picked = src('b');
     const b = picked === a ? tech.find((l) => l !== a) : picked;
     if (!a || !b) {
-      return { problem: 'A Difference pane needs two different technique panes, and this '
-        + 'layout has fewer. Add panes or change another pane’s technique.' };
+      return { problem: 'A Difference needs two technique layers to compare, and this layout has fewer. '
+        + 'Add a layer or a pane, or change another pane’s technique.' };
     }
     if (this._layerRecord(a)?.key !== this._layerRecord(b)?.key || this._otherCell(a) || this._otherCell(b)) {
-      return { problem: 'A Difference measures two renderings of the compared cell, and one of these panes '
-        + 'shows another cell. Point both panes’ first layers at the compared cell.' };
+      return { problem: 'A Difference measures two renderings of the compared cell, and one of these layers '
+        + 'shows another cell. Point both at the compared cell.' };
     }
     return { a, b };
   }
 
+  /** How a Difference names one of its sides: "pane 2", or "pane 1 layer 2" in a pane of several. */
+  _sideName(source) {
+    return diffSideName({ pane: source.pane.index, layer: this._layerIndex(source) }, source.pane.layers.length);
+  }
+
   _diffKey(a, b) {
-    return JSON.stringify([a.pane.index, b.pane.index, a.builtKey, b.builtKey, a.builtGen, b.builtGen]);
+    return JSON.stringify([a.pane.index, this._layerIndex(a), b.pane.index, this._layerIndex(b),
+      a.builtKey, b.builtKey, a.builtGen, b.builtGen]);
   }
 
   _diffStale(layer) {
@@ -4010,49 +4050,65 @@ export class CompareView {
 
   // -- Difference ---------------------------------------------------------------
 
-  /** A Difference layer's sources (two panes), scale and number boxes, in the editor. */
+  /** A Difference layer's sources (any two technique layers: two panes', or two of one pane), its
+   * Swap, its scale and its threshold, in the editor. */
   _diffControls(layer, row) {
     const { config, pane } = layer;
-    const others = this.panes.filter((p) => p !== pane && !this._isDiff(p));
+    // Every layer of every other technique pane, in the order of the panes and their chips.
+    const choices = this.panes.filter((p) => p !== pane && !this._isDiff(p)).flatMap((p) => p.layers.map((l, k) => ({
+      side: { pane: p.index, layer: k },
+      label: `${diffSideName({ pane: p.index, layer: k }, p.layers.length)} · ${l.config.tech === 'diff' ? 'Difference'
+        : (l.saved ? l.saved.label : shortName(techniqueName(l.config.options)))}`,
+    })));
+    const has = (side) => choices.some((c) => c.side.pane === side.pane && c.side.layer === side.layer);
     const selects = {};
     const pick = (key) => {
       const select = document.createElement('select');
+      select.className = `diff-side diff-side-${key}`;
       help(select, key === 'a'
-        ? 'Pane whose mesh is measured and colored'
-        : 'Pane measured against');
-      for (const p of others) {
-        select.append(new Option(`pane ${p.index + 1}`, p.index));
-      }
-      if (others.some((p) => p.index === config[key])) select.value = config[key];
-      else if (others.length) config[key] = Number(select.value);
+        ? 'The layer whose surface is measured and colored: red where it lies outside the other, blue inside.'
+        : 'The layer it is measured against (not drawn here).');
+      for (const c of choices) select.append(new Option(c.label, diffSideValue(c.side)));
+      const side = diffSide(config, key);
+      if (has(side)) select.value = diffSideValue(side);
+      else if (choices.length) this._setDiffSide(config, key, parseDiffSide(select.value));
       select.addEventListener('change', () => {
-        config[key] = Number(select.value);
+        this._setDiffSide(config, key, parseDiffSide(select.value));
         spread();
         this._touch(layer);
       });
       selects[key] = select;
       return select;
     };
-    // A pane measured against itself is 0 everywhere: each side leaves the
+    // A layer measured against itself is 0 everywhere: each side leaves the
     // other's choice out of its list while there is another to pick.
     const spread = () => {
-      if (others.length < 2) return;
+      if (choices.length < 2) return;
       for (const [key, other] of [['a', 'b'], ['b', 'a']]) {
-        for (const option of selects[key].options) {
-          option.disabled = Number(option.value) === config[other];
-        }
+        const taken = diffSideValue(diffSide(config, other));
+        for (const option of selects[key].options) option.disabled = option.value === taken;
       }
     };
     const a = pick('a');
     const b = pick('b');
-    if (others.length > 1 && config.a === config.b) {
-      config.b = others.find((p) => p.index !== config.a).index;
-      selects.b.value = config.b;
+    if (choices.length > 1 && diffSideValue(diffSide(config, 'a')) === diffSideValue(diffSide(config, 'b'))) {
+      const other = choices.find((c) => diffSideValue(c.side) !== diffSideValue(diffSide(config, 'a')));
+      this._setDiffSide(config, 'b', other.side);
+      selects.b.value = diffSideValue(other.side);
     }
     spread();
-    const sources = el('span', 'compare-param');
+    const sources = el('span', 'compare-param diff-sources');
     sources.append(a, document.createTextNode(' − '), b);
     row('', sources);
+
+    const swap = textButton('⇄ Swap', 'diff-swap', 'Measure the other way: color the other layer’s surface '
+      + 'by its distance to this one (B against A instead of A against B). Both ways are measured together, '
+      + 'so swapping a measured Difference shows at once.');
+    swap.setAttribute('aria-label', 'Swap the two layers of this Difference');
+    swap.disabled = choices.length < 2;
+    swap.addEventListener('click', () => this.swapDifference(layer));
+    pane.diffSwapButton = swap;
+    row('', swap);
 
     const scaleLabel = el('label', 'compare-param');
     help(scaleLabel, 'Color scale: full red/blue at ± this many µm, faint gray where the two renderings '
@@ -4072,6 +4128,153 @@ export class CompareView {
     });
     scaleLabel.append(document.createTextNode('±µm '), scale);
     row('', scaleLabel);
+
+    const overLabel = el('label', 'compare-param');
+    help(overLabel, 'The legend’s “differs by more than” line: the area of the colored surface farther than '
+      + 'this many µm from the other one, outside and inside it. Blank = automatic: the measurement’s '
+      + 'resolution, below which a difference is sampling noise.');
+    const over = document.createElement('input');
+    over.type = 'number';
+    over.min = 0; over.step = 0.01;
+    over.placeholder = 'auto';
+    over.className = 'diff-over';
+    if (config.over != null) over.value = config.over;
+    over.addEventListener('change', () => {
+      const v = Number(over.value);
+      config.over = over.value !== '' && Number.isFinite(v) && v >= 0 ? v : null;
+      over.value = config.over ?? '';
+      if (layer.diff) this._paintDiff(layer, { keepCamera: true });
+      this._remember();
+    });
+    overLabel.append(document.createTextNode('differs > µm '), over);
+    row('', overLabel);
+  }
+
+  /** Point one side of a Difference (`key` 'a' or 'b') at `side` ({ pane, layer }). */
+  _setDiffSide(config, key, side) {
+    if (!side) return;
+    config[key] = side.pane;
+    config[`${key}Layer`] = side.layer;
+  }
+
+  /**
+   * Swap a Difference's two sides: B's surface colored by its distance to A.  A result measured
+   * both ways (every Difference since 2.173.0) is turned around at once, on the surface B's layer
+   * holds; anything else is measured again at the next Compare.
+   */
+  swapDifference(layer) {
+    const { config } = layer;
+    if (config.tech !== 'diff') return false;
+    const was = this._diffSources(layer);
+    // Measured from the surfaces the two layers hold now, before the sides change.
+    const fresh = !!layer.diff && !layer.error && !layer.task && !this._diffStale(layer);
+    const a = diffSide(config, 'a');
+    const b = diffSide(config, 'b');
+    this._setDiffSide(config, 'a', b);
+    this._setDiffSide(config, 'b', a);
+    const now = this._diffSources(layer);
+    const turned = fresh && !was.problem && !now.problem && now.a === was.b && now.b === was.a
+      ? reversedDiff(layer.diff) : null;
+    if (turned && now.a.mesh && sameSurface(now.a.mesh, turned)) {
+      layer.mesh = now.a.mesh;
+      layer.diff = turned;
+      layer.diffSources = { a: this._sideName(now.a), b: this._sideName(now.b) };
+      layer.diffKey = this._diffKey(now.a, now.b);
+      this._fillEditor(layer.pane, { keepOpen: true });
+      this._paintDiff(layer, { keepCamera: true });
+      this._renderChip(layer);
+      this._renderState(layer.pane);
+      this.onStatus(`Pane ${layer.pane.index + 1}: ${layer.diffSources.a} − ${layer.diffSources.b}.`);
+      this._remember();
+      return true;
+    }
+    this._fillEditor(layer.pane, { keepOpen: true });
+    this._touch(layer);
+    this.onStatus(`Pane ${layer.pane.index + 1}: swapped. Press Compare to measure it this way.`);
+    return true;
+  }
+
+  /** The config fields of a Difference whose sides are `a` and `b`. */
+  _sidesOf(a, b) {
+    return { a: a.pane, aLayer: a.layer, b: b.pane, bLayer: b.layer };
+  }
+
+  /**
+   * The difference between two layers of one cell (2.173.0): `a`'s surface colored by its signed
+   * distance to `b`'s, in a Difference pane.  A Difference pane already on these two layers (either
+   * way round) is used; otherwise one is added after the last pane.  Measured at once when both
+   * surfaces are built and nothing else is running, else at the next Compare.
+   * Returns { pane } or { problem }.
+   */
+  differenceOfLayers(a, b) {
+    if (!a || !b || a === b || a.config.tech === 'diff' || b.config.tech === 'diff') {
+      return { problem: 'A Difference compares two technique layers.' };
+    }
+    const sideA = { pane: a.pane.index, layer: this._layerIndex(a) };
+    const sideB = { pane: b.pane.index, layer: this._layerIndex(b) };
+    const same = (pane) => {
+      if (!this._isDiff(pane)) return false;
+      const { config } = pane.layers[0];
+      const x = diffSideValue(diffSide(config, 'a'));
+      const y = diffSideValue(diffSide(config, 'b'));
+      return (x === diffSideValue(sideA) && y === diffSideValue(sideB))
+        || (x === diffSideValue(sideB) && y === diffSideValue(sideA));
+    };
+    let pane = this.panes.find(same);
+    if (pane) {
+      const { config } = pane.layers[0];
+      if (diffSideValue(diffSide(config, 'a')) !== diffSideValue(sideA)) this.swapDifference(pane.layers[0]);
+    } else {
+      if (this.panes.length >= MAX_PANES) {
+        return { problem: `Render compare shows at most ${MAX_PANES} panes: make one of them the Difference `
+          + '(its technique list ends with Difference) and pick the two layers there.' };
+      }
+      this.setPaneCount(this.panes.length + 1);
+      this.onPaneCount?.(this.panes.length);
+      pane = this.panes[this.panes.length - 1];
+      this._resetPane(pane, [{
+        ...this._defaultConfig(pane.index), tech: 'diff', annotations: false, error: false,
+        ...this._sidesOf(sideA, sideB), scale: null, over: null,
+      }]);
+      this._refreshDiffEditors();
+    }
+    const layer = pane.layers[0];
+    this._focusPane(pane);
+    const record = this.record;
+    const measured = layer.diff && !layer.error && !this._diffStale(layer);
+    if (measured) {
+      this.onStatus(`Pane ${pane.index + 1}: ${this._sideName(a)} − ${this._sideName(b)}.`);
+    } else if (record && a.mesh && b.mesh && !this._meshStale(a) && !this._meshStale(b) && !layer.task) {
+      this._runKind = this._runKind || 'pane';
+      this._clearFailure(layer);
+      this._scheduleDiff(layer, record);
+    } else {
+      this.onStatus(`Pane ${pane.index + 1} is the Difference of ${this._sideName(a)} and ${this._sideName(b)}. `
+        + 'Press Compare to build and measure it.');
+    }
+    this._remember();
+    return { pane };
+  }
+
+  /**
+   * A Difference's area and volume figures (comparelayers.js `diffSummary`), kept until the result,
+   * the threshold or the other surface changes: a million-triangle pass is not made at every repaint.
+   * Null when the field does not fit the mesh it colors.
+   */
+  _diffNumbers(layer) {
+    const { diff, mesh, config } = layer;
+    if (!diff || !mesh || diff.distance_um?.length !== mesh.n_vertices) return null;
+    const threshold = config.over ?? diff.sample_spacing_um ?? 0;
+    const { b, problem } = this._diffSources(layer);
+    const other = !problem && b?.mesh && sameSurface(b.mesh, { mesh_id: diff.mesh_id_b, n_vertices: diff.n_vertices_b })
+      ? b.mesh : null;
+    const held = layer.diffNumbers;
+    if (held && held.diff === diff && held.mesh === mesh && held.threshold === threshold && held.other === other) {
+      return held.summary;
+    }
+    const summary = diffSummary(mesh, diff.distance_um, threshold, other);
+    layer.diffNumbers = { diff, mesh, threshold, other, summary };
+    return summary;
   }
 
   _paintDiff(layer, { keepCamera = false } = {}) {
@@ -4118,20 +4321,49 @@ export class CompareView {
     const brief = el('div', 'legend-brief');
     brief.textContent = `difference ${diff.mean_abs_um.toFixed(3)} µm mean |d| · p95 ${diff.p95_abs_um.toFixed(3)}`
       + ` · max ${diff.max_abs_um.toFixed(2)} µm`;
-    layer.legend.append(brief, bar, labels, stats);
+    // Which surface is colored and what it is measured against (2.173.0): with two layers of one
+    // pane, or after a Swap, the colors mean nothing without it.
+    const s = layer.diffSources ?? {};
+    const sides = el('div', 'diff-sides');
+    sides.textContent = `${sideText(s.a)} against ${sideText(s.b)}: red where ${sideText(s.a)} lies outside, `
+      + 'blue inside';
+    // The area that differs and the two volumes (2.173.0), from the meshes the page holds.
+    const summary = this._diffNumbers(layer);
+    const area = el('div', 'diff-stats diff-summary');
+    if (summary) {
+      const pct = (x) => `${(100 * x).toFixed(1)} %`;
+      const um2 = (x) => `${x >= 100 ? Math.round(x).toLocaleString() : x.toFixed(1)} µm²`;
+      const um3 = (x) => `${Math.abs(x) >= 100 ? Math.round(x).toLocaleString() : x.toFixed(2)} µm³`;
+      let text = `differs by > ${summary.threshold_um.toFixed(3)} µm over ${um2(summary.over_um2)}`
+        + ` (${pct(summary.over_share)} of ${um2(summary.area_um2)}): ${um2(summary.outside_um2)} outside,`
+        + ` ${um2(summary.inside_um2)} inside`;
+      if (Number.isFinite(summary.volume_b_um3)) {
+        const rel = summary.volume_b_um3 > 0 ? summary.volume_diff_um3 / summary.volume_b_um3 : Number.NaN;
+        text += ` · volume ${sideText(s.a)} − ${sideText(s.b)} ${summary.volume_diff_um3 >= 0 ? '+' : '−'}`
+          + `${um3(Math.abs(summary.volume_diff_um3))}${Number.isFinite(rel) ? ` (${rel >= 0 ? '+' : '−'}${pct(Math.abs(rel))})` : ''}`;
+      }
+      area.textContent = text;
+      help(area, `The area of ${sideText(s.a)}’s surface farther than ${summary.threshold_um.toFixed(3)} µm from `
+        + `${sideText(s.b)}’s (each vertex standing for a third of its triangles), outside it and inside it; `
+        + 'the threshold is the editor’s “differs > µm”, the measurement’s resolution when blank. '
+        + `The volumes each surface encloses: ${sideText(s.a)} ${um3(summary.volume_a_um3)}`
+        + (Number.isFinite(summary.volume_b_um3) ? `, ${sideText(s.b)} ${um3(summary.volume_b_um3)}` : '')
+        + ' (exact for a closed surface).');
+    }
+    layer.legend.append(brief, sides, bar, labels, stats);
+    if (summary) layer.legend.append(area);
     layer.legendRefs = { kind: 'diff', bar, display };
 
     // Each source rendering held to the cell's own annotations — the discs
     // (and any traced outlines) are the closest thing to ground truth.
     if (diff.deviation_a || diff.deviation_b) {
-      const s = layer.diffSources;
       const fmt = (d) => (d ? d.mean_um.toFixed(2) : 'n/a');
       const dev = document.createElement('div');
       dev.className = 'diff-stats';
-      dev.textContent = `vs annotations: pane ${s.a} ${fmt(diff.deviation_a)}`
-        + ` · pane ${s.b} ${fmt(diff.deviation_b)} µm mean |d|`;
+      dev.textContent = `vs annotations: ${sideText(s.a)} ${fmt(diff.deviation_a)}`
+        + ` · ${sideText(s.b)} ${fmt(diff.deviation_b)} µm mean |d|`;
       const detail = (name, d) => (d
-        ? `Pane ${name}: mean ${d.mean_um.toFixed(3)} µm `
+        ? `${sideText(name).replace(/^p/, 'P')}: mean ${d.mean_um.toFixed(3)} µm `
           + `(surface→annotation ${d.surface_um.toFixed(3)}, `
           + `annotation→surface ${d.annotation_um.toFixed(3)}), `
           + `p95 ${d.p95_um.toFixed(2)}, max ${d.max_um.toFixed(2)} µm; `
@@ -4646,15 +4878,18 @@ export class CompareView {
     const missing = problem ? null : [a, b].find((l) => !l.mesh);
     if (problem || missing) {
       this._diffFailed(layer, new Error(problem
-        || `Pane ${missing.pane.index + 1} has no surface (it failed or has not been built), `
+        || `${this._sideName(missing).replace(/^p/, 'P')} has no surface (it failed or has not been built), `
           + 'so there is nothing to compare.'));
       return false;
     }
-    const names = `pane ${a.pane.index + 1} − pane ${b.pane.index + 1}`;
+    const names = `${this._sideName(a)} − ${this._sideName(b)}`;
     this.onStatus(`Pane ${pane.index + 1}: measuring ${names}…`);
     this._phase(task, 'measuring', `Measuring ${names}`, 'measuring');
     const { signal } = task.controller;
-    const body = () => ({ a: a.builtOptions, b: b.builtOptions });
+    // Both ways at once (2.173.0): the reverse field costs about as much again as the forward one
+    // once the two surfaces are built (c9556332's two Screened Poisson surfaces, 500,000 vertices
+    // each: 1.6 s one way, 2.9 s both), and Swap then shows B against A without another job.
+    const body = () => ({ a: a.builtOptions, b: b.builtOptions, both: true });
     // Two layers on different copies (registrations): each surface is built from and held to its
     // own copy (the server's copy_b); a layer on the cell as loaded names the tab's copy.
     const tab = record.summary?.copy_tag ?? null;
@@ -4675,8 +4910,8 @@ export class CompareView {
         pane.card.setTitle(`Measuring ${names}`);
         result = await call();
         if (!sameSurface(mesh, result)) {
-          throw new Error('The server’s copy of pane '
-            + `${a.pane.index + 1}’s surface changed again while it was measured, so the `
+          throw new Error(`The server’s copy of ${this._sideName(a)}’s `
+            + 'surface changed again while it was measured, so the '
             + 'difference would not belong to what is on screen. Press Compare to rebuild.');
         }
       }
@@ -4686,7 +4921,7 @@ export class CompareView {
       if (!this._owns(layer)) return false;
       layer.mesh = mesh;
       layer.diff = result;
-      layer.diffSources = { a: a.pane.index + 1, b: b.pane.index + 1 };
+      layer.diffSources = { a: this._sideName(a), b: this._sideName(b) };
       layer.diffKey = this._diffKey(a, b);
     } catch (error) {
       if (error?.aborted || !this._owns(layer)) return false;

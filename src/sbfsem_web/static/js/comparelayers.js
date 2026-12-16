@@ -353,3 +353,168 @@ export class WorkQueues {
     }
   }
 }
+
+// -- a Difference between any two layers (2.173.0) ---------------------------------
+
+/**
+ * One side of a Difference, `{ pane, layer }` (indexes from 0), from a Difference layer's config:
+ * `a` and `b` name the panes, as they always have, and `aLayer` and `bLayer` the layer in each
+ * (missing in what was kept before 2.173.0: the pane's first layer, which is what a Difference
+ * measured then).  Two layers of one pane are two sides like any other.
+ */
+export function diffSide(config, key) {
+  const pane = Number.isInteger(config?.[key]) && config[key] >= 0 ? config[key] : 0;
+  const raw = config?.[`${key}Layer`];
+  const layer = Number.isInteger(raw) && raw >= 0 && raw < MAX_LAYERS ? raw : 0;
+  return { pane, layer };
+}
+
+/** A side as an option's value in the Difference editor ("2:1"), and back (null for anything else). */
+export function diffSideValue(side) {
+  return `${side.pane}:${side.layer}`;
+}
+export function parseDiffSide(value) {
+  const match = /^(\d+):(\d+)$/.exec(String(value ?? ''));
+  if (!match) return null;
+  const side = { pane: Number(match[1]), layer: Number(match[2]) };
+  return side.pane < MAX_PANES && side.layer < MAX_LAYERS ? side : null;
+}
+
+/** How a side is named: "pane 2" when its pane has one layer, "pane 2 layer 3" when it has several. */
+export function diffSideName(side, layersInPane) {
+  return layersInPane > 1 ? `pane ${side.pane + 1} layer ${side.layer + 1}` : `pane ${side.pane + 1}`;
+}
+
+/** numpy's default (linear) percentile of an ascending array. */
+function percentileSorted(sorted, q) {
+  if (!sorted.length) return Number.NaN;
+  const at = (q / 100) * (sorted.length - 1);
+  const lo = Math.floor(at);
+  const hi = Math.min(lo + 1, sorted.length - 1);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (at - lo);
+}
+
+/**
+ * A signed field's per-vertex figures, as `meshdiff.mesh_difference` makes them for mesh A:
+ * mean |d|, RMS, 95th percentile and maximum of |d|, the signed mean and the color scale
+ * (the 98th percentile of |d|, at least 1e-6).  Microns.
+ */
+export function vertexStats(distances) {
+  const n = distances?.length ?? 0;
+  if (!n) return null;
+  const magnitude = new Float64Array(n);
+  let sum = 0; let squares = 0; let signed = 0;
+  for (let i = 0; i < n; i += 1) {
+    const d = Number(distances[i]);
+    magnitude[i] = Math.abs(d);
+    sum += magnitude[i];
+    squares += d * d;
+    signed += d;
+  }
+  magnitude.sort();
+  return {
+    mean_abs_um: sum / n,
+    rms_um: Math.sqrt(squares / n),
+    p95_abs_um: percentileSorted(magnitude, 95),
+    max_abs_um: magnitude[n - 1],
+    mean_signed_um: signed / n,
+    scale_um: Math.max(percentileSorted(magnitude, 98), 1e-6),
+  };
+}
+
+/**
+ * The same measurement seen from the other side: B's vertices against A, from a result asked for
+ * both ways (`distance_b_um`, `mesh_id_b`, `n_vertices_b`).  Its per-vertex figures are made here
+ * from B's field as the server makes A's; what names a mesh, a copy or a deviation trades places.
+ * Null when the result has no reverse field.
+ */
+export function reversedDiff(diff) {
+  const back = diff?.distance_b_um;
+  if (!back || typeof back.length !== 'number' || !back.length) return null;
+  if (diff.n_vertices_b != null && back.length !== diff.n_vertices_b) return null;
+  return {
+    ...diff,
+    ...vertexStats(back),
+    distance_um: back,
+    distance_b_um: diff.distance_um,
+    mesh_id: diff.mesh_id_b ?? null,
+    n_vertices: back.length,
+    mesh_id_b: diff.mesh_id ?? null,
+    n_vertices_b: diff.n_vertices,
+    n_faces: undefined,
+    stats_area: diff.stats_area_b ?? null,
+    stats_area_b: diff.stats_area ?? null,
+    deviation_a: diff.deviation_b ?? null,
+    deviation_b: diff.deviation_a ?? null,
+    sign_overruled: diff.sign_overruled_b ?? 0,
+    sign_overruled_b: diff.sign_overruled ?? 0,
+    copy_a: diff.copy_b ?? null,
+    copy_b: diff.copy_a ?? null,
+  };
+}
+
+/** Vertex i of a mesh whose vertices are flat (x, y, z, ...) or one array per vertex. */
+function vertexReader(vertices) {
+  if (vertices.length && typeof vertices[0] === 'number') {
+    return (i, out) => { out[0] = vertices[3 * i]; out[1] = vertices[3 * i + 1]; out[2] = vertices[3 * i + 2]; return out; };
+  }
+  return (i, out) => { const v = vertices[i]; out[0] = v[0]; out[1] = v[1]; out[2] = v[2]; return out; };
+}
+
+/** The faces of a mesh as a reader of triangle t's three vertex indexes (flat or one array each). */
+function faceReader(faces) {
+  if (faces.length && typeof faces[0] === 'number') {
+    return { count: Math.floor(faces.length / 3), at: (t, k) => faces[3 * t + k] };
+  }
+  return { count: faces.length, at: (t, k) => faces[t][k] };
+}
+
+/** The enclosed volume of a mesh (µm³), the divergence theorem's sum: exact for a closed surface. */
+export function meshVolume(mesh) {
+  if (!mesh?.vertices?.length || !mesh?.faces?.length) return Number.NaN;
+  const read = vertexReader(mesh.vertices);
+  const { count, at } = faceReader(mesh.faces);
+  const p = [0, 0, 0]; const q = [0, 0, 0]; const r = [0, 0, 0];
+  let six = 0;
+  for (let t = 0; t < count; t += 1) {
+    read(at(t, 0), p); read(at(t, 1), q); read(at(t, 2), r);
+    six += p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0]);
+  }
+  return Math.abs(six) / 6;
+}
+
+/**
+ * What a Difference adds to its numbers, from the mesh it colors and its signed field: the
+ * surface's area, the area farther than `threshold` µm from the other surface (each vertex
+ * standing for a third of its faces, as the server's area-weighted figures count it), its share,
+ * the area outside and inside the other surface by more than the threshold, and the two
+ * surfaces' enclosed volumes and their difference (A − B, µm³; `meshB` may be null).
+ */
+export function diffSummary(meshA, distances, threshold, meshB = null) {
+  const out = {
+    threshold_um: threshold, area_um2: 0, over_um2: 0, outside_um2: 0, inside_um2: 0, over_share: 0,
+    volume_a_um3: meshVolume(meshA), volume_b_um3: meshB ? meshVolume(meshB) : Number.NaN,
+  };
+  out.volume_diff_um3 = out.volume_a_um3 - out.volume_b_um3;
+  if (!meshA?.vertices?.length || !meshA?.faces?.length || !distances?.length) return out;
+  const read = vertexReader(meshA.vertices);
+  const { count, at } = faceReader(meshA.faces);
+  const p = [0, 0, 0]; const q = [0, 0, 0]; const r = [0, 0, 0];
+  const limit = Number.isFinite(threshold) && threshold >= 0 ? threshold : 0;
+  for (let t = 0; t < count; t += 1) {
+    const i = at(t, 0); const j = at(t, 1); const k = at(t, 2);
+    read(i, p); read(j, q); read(k, r);
+    const ux = q[0] - p[0]; const uy = q[1] - p[1]; const uz = q[2] - p[2];
+    const vx = r[0] - p[0]; const vy = r[1] - p[1]; const vz = r[2] - p[2];
+    const cx = uy * vz - uz * vy; const cy = uz * vx - ux * vz; const cz = ux * vy - uy * vx;
+    const third = Math.sqrt(cx * cx + cy * cy + cz * cz) / 6;
+    out.area_um2 += 3 * third;
+    for (const v of [i, j, k]) {
+      const d = Number(distances[v]);
+      if (d > limit) { out.over_um2 += third; out.outside_um2 += third; }
+      else if (d < -limit) { out.over_um2 += third; out.inside_um2 += third; }
+    }
+  }
+  out.over_share = out.area_um2 > 0 ? out.over_um2 / out.area_um2 : 0;
+  return out;
+}

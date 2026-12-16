@@ -534,6 +534,108 @@ test('a pane keeps its place while it has jobs, and gives it up to the next pane
   b.g.release();
 });
 
+// -- a Difference between any two layers (2.173.0) ------------------------------------------------
+
+test('diffSide reads a side, the first layer when none was kept', () => {
+  assert.deepEqual(cl.diffSide({ a: 2, b: 0 }, 'a'), { pane: 2, layer: 0 }, 'kept before: the pane\'s first layer');
+  assert.deepEqual(cl.diffSide({ a: 0, aLayer: 1, b: 0, bLayer: 0 }, 'a'), { pane: 0, layer: 1 });
+  assert.deepEqual(cl.diffSide({ a: 0, aLayer: 1, b: 0, bLayer: 0 }, 'b'), { pane: 0, layer: 0 });
+  assert.deepEqual(cl.diffSide({ a: -1, aLayer: 9 }, 'a'), { pane: 0, layer: 0 }, 'out of range');
+  assert.deepEqual(cl.diffSide(null, 'b'), { pane: 0, layer: 0 });
+});
+
+test('a side as an option value and back', () => {
+  assert.equal(cl.diffSideValue({ pane: 1, layer: 2 }), '1:2');
+  assert.deepEqual(cl.parseDiffSide('1:2'), { pane: 1, layer: 2 });
+  assert.equal(cl.parseDiffSide('1'), null);
+  assert.equal(cl.parseDiffSide('9:0'), null, 'no seventh pane');
+  assert.equal(cl.parseDiffSide('0:4'), null, 'no fifth layer');
+  assert.equal(cl.diffSideName({ pane: 0, layer: 1 }, 2), 'pane 1 layer 2');
+  assert.equal(cl.diffSideName({ pane: 2, layer: 0 }, 1), 'pane 3');
+});
+
+test('vertexStats matches numpy (mean, RMS, linear percentiles)', () => {
+  const s = cl.vertexStats([-1, 0.5, 2, -0.25, 0]);
+  assert.ok(Math.abs(s.mean_abs_um - 0.75) < 1e-12);
+  assert.ok(Math.abs(s.rms_um - Math.sqrt((1 + 0.25 + 4 + 0.0625) / 5)) < 1e-12);
+  // |d| sorted 0, 0.25, 0.5, 1, 2: the 95th at 3.8 -> 1 + 0.8 * 1 = 1.8; the 98th at 3.92 -> 1.92.
+  assert.ok(Math.abs(s.p95_abs_um - 1.8) < 1e-12);
+  assert.ok(Math.abs(s.scale_um - 1.92) < 1e-12);
+  assert.equal(s.max_abs_um, 2);
+  assert.ok(Math.abs(s.mean_signed_um - 0.25) < 1e-12);
+  assert.equal(cl.vertexStats([]), null);
+});
+
+test('reversedDiff turns a both-ways result round, and needs the reverse field', () => {
+  const diff = {
+    mesh_id: 'A', n_vertices: 2, distance_um: [0.1, -0.2], mean_abs_um: 0.15,
+    mesh_id_b: 'B', n_vertices_b: 3, distance_b_um: [0.3, -0.3, 0],
+    stats_area: { mean_abs_um: 1 }, stats_area_b: { mean_abs_um: 2 },
+    deviation_a: { mean_um: 1 }, deviation_b: { mean_um: 2 }, copy_a: 'x', copy_b: 'y',
+    sign_overruled: 4, sign_overruled_b: 5, sample_spacing_um: 0.01,
+  };
+  const r = cl.reversedDiff(diff);
+  assert.equal(r.mesh_id, 'B');
+  assert.equal(r.n_vertices, 3);
+  assert.deepEqual(r.distance_um, [0.3, -0.3, 0]);
+  assert.deepEqual(r.distance_b_um, [0.1, -0.2]);
+  assert.equal(r.mesh_id_b, 'A');
+  assert.equal(r.n_vertices_b, 2);
+  assert.ok(Math.abs(r.mean_abs_um - 0.2) < 1e-12, 'figures from B\'s own field');
+  assert.deepEqual([r.stats_area, r.stats_area_b], [{ mean_abs_um: 2 }, { mean_abs_um: 1 }]);
+  assert.deepEqual([r.deviation_a.mean_um, r.deviation_b.mean_um], [2, 1]);
+  assert.deepEqual([r.copy_a, r.copy_b, r.sign_overruled, r.sign_overruled_b], ['y', 'x', 5, 4]);
+  assert.equal(r.sample_spacing_um, 0.01);
+  // Twice round is where it started (the figures made again from the same field).
+  const back = cl.reversedDiff(r);
+  assert.deepEqual(back.distance_um, diff.distance_um);
+  assert.equal(back.mesh_id, 'A');
+  assert.equal(cl.reversedDiff({ ...diff, distance_b_um: null }), null, 'measured one way only');
+  assert.equal(cl.reversedDiff({ ...diff, n_vertices_b: 4 }), null, 'a field that is not B\'s');
+});
+
+// A unit cube, outward triangles (flat arrays, as a binary mesh reply holds them).
+const cube = (size = 1) => {
+  const v = [];
+  for (let i = 0; i < 8; i += 1) v.push((i & 1) * size, ((i >> 1) & 1) * size, ((i >> 2) & 1) * size);
+  const quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+  const f = [];
+  for (const [a, b, c, d] of quads) f.push(a, b, c, a, c, d);
+  return { vertices: Float32Array.from(v), faces: Uint32Array.from(f), n_vertices: 8 };
+};
+
+test('meshVolume: a closed surface\'s volume, flat or nested arrays', () => {
+  assert.ok(Math.abs(cl.meshVolume(cube()) - 1) < 1e-6);
+  assert.ok(Math.abs(cl.meshVolume(cube(2)) - 8) < 1e-5);
+  const c = cube();
+  const nested = { vertices: [], faces: [] };
+  for (let i = 0; i < 8; i += 1) nested.vertices.push([...c.vertices.slice(3 * i, 3 * i + 3)]);
+  for (let t = 0; t < 12; t += 1) nested.faces.push([...c.faces.slice(3 * t, 3 * t + 3)]);
+  assert.ok(Math.abs(cl.meshVolume(nested) - 1) < 1e-6);
+  assert.ok(Number.isNaN(cl.meshVolume(null)));
+});
+
+test('diffSummary: area over the threshold, outside and inside, and the volumes', () => {
+  const a = cube(2);
+  // Vertices with x = 2 lie 0.5 µm outside, the rest agree.
+  const d = Array.from({ length: 8 }, (_, i) => ((i & 1) ? 0.5 : 0));
+  const s = cl.diffSummary(a, d, 0.1, cube());
+  assert.ok(Math.abs(s.area_um2 - 24) < 1e-5, 'six faces of 4 µm²');
+  // Each triangle gives a third of its area to each of its three vertices: the x = 2 face (8 µm² of
+  // vertices all over) gives all 4, and the four faces around it half of theirs.
+  assert.ok(Math.abs(s.over_um2 - (4 + 4 * 2)) < 1e-5, `over ${s.over_um2}`);
+  assert.ok(Math.abs(s.outside_um2 - s.over_um2) < 1e-9);
+  assert.equal(s.inside_um2, 0);
+  assert.ok(Math.abs(s.over_share - 0.5) < 1e-6);
+  assert.ok(Math.abs(s.volume_a_um3 - 8) < 1e-5);
+  assert.ok(Math.abs(s.volume_b_um3 - 1) < 1e-6);
+  assert.ok(Math.abs(s.volume_diff_um3 - 7) < 1e-5);
+  const inside = cl.diffSummary(a, d.map((x) => -x), 0.1);
+  assert.ok(Math.abs(inside.inside_um2 - 12) < 1e-5);
+  assert.ok(Number.isNaN(inside.volume_b_um3), 'no other mesh: no volume difference');
+  assert.equal(cl.diffSummary(a, d, 1).over_um2, 0, 'all within the threshold');
+});
+
 // -- run -----------------------------------------------------------------------------------------------
 let failed = 0;
 for (const [name, fn] of cases) {

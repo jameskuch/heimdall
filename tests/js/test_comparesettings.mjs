@@ -60,8 +60,8 @@ test('a layer keeps what was set, nothing it built, and comes back the same', ()
     mesh: { n_faces: 3 },
   };
   const out = cs.keptLayer(config);
-  assert.deepEqual(Object.keys(out).sort(), ['a', 'annotations', 'b', 'cell', 'color', 'error', 'opacity', 'options',
-    'pixelChosen', 'registration', 'scale', 'seededPixel', 'surface', 'tech', 'visible', 'wire']);
+  assert.deepEqual(Object.keys(out).sort(), ['a', 'aLayer', 'annotations', 'b', 'bLayer', 'cell', 'color', 'error', 'opacity', 'options',
+    'over', 'pixelChosen', 'registration', 'scale', 'seededPixel', 'surface', 'tech', 'visible', 'wire']);
   assert.equal(out.cell, null, 'the compared cell');
   assert.equal(cs.restoredLayer({ ...out, cell: 'NeitzInferiorMonkey/1178' }).cell, 'NeitzInferiorMonkey/1178',
     'a layer on another loaded cell (2.89.0) keeps which');
@@ -73,6 +73,15 @@ test('a layer keeps what was set, nothing it built, and comes back the same', ()
   }
   assert.deepEqual(back.registration, { live: true, corrections: 'off' });
   assert.deepEqual(back.options, config.options, 'every option');
+});
+
+test('a Difference of two layers of one pane keeps its layers and threshold (2.173.0)', () => {
+  const diff = { ...voxel(), tech: 'diff', a: 0, aLayer: 1, b: 0, bLayer: 0, scale: null, over: 0.02 };
+  const back = cs.restoredSettings(JSON.parse(JSON.stringify(kept([[voxel(), voxel()], [diff]]))));
+  const layer = back.panes[1].layers[0];
+  assert.deepEqual([layer.a, layer.aLayer, layer.b, layer.bLayer, layer.over], [0, 1, 0, 0, 0.02]);
+  const bad = cs.restoredSettings(JSON.parse(JSON.stringify(kept([[voxel()], [{ ...diff, aLayer: 7, over: -1 }]]))));
+  assert.deepEqual([bad.panes[1].layers[0].aLayer, bad.panes[1].layers[0].over], [0, null]);
 });
 
 test('kept settings round-trip through JSON', () => {
@@ -104,6 +113,8 @@ test('kept settings round-trip through JSON', () => {
   assert.equal(back.panes[0].layers[1].annotations, true);
   assert.equal(back.panes[1].layers[0].tech, 'diff');
   assert.deepEqual([back.panes[1].layers[0].a, back.panes[1].layers[0].b, back.panes[1].layers[0].scale], [0, 2, 0.4]);
+  assert.deepEqual([back.panes[1].layers[0].aLayer, back.panes[1].layers[0].bLayer, back.panes[1].layers[0].over], [0, 0, null],
+    'a Difference kept without its layers measures each pane\'s first');
   assert.equal(back.sync, false);
   assert.equal(back.focus, 2);
   assert.equal(back.errorScale, 0.75);

@@ -4076,6 +4076,87 @@ def comparenamed(c: Chrome, r: Report, ctx):
             bool(built) and got[1] == 0.2 and got[2] == 'export', got)
 
 
+def comparelayerdiff(c: Chrome, r: Report, ctx):
+    """The difference between two layers of one pane (2.173.0), with real clicks: a pane holding two
+    renderings of one cell (`--diff-techs`; one technique twice gets a second setting on its second
+    layer), Compare, the first layer's editor's "Difference with layer 2", and the Difference pane it
+    adds: the first layer's surface colored, the legend naming both sides, its numbers (mean |d|, p95,
+    max, the area differing by more than the threshold, the volumes), Swap turning it round with no
+    second measurement, and the Panes box following."""
+    r.start('comparelayerdiff: two layers of one pane, their difference in a pane of its own')
+    boot(c, ctx.url)
+    load(c, ctx.cell, source=ctx.source, mesh=False)
+    _compare_tab(c, 1)
+    techs = [t.strip() for t in ctx.diff_techs.split(',') if t.strip()][:2]
+    _layers_to(c, 0, techs)
+    if techs[0] == techs[1]:
+        # One technique twice: the second layer under another setting, as a person tunes one.
+        js(c, """(() => { const v = %s; const l = v.panes[0].layers[1]; const o = l.config.options;
+            l.config.options = o.method === 'poisson' ? { ...o, poisson_weight: o.poisson_weight ? 0 : 4 }
+              : { ...o, smooth_iterations: (o.smooth_iterations || 0) + 6 };
+            v._deriveTech(l); v._touch(l); })()""" % COMPARE)
+    _click_js(c, "document.getElementById('compare-build')")
+    built = c.wait_for(f"{COMPARE}.panes[0].layers.every((l) => l.state === 'ready' && !!l.mesh)", 900)
+    r.check('Compare builds both layers of the pane', bool(built),
+            js(c, f"{COMPARE}.panes[0].layers.map((l) => [l.state, l.error?.error?.message ?? null])"))
+    if not built:
+        return
+    # The first layer's chip opens its editor; its "Difference with layer 2" makes the Difference.
+    _click_js(c, f"{_pane_el(0)}.layers[0].chip.name")
+    c.settle(2)
+    offered = js(c, f"{_pane_el(0)}.differenceButton?.textContent ?? null")
+    r.check('the layer editor offers "Difference with layer 2"', offered == 'Difference with layer 2', offered)
+    if offered is None:
+        return
+    _click_js(c, f"{_pane_el(0)}.differenceButton")
+    done = c.wait_for(f"(() => {{ const p = {COMPARE}.panes[1]; return !!p && p.layers[0].state === 'ready' && !!p.layers[0].diff; }})()", 300)
+    facts = js(c, f"""(() => {{ const v = {COMPARE}; const p = v.panes[1]; const l = p?.layers[0];
+        return l ? {{ panes: v.panes.length, box: document.getElementById('compare-panes').value, tech: l.config.tech,
+          sides: l.diffSources, state: l.state, colored: l.colored, sameMesh: l.mesh === v.panes[0].layers[0].mesh,
+          legend: l.legend.textContent, hidden: l.legend.hidden,
+          bar: !!l.legend.querySelector('.diff-bar')?.style.background,
+          error: l.error?.error?.message ?? null }} : null; }})()""")
+    r.check('a Difference pane is added after the last, and the Panes box says 2',
+            bool(done) and bool(facts) and facts['panes'] == 2 and facts['box'] == '2' and facts['tech'] == 'diff', facts)
+    if not facts or not done:
+        return
+    r.check('it colors layer 1\'s own surface', facts['sameMesh'] and facts['colored'], facts)
+    r.check('its legend names the two layers', 'pane 1 layer 1 against pane 1 layer 2' in facts['legend'], facts['legend'])
+    r.check('with the shared diverging bar and its numbers: mean |d|, p95, max',
+            facts['bar'] and all(w in facts['legend'] for w in ('mean |d|', 'p95', 'max', 'inside ← µm → outside')),
+            facts['legend'])
+    r.check('the area differing by more than the threshold, outside and inside, and the volume difference',
+            all(w in facts['legend'] for w in ('differs by >', 'outside', 'inside', 'volume pane 1 layer 1 − pane 1 layer 2')),
+            facts['legend'])
+    # Every request for a difference from here on is counted (the page's fetch, wrapped).
+    js(c, """(() => { window.__diffPosts = 0; const f = window.fetch;
+        window.fetch = (u, o) => { if (/mesh-diff-job/.test(String(u?.url ?? u))) window.__diffPosts += 1; return f(u, o); }; })()""")
+    # Swap from the Difference's editor, with real clicks: its chip, then ⇄ Swap.
+    _click_js(c, f"{_pane_el(1)}.layers[0].chip.name")
+    c.settle(2)
+    _click_js(c, f"{_pane_el(1)}.diffSwapButton")
+    c.settle(2)
+    swapped = js(c, f"""(() => {{ const v = {COMPARE}; const l = v.panes[1].layers[0];
+        return {{ sides: l.diffSources, state: l.state, sameMesh: l.mesh === v.panes[0].layers[1].mesh,
+          legend: l.legend.textContent,
+          posts: window.__diffPosts }}; }})()""")
+    r.check('Swap colors layer 2\'s surface against layer 1 at once, without another measurement',
+            swapped['sameMesh'] and swapped['state'] == 'ready' and swapped['posts'] == 0
+            and 'pane 1 layer 2 against pane 1 layer 1' in swapped['legend'], swapped)
+    sides = js(c, f"[...{_pane_el(1)}.editor.querySelectorAll('select.diff-side-a option')].map((o) => o.value)")
+    r.check('its editor lists the two layers of pane 1 as sources', sides == ['0:0', '0:1'], sides)
+    js(c, f'{COMPARE}._closePop()')
+    if ctx.shots:
+        # Turned back (layer 1 against layer 2), the whole tab in both themes.
+        js(c, f'{COMPARE}.swapDifference({COMPARE}.panes[1].layers[0])')
+        folder = Path(ctx.shots)
+        folder.mkdir(parents=True, exist_ok=True)
+        for scheme in ('dark', 'light'):
+            c.emulate('mac', 1440, 900, scheme)
+            c.settle(3)
+            (folder / f'layerdiff-{scheme}.png').write_bytes(c.shot())
+
+
 def comparememory(c: Chrome, r: Report, ctx):
     r.start('compare: every setting comes back after a reload, for the signed-in user')
     boot(c, ctx.url)
@@ -11280,6 +11361,7 @@ SECTIONS = {
     'vikingcheck': vikingcheck,
     'compare': compare, 'comparekeys': comparekeys, 'comparestate': comparestate, 'comparememory': comparememory,
     'comparenamed': comparenamed,
+    'comparelayerdiff': comparelayerdiff,
     'compareoptions': compareoptions,
     'errorthreshold': errorthreshold,
     'worstspots': worstspots,
@@ -11362,6 +11444,8 @@ def main() -> int:
     parser.add_argument('--big', type=int, default=2628,
                         help='a large traced cell of --big-source, too big for a fine Outline detail')
     parser.add_argument('--big-source', default='RPC1')
+    parser.add_argument('--diff-techs', default='voxel2,original',
+                        help='comparelayerdiff: the two layers\' techniques (one twice: the second tuned)')
     parser.add_argument('--only', help='comma list of: ' + ', '.join(SECTIONS))
     parser.add_argument('--shots', help='annodepth, sectionstrip, difffaint, errordisplay, rendererror, legendstages, placement and comparesave: write their pictures (and comparesave its file) into this folder')
     parser.add_argument('--launch-real-viking', action='store_true',

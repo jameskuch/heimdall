@@ -4134,9 +4134,9 @@ The window's **More ▾** ends with six bridges, each with a hover explanation:
 | **Reset to technique defaults** | Puts the layer's knobs back to your saved defaults for its technique, or the recommended values; the technique stays. |
 | **Save as my technique defaults** | Keeps the layer's tuning as your defaults for its technique, in this browser — the same store the 3D render's picker and Defaults buttons read. |
 
-A Difference's two sides are technique panes (it measures the first layer of
-each), so they carry exactly these options (and the Difference keeps working as
-before). A Difference is a pane of its own: it takes no layers, and a pane that
+A Difference's two sides are technique layers (any layer of the other panes,
+since 2.173.0), so they carry exactly these options (and the Difference keeps
+working as before). A Difference is a pane of its own: it takes no layers, and a pane that
 has several cannot be set to Difference until you remove the others.
 
 Every pane, a Difference pane too, has a **shift** checkbox in its header: it draws the
@@ -4552,9 +4552,23 @@ the numbers use all of them. RPC1 c2628, 3,978 outlines: 18 s.
 
 ### Difference panes
 
-Set a pane's technique to **Difference** and choose which two panes to
-measure: it renders pane A's mesh colored by the signed distance to pane B's
-surface — red where A is outside B, blue where it is inside. Where they agree
+Set a pane's technique to **Difference** and choose which two layers to
+measure: it renders layer A's mesh colored by the signed distance to layer B's
+surface — red where A is outside B, blue where it is inside. Since 2.173.0 the
+two sides are any two technique layers of the other panes, two layers of one
+pane included: each dropdown lists *pane 1* for a pane of one layer and *pane 1
+layer 2* for a layer of several. The quickest way to compare two layers you have
+drawn together in one pane, where their surfaces overlap as speckle: click the
+first layer's chip and press **Difference with layer 2** in its editor. A
+Difference pane is added after the last (the Panes box follows), showing that
+layer's surface colored by its distance to the other's, and the other's hidden;
+it is measured at once when both are built, else at the next Compare. Asked
+again for the same two layers, it uses that pane. **⇄ Swap** in the Difference's
+editor turns it round, the other layer's surface colored by its distance to the
+first: both ways are measured together (on c9556332's two Screened Poisson
+surfaces of 500,000 vertices, 1.6 s one way and 2.9 s both, after builds of
+about 140 s), so a measured Difference swaps at once. A Difference saved or
+opened before 2.173.0 measures each pane's first layer, as it did. Where they agree
 it is drawn as the error map by side is (since 2.78.0): the same light gray,
 0.125 opaque at 0 and solid from half the scale, so the red and the blue read
 through the surface that agrees and the two maps read the same way; the bar
@@ -4577,7 +4591,13 @@ is sampled area-weighted (deterministically, so a diff is reproducible) and
 every vertex of A is measured against the samples through a k-d tree. The
 legend reports mean |d|, RMS, 95th percentile and max in microns, plus the
 sample spacing (~0.05 µm on a typical cell) — differences below that spacing
-are sampling noise, not geometry. The implementation is pinned against
+are sampling noise, not geometry. Its first line names the two sides (*pane 1 layer 1 against pane 1 layer
+2: red where pane 1 layer 1 lies outside, blue inside*), and since 2.173.0 a line
+under the numbers gives the area of A's surface farther than a threshold from
+B's, outside and inside it (each vertex standing for a third of its
+triangles), its share of A's area, and the volume each surface encloses and
+their difference, A − B (exact for a closed surface). The threshold is the
+editor's **differs > µm**; blank, it is the sample spacing. The implementation is pinned against
 concentric analytic spheres in the test suite.
 
 A second legend line holds each source rendering to the cell's **own
