@@ -62,6 +62,7 @@ CALLS = {
     "labeled_structures": lambda c: c.labeled_structures(),
     "structures_changed_since": lambda c: c.structures_changed_since(WHEN),
     "newest_structure_change": lambda c: c.newest_structure_change(),
+    "annotation_extent": lambda c: c.annotation_extent(),
     "get_structure": lambda c: c.get_structure(1),
     "fetch_locations": lambda c: c.fetch_locations(1),
     "fetch_location_links": lambda c: c.fetch_location_links(1),

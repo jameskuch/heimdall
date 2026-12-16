@@ -1090,8 +1090,8 @@ async function boot() {
     },
     // Volume alignment's bare-bones view (2.113.0): a 3D view of its own, many volumes' cells,
     // laid flat (2.124.0) by the page's IPL depth method where a volume warps.
-    makeAlignView: (container, { onChange, hasBoundary, onPick, onGridDrag }) => new AlignView(container, {
-      api, onChange, hasBoundary, onPick, onGridDrag, iplMethod: () => currentIplMethod(),
+    makeAlignView: (container, options) => new AlignView(container, {
+      ...options, api, iplMethod: () => currentIplMethod(),
     }),
     iplThickness: (source, { ask = true } = {}) => (ask || iplThickness.has(source) ? askIplThickness(source) : null),
     // The account the server stamped the page with (no longer shown in a title bar).
@@ -6686,6 +6686,7 @@ function bindFoldingPanels() {
   $('analyses-open-all').addEventListener('click', () => setAllIn($('analysis-cards'), true));
   $('settings-fold-all').addEventListener('click', () => setAllIn($('settings-panel'), false));
   $('settings-open-all').addEventListener('click', () => setAllIn($('settings-panel'), true));
+  $('settings-reset-layout').addEventListener('click', () => settings?.resetLayout());
 }
 
 /** GraphApp's options folded: the line says what is on. */

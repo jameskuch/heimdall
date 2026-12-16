@@ -20,8 +20,9 @@ import {
   normalizePlacement, keptPlacement, placementText, readPlacement, LIMITS,
 } from './placement.js';
 import {
-  MAX_CELLS, addCells, alignableVolumes, alignmentSummary, anchoredAt, cleanFlatten, draftChanged, flattenText,
-  isInverted, parseIds, quarterTurn, readCells, removeCell, withInvertZ, writeCells,
+  CELLS_KEY, DEFAULT_CELLS, MAX_CELLS, addCells, alignableVolumes, alignmentSummary, anchoredAt, cleanFlatten, defaultCellNote,
+  defaultCells, defaultIdsText, draftChanged, flattenText, isInverted, parseIds, quarterTurn, readCells, readView,
+  removeCell, volumeColorOf, withInvertZ, writeCells, writeView,
 } from './alignment.js';
 import {
   OFFSET_MAX_UM, blankGrid, closedGap, readGrids, resampleGrid, sameGrids, withGrid, withOffset,
@@ -104,6 +105,9 @@ export class AlignmentPanel {
     this.source = null;        // the volume the boxes show
     this.view = null;
     this.cells = readCells(storage);
+    this.viewOptions = readView(storage); // the view's switches, kept in this browser (2.147.0)
+    this.legendRows = new Map();          // source -> its row in the volumes-in-view table
+    this.prefilled = '';                  // what the add row's ID box was filled with
     this.states = [];
     this.saving = false;
   }
@@ -149,6 +153,11 @@ export class AlignmentPanel {
     return this._list().find((v) => v.name === source) || null;
   }
 
+  /** `source`'s color: its place among the volumes an admin may align, the same everywhere. */
+  colorOf(source) {
+    return volumeColorOf(this._list().map((v) => v.name), source);
+  }
+
   /** `source`'s Flatten in words, with the angle a tilt turns it. */
   _flattenWords(source, way) {
     return flattenText(way, this._volume(source)?.ipl_tilt_deg);
@@ -183,8 +192,10 @@ export class AlignmentPanel {
   /** The section's contents, built once. */
   build() {
     const d = this.doc;
-    this.picker = el(d, 'select', { id: 'align-volume', 'aria-label': 'Volume to place',
-      onchange: (e) => this.choose(e.target.value) });
+    // The volumes, each a button in its color: the one in the boxes filled with it.
+    this.picker = el(d, 'div', { id: 'align-volume', class: 'align-volumes', role: 'radiogroup',
+      'aria-label': 'Volume to place' });
+    this.editingLine = el(d, 'p', { class: 'align-editing', id: 'align-editing', role: 'status' });
     this.savedLine = el(d, 'p', { class: 'settings-text align-saved' });
     this.boxes = {};
     const head = el(d, 'tr', {}, [el(d, 'th'), ...AXES.map((a) => el(d, 'th', { text: a }))]);
@@ -229,11 +240,13 @@ export class AlignmentPanel {
       placeholder: 'Why, for the history (kept with the placement)', class: 'align-note',
       onchange: () => this._typed() });
     this.problem = el(d, 'p', { class: 'settings-text align-problem', role: 'alert', hidden: true });
-    this.saveButton = el(d, 'button', { type: 'button', id: 'align-save', text: 'Save for everyone',
-      title: 'Keep this placement on the server: everyone who opens the volume starts with it, at once',
+    // Save and Discard name the volume they act on (2.147.0, the user's request for deliberate buttons):
+    // only the edited volume's changes are kept or thrown away, the other volumes' drafts stay.
+    this.saveButton = el(d, 'button', { type: 'button', id: 'align-save', class: 'align-save', text: 'Save',
       onclick: () => this.save() });
-    this.revertButton = el(d, 'button', { type: 'button', id: 'align-revert', text: 'Revert',
-      title: 'Put the boxes and Flatten back to what everyone sees now', onclick: () => this.revert() });
+    this.revertButton = el(d, 'button', { type: 'button', id: 'align-revert', class: 'align-discard',
+      text: 'Discard changes', onclick: () => this.revert() });
+    this.otherDrafts = el(d, 'p', { class: 'settings-text align-other-drafts', id: 'align-other-drafts', hidden: true });
     this.ownButton = el(d, 'button', { type: 'button', id: 'align-own', text: 'Its own frame',
       title: 'Empty the boxes: the volume drawn where Viking (or its source) puts it. Save makes that everyone’s',
       onclick: () => this._apply(null) });
@@ -245,26 +258,48 @@ export class AlignmentPanel {
     ]);
 
     // The view: cells from any volume, added by volume and ID.
-    this.cellVolume = el(d, 'select', { id: 'align-cell-volume', 'aria-label': 'Volume of the cells to add' });
+    this.cellVolume = el(d, 'select', { id: 'align-cell-volume', 'aria-label': 'Volume of the cells to add',
+      onchange: () => this._prefill({ force: true }) });
     this.cellIds = el(d, 'input', { type: 'text', id: 'align-cell-ids', placeholder: 'IDs, e.g. 943, 410',
       'aria-label': 'Structure IDs to add', class: 'align-ids',
       onkeydown: (e) => { if (e.key === 'Enter') this.addTyped(); } });
     this.addButton = el(d, 'button', { type: 'button', id: 'align-add', text: 'Add',
       title: `Add these cells of that volume to the view (at most ${MAX_CELLS} cells)`, onclick: () => this.addTyped() });
     this.chips = el(d, 'div', { class: 'align-cells', id: 'align-cells' });
-    this.axes = el(d, 'input', { type: 'checkbox', id: 'align-axes', checked: true,
-      onchange: (e) => this.view?.setAxes(e.target.checked) });
+    const kept = this.viewOptions;
+    const toggle = (id, on, set) => el(d, 'input', { type: 'checkbox', id, checked: on,
+      onchange: (e) => { set(e.target.checked); this._keepView(); } });
+    this.axes = toggle('align-axes', kept.axes, (on) => { this.viewOptions.axes = on; this.view?.setAxes(on); });
+    this.ortho = toggle('align-ortho', kept.ortho, (on) => { this.viewOptions.ortho = on; this.view?.setOrthographic(on); });
+    this.boundsBox = toggle('align-bounds', kept.bounds, (on) => { this.viewOptions.bounds = on; this.view?.setBounds(on); });
+    this.fade = toggle('align-fade', kept.fade, (on) => { this.viewOptions.fade = on; this.view?.setFade(on); });
+    this.spread = toggle('align-spread', kept.spread, (on) => { this.viewOptions.spread = on; this.view?.setSpread(on); });
+    this.cubeChoice = el(d, 'select', { id: 'align-cubes', 'aria-label': 'View cube',
+      onchange: (e) => { this.viewOptions.cubes = e.target.value; this.view?.setCubes(e.target.value); this._keepView(); } },
+    [['off', 'Off'], ['edited', 'Edited volume'], ['each', 'Each volume']].map(([value, text]) =>
+      el(d, 'option', { value, text })));
+    this.cubeChoice.value = kept.cubes;
+    this.legend = el(d, 'table', { class: 'settings-table align-legend', id: 'align-legend' });
+    this.showAllButton = el(d, 'button', { type: 'button', id: 'align-show-all', text: 'Show all',
+      title: 'Every volume in view shown again, each at its opacity', onclick: () => { this.view?.showAll(); this._keepView(); } });
     this.sheets = el(d, 'input', { type: 'checkbox', id: 'align-sheets',
       onchange: (e) => this.view?.setSheets(e.target.checked) });
     this.preview = el(d, 'input', { type: 'checkbox', id: 'align-flat-preview',
       onchange: (e) => this.view?.setPreview(e.target.checked) });
     this.handles = el(d, 'input', { type: 'checkbox', id: 'align-grid-handles', checked: true,
       onchange: (e) => this.view?.setHandles?.(e.target.checked) });
+
+    this.defaultsButton = el(d, 'button', { type: 'button', id: 'align-defaults', text: 'Default cells',
+      title: 'Add each volume’s most complete cells, the three with the most annotations (Viking’s volumes; '
+        + `webKnossos’s have none), those not in view yet, up to ${MAX_CELLS} in all`,
+      onclick: () => this.addDefaults() });
     this.canvas = el(d, 'div', { class: 'align-canvas', id: 'align-canvas' });
     this.viewNote = el(d, 'p', { class: 'settings-text muted', id: 'align-view-note' });
 
-    const edit = el(d, 'div', { class: 'align-edit' }, [
-      el(d, 'div', { class: 'row' }, [el(d, 'label', { for: 'align-volume', text: 'Volume' }), this.picker]),
+    this.edit = el(d, 'div', { class: 'align-edit' }, [
+      el(d, 'div', { class: 'row align-volume-row' }, [el(d, 'span', { class: 'settings-text', text: 'Volume' }),
+        this.picker]),
+      this.editingLine,
       this.savedLine,
       el(d, 'table', { class: 'align-boxes' }, [el(d, 'thead', {}, head), el(d, 'tbody', {}, rows)]),
       el(d, 'div', { class: 'row align-turns' }, [el(d, 'span', { class: 'settings-text', text: 'Quarter turn' }), ...turns]),
@@ -288,17 +323,37 @@ export class AlignmentPanel {
       el(d, 'div', { class: 'row' }, [this.note]),
       this.problem,
       el(d, 'div', { class: 'row settings-actions' }, [this.saveButton, this.revertButton, this.ownButton]),
+      this.otherDrafts,
       this.status,
       el(d, 'div', { class: 'settings-scroll' }, table),
     ]);
+    const edit = this.edit;
     const view = el(d, 'div', { class: 'align-view' }, [
-      el(d, 'div', { class: 'row' }, [this.cellVolume, this.cellIds, this.addButton]),
+      el(d, 'div', { class: 'row' }, [this.cellVolume, this.cellIds, this.addButton, this.defaultsButton]),
       this.chips,
-      el(d, 'div', { class: 'row' }, [
+      el(d, 'div', { class: 'row align-view-row' }, [
         el(d, 'button', { type: 'button', text: 'Reset view', onclick: () => this.view?.resetView() }),
-        el(d, 'label', { class: 'check' }, [this.axes, ' Axes']),
+        el(d, 'label', { class: 'check', title: 'An orthographic camera: no perspective, so sizes and depths read the '
+          + 'same near and far, as in a section' }, [this.ortho, ' Orthographic']),
+        el(d, 'label', { class: 'check', title: 'The shared frame’s X, Y and Z at its origin, and each volume’s own '
+          + 'from its cells’ middle, in its color: they turn, scale and mirror with its placement' }, [this.axes, ' Axes']),
+        el(d, 'label', { class: 'check', title: 'The cubes in the corner: the edited volume’s axes, or one for each '
+          + 'volume shown, each outlined in its color. Double-click a face to look down that volume’s axis, drag a '
+          + 'cube to turn the view, the house resets it; click a cube’s name to edit that volume' },
+        ['View cube ', this.cubeChoice]),
+        el(d, 'label', { class: 'check', title: 'Each volume’s extent as a box in its color: every annotation of a '
+          + 'Viking volume (Viking’s stored positions), or the box of its cells for any other. Placed with the volume; '
+          + 'not drawn while Flatten (preview) lays it flat' }, [this.boundsBox, ' Bounds']),
         el(d, 'label', { class: 'check', title: 'Each volume’s INL and GCL boundary sheets, in its color (the INL '
-          + 'the stronger), drawn as its cells are' }, [this.sheets, ' IPL sheets']),
+          + 'the stronger), drawn as its cells are. A volume with no boundary markers shows its Bounds box instead' },
+        [this.sheets, ' IPL sheets']),
+      ]),
+      el(d, 'div', { class: 'row align-view-row' }, [
+        this.showAllButton,
+        el(d, 'label', { class: 'check', title: 'The volumes not in the boxes drawn faint, so the one being edited '
+          + 'stands out' }, [this.fade, ' Fade others']),
+        el(d, 'label', { class: 'check', title: 'Each volume shown drawn beside the others in a row along X, so their '
+          + 'depths compare side by side. Display only: Move is unchanged and nothing is saved' }, [this.spread, ' Side by side']),
         el(d, 'label', { class: 'check', title: 'Draw each volume laid flat as its Flatten says, the draft included '
           + '(Off: as it is); the server lays it flat, nothing is built again' }, [this.preview, ' Flatten (preview)']),
         el(d, 'label', { class: 'check', title: 'The grid’s control points on the volume in the boxes, while Flatten '
@@ -306,6 +361,7 @@ export class AlignmentPanel {
         [this.handles, ' Grid handles']),
       ]),
       this.canvas,
+      this.legend,
       this.viewNote,
     ]);
     this.root = el(d, 'div', { class: 'align-layout' }, [edit, view]);
@@ -324,11 +380,16 @@ export class AlignmentPanel {
     const list = this._list();
     const option = (v) => el(this.doc, 'option', { value: v.name, text: v.display_name || v.name });
     const chosen = this.source && list.some((v) => v.name === this.source) ? this.source : list[0]?.name ?? null;
-    this.picker.replaceChildren(...list.map(option));
+    this.picker.replaceChildren(...list.map((v) => el(this.doc, 'button', {
+      type: 'button', class: 'align-volume-button', role: 'radio', 'data-source': v.name,
+      style: `--volume-color:${this.colorOf(v.name)}`, title: `Place ${v.display_name || v.name} in the boxes`,
+      onclick: () => this.choose(v.name, { person: true }),
+    }, [el(this.doc, 'span', { class: 'align-swatch' }), v.display_name || v.name])));
     const adding = this.cellVolume.value;
     this.cellVolume.replaceChildren(...list.map(option));
     if (adding && list.some((v) => v.name === adding)) this.cellVolume.value = adding;
     else if (chosen) this.cellVolume.value = chosen;
+    this._prefill();
     // A draft that now matches what is saved is no draft.
     for (const [source, draft] of [...this.drafts]) {
       if (!draftChanged(this.saved(source), draft)) this.drafts.delete(source);
@@ -348,14 +409,56 @@ export class AlignmentPanel {
     else this._draw();
   }
 
-  /** Show `source` in the boxes, its grid's handles on the view. */
-  choose(source) {
+  /**
+   * Show `source` in the boxes, its grid's handles on the view.  Chosen by a person (`person`: its
+   * button, its row or a click on its cells) with none of its cells in view, its default cells
+   * are added, so there is something of it to place.
+   */
+  choose(source, { person = false } = {}) {
+    const moved = source !== this.source;
     this.source = source;
-    if (this.picker && this.picker.value !== source) this.picker.value = source;
     if (this.point && this.point.source !== source) this.point = null;
     this.view?.setEditing?.(source);
     this.view?.choose?.(this.point);
+    if (person && source && !this.cells.some((c) => c.source === source)) {
+      const added = defaultCells(this.cells, [source]);
+      if (added.length) this._addCells(added, `${this._name(source)}’s most complete cells`);
+    }
+    if (person && source && this.cellVolume && [...this.cellVolume.options].some((o) => o.value === source)) {
+      this.cellVolume.value = source;
+      this._prefill({ force: true });
+    }
     this._draw();
+    if (moved && person) this._flash();
+  }
+
+  /** The boxes flash in the chosen volume's color, so the numbers read as that volume's. */
+  _flash() {
+    const edit = this.edit;
+    if (!edit) return;
+    edit.classList.remove('align-flash');
+    void edit.offsetWidth; // restart the animation
+    edit.classList.add('align-flash');
+  }
+
+  /**
+   * The volume in the boxes in its color: its button pressed, the edit side outlined, the
+   * line above the boxes naming it.
+   */
+  _drawChosen() {
+    const color = this.source ? this.colorOf(this.source) : null;
+    for (const button of this.picker?.children ?? []) {
+      const on = button.dataset.source === this.source;
+      button.classList.toggle('chosen', on);
+      button.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+    if (color) this.edit?.style.setProperty('--volume-color', color);
+    else this.edit?.style.removeProperty('--volume-color');
+    const d = this.doc;
+    this.editingLine.replaceChildren(...(this.source ? [
+      el(d, 'span', { class: 'align-swatch' }), 'Editing ', el(d, 'strong', { text: this._name(this.source) }),
+      this._changed(this.source) ? el(d, 'span', { class: 'align-draft-tag', text: 'draft' }) : null,
+    ].filter(Boolean) : ['No volume to place.']));
   }
 
   _draw() {
@@ -385,12 +488,45 @@ export class AlignmentPanel {
     this._drawGrid();
     this.saveButton.disabled = !this.source || !changed || this.saving;
     this.revertButton.disabled = !changed;
+    this._drawActions(changed);
     this.ownButton.disabled = !this.source || !p;
     this.middle.disabled = !this.source || !this.view?.middleOf(this.source);
     this.problem.hidden = true;
+    this._drawChosen();
     this._drawTable();
     this._drawChips();
+    this._drawLegend();
     this.onChange?.();
+  }
+
+  /**
+   * Save and Discard named for the edited volume, in its color, saying what each does; and the other
+   * volumes whose changes are not saved yet, each a button that edits it.
+   */
+  _drawActions(changed) {
+    const d = this.doc;
+    const name = this.source ? this._name(this.source) : '';
+    this.saveButton.textContent = this.source ? `Save for Volume ${name}` : 'Save';
+    this.saveButton.title = !this.source ? 'No volume to save'
+      : changed ? `Keep ${name}’s changes (its placement, Flatten IPL and grid) on the server: everyone who `
+        + `opens ${name} starts with them, at once. The other volumes’ unsaved changes are not saved`
+        : `${name} has no unsaved changes`;
+    this.revertButton.title = changed
+      ? `Throw away ${name}’s unsaved changes: its boxes, Flatten IPL and grid go back to what everyone sees now. `
+        + 'The other volumes’ changes stay'
+      : `${name} has no unsaved changes`;
+    const others = this._list().filter((v) => v.name !== this.source && this._changed(v.name));
+    this.otherDrafts.hidden = !others.length;
+    this.otherDrafts.replaceChildren(...(others.length ? [
+      others.length === 1 ? 'Also not saved: ' : 'Also not saved, each kept until you save or discard it: ',
+      ...others.flatMap((v, i) => {
+        const b = el(d, 'button', { type: 'button', class: 'align-volume-link', title: `Edit ${this._name(v.name)}: `
+          + 'its unsaved changes are kept', onclick: () => this.choose(v.name, { person: true }) },
+        [el(d, 'span', { class: 'align-swatch' }), this._name(v.name)]);
+        b.style.setProperty('--volume-color', this.colorOf(v.name));
+        return i ? [', ', b] : [b];
+      }),
+    ] : []));
   }
 
   /** The Flatten choice as `way` sets it: greyed, with the reason, where the volume has no markers. */
@@ -418,11 +554,11 @@ export class AlignmentPanel {
       const savedWay = this.savedFlatten(v.name);
       const flat = (w, grids) => (v.has_boundary ? ` · Flatten ${this._flattenWords(v.name, w)}`
         + (w && grids[w] ? ` · grid ${gridText(grids[w])}` : '') : '');
-      const color = this.view?.colorOf(v.name);
+      const color = this.colorOf(v.name);
       const row = el(d, 'tr', {
         class: [v.name === this.source ? 'selected' : '', changed ? 'settings-changed' : ''].filter(Boolean).join(' ') || null,
         'data-source': v.name, title: `Place ${v.display_name || v.name} in the boxes`,
-        onclick: () => this.choose(v.name),
+        onclick: () => this.choose(v.name, { person: true }),
       }, [
         el(d, 'td', {}, [color ? el(d, 'span', { class: 'align-swatch', style: `background:${color}` }) : null,
           v.display_name || v.name]),
@@ -541,7 +677,17 @@ export class AlignmentPanel {
         hasBoundary: (source) => !!this._volume(source)?.has_boundary,
         onPick: (point) => { this.point = point; this._drawGrid(); },
         onGridDrag: (source, grid, done) => this._setGrid(source, grid, { drawn: true, quiet: !done }),
+        colorFor: (source) => this.colorOf(source),
+        nameFor: (source) => this._name(source),
+        onVolume: (source) => this.choose(source, { person: true }),
+        view: this.viewOptions,
       });
+      // Opened for the first time in this browser: the most complete cells of every volume that has
+      // them (three each, 24 for Viking's eight), so there is something to line up at once.
+      if (!this.cells.length && this.storage?.getItem?.(CELLS_KEY) == null) {
+        const added = defaultCells([], this._list().map((v) => v.name));
+        if (added.length) this._addCells(added, 'the most complete cells of each volume', { show: false });
+      }
       for (const v of this._list()) {
         this.view?.setPlacement(v.name, this.draft(v.name));
         this.view?.setFlatten?.(v.name, this.flattenDraft(v.name));
@@ -556,6 +702,36 @@ export class AlignmentPanel {
       this.viewNote.textContent = this.view || !open ? `Surfaces at the Fast render speed, one color per volume; `
         + 'the cells are kept in this browser.' : 'This browser cannot draw the view.';
     }
+  }
+
+  /**
+   * Add `cells` (`[{ source, id }]`, alignment.js defaultCells') to the view and the kept list,
+   * saying so as `what`.
+   */
+  _addCells(cells, what, { show = true } = {}) {
+    const before = this.cells.length;
+    for (const c of cells) this.cells = addCells(this.cells, c.source, [c.id]).cells;
+    writeCells(this.storage, this.cells);
+    const n = this.cells.length - before;
+    if (!n) return;
+    this.status.textContent = `Added ${what}: ${cells.slice(0, n).map((c) => `c${c.id}`).join(', ')}.`;
+    if (show) this.view?.show(this.cells);
+    this._drawChips();
+    this._prefill();
+  }
+
+  /** Default cells: every volume's not yet in view, up to MAX_CELLS in all. */
+  addDefaults() {
+    const added = defaultCells(this.cells, this._list().map((v) => v.name));
+    if (!added.length) {
+      // All in view says so first: since 2.147.0 the first visit adds all 24, which also fills the view.
+      const missing = this._list().some((v) => (DEFAULT_CELLS[v.name] || [])
+        .some((id) => !this.cells.some((c) => c.source === v.name && c.id === id)));
+      this.status.textContent = !missing ? 'Every volume’s default cells (its most complete) are in view already.'
+        : `The view holds ${MAX_CELLS} cells: remove some to add the other default cells.`;
+      return;
+    }
+    this._addCells(added, 'the default cells');
   }
 
   /** Add the typed IDs of the volume beside them. */
@@ -576,8 +752,10 @@ export class AlignmentPanel {
       bad.length ? `not IDs: ${bad.join(', ')}` : ''].filter(Boolean);
     this.status.textContent = `${said.join('; ')}.`.replace(/^./, (c) => c.toUpperCase());
     this.cellIds.value = '';
+    this.prefilled = '';
     this.view?.show(this.cells);
     this._drawChips();
+    this._prefill();
   }
 
   remove(source, id) {
@@ -585,6 +763,91 @@ export class AlignmentPanel {
     writeCells(this.storage, this.cells);
     this.view?.show(this.cells);
     this._draw();
+    this._prefill();
+  }
+
+  /**
+   * The add row's ID box filled with its volume's most complete cells not in view yet, so Add
+   * loads them; left alone once a person has typed in it (`force`: the volume was just chosen).
+   */
+  _prefill({ force = false } = {}) {
+    if (!this.cellIds || !this.cellVolume) return;
+    const typed = this.cellIds.value.trim();
+    if (!force && typed && typed !== this.prefilled) return;
+    const text = defaultIdsText(this.cells, this.cellVolume.value);
+    this.cellIds.value = text;
+    this.prefilled = text;
+    this.cellIds.title = text ? `${this._name(this.cellVolume.value)}’s most complete cells not in view: `
+      + text.split(', ').map((id) => `c${id} (${defaultCellNote(this.cellVolume.value, Number(id))})`).join('; ')
+      : '';
+  }
+
+  /** The view's switches and each volume's shown and opacity kept in this browser. */
+  _keepView() {
+    if (this.view?.viewState) this.viewOptions = this.view.viewState();
+    writeView(this.storage, this.viewOptions);
+  }
+
+  /**
+   * The volumes in view, a row each: its name (a click edits it), Show, Only, Opacity, Frame, its
+   * cells and what its box is drawn from.  Rows are made again only when the volumes change, so a
+   * slider being dragged is never replaced.
+   */
+  _drawLegend() {
+    const d = this.doc;
+    if (!this.legend) return;
+    const sources = [...new Set(this.cells.map((c) => c.source))];
+    const same = sources.length === this.legendRows.size && sources.every((s) => this.legendRows.has(s));
+    if (!same) {
+      this.legendRows.clear();
+      const head = el(d, 'thead', {}, el(d, 'tr', {}, ['Volume in view', 'Show', 'Opacity', '', 'Cells', 'Bounds']
+        .map((t) => el(d, 'th', { text: t }))));
+      const body = el(d, 'tbody');
+      for (const source of sources) {
+        const name = this._name(source);
+        const row = { source };
+        row.name = el(d, 'button', { type: 'button', class: 'align-legend-name', title: `Edit ${name}: put it in the boxes`,
+          onclick: () => this.choose(source, { person: true }) }, [el(d, 'span', { class: 'align-swatch' }), name]);
+        row.show = el(d, 'input', { type: 'checkbox', 'aria-label': `Show ${name}`,
+          onchange: (e) => { this.view?.setVolumeShown(source, e.target.checked); this._keepView(); } });
+        row.opacity = el(d, 'input', { type: 'range', min: '0.05', max: '1', step: '0.05', 'aria-label': `Opacity of ${name}`,
+          oninput: (e) => this.view?.setVolumeOpacity(source, e.target.value),
+          onchange: () => this._keepView() });
+        row.only = el(d, 'button', { type: 'button', text: 'Only', title: `Show ${name} alone; again: every volume`,
+          onclick: () => { this.view?.solo(source); this._keepView(); } });
+        row.frame = el(d, 'button', { type: 'button', text: 'Frame', title: `Turn and zoom the view onto ${name}’s cells`,
+          onclick: () => this.view?.frameVolume(source) });
+        row.cells = el(d, 'td');
+        row.bounds = el(d, 'td', { class: 'muted' });
+        row.tr = el(d, 'tr', { 'data-source': source }, [
+          el(d, 'td', {}, row.name), el(d, 'td', {}, row.show), el(d, 'td', {}, row.opacity),
+          el(d, 'td', { class: 'align-legend-buttons' }, [row.only, row.frame]), row.cells, row.bounds]);
+        this.legendRows.set(source, row);
+        body.append(row.tr);
+      }
+      this.legend.replaceChildren(...(sources.length ? [head, body] : []));
+    }
+    for (const row of this.legendRows.values()) {
+      const { source } = row;
+      const color = this.colorOf(source) || this.view?.colorOf(source) || '';
+      row.tr.style.setProperty('--volume-color', color);
+      row.tr.classList.toggle('chosen', source === this.source);
+      const shown = !this.view?.hidden?.has(source);
+      row.show.checked = shown;
+      row.tr.classList.toggle('hidden-volume', !shown);
+      const own = this.view?.opacity?.[source] ?? this.viewOptions.opacity?.[source] ?? 1;
+      if (d.activeElement !== row.opacity) row.opacity.value = String(own);
+      row.opacity.title = `Drawn at ${Math.round(Number(own) * 100)}%`;
+      const mine = this.states.filter((st) => st.source === source);
+      const drawn = mine.filter((st) => st.state === 'drawn').length;
+      row.cells.textContent = mine.length ? `${drawn} of ${mine.length} drawn` : '';
+      const box = this.view?.boundsOf?.(source);
+      row.bounds.textContent = !box ? '' : box.from === 'annotations'
+        ? `${Number(box.n).toLocaleString('en-US')} annotations` : 'its cells';
+      row.bounds.title = !box ? '' : box.from === 'annotations'
+        ? 'The box every annotation of the volume lies in, from Viking’s stored positions'
+        : 'The box of its cells in view: the server has no extent for this volume';
+    }
   }
 
   _drawChips() {
@@ -592,9 +855,10 @@ export class AlignmentPanel {
     if (!this.chips) return;
     this.chips.replaceChildren(...this.cells.map((c) => {
       const state = this.states.find((s) => s.source === c.source && s.id === c.id);
-      const color = this.view?.colorOf(c.source);
+      const color = this.colorOf(c.source) || this.view?.colorOf(c.source);
       return el(d, 'span', { class: `align-cell ${state?.state || ''}`.trim(), 'data-source': c.source, 'data-id': c.id,
-        title: `${this._name(c.source)} c${c.id}${state?.message ? `: ${state.message}` : ''}` }, [
+        title: `${this._name(c.source)} c${c.id}${defaultCellNote(c.source, c.id) ? ` (${defaultCellNote(c.source, c.id)})` : ''}`
+          + `${state?.message ? `: ${state.message}` : ''}` }, [
         color ? el(d, 'span', { class: 'align-swatch', style: `background:${color}` }) : null,
         `c${c.id}`,
         state?.state === 'loading' ? ' …' : state?.state === 'failed' ? ' ⚠' : '',

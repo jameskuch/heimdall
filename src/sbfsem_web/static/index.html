@@ -931,10 +931,13 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
       </div>
 
       <div class="view" id="view-settings">
-        <!-- Every section folds to its title (2.86.0); these fold or open them all (2.90.0). -->
+        <!-- Every section folds to its title (2.86.0); these fold or open them all (2.90.0), and put
+             back the layout a person arranged with the sections' grips (2.147.0). -->
         <div class="cards-actions">
           <button type="button" id="settings-fold-all">Fold all</button>
           <button type="button" id="settings-open-all">Open all</button>
+          <button type="button" id="settings-reset-layout"
+            title="Put every section back where it was at first, as tall as it is, the columns as wide as they were">Reset layout</button>
         </div>
         <div id="settings-panel" class="cards settings-panel"></div>
       </div>

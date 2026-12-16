@@ -439,7 +439,10 @@ export class ViewCube {
     const { signal } = this._abort;
     const at = (e) => {
       const r = stage.getBoundingClientRect();
-      return [e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)];
+      // A cube drawn scaled (Volume alignment's cube for each volume, 2.147.0) is hit in its own
+      // pixels: the pointer's offset divided by the scale it is drawn at (1 for the 3D render's).
+      const k = stage.offsetWidth ? r.width / stage.offsetWidth : 1;
+      return [(e.clientX - (r.left + r.width / 2)) / k, (e.clientY - (r.top + r.height / 2)) / k];
     };
     stage.addEventListener('pointermove', (e) => {
       this._pointer = at(e);

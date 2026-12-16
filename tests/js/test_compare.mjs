@@ -345,7 +345,7 @@ for (const name of ['compare.js', 'comparelayers.js', 'api.js', 'jobcard.js', 'l
   'renderconflicts.js', 'renderfallback.js', 'conflictpanel.js', 'viewcube.js', 'settings.js', 'celllist.js', 'damaged.js',
   'drawer.js', 'layout.js',
   'registrations.js', 'pivot.js', 'renderpanel.js', 'errorpaint.js', 'errorlook.js', 'comparesettings.js',
-  'comparefile.js', 'placement.js', 'alignpanel.js', 'alignment.js', 'flatgrid.js']) {
+  'comparefile.js', 'placement.js', 'alignpanel.js', 'alignment.js', 'flatgrid.js', 'settingslayout.js']) {
   let text = fs.readFileSync(path.join(jsDir, name), 'utf8');
   text = text.replace("'./render3d.js'", "'./render3d_stub.js'");
   fs.writeFileSync(path.join(tmp, name), text);

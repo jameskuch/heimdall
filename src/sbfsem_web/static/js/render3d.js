@@ -2703,6 +2703,32 @@ export class Renderer3D {
   }
 
   /**
+   * Frame one volume as Reset view frames them all: its shown surfaces and skeletons where its
+   * placement draws them, or, with none, its shown lines and context (Settings → Volume
+   * alignment's Frame, 2.147.0).  False when nothing of it is shown.
+   */
+  frameSource(source) {
+    const box = new THREE.Box3();
+    const add = (maps) => {
+      for (const map of maps) {
+        for (const object of map.values()) {
+          if (object.userData.source !== source || !object.visible) continue;
+          object.updateMatrixWorld(true);
+          box.union(new THREE.Box3().setFromObject(object));
+        }
+      }
+    };
+    add([this.meshes, this.skeletons]);
+    if (box.isEmpty()) add([this.lines, ...(this.context ? [this.context] : [])]);
+    if (box.isEmpty()) return false;
+    const kept = this.bounds.clone();
+    this.bounds.copy(box);
+    this.resetView();
+    this.bounds.copy(kept);
+    return true;
+  }
+
+  /**
    * Whether a cell shows anything: a shown layer of it (of those `seesAnything`
    * judges) with something in it.  A cell whose build made no surface may be
    * drawn as its rings, nodes or skeleton, which the scene's bounds then hold

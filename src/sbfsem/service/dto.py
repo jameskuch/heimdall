@@ -145,6 +145,20 @@ class VolumeFactsDTO(BaseModel):
     damaged_note: str = ""
 
 
+class VolumeExtentDTO(BaseModel):
+    """``GET /api/volumes/{source}/extent``: the box every annotation of a Viking
+    volume lies in, in its own µm (as its cells are drawn, before any placement),
+    from Viking's stored coordinates: Settings → Volume alignment's Bounds."""
+
+    name: str
+    min_um: list[float]
+    max_um: list[float]
+    n_annotations: int
+    #: Always ``stored``: Viking's ``VolumeX``/``VolumeY``/``Z``, which a stos
+    #: edit leaves behind the live registration by a few µm.
+    positions: str = "stored"
+
+
 class SynapseTypeCountDTO(BaseModel):
     local_name: str
     viking_name: str

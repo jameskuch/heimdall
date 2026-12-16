@@ -8,7 +8,7 @@
 // (Move, Turn, Scale along X, Y and Z) about an anchor.  Display only: no mesh is built again and
 // every measurement stays in the volume's own µm.
 
-import { IDENTITY, linearMatrix, normalizePlacement, samePlacement } from './placement.js';
+import { IDENTITY, linearMatrix, normalizePlacement, rotationMatrix, samePlacement } from './placement.js';
 
 /** Where this browser keeps the bare-bones view's cells: `[{ source, id }]`. */
 export const CELLS_KEY = 'sbfsem:alignment-cells';
@@ -17,17 +17,155 @@ export const CELLS_KEY = 'sbfsem:alignment-cells';
 export const MAX_CELLS = 24;
 
 /**
- * One color per volume in the bare-bones view, in the order volumes first appear in it: distinct
- * on the light and the dark background.
+ * One color per volume: its place in the list of volumes a site admin may align, so a volume has
+ * the same color in the picker, its button, the table, its cells and sheets on the view, its axes
+ * and the cube, whether or not any of its cells is in view.  Distinct on the light and the dark
+ * background; twelve before one comes round again.
  */
 export const VOLUME_COLORS = Object.freeze([
   '#2f6fed', '#e0702b', '#2a9d5c', '#c2338a', '#8a5cd6', '#b8901c', '#1f9bb5', '#d04545',
+  '#6f8f1f', '#e0559a', '#56708f', '#a0522d',
 ]);
 
-/** A volume's color: its place among the volumes in view. */
+/** A volume's color: its place among the volumes (`volumeColorOf` for one named). */
 export function volumeColor(index) {
   const n = VOLUME_COLORS.length;
   return VOLUME_COLORS[((Math.trunc(index) % n) + n) % n];
+}
+
+/** The color of `source` among `names` (the alignable volumes' names, in order), or null. */
+export function volumeColorOf(names, source) {
+  const index = (names || []).indexOf(source);
+  return index < 0 ? null : volumeColor(index);
+}
+
+/**
+ * Cells the bare-bones view starts with, per volume (its API name): each volume's most complete
+ * cells, those with the most annotations of their own (Viking's Locations of the cell, not its
+ * child structures), counted on 2026-12-16 with one OData query a volume
+ * (`Structures?$filter=TypeID eq 1&$expand=Locations($count=true;$top=0)`).  Three a volume,
+ * labeled ones first where the counts are close; the first is the one a first open adds.  Skipped:
+ * cells labeled as sparsely annotated or waiting for children.  A volume not named here
+ * (webKnossos's) starts with none.  `DEFAULT_CELL_NOTES` holds each one's label and count.
+ */
+export const DEFAULT_CELLS = Object.freeze({
+  NeitzInferiorMonkey: Object.freeze([10912, 2974, 322]),
+  NeitzNasalMonkey: Object.freeze([8, 12868, 11345]),
+  NeitzTemporalMonkey: Object.freeze([121, 2775, 103]),
+  NeitzCped: Object.freeze([4115, 4010, 5214]),
+  RC1: Object.freeze([606, 8575, 3679]),
+  RC2: Object.freeze([74420, 6171, 1606]),
+  RPC1: Object.freeze([2628, 1161, 265]),
+  RPC2: Object.freeze([2, 9, 782]),
+});
+
+/** Each default cell's label in Viking and its annotations, as counted on 2026-12-16. */
+export const DEFAULT_CELL_NOTES = Object.freeze({
+  NeitzInferiorMonkey: { 10912: ['rmGC (SSP)', 10951], 2974: ['Stellate Varicose AC', 10317], 322: ['btRGC', 8303] },
+  NeitzNasalMonkey: { 8: ['SSP', 6233], 12868: ['no label', 4052], 11345: ['no label', 3933] },
+  NeitzTemporalMonkey: { 121: ['ON parasol GC', 10269], 2775: ['SSP A1', 11178], 103: ['Broad thorny GC', 34368] },
+  NeitzCped: { 4115: ['H2', 10605], 4010: ['H2', 8983], 5214: ['IRW', 7010] },
+  RC1: { 606: ['GC ON', 8273], 8575: ['GC', 6240], 3679: ['GAC Aii', 4837] },
+  RC2: { 74420: ['GC?', 10518], 6171: ['GAC Aii', 6467], 1606: ['GC ON/OFF', 6013] },
+  RPC1: { 2628: ['MC', 4029], 1161: ['HC', 3746], 265: ['GAC Aii', 3651] },
+  RPC2: { 2: ['GAC Aii', 3168], 9: ['GAC Aii', 2554], 782: ['HC', 1626] },
+});
+
+/** "c606, GC ON, 8,273 annotations" for a default cell, or "" for any other. */
+export function defaultCellNote(source, id) {
+  const note = DEFAULT_CELL_NOTES[source]?.[id];
+  return note ? `${note[0]}, ${note[1].toLocaleString('en-US')} annotations` : '';
+}
+
+/**
+ * What the add row's ID box is filled with when `source` is chosen there: its default cells not
+ * in view yet (`cells`), as "606, 8575, 3679", or "" when it has none left.
+ */
+export function defaultIdsText(cells, source) {
+  const have = new Set(cleanCells(cells).filter((c) => c.source === source).map((c) => c.id));
+  return (DEFAULT_CELLS[source] ?? []).filter((id) => !have.has(id)).join(', ');
+}
+
+/**
+ * The default cells of `sources` that `cells` lacks, as `[{ source, id }]`: every default (`first`
+ * false) or only each volume's first, and only for a volume none of whose cells is in `cells`
+ * when `empty` is set.  Never past MAX_CELLS with what is there.
+ */
+export function defaultCells(cells, sources, { first = false, empty = false } = {}) {
+  const have = cleanCells(cells);
+  const out = [];
+  for (const source of sources || []) {
+    const ids = DEFAULT_CELLS[source];
+    if (!ids) continue;
+    if (empty && have.some((c) => c.source === source)) continue;
+    for (const id of first ? ids.slice(0, 1) : ids) {
+      if (have.length + out.length >= MAX_CELLS) return out;
+      if (!have.some((c) => c.source === source && c.id === id)) out.push({ source, id });
+    }
+  }
+  return out;
+}
+
+/**
+ * How the view cube shows a volume's own axes under its placement `p` (placement.js's): the cube is
+ * drawn in a frame `rotation` (rows: the world's components of the cube's X, Y and Z columns) turns
+ * into the world, and `flip` says the volume is mirrored, so the cube's +Z is the volume's −Z, as
+ * the 3D render's Flip Z labels it.  A scale's size is no turn and is left out; an odd count of
+ * negative scales is one mirror (along Z), an even count a half turn.
+ */
+export function cubeFrame(p) {
+  const placement = normalizePlacement(p) || IDENTITY;
+  const r = rotationMatrix(placement.r);
+  const s = placement.s.map((v) => (v < 0 ? -1 : 1));
+  const flip = s[0] * s[1] * s[2] < 0;
+  // R · diag(s) = (R · diag(d)) · diag(1, 1, −1) with d = (s0, s1, −s2) when mirrored: a rotation.
+  const d = flip ? [s[0], s[1], -s[2]] : s;
+  return { rotation: r.map((row) => row.map((v, j) => v * d[j])), flip };
+}
+
+/** A direction in the cube's frame as the world sees it (`cubeFrame`'s rotation times `v`). */
+export function rotateOut(frame, v) {
+  const m = frame.rotation;
+  return [0, 1, 2].map((i) => m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2] + 0);
+}
+
+/** A world direction in the cube's frame: `rotateOut` undone (the rotation's transpose). */
+export function rotateIn(frame, v) {
+  const m = frame.rotation;
+  return [0, 1, 2].map((j) => m[0][j] * v[0] + m[1][j] * v[1] + m[2][j] * v[2] + 0);
+}
+
+/** A volume's own axes on the view are this share of its cells' largest extent, at least 5 µm. */
+export const OWN_AXES_SHARE = 0.35;
+
+/** How long a volume's own axes are drawn for cells spanning `box` (`{ min, max }`, µm). */
+export function ownAxesLength(box) {
+  const extent = Math.max(...[0, 1, 2].map((i) => box.max[i] - box.min[i]));
+  return Math.max(5, OWN_AXES_SHARE * (Number.isFinite(extent) ? extent : 0));
+}
+
+/**
+ * A volume's own X, Y and Z from `origin`, each `length` long with an arrowhead, as line segments
+ * in the volume's own frame (flat, six numbers each: Renderer3D.setLines'), and where each axis
+ * ends (`tips`, for its letter).  Drawn under the volume's placement, they turn, scale and mirror
+ * with it: the arrow named Z points where the volume's +Z is now.
+ */
+export function ownAxesSegments(origin, length) {
+  const head = 0.14 * length;
+  const segments = [];
+  const tips = [];
+  for (let axis = 0; axis < 3; axis += 1) {
+    const tip = origin.map((v, i) => v + (i === axis ? length : 0));
+    segments.push(...origin, ...tip);
+    // The head in the plane of this axis and the next.
+    const across = (axis + 1) % 3;
+    for (const side of [-1, 1]) {
+      const end = tip.map((v, i) => v - (i === axis ? head : 0) + (i === across ? side * head * 0.5 : 0));
+      segments.push(...tip, ...end);
+    }
+    tips.push(origin.map((v, i) => v + (i === axis ? length * 1.12 : 0)));
+  }
+  return { segments, tips };
 }
 
 /** An angle in degrees brought into (−180, 180]. */
@@ -211,4 +349,97 @@ export function sourcesOf(cells) {
   const out = [];
   for (const c of cleanCells(cells)) if (!out.includes(c.source)) out.push(c.source);
   return out;
+}
+
+// -- seeing many volumes at once (2.147.0) --------------------------------------------------------
+
+/**
+ * The box's twelve edges as the renderer's line segments (six numbers each, end to end, as
+ * ownAxesSegments'): a volume's extent drawn as a wire box.  Empty for a box that is not one.
+ */
+export function extentSegments(box) {
+  if (!box?.min || !box?.max) return [];
+  const lo = box.min.map(Number);
+  const hi = box.max.map(Number);
+  if (![...lo, ...hi].every(Number.isFinite)) return [];
+  const corner = (i) => [i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]];
+  const out = [];
+  for (let i = 0; i < 8; i += 1) {
+    for (const bit of [1, 2, 4]) if (!(i & bit)) out.push(...corner(i), ...corner(i | bit));
+  }
+  return out;
+}
+
+/** How strongly the volumes not in the boxes are drawn while Fade others is on. */
+export const FADED = 0.25;
+
+/**
+ * The opacity `source` is drawn at: its own (Opacity in its row, 1 unless set), times FADED
+ * while Fade others is on and another volume is in the boxes.
+ */
+export function volumeOpacity(view, source, editing) {
+  const own = Number(view?.opacity?.[source]);
+  const base = Number.isFinite(own) ? Math.min(1, Math.max(0.05, own)) : 1;
+  return view?.fade && editing && source !== editing ? base * FADED : base;
+}
+
+/**
+ * Side by side: how far along X to draw each volume so their boxes stand in a row, in the order
+ * given, the first where it is, a gap between them (a tenth of the widest, at least 10 µm).
+ * `boxes`: `[{ source, min, max }]` as each is placed now (µm, the shared frame).  Display only:
+ * the boxes' Move is unchanged, and Y and Z are left alone so depths still compare.
+ */
+export function spreadOffsets(boxes) {
+  const usable = (boxes || []).filter((b) => b?.min && b?.max && Number.isFinite(b.min[0]) && Number.isFinite(b.max[0]));
+  const out = {};
+  if (!usable.length) return out;
+  const gap = Math.max(10, 0.1 * Math.max(...usable.map((b) => b.max[0] - b.min[0])));
+  let next = usable[0].min[0];
+  for (const b of usable) {
+    out[b.source] = next - b.min[0];
+    next += (b.max[0] - b.min[0]) + gap;
+  }
+  return out;
+}
+
+/** Where this browser keeps the view's switches and each volume's shown and opacity. */
+export const VIEW_KEY = 'sbfsem:alignment-view';
+
+/** The view cube choices: none, the edited volume's, or one for each volume in view. */
+export const CUBE_MODES = Object.freeze(['off', 'edited', 'each']);
+
+export const VIEW_DEFAULTS = Object.freeze({
+  axes: true, cubes: 'each', ortho: false, bounds: true, fade: false, spread: false, hidden: [], opacity: {},
+});
+
+/** A kept view as it may be used: unknown keys dropped, each value checked, defaults for the rest. */
+export function cleanView(raw) {
+  const v = raw && typeof raw === 'object' ? raw : {};
+  const bool = (key) => (typeof v[key] === 'boolean' ? v[key] : VIEW_DEFAULTS[key]);
+  const hidden = Array.isArray(v.hidden) ? [...new Set(v.hidden.filter((s) => typeof s === 'string' && s))] : [];
+  const opacity = {};
+  for (const [source, value] of Object.entries(v.opacity && typeof v.opacity === 'object' ? v.opacity : {})) {
+    const n = Number(value);
+    if (source && Number.isFinite(n) && n < 1) opacity[source] = Math.round(Math.min(1, Math.max(0.05, n)) * 100) / 100;
+  }
+  return {
+    axes: bool('axes'), cubes: CUBE_MODES.includes(v.cubes) ? v.cubes : VIEW_DEFAULTS.cubes, ortho: bool('ortho'),
+    bounds: bool('bounds'), fade: bool('fade'), spread: bool('spread'), hidden, opacity,
+  };
+}
+
+export function readView(storage) {
+  try {
+    return cleanView(JSON.parse(storage?.getItem?.(VIEW_KEY) || 'null'));
+  } catch {
+    return cleanView(null);
+  }
+}
+
+export function writeView(storage, view) {
+  try {
+    storage?.setItem?.(VIEW_KEY, JSON.stringify(cleanView(view)));
+  } catch {
+    // A full or refused store keeps the view for this visit only.
+  }
 }

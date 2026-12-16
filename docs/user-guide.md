@@ -5961,6 +5961,21 @@ buttons are smaller there and wrap to fit (in a window of its own, ⧉, it has t
 opens or folds with a click on its title, and stays as you leave it. Below Spacious (*The
 page's frame*) only This server, Your settings and Activity start open.
 
+**Laid out as you like** (since 2.147.0). Each section's bar starts with a grip, **⠿**: drag
+it to put the section anywhere in either column, or under both at the full width (a line
+shows where it will go, and the full-width place shows while you drag). With the grip
+focused, ↑ and ↓ move the section a place, ← and → to the column beside (→ from the right
+column goes under both, ← back), Home and End to the top or bottom. The thin bar along a
+section's foot sets how tall it is: drag it, or focus it and press ↑ or ↓ (20 px, 100 with
+Shift); what does not fit scrolls inside, and a double-click puts it back to as tall as it
+is. The bar between the columns sets their widths: drag it, or ← and → with it focused; a
+double-click puts it back. All of it is kept in this browser (`sbfsem:settings-layout`) and
+comes back the next time you open the site. **Reset layout**, beside *Fold all* and *Open
+all*, puts every section, height and width back as the site lays them out (for a site admin
+as above; for anyone else the two columns are Your settings and This browser on the left,
+This server on the right, and the rest under both). Where the tab is narrow it is one
+column, the right column's sections first, and the bar between the columns is hidden.
+
 **The tab asks the server again only for what is on screen** (since 2.99.1): This server
 every 5 s and Activity every 2 s, each only while the Settings tab is the one shown, the
 page is visible (not a background browser tab or a minimized window) and that section is
@@ -6068,9 +6083,13 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   *Quarter turn* buttons turn it 90° about X, Y or Z; *Invert Z* mirrors it along its own Z
   (the sign of Scale Z); *Anchor at its cells' middle* turns and scales it about the middle
   of its cells on the view, without moving it. A change is a draft, drawn on the view at
-  once; **Save for everyone** keeps it on the server, and everyone who opens the volume
-  starts with it. *Revert* puts the boxes back to what everyone sees; *Its own frame* empties
-  them. The note box says why, and goes into the history under Volumes with your name. The
+  once. The two buttons under the boxes name the volume they act on (since 2.147.0):
+  **Save for Volume RC1** (in the volume's color) keeps its changes, placement, Flatten IPL
+  and grid, on the server, and everyone who opens the volume starts with them; **Discard
+  changes** throws its changes away, back to what everyone sees. Each acts on the edited
+  volume only: another volume's changes are kept until you save or discard them, and the
+  line *Also not saved:* under the buttons names each such volume, a click editing it.
+  *Its own frame* empties the boxes. The note box says why, and goes into the history under Volumes with your name. The
   table under them lists every volume, what everyone sees and any draft not saved.
   On the right, a bare-bones view: add cells by volume and Structure ID (*Add*, up to 24
   cells, any volumes), each volume in one color, surfaces only, built at the Fast render
@@ -6093,9 +6112,48 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   cell between the sheets stretches with them; one beyond a sheet moves with that sheet. A grid
   that would bring the sheets within a tenth of their flat distance is refused, naming the
   point. A volume has one grid for Tilt and one for Warp, each drawn only while the volume is
-  laid flat that way. The grid is part of the draft, and *Save for everyone* keeps it: every
+  laid flat that way. The grid is part of the draft, and *Save for Volume …* keeps it: every
   person's flattened view of the volume, its exports and sheets included, is drawn with it.
   The drawing only: IPL depth and every statistic still come from the markers.
+
+  **Each volume in its own color** (since 2.147.0). The volumes are a row of buttons, each in
+  its color, the same color everywhere in the section: the button, the line down the boxes'
+  side, *Editing …* over them (with *draft* while a change is not saved), the table, the
+  cells' chips and the view. Choose another volume and the boxes flash in its color, so
+  which numbers are whose is never in doubt. A click on a cell or a sheet in the view (not
+  a drag) chooses its volume too. *Axes* draws the shared frame's X, Y and Z at its origin
+  and each volume's own from its cells' middle, in its color, lettered: they turn, scale and
+  mirror with the volume's placement, its draft included; the volume being edited is drawn
+  solid, the others paler. *View cube*: the cube in the view's corner shows the edited
+  volume's own axes, outlined in its color and named under it; a double-click on a face
+  looks down that axis of the volume, and a drag on it turns the view. Under *Invert Z*, or
+  a turn that turns the volume over, its top reads −Z.
+  **Default cells** (since 2.147.0): each of Viking's volumes has its three most complete
+  cells, those with the most annotations, named with their label and count in their chips'
+  tips (webKnossos's volumes have none). The first time the section is opened in a browser,
+  all of them are added, three for each volume, 24 in all. Choose a volume in the add row and its IDs box is filled
+  with those of its three not in view yet, so *Add* is one click; choosing a volume with
+  none of its cells in the view adds its three, and *Default cells* beside *Add* adds every
+  one not there yet, up to the view's 24.
+
+  **Many volumes at once** (since 2.147.0). Under the view, a row for each volume in it: its
+  name (click to edit it), *Show*, *Opacity*, *Only* (that volume alone; *Show all* over the
+  view brings the rest back), *Frame* (the view turned about its cells), how many of its
+  cells are drawn, and what its box was made from. Over the view:
+  - *Orthographic* draws without perspective, so sizes and depths compare across the view.
+  - *Bounds* draws each volume's extent as a wire box in its color, made from every
+    annotation in it and placed with the volume. A volume with no IPL or OPL boundary
+    markers (Cped, RPC1, RPC2) has its box drawn in place of the sheets under *IPL sheets*.
+  - *View cube*: *Each volume* (the default) is a smaller cube for every volume shown, in its color and named under it, the edited one
+    ringed; *Edited volume* is one cube, full size, for the volume in the boxes. Every cube
+    works as the one cube does: double-click a face, edge or corner to
+    look down that direction of its volume, drag to turn the view, use its arrows and its
+    house; click a cube's name to edit its volume.
+  - *Fade others* draws every volume but the edited one faint.
+  - *Side by side* lays the volumes in a row along X, in list order, so they can be compared
+    without overlapping; for the view only, nothing saved moves.
+
+  These switches, and each volume's *Show* and *Opacity*, are kept in the browser.
 - **Activity** (since 2.94.0; a site admin's, the names in `SBFSEM_ADMIN_USERS`) shows who
   is asking the server what, as it happens, asked every 2 s while it is open (*Pause* stops
   that, *Refresh* asks once). *People* has a line per person seen since the server started,

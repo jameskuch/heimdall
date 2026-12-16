@@ -36,6 +36,10 @@ import { MODE_LABELS, correctionSetting } from './regstatus.js';
 import { FIELD_BY_KEY, DEFAULT_RENDER, knobSummary, normalizeRender } from './renderoptions.js';
 import { techniqueWords } from './renderpanel.js';
 import { Drawer, makeDrawer } from './drawer.js';
+import {
+  REGIONS, SPLIT, cleanLayout, defaultLayout, dropIndex, moveSection, readLayout, stepSection, withHeight, withSplit,
+  writeLayout,
+} from './settingslayout.js';
 import { TIERS, TIER_LABELS, sizeText, tierText } from './layout.js';
 import { MODE_LABELS as CELL_LIST_LABELS } from './celllist.js';
 import { normalizePlacement, placementText } from './placement.js';
@@ -98,17 +102,18 @@ export const STORAGE_GROUPS = [
   {
     id: 'layout', label: 'Layout',
     help: "The size tier, the cell list's mode, whether it is shown and how wide, the render options' level, whether "
-      + 'they are open or in a window, and where that window was, which panels are folded, and where '
-      + 'panels in windows of their own were',
+      + 'they are open or in a window, and where that window was, which panels are folded, where '
+      + 'panels in windows of their own were, and where the Settings tab’s sections are and how tall',
     // render-dock-height: the docked options' height, 2.56.0 to 2.60.0, cleared with the rest.
     // render-window-alive: when the options' window last said it holds them;
     // render-window-here (this tab's session): the options are in this tab's window (2.69.0).
     // layout-tier, cell-list and the panels' windows: 2.86.0; cell-list-mode: 2.106.0;
     // panel-windows-out (this tab's session): the panels in windows of their own, for its next page (2.109.0).
+    // settings-layout: the Settings tab's sections, their heights and the columns' widths (settingslayout.js).
     keys: ['sbfsem:sidebar-width', 'sbfsem:fullscreen-sidebar', 'sbfsem:render-panel', 'sbfsem:layout-tier',
       'sbfsem:cell-list', 'sbfsem:cell-list-mode', 'sbfsem:panel-windows-out',
       'sbfsem:render-window', 'sbfsem:render-window-alive', 'sbfsem:render-window-here',
-      'sbfsem:render-dock-height', 'sbfsem:render-level'],
+      'sbfsem:render-dock-height', 'sbfsem:render-level', 'sbfsem:settings-layout'],
     // drawer.js (2.85.0): each folding panel's open or folded, `sbfsem:drawer:<name>`; since 2.90.0
     // the Analyses cards, the controls hint and the marker table's too.
     prefixes: ['sbfsem:drawer:', 'sbfsem:panel-window:'],
@@ -146,9 +151,11 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:volume-placement'],
   },
   {
-    id: 'alignment-cells', label: 'Volume alignment cells',
-    help: 'The cells on Settings → Volume alignment’s view, by volume (a site admin’s); clearing it empties the view, and no placement changes',
-    keys: ['sbfsem:alignment-cells'],
+    id: 'alignment-cells', label: 'Volume alignment cells and view',
+    help: 'The cells on Settings → Volume alignment’s view, by volume (a site admin’s), and its switches: Orthographic, '
+      + 'Axes, View cube, Bounds, Fade others, Side by side, and each volume’s Show and Opacity; clearing it empties '
+      + 'the view and puts the switches back, and no placement changes',
+    keys: ['sbfsem:alignment-cells', 'sbfsem:alignment-view'],
   },
   { id: 'connectivity', label: 'Connectivity query', help: 'The last query on the Connectivity tab', keys: ['sbfsem.connectivity.query'] },
   {
@@ -1823,6 +1830,9 @@ export class SettingsPanel {
     this.facts = {};
     this.ipl = {};
     this.built = false;
+    // How the person arranged the tab (settingslayout.js), kept in this browser; null: the default.
+    this.arrangement = null;
+    this.storage = globalThis.localStorage ?? null;
   }
 
   /**
@@ -1911,25 +1921,31 @@ export class SettingsPanel {
     this.drawers = {};
     const note = this._takeNote();
     if (note) this.root.append(el('div', { class: 'card settings-note', role: 'status', text: note }));
-    // The server's at the top right (first, when the tab is one column wide); the
-    // person's own settings and this browser's beside it; the volumes and the log under.
-    // For an admin (2.99.1, the user's layout of 2026-12-15) the right column is This
-    // server with Activity under it, one width, and every other section is in the left
-    // one: `.settings-side` and `.settings-left`, which are `display: contents` (the
-    // sections in the panel's own grid, as before) until the panel has `with-activity`.
-    const side = el('div', { class: 'settings-side' });
-    const left = el('div', { class: 'settings-left' });
-    this.root.append(side, left);
+    // Three regions (2.147.0): a left and a right column with a divider between them, and the
+    // full width under both.  Each section goes where the person put it (its grip), else where
+    // the default has it (settingslayout.js; as 2.99.1 laid the tab out): the server's at the
+    // top right, Activity under it for a site admin; one column, the right's first, when narrow.
+    const cols = el('div', { class: 'settings-cols' });
+    this.regions = Object.fromEntries(REGIONS.map((region) => [region, el('div', {
+      class: `settings-region ${region === 'wide' ? 'settings-wide' : 'settings-col'}`, 'data-region': region,
+    })]));
+    this.splitter = el('div', { class: 'settings-split', role: 'separator', tabindex: '0',
+      'aria-orientation': 'vertical', 'aria-label': 'Width of the left column',
+      title: 'Drag to set how wide the two columns are (← → with it focused); double-click: as they were' });
+    // The right column first in the page: the server's is read first, by the keyboard and when narrow.
+    cols.append(this.regions.right, this.splitter, this.regions.left);
+    this.cols = cols;
+    this.root.append(cols, this.regions.wide);
+    const left = this.regions.left;
+    const side = this.regions.right;
     this.serverBody = el('div', { class: 'settings-server-body' });
     const server = this._section('server', 'This server', [this.serverBody],
       { open: 'true', className: 'settings-server', parent: side });
     server.onToggle = (open) => { this._syncPolling(); if (open && this.shown && !this.polling) this._refreshServer(); };
-    const main = el('div', { class: 'settings-main' });
-    left.append(main);
     this._section('you', 'Your settings', [...this._buildAccount(), ...this._buildRendering(), ...this._buildLayout()],
-      { open: 'true', className: 'settings-you', parent: main });
+      { open: 'true', className: 'settings-you', parent: left });
     this._section('browser', 'This browser', this._buildBrowser(), { open: 'spacious', className: 'settings-browser',
-      parent: main });
+      parent: left });
     this._section('volumes', 'Volumes', this._buildVolumes(), { open: 'spacious', className: 'settings-volumes',
       parent: left });
     // A site admin's (2.113.0): hidden until the server says this is one (_showActivity).  Not
@@ -1952,7 +1968,241 @@ export class SettingsPanel {
       { open: 'true', className: 'settings-activity', id: 'settings-activity', parent: side });
     this._showActivity(!!this.me?.admin);
     activity.onToggle = (open) => { this._syncPolling(); if (open && this.shown) this._refreshActivity(); };
+    this._listenSplit();
+    this._arrange();
     this._summaries();
+  }
+
+  // -- the layout as the person arranges it (2.147.0) -------------------------------------------
+
+  /** The layout in force: the person's (kept in this browser), else the default for who they are. */
+  arrangementNow() {
+    const admin = !!this.me?.admin;
+    if (this.arrangement === null) {
+      const kept = readLayout(this.storage, { admin });
+      this.arrangement = kept ?? false;
+    }
+    return this.arrangement ? cleanLayout(this.arrangement, { admin }) : defaultLayout(admin);
+  }
+
+  /** Keep `layout` as the person's and lay the tab out by it. */
+  _keepArrangement(layout) {
+    this.arrangement = layout;
+    writeLayout(this.storage, layout);
+    this._arrange();
+  }
+
+  /** Reset layout: the default for who the person is, every height and the divider as they were. */
+  resetLayout() {
+    this.arrangement = false;
+    writeLayout(this.storage, null);
+    this._arrange();
+  }
+
+  /** The sections shown (not hidden for who the person is), by name. */
+  _shownSections() {
+    return Object.entries(this.drawers || {}).filter(([, d]) => !d.section.hidden).map(([name]) => name);
+  }
+
+  /**
+   * Every section into its region and place, each body as tall as the person set it, the divider
+   * where it was left; a column with nothing shown in it gives the other the whole width.
+   */
+  _arrange() {
+    // Never while a section, a foot or the divider is dragged: the tab asks the server on a timer,
+    // and a section moved in the page then loses the pointer the drag holds.
+    if (!this.regions || !this.drawers || this._drag || this._sizing) return;
+    const layout = this.arrangementNow();
+    for (const region of REGIONS) {
+      const want = layout[region].map((name) => this.drawers[name]?.section).filter(Boolean);
+      const have = [...this.regions[region].children].filter((e) => e.dataset?.section);
+      // Only a region out of order is laid out again (a section moved loses its focus and pointer).
+      if (want.length === have.length && want.every((e, i) => e === have[i])) continue;
+      for (const section of want) this.regions[region].append(section);
+    }
+    for (const [name, drawer] of Object.entries(this.drawers)) {
+      const body = drawer.section.querySelector(':scope > .drawer-body');
+      const height = layout.heights[name];
+      if (!body) continue;
+      body.classList.toggle('settings-sized', !!height);
+      body.style.height = height ? `${height}px` : '';
+    }
+    this.root.style.setProperty('--settings-split', String(layout.split));
+    this.splitter?.setAttribute('aria-valuenow', String(Math.round(layout.split * 100)));
+    this._markEmpty();
+  }
+
+  /** Which regions have nothing shown in them (`data-empty`): hidden but while a section is dragged. */
+  _markEmpty() {
+    const shown = new Set(this._shownSections());
+    const empty = REGIONS.filter((region) => ![...this.regions[region].children]
+      .some((e) => e.dataset?.section && shown.has(e.dataset.section)));
+    for (const region of REGIONS) this.regions[region].toggleAttribute('data-empty', empty.includes(region));
+    this.cols.dataset.empty = empty.filter((r) => r !== 'wide').join(' ');
+  }
+
+  /** A section's grip: dragged, it moves the section; ↑ ↓ ← → Home End move it by key. */
+  _grip(name, title, section) {
+    const grip = el('button', { type: 'button', class: 'settings-grip', text: '⠿',
+      'aria-label': `Move ${title}`,
+      title: 'Drag to move this section: up or down, to the other column, or under both at the full width. '
+        + 'With it focused: ↑ ↓ to move it, ← → to the region beside, Home End to the top or bottom' });
+    grip.addEventListener('keydown', (e) => {
+      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      const layout = this.arrangementNow();
+      const next = stepSection(layout, name, e.key, this._shownSections());
+      if (next === layout) return;
+      this._keepArrangement(next);
+      grip.focus();
+    });
+    grip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      try { grip.setPointerCapture(e.pointerId); } catch { /* a synthetic event has no pointer */ }
+      this._drag = { name, section, grip, id: e.pointerId, x: e.clientX, y: e.clientY, moving: false, drop: null };
+    });
+    grip.addEventListener('pointermove', (e) => this._dragMove(e));
+    grip.addEventListener('pointerup', (e) => this._dragEnd(e, true));
+    grip.addEventListener('pointercancel', (e) => this._dragEnd(e, false));
+    grip.addEventListener('lostpointercapture', (e) => this._dragEnd(e, false));
+    return grip;
+  }
+
+  /** The region under (x, y), or the nearest. */
+  _regionAt(x, y) {
+    let best = null;
+    for (const region of REGIONS) {
+      const box = this.regions[region].getBoundingClientRect();
+      if (!box.width && !box.height) continue;
+      const dx = x < box.left ? box.left - x : x > box.right ? x - box.right : 0;
+      const dy = y < box.top ? box.top - y : y > box.bottom ? y - box.bottom : 0;
+      const d = Math.hypot(dx, dy);
+      if (!best || d < best.d) best = { region, d };
+    }
+    return best?.region ?? null;
+  }
+
+  _dragMove(e) {
+    const drag = this._drag;
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.moving) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
+      drag.moving = true;
+      this.root.classList.add('arranging');
+      drag.section.classList.add('dragging');
+      drag.marker = el('div', { class: 'settings-drop', 'aria-hidden': 'true' });
+    }
+    const region = this._regionAt(e.clientX, e.clientY);
+    if (!region) return;
+    const layout = this.arrangementNow();
+    const all = layout[region].filter((n) => n !== drag.name);
+    const shown = new Set(this._shownSections());
+    const rects = all.filter((n) => shown.has(n) && this.drawers[n]).map((n) => {
+      const box = this.drawers[n].section.getBoundingClientRect();
+      return { name: n, top: box.top, bottom: box.bottom };
+    });
+    const index = dropIndex(rects, e.clientY, all);
+    drag.drop = { region, index };
+    const before = all.slice(index).find((n) => shown.has(n) && this.drawers[n]);
+    if (before) this.regions[region].insertBefore(drag.marker, this.drawers[before].section);
+    else this.regions[region].append(drag.marker);
+  }
+
+  _dragEnd(e, commit) {
+    const drag = this._drag;
+    if (!drag || (e.pointerId !== undefined && e.pointerId !== drag.id)) return;
+    this._drag = null;
+    drag.marker?.remove();
+    drag.section.classList.remove('dragging');
+    this.root.classList.remove('arranging');
+    if (commit && drag.moving && drag.drop) {
+      this._keepArrangement(moveSection(this.arrangementNow(), drag.name, drag.drop.region, drag.drop.index));
+    }
+  }
+
+  /** A section's foot: dragged, it sets how tall the section's body is; double-click, as tall as it is. */
+  _resizer(name, title, section) {
+    const bar = el('div', { class: 'settings-resize', role: 'separator', tabindex: '0', 'aria-orientation': 'horizontal',
+      'aria-label': `Height of ${title}`,
+      title: 'Drag to set how tall this section is (↑ ↓ with it focused); double-click: as tall as it is' });
+    const body = () => section.querySelector(':scope > .drawer-body');
+    const set = (px, keep) => {
+      const b = body();
+      if (!b) return;
+      b.classList.add('settings-sized');
+      b.style.height = `${Math.max(80, Math.round(px))}px`;
+      if (keep) this._keepArrangement(withHeight(this.arrangementNow(), name, px));
+    };
+    let start = null;
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      try { bar.setPointerCapture(e.pointerId); } catch { /* a synthetic event has no pointer */ }
+      start = { id: e.pointerId, y: e.clientY, height: body()?.getBoundingClientRect().height ?? 0, moved: false };
+      this._sizing = true;
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (!start || e.pointerId !== start.id) return;
+      start.moved = true;
+      set(start.height + (e.clientY - start.y), false);
+    });
+    const end = (e) => {
+      if (!start || e.pointerId !== start.id) return;
+      const done = start;
+      start = null;
+      this._sizing = false;
+      if (done.moved) set(done.height + (e.clientY - done.y), true);
+    };
+    bar.addEventListener('pointerup', end);
+    bar.addEventListener('pointercancel', end);
+    bar.addEventListener('dblclick', () => this._keepArrangement(withHeight(this.arrangementNow(), name, null)));
+    bar.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      const now = body()?.getBoundingClientRect().height ?? 0;
+      set(now + (e.key === 'ArrowDown' ? 1 : -1) * (e.shiftKey ? 100 : 20), true);
+    });
+    return bar;
+  }
+
+  /** The divider between the columns: dragged, ← →, or double-clicked back to the default. */
+  _listenSplit() {
+    const bar = this.splitter;
+    let dragging = null;
+    const share = (x) => {
+      const box = this.cols.getBoundingClientRect();
+      return box.width ? (x - box.left) / box.width : SPLIT.default;
+    };
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      try { bar.setPointerCapture(e.pointerId); } catch { /* a synthetic event has no pointer */ }
+      dragging = e.pointerId;
+      this._sizing = true;
+      this.root.classList.add('splitting');
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (dragging !== e.pointerId) return;
+      const layout = withSplit(this.arrangementNow(), share(e.clientX));
+      this.root.style.setProperty('--settings-split', String(layout.split));
+    });
+    const end = (e) => {
+      if (dragging !== e.pointerId) return;
+      dragging = null;
+      this._sizing = false;
+      this.root.classList.remove('splitting');
+      this._keepArrangement(withSplit(this.arrangementNow(), share(e.clientX)));
+    };
+    bar.addEventListener('pointerup', end);
+    bar.addEventListener('pointercancel', end);
+    bar.addEventListener('dblclick', () => this._keepArrangement(withSplit(this.arrangementNow(), SPLIT.default)));
+    bar.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const layout = this.arrangementNow();
+      this._keepArrangement(withSplit(layout, layout.split + (e.key === 'ArrowRight' ? 0.02 : -0.02)));
+    });
   }
 
   /**
@@ -1967,6 +2217,9 @@ export class SettingsPanel {
       extra: scope ? [el('span', { class: 'settings-scope', text: scope.text, title: scope.help })] : [],
     });
     body.append(...children);
+    section.dataset.section = name;
+    section.querySelector(':scope > .drawer-bar')?.prepend(this._grip(name, title, section));
+    section.append(this._resizer(name, title, section));
     parent.append(section);
     const drawer = new Drawer(section);
     this.drawers[name] = drawer;
@@ -1979,6 +2232,7 @@ export class SettingsPanel {
     const activity = this.drawers?.activity;
     if (!activity) return;
     activity.section.hidden = !on;
+    // The default layout is a site admin's or everyone else's (settingslayout.js).
     this.root.classList.toggle('with-activity', on);
     // Volume alignment is a site admin's too (2.113.0).
     const alignment = this.drawers?.alignment;
@@ -1986,6 +2240,11 @@ export class SettingsPanel {
       alignment.section.hidden = !on;
       if (on) this.alignment?.refresh();
       this.alignment?.opened(on && this.shown && alignment.isOpen);
+    }
+    // Who the person is decides the default layout and what is shown: laid out again when it changed.
+    if (this._admin !== on) {
+      this._admin = on;
+      this._arrange();
     }
   }
 

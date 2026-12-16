@@ -1147,6 +1147,8 @@ export const api = {
   flattenFrame: (source, by) => getJSON(`/api/volumes/${source}/flatten-frame${q({ by })}`, 'flattened IPL…'),
   /** What Viking says of a volume beyond /api/volumes: the scale a load uses, its damaged sections. */
   volumeFacts: (source) => getJSON(`/api/volumes/${source}/facts`),
+  // Settings → Volume alignment's Bounds (2.147.0): the box every annotation of a Viking volume lies in.
+  volumeExtent: (source) => getJSON(`/api/volumes/${source}/extent`),
   /** Each volume's defaults as they stand, which were changed and by whom, and what this account may change. */
   volumeSettings: () => getJSON('/api/volumes/settings'),
   /**

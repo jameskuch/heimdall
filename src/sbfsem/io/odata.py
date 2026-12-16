@@ -99,6 +99,7 @@ QUERY_POLICIES: dict[str, str] = {
     "count_locations_in_volume": "live", "structure_type_names": "live",
     "labeled_structures": "live", "structures_changed_since": "live",
     "newest_structure_change": "live", "structures_with_wide_annotation": "live",
+    "annotation_extent": "live",
     # checked: a cell's own rows, kept and checked against Viking before use
     "get_structure": "checked", "fetch_locations": "checked",
     "fetch_location_links": "checked", "fetch_children": "checked",
@@ -584,6 +585,27 @@ class ODataClient:
 
     def count_cells_in_volume(self) -> int:
         return self.count(f"{self.base_url}Structures?$filter=TypeID eq 1")
+
+    def annotation_extent(self) -> dict[str, float] | None:
+        """The box every annotation of the volume lies in, in Viking's stored volume
+        coordinates (``VolumeX``/``VolumeY`` pixels, ``Z`` sections), and how many there
+        are (``n``): one aggregate query, 0.2 to 0.4 s on RC1, Nasal and Cped
+        (2026-12-16).  Keys ``x0 x1 y0 y1 z0 z1 n``; None when the volume has no
+        annotations.  Stored coordinates go stale after a stos edit, so this is the
+        volume's extent to within the registration's change, not where each
+        annotation is drawn now (Settings → Volume alignment's Bounds)."""
+        fields = ",".join(f"{column} with {how} as {name}" for column, pair in
+                          (("VolumeX", ("x0", "x1")), ("VolumeY", ("y0", "y1")), ("Z", ("z0", "z1")))
+                          for how, name in zip(("min", "max"), pair, strict=True))
+        data = self.get(f"{self.base_url}Locations?$apply=aggregate({fields},$count as n)", max_age=LIVE)
+        rows = data.get("value") or []
+        if not rows or not rows[0].get("n"):
+            return None
+        row = rows[0]
+        try:
+            return {key: float(row[key]) for key in ("x0", "x1", "y0", "y1", "z0", "z1", "n")}
+        except (KeyError, TypeError, ValueError):
+            return None
 
     def count_locations_in_volume(self) -> int:
         """The MATLAB method was an empty stub."""

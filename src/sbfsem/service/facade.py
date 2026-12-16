@@ -281,6 +281,7 @@ from .dto import (
     TypeConnectivityDTO,
     TypePairDTO,
     TypeTablesDTO,
+    VolumeExtentDTO,
     VolumeFactsDTO,
     VolumeInfoDTO,
 )
@@ -6027,6 +6028,24 @@ class SbfsemService:
                 "Viking's section-correction service is not answering, and the sets "
                 "remembered from it do not list damaged sections")
         return cset.volume_name, cset.stos_group, cset.built_utc, [int(z) for z in cset.damaged], ""
+
+    def volume_extent(self, source) -> VolumeExtentDTO | None:
+        """The box every annotation of a Viking volume lies in, in its own µm, scaled
+        as a load scales its cells (the volume's scale, Z by its section thickness);
+        None for a volume Viking does not serve or one with no annotations."""
+        volume = Volumes.from_str(source)
+        if not volume.is_odata:
+            return None
+        client = self.client(volume.source)
+        raw = client.annotation_extent()
+        if raw is None:
+            return None
+        scale, _ = client.scale_answer()
+        # One row each (a flat triple would be read as three radii, all scaled as X).
+        lo, hi = viking2micron([[raw["x0"], raw["y0"], raw["z0"]], [raw["x1"], raw["y1"], raw["z1"]]],
+                               volume.source, scale)
+        return VolumeExtentDTO(name=volume.source, min_um=[float(v) for v in lo], max_um=[float(v) for v in hi],
+                               n_annotations=int(raw["n"]))
 
     def volume_facts(self, source) -> VolumeFactsDTO:
         """What Viking says about a volume beyond :meth:`volume_info`: the scale a

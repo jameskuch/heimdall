@@ -87,6 +87,7 @@ from sbfsem.service.dto import (
     TypeConnectionDTO,
     TypeConnectivityDTO,
     TypeTablesDTO,
+    VolumeExtentDTO,
     VolumeFactsDTO,
     VolumeInfoDTO,
 )
@@ -512,6 +513,18 @@ def volume_facts(request: Request, source: str):
     cached on disk once read and the sets for ten minutes, so it is cheap after
     the first ask."""
     return service(request).volume_facts(_source(source))
+
+
+@router.get("/volumes/{source}/extent", response_model=VolumeExtentDTO)
+def volume_extent(request: Request, source: str):
+    """The box every annotation of a Viking volume lies in, in its own µm, from
+    Viking's stored coordinates (one aggregate query, asked every time): Settings →
+    Volume alignment's Bounds.  404 for a volume Viking does not serve, such as a
+    webKnossos one, or one with no annotations."""
+    out = service(request).volume_extent(_source(source))
+    if out is None:
+        raise HTTPException(status_code=404, detail="No annotated extent for this volume")
+    return out
 
 
 @router.get("/volumes/{source}/boundary/{layer}/mesh", response_model=MeshDTO)

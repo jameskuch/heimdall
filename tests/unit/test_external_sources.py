@@ -596,6 +596,7 @@ def test_anyone_else_finds_no_such_volume(signed_in, monkeypatch, tmp_path):
     assert client.get("/api/neurons/WkRetina/81").status_code == 404
     assert client.get("/api/neurons/WkRetina/81/mesh-job?method=voxel2").status_code == 404
     assert client.get("/api/volumes/WkRetina/facts").status_code == 404
+    assert client.get("/api/volumes/WkRetina/extent").status_code == 404
     assert seen == []
 
 

@@ -9244,15 +9244,17 @@ def alignment(c: Chrome, r: Report, ctx):
     c.emulate('mac', 1440, 900)
     boot(c, ctx.url)
     _dismiss_offer(c)
+    # An empty list kept: the view starts with no cells (the default cells are alignmentcolors').
+    js(c, "localStorage.setItem('sbfsem:alignment-cells', '[]')")
     src, other = ctx.other_source, ctx.other
     js(c, "document.querySelector('[data-view=settings]').click()")
     shown = c.wait_for("!!document.getElementById('settings-alignment')"
                        " && !document.getElementById('settings-alignment').hidden"
-                       " && document.querySelectorAll('#align-volume option').length > 1", 20)
+                       " && document.querySelectorAll('#align-volume [data-source]').length > 1", 20)
     r.check('an admin (an open server makes everyone one) sees Volume alignment', shown)
     card = js(c, """(() => { const s = document.getElementById('settings-alignment');
         return { scope: s.querySelector('.settings-scope')?.textContent,
-          volumes: [...document.querySelectorAll('#align-volume option')].map((o) => o.value),
+          volumes: [...document.querySelectorAll('#align-volume [data-source]')].map((o) => o.dataset.source),
           popout: !!s.querySelector('.drawer-pop, [data-pop]') }; })()""")
     r.check('it says whose it is: everyone\'s, an admin\'s', card['scope'] == 'everyone · admin', card)
     r.check('its volumes are Viking\'s and the other sources\', not the demo',
@@ -9488,6 +9490,593 @@ def alignment(c: Chrome, r: Report, ctx):
             left['meshes'] == [f'{src}/{other}'] and left['kept'] == [{'source': src, 'id': other}], left)
 
 
+def alignmentcolors(c: Chrome, r: Report, ctx):
+    """Settings → Volume alignment, each volume in its color (2.147.0): opened first in a browser, the
+    most complete cells of every volume that has them; a volume's buttons, the edit side, the line naming
+    it, the table, the chips and the view in one color by its place in the list; a click of the mouse
+    on a volume's button or on one of its cells chooses it; each volume's own axes and their letters,
+    the stronger for the one in the boxes; the view cube turned and mirrored with that volume's
+    draft and outlined in its color; a volume chosen with none of its cells in view gets its default
+    cells, and Default cells adds the rest.  Saves nothing: every draft is reverted."""
+    r.start('alignmentcolors: Settings → Volume alignment, a color per volume, its axes, the cube, default cells')
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    # The one cube, the edited volume's (alignmentmulti checks one for each volume, the default since 2.147.0).
+    js(c, "localStorage.setItem('sbfsem:alignment-view', JSON.stringify({ cubes: 'edited' }))")
+    boot(c, ctx.url, keep=True)
+    _dismiss_offer(c)
+    js(c, "document.querySelector('[data-view=settings]').click()")
+    c.wait_for("!!document.getElementById('settings-alignment')"
+               " && document.querySelectorAll('#align-volume [data-source]').length > 1", 20)
+    js(c, """(() => { const s = document.getElementById('settings-alignment');
+        if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
+    c.settle(2)
+    first = js(c, """(async () => { const A = await import('/static/js/alignment.js');
+        const names = [...document.querySelectorAll('#align-volume [data-source]')].map((b) => b.dataset.source);
+        return { names, want: A.defaultCells([], names), palette: A.VOLUME_COLORS,
+          kept: JSON.parse(localStorage.getItem('sbfsem:alignment-cells') || 'null'),
+          chips: [...document.querySelectorAll('.align-cell')].map((e) => [e.dataset.source, +e.dataset.id]) }; })()""",
+               wait=True)
+    r.check('opened first in this browser, the view starts with the most complete cells of each volume that has them',
+            first['kept'] == first['want'] and len(first['want']) >= 1
+            and first['chips'] == [[w['source'], w['id']] for w in first['want']], first)
+    with_cells = list(dict.fromkeys(w['source'] for w in first['want']))
+    drawn = c.wait_for("[...document.querySelectorAll('.align-cell')].every((e) => /drawn|failed/.test(e.className))"
+                       " && document.querySelectorAll('.align-cell.drawn').length >= %d" % min(2, len(with_cells)), 900)
+    r.check('they are built and drawn', drawn,
+            js(c, "[...document.querySelectorAll('.align-cell')].map((e) => e.className + ' ' + e.title)"))
+
+    # -- one color per volume, by its place in the list -------------------------------------------------
+    colors = js(c, """(() => { const p = window.sbfsem.alignment;
+        return [...document.querySelectorAll('#align-volume [data-source]')].map((b) => ({ source: b.dataset.source,
+          button: b.style.getPropertyValue('--volume-color'), panel: p.colorOf(b.dataset.source),
+          view: p.view.colorOf(b.dataset.source),
+          row: document.querySelector(`.align-table tr[data-source="${b.dataset.source}"] .align-swatch`)?.style.background,
+          chip: document.querySelector(`.align-cell[data-source="${b.dataset.source}"] .align-swatch`)?.style.background
+            ?? null })); })()""")
+    hexrgb = js(c, """(() => { const d = document.createElement('div'); document.body.append(d);
+        const out = %s.map((h) => { d.style.background = h; return d.style.background; }); d.remove(); return out; })()"""
+                % json.dumps(first['palette']))
+    ok = all(v['button'] == v['panel'] == v['view'] == first['palette'][i % len(first['palette'])]
+             and v['row'] == hexrgb[i % len(hexrgb)] and v['chip'] in (None, hexrgb[i % len(hexrgb)])
+             for i, v in enumerate(colors))
+    r.check('a volume has one color, its place in the list, on its button, its row, its chips and the view', ok, colors)
+
+    # -- a click of the mouse on a volume's button chooses it ------------------------------------------
+    def pick_volume(source):
+        js(c, "document.querySelector('#align-volume [data-source=%s]').scrollIntoView({ block: 'center' })"
+           % json.dumps(source))
+        real_click(c, "document.querySelector('#align-volume [data-source=%s]')" % json.dumps(source))
+
+    target = with_cells[1] if len(with_cells) > 1 else with_cells[0]
+    pick_volume(target)
+    c.settle(2)
+    state = """(() => { const p = window.sbfsem.alignment, v = p.view;
+        return { source: p.source, chosen: [...document.querySelectorAll('#align-volume button.chosen')].map((b) => b.dataset.source),
+          checked: document.querySelector('#align-volume [aria-checked=true]')?.dataset.source,
+          editing: document.getElementById('align-editing').textContent, name: p._name(p.source),
+          edit: document.querySelector('.align-edit').style.getPropertyValue('--volume-color'), color: p.colorOf(p.source),
+          cube: document.querySelector('.align-cube').style.getPropertyValue('--volume-color'),
+          cubeName: document.querySelector('.align-cube-name').textContent,
+          tinted: document.querySelector('.align-cube').classList.contains('align-cube-tinted'),
+          editedTips: [...document.querySelectorAll('.align-axis-tip.edited')].map((t) => t.dataset.source),
+          axesOpacity: Object.fromEntries([...v.renderer.lines.entries()].filter(([k]) => k.endsWith('/own-axes'))
+            .map(([k, o]) => [k.split('/')[0], o.material.opacity])) }; })()"""
+    chosen = js(c, state)
+    r.check('a click on a volume\'s button puts it in the boxes, the button pressed in its color',
+            chosen['source'] == target and chosen['chosen'] == [target] and chosen['checked'] == target, chosen)
+    r.check('the edit side and the line above the boxes are in its color and name it',
+            chosen['edit'] == chosen['color'] and chosen['editing'].startswith(f"Editing {chosen['name']}"), chosen)
+    r.check('the view cube is outlined in its color and says whose axes it shows',
+            chosen['tinted'] and chosen['cube'] == chosen['color'] and chosen['cubeName'] == f"{chosen['name']}’s axes",
+            chosen)
+    r.check('each volume in view has its own axes, the one in the boxes the stronger',
+            set(chosen['axesOpacity']) >= set(js(c, "window.sbfsem.alignment.view.sources().filter((s) => "
+                                                   "window.sbfsem.alignment.view.renderer.sourceBounds(s))"))
+            and chosen['axesOpacity'].get(target) == 1
+            and all(o < 1 for s, o in chosen['axesOpacity'].items() if s != target)
+            and chosen['editedTips'] == [target] * 3, chosen)
+
+    # -- a click of the mouse on another volume's cell chooses that volume -------------------------------
+    js(c, "document.getElementById('align-canvas').scrollIntoView({ block: 'center' })")
+    c.settle(2)
+    other = next((s for s in with_cells if s != target), None)
+    if other:
+        js(c, "window.sbfsem.alignment.view.resetView()")
+        c.settle(3)
+        spot = js(c, """(() => { const v = window.sbfsem.alignment.view, rr = v.renderer, src = %s;
+            const rect = rr.webgl.domElement.getBoundingClientRect();
+            for (const cell of v.cells.filter((x) => x.source === src)) {
+              const key = `${src}/${cell.id}`, mesh = v.meshes.get(key);
+              if (!mesh) continue;
+              const xyz = v.bare.get(key)?.xyz ?? mesh.vertices;
+              const step = Math.max(3, 3 * Math.floor(xyz.length / 3 / 400));
+              for (let k = 0; k + 2 < xyz.length; k += step) {
+                const [x, y] = rr.projectPoints(key, [xyz[k], xyz[k + 1], xyz[k + 2]])[0];
+                if (x < rect.left + 4 || x > rect.right - 160 || y < rect.top + 4 || y > rect.bottom - 4) continue;
+                if (v.volumeAt(x, y) === src) return [x, y];
+              }
+            }
+            return null; })()""" % json.dumps(other))
+        if spot:
+            for kind, b in (('mouseMoved', 0), ('mousePressed', 1), ('mouseReleased', 0)):
+                c.send('Input.dispatchMouseEvent', type=kind, x=spot[0], y=spot[1], button='left', buttons=b, clickCount=1)
+                time.sleep(0.05)
+            c.settle(2)
+        picked = js(c, state)
+        r.check('a click on a cell on the view puts its volume in the boxes', spot and picked['source'] == other
+                and picked['chosen'] == [other] and picked['editing'].startswith('Editing'), {'spot': spot, **picked})
+        pick_volume(target)
+        c.settle(1)
+        js(c, "document.getElementById('align-canvas').scrollIntoView({ block: 'center' })")
+        c.settle(2)
+        camera = js(c, "window.sbfsem.alignment.view.renderer.camera.position.toArray()")
+        # A drag is the camera's: it turns the view and chooses nothing.
+        box = js(c, "(() => { const b = document.querySelector('#align-canvas canvas').getBoundingClientRect();"
+                    " return [b.left + b.width * 0.3, b.top + b.height * 0.5]; })()")
+        steps = [('mouseMoved', 0, 0), ('mousePressed', 0, 1)] + [('mouseMoved', 8 * k, 1) for k in range(1, 11)] \
+            + [('mouseReleased', 80, 0)]
+        for kind, dx, b in steps:
+            moving = kind == 'mouseMoved'
+            c.send('Input.dispatchMouseEvent', type=kind, x=box[0] + dx, y=box[1], button='none' if moving else 'left',
+                   buttons=b, clickCount=0 if moving else 1)
+            time.sleep(0.03)
+        c.settle(3)
+        dragged = js(c, state)
+        moved = js(c, "window.sbfsem.alignment.view.renderer.camera.position.toArray()")
+        r.check('a drag on the view turns it and chooses no volume', dragged['source'] == target
+                and any(abs(a - b) > 1e-6 for a, b in zip(camera, moved, strict=True)), {'before': camera, 'after': moved})
+
+    # -- the cube shows the chosen volume's own axes, turned and mirrored with its draft ------------------
+    js(c, """(() => { const b = document.querySelector('.align-box[data-part="r"][data-axis="2"]'); b.value = '90';
+        b.dispatchEvent(new Event('change')); const i = document.getElementById('align-invert-z'); i.checked = true;
+        i.dispatchEvent(new Event('change')); })()""")
+    c.settle(3)
+    cube = js(c, """(async () => { const A = await import('/static/js/alignment.js');
+        const p = window.sbfsem.alignment, v = p.view, rr = v.renderer, cube = v.cube;
+        const f = A.cubeFrame(p.draft(p.source));
+        const labels = Object.fromEntries(cube.faces.map(({ face, label }) => [face.id, label.textContent]));
+        const top = cube.faces.find(({ face }) => face.n[2] === 1).label.textContent;
+        const arrived = await cube.view.turnTo([0, 0, 1], [0, 1, 0]);
+        await new Promise((r) => setTimeout(r, 200));
+        const back = rr.viewFrame().back, want = A.rotateOut(f, [0, 0, 1]);
+        return { flip: f.flip, top, labels, arrived, back, want, tag: !!document.querySelector('.align-draft-tag') }; })()""",
+              wait=True)
+    r.check('a mirrored draft shows on the cube: its top face is the volume\'s −Z', cube['flip'] and cube['top'] == '−Z',
+            cube)
+    r.check('the cube\'s top face looks down the volume\'s own axis, as its draft turns it',
+            cube['arrived'] and all(abs(a - b) < 1e-3 for a, b in zip(cube['back'], cube['want'], strict=True)), cube)
+    r.check('the line above the boxes says the volume has a draft', cube['tag'], cube)
+    js(c, "document.getElementById('align-revert').click()")
+    c.settle(1)
+    reverted = js(c, """(() => ({ tag: !!document.querySelector('.align-draft-tag'),
+        top: window.sbfsem.alignment.view.cube.faces.find(({ face }) => face.n[2] === 1).label.textContent }))()""")
+    r.check('Revert: the cube shows the volume as it was', not reverted['tag'] and reverted['top'] == '+Z', reverted)
+
+    # -- Axes and View cube off and on -------------------------------------------------------------------
+    cubes = "(() => { const s = document.getElementById('align-cubes'); s.value = %s; s.dispatchEvent(new Event('change')); })()"
+    js(c, "document.getElementById('align-axes').click()")
+    js(c, cubes % json.dumps('off'))
+    c.settle(1)
+    off = js(c, """(() => ({ axes: [...window.sbfsem.alignment.view.renderer.lines.keys()].filter((k) => k.endsWith('/own-axes')),
+        tips: document.querySelectorAll('.align-axis-tip').length, cube: document.querySelector('.align-cubes').hidden }))()""")
+    js(c, "document.getElementById('align-axes').click()")
+    js(c, cubes % json.dumps('edited'))
+    c.settle(1)
+    on = js(c, """(() => ({ axes: [...window.sbfsem.alignment.view.renderer.lines.keys()].filter((k) => k.endsWith('/own-axes')).length,
+        cube: document.querySelector('.align-cubes').hidden }))()""")
+    r.check('Axes off takes every volume\'s axes and letters away, View cube the cube; on, they are back',
+            off['axes'] == [] and off['tips'] == 0 and off['cube'] and on['axes'] >= 1 and not on['cube'], {'off': off, 'on': on})
+
+    # -- a volume chosen with none of its cells in view gets its default cells; Default cells the rest ---
+    js(c, "document.querySelectorAll('.align-cell[data-source=%s] .align-remove').forEach((b) => b.click())" % json.dumps(target))
+    c.settle(1)
+    pick_volume(other or target)
+    c.settle(1)
+    pick_volume(target)
+    c.settle(1)
+    back = js(c, """(async () => { const A = await import('/static/js/alignment.js');
+        return { want: A.DEFAULT_CELLS[%s], kept: JSON.parse(localStorage.getItem('sbfsem:alignment-cells'))
+          .filter((x) => x.source === %s).map((x) => x.id), status: document.getElementById('align-status').textContent }; })()"""
+              % (json.dumps(target), json.dumps(target)), wait=True)
+    r.check('a volume chosen with none of its cells in view gets its default cells, and says so',
+            back['kept'] == list(back['want']) and 'most complete cells' in back['status'], back)
+    js(c, "document.getElementById('align-defaults').click()")
+    c.settle(1)
+    rest = js(c, """(async () => { const A = await import('/static/js/alignment.js');
+        const kept = JSON.parse(localStorage.getItem('sbfsem:alignment-cells'));
+        return { left: A.defaultCells(kept, %s), n: kept.length, status: document.getElementById('align-status').textContent }; })()"""
+              % json.dumps(first['names']), wait=True)
+    # Since 2.147.0 the first visit adds them all, so Default cells may find every one in view already.
+    r.check('Default cells adds every volume\'s not yet in view, or says they all are',
+            rest['left'] == [] and 'default cells' in rest['status'], rest)
+    # Put the view back to nothing kept (the builds Default cells started are let go).
+    js(c, "[...document.querySelectorAll('.align-cell .align-remove')].forEach((b) => b.click())")
+    js(c, "localStorage.setItem('sbfsem:alignment-cells', '[]')")
+
+def alignmentmulti(c: Chrome, r: Report, ctx):
+    """Settings → Volume alignment with many volumes at once (2.147.0), on RPC2 c2 (no boundary markers)
+    and RC1 c3679: the add row filled with a volume's most complete cells; each volume's box from all its
+    annotations, its cells inside it, and standing in for the IPL sheets where there are no markers; a
+    cube for each volume, a real double-click on a small one looking down that volume's own axis (turned
+    30°, so not the shared one) and hit in its own pixels, a click on its name editing that volume;
+    Orthographic; Only, Show all, Opacity, Fade others and Frame; Side by side in a row and back; all of
+    it kept across a reload.  Saves nothing: the turn is reverted."""
+    r.start('alignmentmulti: Settings → Volume alignment, many volumes at once (2.147.0)')
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    js(c, "localStorage.setItem('sbfsem:alignment-cells', '[]'); localStorage.removeItem('sbfsem:alignment-view')")
+    boot(c, ctx.url, keep=True)
+    _dismiss_offer(c)
+
+    def open_section():
+        js(c, "document.querySelector('[data-view=settings]').click()")
+        c.wait_for("!!document.getElementById('settings-alignment')"
+                   " && document.querySelectorAll('#align-volume [data-source]').length > 1", 20)
+        js(c, """(() => { const s = document.getElementById('settings-alignment');
+            if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
+        c.settle(2)
+
+    open_section()
+    A = "(await import('/static/js/alignment.js'))"
+    V = 'window.sbfsem.alignment.view'
+
+    # -- the add row is filled with the chosen volume's most complete cells ------------------------------
+    def fill(source):
+        js(c, """(() => { const s = document.getElementById('align-cell-volume'); s.value = %s;
+            s.dispatchEvent(new Event('change')); })()""" % json.dumps(source))
+        return js(c, """(async () => ({ ids: document.getElementById('align-cell-ids').value,
+            tip: document.getElementById('align-cell-ids').title, want: %s.DEFAULT_CELLS[%s] }))()"""
+                  % (A, json.dumps(source)), wait=True)
+
+    rpc2 = fill('RPC2')
+    r.check('choosing a volume in the add row fills the IDs with its most complete cells, each named in the tip',
+            rpc2['ids'] == ', '.join(map(str, rpc2['want'])) and 'annotations' in rpc2['tip'], rpc2)
+
+    def add(source, cell):
+        fill(source)
+        js(c, "document.getElementById('align-cell-ids').value = %s" % json.dumps(str(cell)))
+        real_click(c, "document.getElementById('align-add')")
+        c.settle(1)
+
+    add('RPC2', rpc2['want'][0])
+    again = fill('RPC2')
+    r.check('once one is in view, the row offers the rest', again['ids'] == ', '.join(map(str, rpc2['want'][1:])), again)
+    rc1 = fill('RC1')
+    add('RC1', rc1['want'][2])
+    drawn = c.wait_for("document.querySelectorAll('.align-cell').length === 2"
+                       " && [...document.querySelectorAll('.align-cell')].every((e) => /drawn/.test(e.className))", 400)
+    r.check('RPC2 and RC1 cells are built and drawn', drawn,
+            js(c, "[...document.querySelectorAll('.align-cell')].map((e) => e.className + ' ' + e.title)"))
+
+    # -- Bounds: every annotation of the volume, its cells inside -----------------------------------------
+    c.wait_for("[...%s.renderer.lines.keys()].filter((k) => k.endsWith('/bounds')).length === 2" % V, 30)
+    bounds = js(c, """(async () => { const v = %s, out = {};
+        for (const s of v.sources()) { const e = await v._extentOf(s), b = v.renderer.sourceBounds(s);
+          out[s] = { n: e?.n, inside: !!e && !!b && b.min.every((x, i) => x >= e.min[i] - 1) && b.max.every((x, i) => x <= e.max[i] + 1),
+            row: document.querySelector(`#align-legend tr[data-source="${s}"]`)?.cells[5]?.textContent }; }
+        return out; })()""" % V, wait=True)
+    r.check('Bounds boxes each volume by all its annotations, its cells inside, and its row gives the count',
+            all(v['n'] and v['n'] > 1000 and v['inside'] and 'annotations' in (v['row'] or '') for v in bounds.values()), bounds)
+    js(c, "document.getElementById('align-bounds').click(); document.getElementById('align-sheets').click()")
+    c.wait_for("[...(%s.renderer.context?.keys() || [])].some((k) => k.startsWith('sheet:RC1:'))" % V, 60)
+    c.settle(2)
+    sheets = js(c, """(() => ({ boxes: [...%s.renderer.lines.keys()].filter((k) => k.endsWith('/bounds')),
+        sheets: [...(%s.renderer.context?.keys() || [])].filter((k) => k.startsWith('sheet:')) }))()""" % (V, V))
+    r.check('Bounds off and IPL sheets on: RC1 draws its sheets, RPC2 (no markers) its box instead',
+            sheets['boxes'] == ['RPC2/bounds'] and any(k.startswith('sheet:RC1:') for k in sheets['sheets'])
+            and not any(k.startswith('sheet:RPC2:') for k in sheets['sheets']), sheets)
+    js(c, "document.getElementById('align-sheets').click(); document.getElementById('align-bounds').click()")
+    c.settle(2)
+
+    # -- a cube for each volume: a real double-click on a small one looks down that volume's own axis ------
+    js(c, """(() => { const s = document.getElementById('align-cubes'); s.value = 'each';
+        s.dispatchEvent(new Event('change')); })()""")
+    js(c, "document.querySelector('#align-volume [data-source=RPC2]').click()")
+    # RC1 turned 30° about X and 20° about Y: none of its axes is one of the shared ones.
+    js(c, """(() => { document.querySelector('#align-volume [data-source=RC1]').click();
+        for (const [axis, value] of [[0, '30'], [1, '20']]) {
+          const b = document.querySelector(`.align-box[data-part="r"][data-axis="${axis}"]`); b.value = value;
+          b.dispatchEvent(new Event('change')); }
+        document.querySelector('#align-volume [data-source=RPC2]').click(); })()""")
+    c.settle(3)
+    actions = """(() => { const p = window.sbfsem.alignment, o = document.getElementById('align-other-drafts');
+        return { save: document.getElementById('align-save').textContent, saveOn: !document.getElementById('align-save').disabled,
+          discard: document.getElementById('align-revert').textContent, discardOn: !document.getElementById('align-revert').disabled,
+          others: o.hidden ? [] : [...o.querySelectorAll('button')].map((b) => b.textContent),
+          names: { RC1: p._name('RC1'), RPC2: p._name('RPC2') }, rc1: p._changed('RC1') }; })()"""
+    other = js(c, actions)
+    r.check('RC1 changed, RPC2 edited: Save for Volume RPC2 and Discard changes are off, and RC1 is listed as not saved',
+            other['save'] == f"Save for Volume {other['names']['RPC2']}" and not other['saveOn']
+            and other['discard'] == 'Discard changes' and not other['discardOn'] and other['others'] == [other['names']['RC1']]
+            and other['rc1'], other)
+    slots = js(c, """(() => [...document.querySelectorAll('.align-cube-slot')].map((e) => ({ source: e.dataset.source,
+        edited: e.classList.contains('edited'), name: e.querySelector('.align-cube-name').textContent,
+        scale: e.querySelector('.vc-stage').getBoundingClientRect().width / e.querySelector('.vc-stage').offsetWidth })))()""")
+    r.check('View cube, Each volume: a half-size cube for each, named, the edited one (RPC2) ringed',
+            sorted(x['source'] for x in slots) == ['RC1', 'RPC2'] and all(abs(x['scale'] - 0.5) < 0.02 for x in slots)
+            and [x['source'] for x in slots if x['edited']] == ['RPC2'] and all(x['name'] for x in slots), slots)
+    stage = "document.querySelector('.align-cube-slot[data-source=RC1] .vc-stage')"
+    js(c, "document.getElementById('align-canvas').scrollIntoView({ block: 'center' })")
+    steady(c, stage, interval=0.2)
+    middle = js(c, f"(() => {{ const b = {stage}.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }})()")
+    # A hover 12 screen px right of the middle is 24 of the cube's own: it is drawn at half size.
+    c.send('Input.dispatchMouseEvent', type='mouseMoved', x=middle[0] + 12, y=middle[1], button='none', buttons=0)
+    c.settle(1)
+    pointer = js(c, "window.sbfsem.alignment.view.cubes.get('RC1').cube._pointer")
+    r.check('a small cube is hit in its own pixels (12 px on screen is 24 of the cube\'s)',
+            pointer and abs(pointer[0] - 24) < 1.5 and abs(pointer[1]) < 1.5, pointer)
+    for count in (1, 2):
+        for kind, b in (('mousePressed', 1), ('mouseReleased', 0)):
+            c.send('Input.dispatchMouseEvent', type=kind, x=middle[0], y=middle[1], button='left', buttons=b, clickCount=count)
+            time.sleep(0.03)
+    c.settle(30)
+    looked = js(c, """(() => { const v = %s, own = v.cubes.get('RC1').cube.view.viewFrame().back, world = v.renderer.viewFrame().back;
+        const axisLike = (d) => d.some((x) => Math.abs(Math.abs(x) - 1) < 1e-3);
+        return { own, world, ownAxis: axisLike(own), worldAxis: axisLike(world) }; })()""" % V)
+    r.check('a real double-click on RC1\'s small cube looks straight down an axis of RC1, turned, not a shared one',
+            looked['ownAxis'] and not looked['worldAxis'], looked)
+    real_click(c, "document.querySelector('.align-cube-slot[data-source=RC1] .align-cube-name')")
+    c.settle(2)
+    r.check('a click on a cube\'s name puts its volume in the boxes', js(c, "window.sbfsem.alignment.source") == 'RC1')
+    mine = js(c, actions)
+    r.check('editing RC1: Save for Volume RC1 and Discard changes are on, and no other volume is waiting',
+            mine['save'] == f"Save for Volume {mine['names']['RC1']}" and mine['saveOn'] and mine['discardOn']
+            and mine['others'] == [], mine)
+    real_click(c, "document.getElementById('align-revert')")
+    c.settle(2)
+    gone = js(c, actions)
+    r.check('Discard changes throws RC1\'s turn away: nothing left to save or discard',
+            not gone['rc1'] and not gone['saveOn'] and not gone['discardOn'] and gone['others'] == [], gone)
+
+    # -- Orthographic ------------------------------------------------------------------------------------
+    real_click(c, "document.getElementById('align-ortho')")
+    c.settle(1)
+    r.check('Orthographic: the camera has no perspective', js(c, "%s.renderer.camera.isOrthographicCamera" % V))
+
+    # -- Only, Show all, Opacity, Fade others, Frame -------------------------------------------------------
+    row = "document.querySelector('#align-legend tr[data-source=%s]')"
+    real_click(c, "[...%s.querySelectorAll('button')].find((b) => b.textContent === 'Only')" % (row % 'RPC2'))
+    c.settle(2)
+    only = js(c, """(() => { const v = %s, mesh = (s) => [...v.renderer.meshes].find(([k]) => k.startsWith(s + '/'))?.[1];
+        return { rc1: mesh('RC1')?.visible, rpc2: mesh('RPC2')?.visible, cubes: [...v.cubes.keys()],
+          box: v.renderer.lines.has('RC1/bounds'), row: %s.querySelector('input[type=checkbox]').checked }; })()"""
+              % (V, row % 'RC1'))
+    r.check('Only RPC2: RC1\'s cells, box and cube are taken off and its Show unticked',
+            only['rc1'] is False and only['rpc2'] is True and only['cubes'] == ['RPC2'] and not only['box'] and not only['row'], only)
+    real_click(c, "document.getElementById('align-show-all')")
+    c.settle(2)
+    shown = js(c, """(() => ({ hidden: [...%s.hidden], meshes: [...%s.renderer.meshes].map(([k, m]) => [k, m.visible]),
+        disabled: document.getElementById('align-show-all').disabled }))()""" % (V, V))
+    r.check('Show all puts it back', not shown['hidden'] and all(on for _, on in shown['meshes']), shown)
+    js(c, """(() => { const s = %s.querySelector('input[type=range]'); s.value = '0.4';
+        s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); })()""" % (row % 'RC1'))
+    c.settle(1)
+    # A cell's surface is a group of two meshes (its front and back faces), drawn at one opacity.
+    opacity = "[...%s.renderer.meshes].find(([k]) => k.startsWith('RC1/'))[1].children[0].material.opacity" % V
+    # Where a volume's cells are drawn, placement included: each mesh's box in the world.
+    world_box = """((prefix) => { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+        for (const [k, g] of %s.renderer.meshes) { if (!k.startsWith(prefix + '/')) continue; g.updateMatrixWorld(true);
+          g.traverse((m) => { if (!m.geometry) return; m.geometry.computeBoundingBox();
+            const b = m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld);
+            b.min.toArray().forEach((x, i) => { lo[i] = Math.min(lo[i], x); });
+            b.max.toArray().forEach((x, i) => { hi[i] = Math.max(hi[i], x); }); }); }
+        return [lo, hi]; })""" % V
+    first = js(c, opacity)
+    js(c, "document.querySelector('#align-volume [data-source=RPC2]').click()")
+    real_click(c, "document.getElementById('align-fade')")
+    c.settle(1)
+    faded = js(c, opacity)
+    real_click(c, "document.getElementById('align-fade')")
+    c.settle(1)
+    r.check('RC1\'s Opacity 0.4 draws it so; Fade others with RPC2 edited, a quarter of that; off, back',
+            abs(first - 0.4) < 1e-6 and abs(faded - 0.1) < 1e-6 and abs(js(c, opacity) - 0.4) < 1e-6,
+            {'set': first, 'faded': faded})
+    real_click(c, "[...%s.querySelectorAll('button')].find((b) => b.textContent === 'Frame')" % (row % 'RPC2'))
+    c.settle(2)
+    framed = js(c, """(() => { const [lo, hi] = %s('RPC2');
+        return { target: %s.renderer.controls.target.toArray(), center: lo.map((x, i) => (x + hi[i]) / 2) }; })()"""
+                % (world_box, V))
+    r.check('Frame RPC2: the view turns about the middle of its cells',
+            all(abs(a - b) < 1 for a, b in zip(framed['target'], framed['center'], strict=True)), framed)
+
+    # -- Side by side --------------------------------------------------------------------------------------
+    real_click(c, "document.getElementById('align-spread')")
+    c.settle(2)
+    spread = js(c, """(() => { const v = %s, box = %s;
+        const x = Object.fromEntries(v.sources().map((s) => { const [lo, hi] = box(s); return [s, [lo[0], hi[0]]]; }));
+        return { x, offsets: v.offsets, sources: v.sources() }; })()""" % (V, world_box))
+    first_src, second_src = spread['sources'][0], spread['sources'][1]
+    # The row is by the cells' boxes: the second is moved (left or right) to start a gap past the first's end,
+    # at least 10 µm, a tenth of the widest.
+    gap = spread['x'][second_src][0] - spread['x'][first_src][1]
+    widest = max(hi - lo for lo, hi in spread['x'].values())
+    r.check('Side by side: the first volume stays, the next starts a gap after it along X',
+            spread['offsets'].get(first_src) == 0 and second_src in spread['offsets']
+            and abs(gap - max(10, widest / 10)) < 0.01, {**spread, 'gap': gap})
+    real_click(c, "document.getElementById('align-spread')")
+    c.settle(2)
+    back = js(c, """(() => { const v = %s; return { offsets: v.offsets,
+        moved: v.sources().filter((s) => Math.abs(v.renderer.placement(s).t[0] - (v.placements.get(s)?.t?.[0] ?? 0)) > 1e-6) }; })()""" % V)
+    r.check('off, every volume is drawn where its placement puts it', back['offsets'] == {} and back['moved'] == [], back)
+
+    # -- kept across a reload ----------------------------------------------------------------------------
+    kept = js(c, "JSON.parse(localStorage.getItem('sbfsem:alignment-view'))")
+    boot(c, ctx.url, keep=True)
+    _dismiss_offer(c)
+    open_section()
+    c.wait_for("!!window.sbfsem.alignment.view", 20)
+    now = js(c, """(() => ({ view: window.sbfsem.alignment.view.viewState(), cubes: document.getElementById('align-cubes').value,
+        ortho: document.getElementById('align-ortho').checked,
+        rc1: document.querySelector('#align-legend tr[data-source=RC1] input[type=range]')?.value }))()""")
+    r.check('a reload keeps the view: Each volume, Orthographic, RC1 at 0.4',
+            kept['cubes'] == 'each' and kept['ortho'] and kept['opacity'] == {'RC1': 0.4} and now['view'] == kept
+            and now['cubes'] == 'each' and now['ortho'] and now['rc1'] == '0.4', {'kept': kept, 'now': now})
+    js(c, "[...document.querySelectorAll('.align-cell .align-remove')].forEach((b) => b.click())")
+    js(c, "localStorage.setItem('sbfsem:alignment-cells', '[]'); localStorage.removeItem('sbfsem:alignment-view')")
+
+def settingslayout(c: Chrome, r: Report, ctx):
+    """The Settings tab arranged by the person (2.147.0): a section dragged by its grip with a real mouse
+    to the other column and under both, moved by keys, its body made shorter by its foot and back by a
+    double-click, the divider between the columns dragged, moved by keys and put back; all of it kept
+    across a reload, one column with the server's first in a narrow tab, and Reset layout."""
+    r.start('settingslayout: the Settings tab\'s sections moved, resized and kept (2.147.0)')
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    js(c, "document.querySelector('[data-view=settings]').click()")
+    c.wait_for("document.querySelectorAll('#settings-panel .settings-grip').length >= 6"
+               " && !document.querySelector('.settings-activity').hidden", 20)
+    c.settle(3)
+    where = """(() => ({ regions: Object.fromEntries([...document.querySelectorAll('.settings-region')].map((e) =>
+        [e.dataset.region, [...e.children].filter((s) => s.dataset.section).map((s) => s.dataset.section)])),
+      kept: JSON.parse(localStorage.getItem('sbfsem:settings-layout') || 'null'),
+      split: document.getElementById('settings-panel').style.getPropertyValue('--settings-split'),
+      left: document.querySelector('[data-region=left]').getBoundingClientRect().width,
+      right: document.querySelector('[data-region=right]').getBoundingClientRect().width,
+      you: document.querySelector('[data-section=you] > .drawer-body').getBoundingClientRect().height,
+      youSet: document.querySelector('[data-section=you] > .drawer-body').style.height }))()"""
+    start = js(c, where)
+    r.check('at first, a site admin\'s layout: This server and Activity on the right, the rest on the left, nothing kept',
+            start['regions'] == {'left': ['you', 'browser', 'volumes', 'alignment', 'speeds', 'correction-log'],
+                                 'right': ['server', 'activity'], 'wide': []} and start['kept'] is None, start)
+    parts = js(c, """(() => [...document.querySelectorAll('#settings-panel .settings-section')].every((s) =>
+        s.querySelector(':scope > .drawer-bar > .settings-grip') && s.querySelector(':scope > .settings-resize')))()""")
+    r.check('every section has a grip in its bar and a foot to size it, and the tab a Reset layout',
+            parts and js(c, "!!document.getElementById('settings-reset-layout')"))
+
+    def center(expr):
+        # The tab's scrollbar comes and goes as its sections fill in, moving the columns 15 px: measured still.
+        steady(c, expr, timeout=8.0, interval=0.4)
+        return js(c, f"(() => {{ const b = ({expr}).getBoundingClientRect(); return [b.left + b.width / 2, "
+                     f"b.top + b.height / 2]; }})()")
+
+    def drag(start_xy, end_xy, mid=None, steps=10):
+        """A real drag with the mouse: pressed at `start_xy`, moved in steps (through `mid()`'s point, asked
+        for once the drag has begun, when given), let go at `end_xy` (or the point `mid` gave)."""
+        def move(x, y, b):
+            # A move with the button held is sent as one (button 'left'): Chrome takes a 'none' as a hover.
+            c.send('Input.dispatchMouseEvent', type='mouseMoved', x=x, y=y, button='left' if b else 'none', buttons=b,
+                   clickCount=0)
+            time.sleep(0.03)
+        move(*start_xy, 0)
+        c.send('Input.dispatchMouseEvent', type='mousePressed', x=start_xy[0], y=start_xy[1], button='left',
+               buttons=1, clickCount=1)
+        move(start_xy[0] + 6, start_xy[1] + 6, 1)
+        target = mid() if mid else end_xy
+        for k in range(1, steps + 1):
+            move(start_xy[0] + (target[0] - start_xy[0]) * k / steps, start_xy[1] + (target[1] - start_xy[1]) * k / steps, 1)
+        c.send('Input.dispatchMouseEvent', type='mouseReleased', x=target[0], y=target[1], button='left', buttons=0,
+               clickCount=1)
+        time.sleep(0.05)
+
+    def scroll_to(expr):
+        js(c, f"({expr}).scrollIntoView({{ block: 'center' }})")
+        c.settle(2)
+
+    # -- dragged by the grip: to the other column, then under both ------------------------------------
+    scroll_to("document.querySelector('[data-section=browser]')")
+    steady(c, "document.querySelector('[data-section=activity]')", timeout=8.0, interval=0.4)
+    activity = js(c, """(() => { const b = document.querySelector('[data-section=activity]').getBoundingClientRect();
+        return [b.left + 60, b.top + 8]; })()""")
+    drag(center("document.querySelector('[data-section=browser] .settings-grip')"), activity)
+    c.settle(1)
+    moved = js(c, where)
+    r.check('This browser dragged by its grip onto Activity goes above it in the right column, and is kept',
+            moved['regions']['right'] == ['server', 'browser', 'activity']
+            and 'browser' not in moved['regions']['left'] and moved['kept'] == {**moved['kept'], 'right': ['server', 'browser', 'activity']},
+            moved)
+    scroll_to("document.querySelector('[data-section=speeds]')")
+    wide_mid = ("(() => { const b = document.querySelector('[data-region=wide]').getBoundingClientRect();"
+                " return [b.left + b.width / 2, b.top + Math.min(20, b.height / 2)]; })()")
+    drag(center("document.querySelector('[data-section=speeds] .settings-grip')"), None, mid=lambda: js(c, wide_mid))
+    c.settle(1)
+    wide = js(c, where)
+    shown = js(c, """(() => ({ wide: getComputedStyle(document.querySelector('[data-region=wide]')).display,
+        width: document.querySelector('[data-section=speeds]').getBoundingClientRect().width,
+        panel: document.querySelector('.settings-cols').getBoundingClientRect().width }))()""")
+    r.check('Render speeds dragged under both columns: the full width, and the region shows while a section is dragged',
+            wide['regions']['wide'] == ['speeds'] and shown['wide'] != 'none'
+            and abs(shown['width'] - shown['panel']) <= 2, {**wide, **shown})
+
+    # -- keys on a grip ------------------------------------------------------------------------------
+    js(c, "document.querySelector('[data-section=volumes] .settings-grip').focus()")
+    c.key('ArrowRight')
+    c.key('ArrowUp')
+    c.settle(1)
+    keyed = js(c, where)
+    focused = js(c, "document.activeElement === document.querySelector('[data-section=volumes] .settings-grip')")
+    r.check('→ moves a section to the next region and ↑ up a place, its grip kept focused',
+            keyed['regions']['right'][:2] in (['server', 'volumes'], ['volumes', 'server'])
+            and 'volumes' not in keyed['regions']['left'] and focused, keyed)
+
+    # -- a section's foot and the divider ------------------------------------------------------------
+    scroll_to("document.querySelector('[data-section=you]')")
+    before = js(c, where)
+    foot = center("document.querySelector('[data-section=you] > .settings-resize')")
+    drag(foot, [foot[0], foot[1] - 90])
+    c.settle(1)
+    shorter = js(c, where)
+    r.check('Your settings\' foot dragged up 90 px makes its body that much shorter, scrolling, and is kept',
+            abs((before['you'] - shorter['you']) - 90) <= 4 and shorter['kept']['heights'].get('you') == round(shorter['you'])
+            and js(c, "getComputedStyle(document.querySelector('[data-section=you] > .drawer-body')).overflowY") == 'auto',
+            {'before': before['you'], 'after': shorter['you'], 'kept': shorter['kept']['heights']})
+    steady(c, "document.querySelector('.settings-split')", timeout=8.0, interval=0.4)
+    # The divider is as tall as the columns: pressed near the top of what the window shows of it.
+    split = js(c, """(() => { const b = document.querySelector('.settings-split').getBoundingClientRect();
+        return [b.left + b.width / 2, Math.max(b.top, 0) + 60]; })()""")
+    drag(split, [split[0] - 150, split[1]])
+    c.settle(1)
+    narrower = js(c, where)
+    r.check('the divider dragged 150 px left: the left column that much narrower, the right wider, kept',
+            abs((before['left'] - narrower['left']) - 150) <= 6 and narrower['right'] > before['right'] + 140
+            and narrower['kept']['split'] < 0.62, {'before': [before['left'], before['right']],
+                                                   'after': [narrower['left'], narrower['right']], 'kept': narrower['kept']['split']})
+    js(c, "document.querySelector('.settings-split').focus()")
+    c.key('ArrowRight')
+    c.settle(1)
+    stepped = js(c, where)
+    r.check('→ on the divider widens the left column a step', abs(stepped['kept']['split'] - (narrower['kept']['split'] + 0.02)) < 1e-6,
+            [narrower['kept']['split'], stepped['kept']['split']])
+
+    # -- kept across a reload; narrow; Reset layout -------------------------------------------------------
+    kept = stepped['kept']
+    boot(c, ctx.url, keep=True)
+    _dismiss_offer(c)
+    js(c, "document.querySelector('[data-view=settings]').click()")
+    c.wait_for("document.querySelectorAll('#settings-panel .settings-grip').length >= 6"
+               " && !document.querySelector('.settings-activity').hidden", 20)
+    c.settle(3)
+    again = js(c, where)
+    r.check('a reload lays the tab out as it was left: places, the height and the divider',
+            again['regions'] == {r_: kept[r_] for r_ in ('left', 'right', 'wide')} and abs(again['you'] - kept['heights']['you']) <= 1
+            and again['split'] == str(kept['split']), {'kept': kept, 'now': again})
+    c.emulate('mac', 760, 800)
+    c.settle(2)
+    narrow = js(c, """(() => { const b = (s) => document.querySelector(s).getBoundingClientRect(),
+        tab = b('#settings-panel');
+        return { first: b('.settings-server').bottom <= b('.settings-you').top + 1,
+          fits: [...document.querySelectorAll('#settings-panel .settings-section')].filter((s) => !s.hidden)
+            .every((s) => s.getBoundingClientRect().right <= tab.right + 1),
+          split: getComputedStyle(document.querySelector('.settings-split')).display }; })()""")
+    c.emulate('mac', 1440, 900)
+    c.settle(2)
+    r.check('in a narrow tab, one column, the right column\'s first, no section wider than the tab, no divider',
+            narrow['first'] and narrow['fits'] and narrow['split'] == 'none', narrow)
+    js(c, "document.querySelector('[data-section=you] > .settings-resize').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))")
+    c.settle(1)
+    natural = js(c, where)
+    r.check('a double-click on a foot puts the section back to as tall as it is', natural['youSet'] == ''
+            and 'you' not in natural['kept']['heights'], natural)
+    real_click(c, "document.getElementById('settings-reset-layout')")
+    c.settle(1)
+    reset = js(c, where)
+    r.check('Reset layout puts every section, height and the divider back and forgets the layout',
+            reset['regions'] == start['regions'] and reset['kept'] is None and reset['split'] == '0.62'
+            and reset['youSet'] == '', reset)
+
 def alignmentgrid(c: Chrome, r: Report, ctx):
     """Settings → Volume alignment's grid (the volume-alignment plan's stage 3): --source laid flat by
     a Warp draft, a 4 × 4 grid made over its markers, a handle dragged with a real mouse along the
@@ -9498,10 +10087,12 @@ def alignmentgrid(c: Chrome, r: Report, ctx):
     c.emulate('mac', 1440, 900)
     boot(c, ctx.url)
     _dismiss_offer(c)
+    # An empty list kept: the view starts with no cells (the default cells are alignmentcolors').
+    js(c, "localStorage.setItem('sbfsem:alignment-cells', '[]')")
     home, key = ctx.source, f'{ctx.source}/{ctx.cell}'
     js(c, "document.querySelector('[data-view=settings]').click()")
     c.wait_for("!!document.getElementById('settings-alignment')"
-               " && document.querySelectorAll('#align-volume option').length > 1", 20)
+               " && document.querySelectorAll('#align-volume [data-source]').length > 1", 20)
     js(c, """(() => { const s = document.getElementById('settings-alignment');
         if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
     c.settle(2)
@@ -9798,6 +10389,9 @@ SECTIONS = {
     'placement': placement,
     'alignment': alignment,
     'alignmentgrid': alignmentgrid,
+    'alignmentcolors': alignmentcolors,
+    'alignmentmulti': alignmentmulti,
+    'settingslayout': settingslayout,
 }
 
 
