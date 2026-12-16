@@ -15,8 +15,12 @@ import json
 import logging
 import os
 import re
+import shutil
+import threading
 import unicodedata
 import uuid
+import zlib
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,11 +41,28 @@ _RESERVED = frozenset({
     *(f"lpt{i}" for i in range(1, 10)),
 })
 
-#: Bounds on what one anonymous caller can consume.
-MAX_FOLDERS = 100
+#: Bounds on what one anonymous caller can consume.  Folders nest (2.98.0): at most
+#: ``MAX_DEPTH`` deep, ``MAX_FOLDERS`` of them at every depth together.
+MAX_FOLDERS = 1000
+MAX_DEPTH = 8
 MAX_FILES_PER_FOLDER = 200
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_TOTAL_BYTES = 200 * 1024 * 1024
+#: A saved Render compare (2.98.0, comparefile.js): its renders and error maps run to a
+#: hundred megabytes and more, so it has bounds of its own (the user's choice of
+#: 2026-12-15: 256 MB a file, 20 GB in all), and one is refused that would leave the
+#: disk under ``MIN_FREE_BYTES``.
+MAX_COMPARE_BYTES = 256 * 1024 * 1024
+MAX_COMPARE_TOTAL_BYTES = 20 * 1024 * 1024 * 1024
+MIN_FREE_BYTES = 10 * 1024 * 1024 * 1024
+
+#: The kinds of document kept, and the suffix each is kept under.
+KINDS = {"workspace": ".json", "compare": ".sbfcompare"}
+#: What starts a Render compare file once its gzip is undone (comparefile.js ``MAGIC``).
+COMPARE_MAGIC = b"SBFCMP01"
+#: Each folder's record of when its documents and folders were made, and by whom: a
+#: name no document or folder can take (names start with a letter or digit).
+INDEX = ".index.json"
 
 
 class SaveError(Exception):
@@ -62,6 +83,20 @@ class Entry:
     bytes: int
     modified: str
     files: int | None = None  # folders only
+
+
+@dataclass(frozen=True)
+class Item:
+    """A folder or a document as the nested listing gives it (2.98.0)."""
+
+    name: str
+    kind: str            # "folder", "workspace" or "compare"
+    bytes: int
+    created: str
+    modified: str
+    by: str | None = None
+    files: int | None = None     # folders: the documents directly in it
+    folders: int | None = None   # folders: the folders directly in it
 
 
 def _write_atomic(path: Path, body: bytes) -> None:
@@ -116,11 +151,53 @@ def _validate(name: str, what: str) -> str:
     return raw
 
 
+def _parts(path: str | Iterable[str] | None) -> tuple[str, ...]:
+    """A folder path (``"a/b"``, or its names) as validated names; ``()`` is the top."""
+    if path is None:
+        return ()
+    raw = path.split("/") if isinstance(path, str) else list(path)
+    parts = tuple(_validate(p, "Folder") for p in raw if str(p).strip())
+    if len(parts) > MAX_DEPTH:
+        raise NameError_(f"Folders nest at most {MAX_DEPTH} deep")
+    return parts
+
+
+def _stamp_of(path: Path) -> str:
+    """When a file was made, where the filesystem says (macOS), else when it was last written."""
+    st = path.stat()
+    born = getattr(st, "st_birthtime", None)
+    return datetime.fromtimestamp(born if born else st.st_mtime, UTC).isoformat(timespec="seconds")
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def is_compare_file(head: bytes) -> bool:
+    """Whether ``head`` (the first bytes of a file) starts a saved Render compare: gzip
+    around ``SBFCMP01`` (comparefile.js), or the bytes ungzipped."""
+    if head[:2] == b"\x1f\x8b":
+        try:
+            head = zlib.decompressobj(wbits=31).decompress(head, len(COMPARE_MAGIC))
+        except zlib.error:
+            return False
+    return head[:len(COMPARE_MAGIC)] == COMPARE_MAGIC
+
+
 class SaveStore:
-    """JSON documents under ``base``, in one level of user-named folders."""
+    """Documents under ``base``, in user-named folders that nest (2.98.0; one level before).
+
+    A workspace is JSON (``<name>.json``), a Render compare is the file comparefile.js
+    writes (``<name>.sbfcompare``).  Each folder's ``.index.json`` says when each of its
+    documents and folders was made, and by whom; a document from before it is dated by
+    the file.  The one-level methods (``list_folders``, ``write``, ...) are the
+    ``/api/saves`` routes', kept as they were; the nested ones (``listing``,
+    ``write_doc``, ``put_compare``, ...) are ``/api/store``'s.
+    """
 
     def __init__(self, base: str | os.PathLike[str]):
         self.base = Path(base).resolve()
+        self._index_lock = threading.Lock()
 
     def ensure_base(self) -> None:
         self.base.mkdir(parents=True, exist_ok=True)
@@ -143,17 +220,15 @@ class SaveStore:
 
     # -- reading -----------------------------------------------------------
     def total_bytes(self) -> int:
-        if not self.base.exists():
-            return 0
-        return sum(f.stat().st_size for f in self.base.rglob("*.json") if f.is_file())
+        return self._total(".json")
 
     def list_folders(self) -> list[Entry]:
         self.ensure_base()
         out = []
         for d in sorted(self.base.iterdir()):
-            if not d.is_dir():
+            if not d.is_dir() or d.name.startswith("."):
                 continue
-            files = [f for f in d.glob("*.json") if f.is_file()]
+            files = [f for f, kind in self._documents(d) if kind == "workspace"]
             out.append(Entry(
                 name=d.name,
                 bytes=sum(f.stat().st_size for f in files),
@@ -168,7 +243,7 @@ class SaveStore:
             raise SaveError(f"No folder named {folder!r}")
         return [
             Entry(name=f.stem, bytes=f.stat().st_size, modified=_stamp(f))
-            for f in sorted(path.glob("*.json")) if f.is_file()
+            for f, kind in sorted(self._documents(path)) if kind == "workspace"
         ]
 
     def read(self, folder: str, name: str) -> dict:
@@ -187,9 +262,10 @@ class SaveStore:
         path = self._folder_path(folder)
         if path.exists():
             raise SaveError(f"A folder named {path.name!r} already exists")
-        if len(self.list_folders()) >= MAX_FOLDERS:
+        if self._all_folders() >= MAX_FOLDERS:
             raise QuotaError(f"At most {MAX_FOLDERS} folders")
         path.mkdir()
+        self._note(self.base, "folders", path.name, None)
         return Entry(name=path.name, bytes=0, modified=_stamp(path), files=0)
 
     def write(self, folder: str, name: str, document: dict) -> Entry:
@@ -207,12 +283,13 @@ class SaveStore:
             raise QuotaError(
                 f"The save directory is full ({MAX_TOTAL_BYTES // 1024 // 1024} MB)"
             )
-        if not path.is_file() and len(list(path.parent.glob("*.json"))) >= MAX_FILES_PER_FOLDER:
+        if not path.is_file() and len(self._documents(path.parent)) >= MAX_FILES_PER_FOLDER:
             raise QuotaError(f"At most {MAX_FILES_PER_FOLDER} documents per folder")
 
         # Write beside the target and replace, so an interrupted write cannot
         # leave a half-written document where a good one used to be.
         _write_atomic(path, body)
+        self._note(path.parent, "files", f"workspace:{path.stem}", None)
         return Entry(name=path.stem, bytes=len(body), modified=_stamp(path))
 
     def delete(self, folder: str, name: str) -> None:
@@ -220,14 +297,266 @@ class SaveStore:
         if not path.is_file():
             raise SaveError(f"No saved document named {name!r}")
         path.unlink()
+        self._note(path.parent, "files", f"workspace:{path.stem}", None, keep=False)
 
     def delete_folder(self, folder: str) -> None:
-        path = self._folder_path(folder)
-        if not path.is_dir():
-            raise SaveError(f"No folder named {folder!r}")
-        if any(path.iterdir()):
+        self.delete_folder_at(folder)
+
+    # -- nested folders and kinds of document (2.98.0) ----------------------
+    def _dir(self, path: str | Iterable[str] | None) -> Path:
+        out = self.base.joinpath(*_parts(path)).resolve()
+        if out != self.base and self.base not in out.parents:
+            raise NameError_("folder resolves outside the save directory")
+        return out
+
+    def _doc(self, path: str | Iterable[str] | None, name: str, kind: str) -> Path:
+        suffix = KINDS.get(kind)
+        if suffix is None:
+            raise SaveError(f"No kind of document named {kind!r}; the kinds are {', '.join(KINDS)}")
+        stem = _validate(name.removesuffix(suffix), "File")
+        out = (self._dir(path) / f"{stem}{suffix}").resolve()
+        if self.base not in out.parents:
+            raise NameError_("file resolves outside the save directory")
+        return out
+
+    def _existing_dir(self, path: str | Iterable[str] | None) -> Path:
+        out = self._dir(path)
+        if not out.is_dir():
+            raise SaveError(f"No folder named {'/'.join(_parts(path))!r}")
+        return out
+
+    @staticmethod
+    def _documents(folder: Path) -> list[tuple[Path, str]]:
+        """``(file, kind)`` for each document directly in ``folder``."""
+        out = []
+        for f in folder.iterdir():
+            if f.name.startswith(".") or not f.is_file():
+                continue
+            for kind, suffix in KINDS.items():
+                if f.name.endswith(suffix):
+                    out.append((f, kind))
+        return out
+
+    @staticmethod
+    def _subfolders(folder: Path) -> list[Path]:
+        return [d for d in folder.iterdir() if d.is_dir() and not d.name.startswith(".")]
+
+    def _read_index(self, folder: Path) -> dict:
+        try:
+            data = json.loads((folder / INDEX).read_text("utf-8"))
+        except (OSError, ValueError):
+            return {"files": {}, "folders": {}}
+        if not isinstance(data, dict):
+            return {"files": {}, "folders": {}}
+        return {"files": dict(data.get("files") or {}), "folders": dict(data.get("folders") or {})}
+
+    def _note(self, folder: Path, section: str, key: str, by: str | None, *, keep: bool = True) -> None:
+        """Record in ``folder``'s index that ``key`` was made now by ``by`` (a first write
+        only: an overwrite keeps when it was made), or forget it (``keep`` false)."""
+        with self._index_lock:
+            index = self._read_index(folder)
+            entries = index[section]
+            if keep and key not in entries:
+                entries[key] = {"created": _now(), "by": by}
+            elif not keep:
+                entries.pop(key, None)
+            else:
+                return
+            _write_atomic(folder / INDEX, _dumps(index, indent=1))
+
+    def _total(self, suffix: str) -> int:
+        """The bytes of every document of a kind, at every depth; never what is under a name
+        that starts with a dot (an index, a write in flight, the inbox of 2.98.0's Send)."""
+        if not self.base.exists():
+            return 0
+        return sum(f.stat().st_size for f in self.base.rglob(f"*{suffix}")
+                   if f.is_file() and not any(p.startswith(".") for p in f.relative_to(self.base).parts))
+
+    def _all_folders(self) -> int:
+        if not self.base.exists():
+            return 0
+        return sum(1 for d in self.base.rglob("*") if d.is_dir() and not any(
+            p.startswith(".") for p in d.relative_to(self.base).parts))
+
+    def listing(self, path: str | Iterable[str] | None = None) -> dict:
+        """A folder's folders and documents: ``{"path", "folders": [Item], "files": [Item]}``,
+        each by name.  The top (``""``) holds folders, and any document left there."""
+        folder = self._existing_dir(path) if _parts(path) else self.base
+        self.ensure_base()
+        index = self._read_index(folder)
+        folders, files = [], []
+        for d in sorted(self._subfolders(folder), key=lambda p: p.name.lower()):
+            noted = index["folders"].get(d.name) or {}
+            docs = self._documents(d)
+            folders.append(Item(
+                name=d.name, kind="folder", bytes=sum(f.stat().st_size for f, _ in docs),
+                created=noted.get("created") or _stamp_of(d), modified=_stamp(d), by=noted.get("by"),
+                files=len(docs), folders=len(self._subfolders(d)),
+            ))
+        for f, kind in sorted(self._documents(folder), key=lambda x: x[0].name.lower()):
+            stem = f.name.removesuffix(KINDS[kind])
+            noted = index["files"].get(f"{kind}:{stem}") or {}
+            files.append(Item(
+                name=stem, kind=kind, bytes=f.stat().st_size, created=noted.get("created") or _stamp_of(f),
+                modified=_stamp(f), by=noted.get("by"),
+            ))
+        return {"path": "/".join(_parts(path)), "folders": folders, "files": files}
+
+    def create_folder_at(self, path: str | Iterable[str] | None, name: str, *, by: str | None = None) -> Item:
+        parent = self._existing_dir(path) if _parts(path) else self.base
+        self.ensure_base()
+        target = self._dir([*_parts(path), name])
+        if target.exists():
+            raise SaveError(f"A folder named {target.name!r} already exists here")
+        if self._all_folders() >= MAX_FOLDERS:
+            raise QuotaError(f"At most {MAX_FOLDERS} folders")
+        target.mkdir()
+        self._note(parent, "folders", target.name, by)
+        return Item(name=target.name, kind="folder", bytes=0, created=_now(), modified=_stamp(target),
+                    by=by, files=0, folders=0)
+
+    def delete_folder_at(self, path: str | Iterable[str] | None) -> None:
+        parts = _parts(path)
+        if not parts:
+            raise SaveError("The top of the saves cannot be deleted")
+        folder = self._existing_dir(parts)
+        if any(p.name != INDEX for p in folder.iterdir()):
             raise SaveError("The folder is not empty")
-        path.rmdir()
+        (folder / INDEX).unlink(missing_ok=True)
+        folder.rmdir()
+        self._note(folder.parent, "folders", folder.name, None, keep=False)
+
+    def _writable_folder(self, path: str | Iterable[str] | None) -> Path:
+        if not _parts(path):
+            raise SaveError("Documents are kept in folders: open or create one first")
+        return self._existing_dir(path)
+
+    def read_doc(self, path: str | Iterable[str] | None, name: str) -> dict:
+        target = self._doc(path, name, "workspace")
+        if not target.is_file():
+            raise SaveError(f"No saved workspace named {name!r}")
+        try:
+            return json.loads(target.read_text("utf-8"))
+        except ValueError as exc:
+            raise SaveError(f"{name!r} is not a readable document ({exc})") from exc
+
+    def write_doc(self, path: str | Iterable[str] | None, name: str, document: dict, *,
+                  by: str | None = None) -> Item:
+        folder = self._writable_folder(path)
+        target = self._doc(path, name, "workspace")
+        body = _dumps(document, indent=1)
+        if len(body) > MAX_FILE_BYTES:
+            raise QuotaError(f"{len(body) // 1024} kB exceeds the {MAX_FILE_BYTES // 1024} kB limit")
+        existing = target.stat().st_size if target.is_file() else 0
+        if self._total(".json") - existing + len(body) > MAX_TOTAL_BYTES:
+            raise QuotaError(f"The save directory is full ({MAX_TOTAL_BYTES // 1024 // 1024} MB of workspaces)")
+        if not target.is_file() and len(self._documents(folder)) >= MAX_FILES_PER_FOLDER:
+            raise QuotaError(f"At most {MAX_FILES_PER_FOLDER} documents per folder")
+        _write_atomic(target, body)
+        stem = target.name.removesuffix(".json")
+        self._note(folder, "files", f"workspace:{stem}", by)
+        return self._item(folder, target, "workspace")
+
+    def _item(self, folder: Path, target: Path, kind: str) -> Item:
+        stem = target.name.removesuffix(KINDS[kind])
+        noted = self._read_index(folder)["files"].get(f"{kind}:{stem}") or {}
+        return Item(name=stem, kind=kind, bytes=target.stat().st_size,
+                    created=noted.get("created") or _stamp_of(target), modified=_stamp(target), by=noted.get("by"))
+
+    def compare_path(self, path: str | Iterable[str] | None, name: str) -> Path:
+        """The file of a saved Render compare, for the route to send as it is."""
+        target = self._doc(path, name, "compare")
+        if not target.is_file():
+            raise SaveError(f"No saved Render compare named {name!r}")
+        return target
+
+    def compare_room(self, path: str | Iterable[str] | None, name: str, size: int | None) -> Path:
+        """Check a Render compare of ``size`` bytes (``None``: not said) may be written, before
+        any of it is read; answers the file it goes to."""
+        folder = self._writable_folder(path)
+        target = self._doc(path, name, "compare")
+        if size is not None:
+            self._compare_fits(folder, target, size)
+        return target
+
+    def _compare_fits(self, folder: Path, target: Path, size: int, *, on_disk: bool = False) -> None:
+        """Refuse a Render compare of ``size`` bytes past the bounds; ``on_disk``: its bytes
+        are already written beside the target, so the disk's free space has them taken."""
+        mb = 1024 * 1024
+        if size > MAX_COMPARE_BYTES:
+            raise QuotaError(f"{size // mb} MB exceeds the {MAX_COMPARE_BYTES // mb} MB limit for a "
+                             "saved Render compare")
+        existing = target.stat().st_size if target.is_file() else 0
+        if self._total(".sbfcompare") - existing + size > MAX_COMPARE_TOTAL_BYTES:
+            raise QuotaError(f"The saved Render compares are full ({MAX_COMPARE_TOTAL_BYTES // mb // 1024} GB)")
+        if shutil.disk_usage(self.base).free - (0 if on_disk else size) < MIN_FREE_BYTES:
+            raise QuotaError("The server's disk is too full to keep this Render compare")
+        if not target.is_file() and len(self._documents(folder)) >= MAX_FILES_PER_FOLDER:
+            raise QuotaError(f"At most {MAX_FILES_PER_FOLDER} documents per folder")
+
+    def put_compare(self, path: str | Iterable[str] | None, name: str, chunks: Iterable[bytes], *,
+                    by: str | None = None) -> Item:
+        """Write a Render compare from ``chunks``, beside the target first and then over it;
+        refused, with nothing kept, past the bounds or when it is not a Render compare."""
+        folder, target, tmp = self._compare_tmp(path, name)
+        try:
+            with open(tmp, "wb") as fh:
+                size = 0
+                for chunk in chunks:
+                    size = self._compare_chunk(fh, chunk, size)
+            return self._compare_finish(folder, target, tmp, size, by)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    async def put_compare_stream(self, path: str | Iterable[str] | None, name: str,
+                                 chunks: AsyncIterator[bytes], *, by: str | None = None) -> Item:
+        """:meth:`put_compare` from the request's body as it arrives (``request.stream()``)."""
+        folder, target, tmp = self._compare_tmp(path, name)
+        try:
+            with open(tmp, "wb") as fh:
+                size = 0
+                async for chunk in chunks:
+                    size = self._compare_chunk(fh, chunk, size)
+            return self._compare_finish(folder, target, tmp, size, by)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def _compare_tmp(self, path: str | Iterable[str] | None, name: str) -> tuple[Path, Path, Path]:
+        folder = self._writable_folder(path)
+        target = self._doc(path, name, "compare")
+        return folder, target, target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+
+    @staticmethod
+    def _compare_chunk(fh, chunk: bytes, size: int) -> int:
+        size += len(chunk)
+        if size > MAX_COMPARE_BYTES:
+            raise QuotaError(f"More than the {MAX_COMPARE_BYTES // 1024 // 1024} MB limit for a "
+                             "saved Render compare")
+        fh.write(chunk)
+        return size
+
+    def _compare_finish(self, folder: Path, target: Path, tmp: Path, size: int, by: str | None) -> Item:
+        with open(tmp, "rb") as fh:
+            if not is_compare_file(fh.read(64 * 1024)):
+                raise SaveError("This is not a saved Render compare (comparefile.js writes them)")
+        self._compare_fits(folder, target, size, on_disk=True)
+        tmp.replace(target)
+        self._note(folder, "files", f"compare:{target.name.removesuffix('.sbfcompare')}", by)
+        return self._item(folder, target, "compare")
+
+    def delete_doc(self, path: str | Iterable[str] | None, name: str, kind: str) -> None:
+        target = self._doc(path, name, kind)
+        if not target.is_file():
+            raise SaveError(f"No saved document named {name!r}")
+        target.unlink()
+        self._note(target.parent, "files", f"{kind}:{target.name.removesuffix(KINDS[kind])}", None, keep=False)
+
+    def copy_out(self, path: str | Iterable[str] | None, name: str, kind: str) -> Path:
+        """The file of any document, for a copy to be sent (2.98.0's Send)."""
+        target = self._doc(path, name, kind)
+        if not target.is_file():
+            raise SaveError(f"No saved document named {name!r}")
+        return target
 
 
 def _stamp(path: Path) -> str:

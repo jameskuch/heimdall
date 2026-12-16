@@ -43,10 +43,13 @@ from .activity import KEEP_DAYS as ACTIVITY_KEEP_DAYS
 from .activity import ActivityLog, ActivityMiddleware
 from .api.admin import finish_restart
 from .api.admin import router as admin_router
+from .api.inbox import router as inbox_router
 from .api.render_speeds import router as render_speeds_router
 from .api.routes import router
+from .api.store import router as store_router
 from .api.volume_settings import router as volume_settings_router
 from .auth import COOKIE_NAME, MIN_PASSWORD_LENGTH, SESSION_TTL, AuthManager
+from .inbox import Inbox
 from .jobs import MeshJobStore
 from .saves import MAX_FILE_BYTES, CellRenderStore, LibraryStore, SaveStore
 from .viking import SESSION_TTL as VIKING_SESSION_TTL
@@ -576,6 +579,9 @@ async def lifespan(app: FastAPI):
         os.environ.get("SBFSEM_SAVE_DIR") or Path.home() / ".sbfsem" / "saves"
     )
     app.state.saves.ensure_base()
+    # What one person sends another (2.98.0): under the saves' own directory, so a copy
+    # is a hard link to the saved file (inbox.py).
+    app.state.inbox = Inbox(app.state.saves)
     log.info("saves directory: %s", app.state.saves.base)
     app.state.cell_renders = CellRenderStore(
         os.environ.get("SBFSEM_CELL_RENDER_DIR")
@@ -642,6 +648,8 @@ def create_app() -> FastAPI:
     # "parameters" for a volume's name.
     app.include_router(volume_settings_router)
     app.include_router(render_speeds_router)
+    app.include_router(store_router)
+    app.include_router(inbox_router)
     app.include_router(router)
     app.include_router(admin_router)
 
@@ -718,7 +726,10 @@ def create_app() -> FastAPI:
         sees the second; the message says what the limit is on.
         """
         path = request.url.path
-        if request.method in ("PUT", "POST") and (path == "/api/saves" or path.startswith("/api/saves/")):
+        # The store's routes too (2.98.0), but for a Render compare, which has its own
+        # bound and is checked by its route as it streams to disk.
+        store = path.startswith("/api/store") and request.query_params.get("kind") != "compare"
+        if request.method in ("PUT", "POST") and (store or path == "/api/saves" or path.startswith("/api/saves/")):
             declared = request.headers.get("content-length", "")
             if declared.isdigit() and int(declared) > MAX_FILE_BYTES:
                 # Read the rest of the body and throw it away, chunk by chunk

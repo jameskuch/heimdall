@@ -38,7 +38,8 @@ def test_every_proxied_location_sets_the_forwarding_headers_itself(name):
     the app treats a client of 127.0.0.1 as the server and skips the login for it."""
     text = (DEPLOY / name).read_text(encoding="utf-8")
     proxied = [body for body in _blocks(text, r"location [^{]+") if "proxy_pass" in body]
-    assert len(proxied) == 3, "the app's routes, the mesh-job polls and the vendored libraries"
+    assert len(proxied) == 4, ("the app's routes, the mesh-job polls, a saved Render compare (2.98.0) "
+                               "and the vendored libraries")
     for body in proxied:
         assert re.search(r"proxy_set_header\s+X-Forwarded-For\s+\$proxy_add_x_forwarded_for;", body), body
         assert re.search(r"proxy_set_header\s+X-Real-IP\s+\$remote_addr;", body), body
@@ -63,6 +64,26 @@ def test_a_finished_renders_poll_is_compressed_fast_binary_included(name):
     proxy = {line.strip() for line in app.splitlines() if line.strip().startswith("proxy_")}
     mine = {line.strip() for line in polls[0].splitlines() if line.strip().startswith("proxy_")}
     assert proxy <= mine, f"the polls are proxied as every other route is: {sorted(proxy - mine)}"
+
+
+@pytest.mark.parametrize("name", ["nginx-sbfsem.conf", "nginx-sbfsem-tls.conf"])
+def test_only_a_saved_render_compare_may_be_256_mb(name):
+    """The app holds a Render compare to 256 MB (saves.MAX_COMPARE_BYTES) and nginx lets that
+    through on its one route; everywhere else stays at 64 MB."""
+    from sbfsem_web.saves import MAX_COMPARE_BYTES
+
+    text = (DEPLOY / name).read_text(encoding="utf-8")
+    sizes = re.findall(r"client_max_body_size\s+(\d+)m;", text)
+    assert sorted(sizes) == ["256", "64"]
+    store = _blocks(text, r"location = /api/store/file")
+    assert len(store) == 1
+    assert re.search(r"client_max_body_size\s+256m;", store[0])
+    assert MAX_COMPARE_BYTES == 256 * 1024 * 1024
+    app = next(body for body in _blocks(text, r"location /") if "proxy_pass" in body)
+    keep = {line.strip() for line in app.splitlines()
+            if line.strip().startswith("proxy_") and "timeout" not in line}
+    mine = {line.strip() for line in store[0].splitlines() if line.strip().startswith("proxy_")}
+    assert keep <= mine, f"a saved compare is proxied as every other route is: {sorted(keep - mine)}"
 
 
 def test_the_tls_config_is_what_the_generator_makes_of_the_http_one():

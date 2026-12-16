@@ -796,6 +796,48 @@ export const api = {
   health: () => getJSON('/api/health'),
 
   // Documents saved on the server, under user-named folders.
+  // The saves in folders that nest, Render compares among them (2.98.0; api/store.py).
+  storeList: (path) => getJSON(`/api/store?${new URLSearchParams({ path: path || '' })}`),
+  storeCreateFolder: (path, name) =>
+    request('/api/store/folders', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: path || '', name }),
+    }, 'creating folder…').then((r) => r.json()),
+  storeDeleteFolder: (path) =>
+    request(`/api/store/folders?${new URLSearchParams({ path })}`, { method: 'DELETE' }, 'deleting folder…'),
+  storeRead: (path, name) =>
+    getJSON(`/api/store/file?${new URLSearchParams({ path, name, kind: 'workspace' })}`, 'opening…'),
+  storeReadBytes: (path, name, kind = 'compare') =>
+    request(`/api/store/file?${new URLSearchParams({ path, name, kind })}`, {}, 'opening…')
+      .then((r) => r.arrayBuffer()),
+  storeWrite: (path, name, document) =>
+    request(`/api/store/file?${new URLSearchParams({ path, name, kind: 'workspace' })}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(document),
+    }, 'saving…').then((r) => r.json()),
+  storeWriteBytes: (path, name, bytes, kind = 'compare') =>
+    request(`/api/store/file?${new URLSearchParams({ path, name, kind })}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' },
+      body: bytes,
+    }, 'saving…').then((r) => r.json()),
+  storeDelete: (path, name, kind) =>
+    request(`/api/store/file?${new URLSearchParams({ path, name, kind })}`, { method: 'DELETE' }, 'deleting…'),
+  // What one person sends another from those saves (2.98.0; api/inbox.py).  The page's
+  // first look is quiet: it must not announce itself in the status line.
+  inbox: () => fetch('/api/inbox').then((r) => (r.ok ? r.json() : { me: null, items: [] })),
+  inboxPeople: () => getJSON('/api/inbox/people'),
+  inboxSend: (body) =>
+    request('/api/inbox/send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }, 'sending…').then((r) => r.json()),
+  inboxFile: (id) => request(`/api/inbox/${encodeURIComponent(id)}/file`, {}, 'opening…'),
+  // Quiet too: it follows the item's opening, whose words the status line keeps.
+  inboxOpened: (id) =>
+    fetch(`/api/inbox/${encodeURIComponent(id)}/opened`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    }).then((r) => (r.ok ? r.json() : null)),
+  inboxDismiss: (id) => request(`/api/inbox/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   saveFolders: () => getJSON('/api/saves'),
   saveCreateFolder: (name) =>
     request('/api/saves', {

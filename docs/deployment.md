@@ -791,7 +791,7 @@ defaults, and go in the unit or in `/etc/sbfsem/secrets.env` (the unit's
 | Variable | Default | What |
 |---|---|---|
 | `SBFSEM_CACHE_DIR` | `$XDG_CACHE_HOME/sbfsem`, else `~/.cache/sbfsem` | OData cache and, under `meshes/`, built renders |
-| `SBFSEM_SAVE_DIR` | `~/.sbfsem/saves` | saved workspaces (Save / Open) |
+| `SBFSEM_SAVE_DIR` | `~/.sbfsem/saves` | saved workspaces and Render compares (Save / Open), in folders that nest (2.98.0), each folder's `.index.json` saying when each document was made and by whom; and `.inbox/`, what one person sends another (2.98.0): a copy per recipient, a hard link to the saved file where the mount allows one, and `people.json`, the names Send offers. Not a cache. nginx lets 256 MB through for `/api/store/file` only (a Render compare); everything else stays at 64 MB |
 | `SBFSEM_CELL_RENDER_DIR` | `~/.sbfsem/cell-renders` | renders attached to cells |
 | `SBFSEM_LIBRARY_DIR` | `~/.sbfsem/library` | shared materials and gradients |
 | `SBFSEM_VOLUME_SETTINGS_DIR` | `~/.sbfsem/volume-settings` | per-volume defaults changed from Settings → Volumes (`overrides.json`) and the log of every change (`audit.jsonl`); not a cache, never clear it |

@@ -41,6 +41,25 @@ let pending = null;
 // restores without asking, as the banner promised.
 const AUTO_KEY = 'sbfsem.restore.auto';
 
+// A window opened for what someone sent (2.98.0, inbox.py): it keeps its own slot only, so the
+// shared "last session" that a new tab and Restore start from stays what the person was doing
+// in their other windows.  The item's id is kept in this tab's sessionStorage: a reload of the
+// window brings back its own slot instead of opening the item again.
+const OWN_KEY = `${KEY}.own`;
+let ownItem = null;
+try { ownItem = window.sessionStorage.getItem(OWN_KEY); } catch { /* none */ }
+
+/** From now on this tab writes its own slot only; `id` is the item it was opened for. */
+export function keepOwnSlotOnly(id) {
+  ownItem = String(id || '1');
+  try { window.sessionStorage.setItem(OWN_KEY, ownItem); } catch { /* for this page load */ }
+}
+
+/** The item this tab was opened for, or null: a tab that writes the shared slot too. */
+export function ownSlotItem() {
+  return ownItem;
+}
+
 function storage() {
   // Private windows and blocked site-data make even the accessor throw.
   try {
@@ -180,9 +199,10 @@ function write(store, state, renderer, ui) {
     snap.neurons.push(...pending.filter((n) => !have.has(`${n.source}:${n.id}`)));
   }
   const text = JSON.stringify(snap);
-  // This tab's own slot, and the shared "last session" a new tab starts from.
+  // This tab's own slot, and the shared "last session" a new tab starts from (not from a
+  // window opened for what someone sent).
   store.setItem(tabKey(), text);
-  store.setItem(KEY, text);
+  if (!ownItem) store.setItem(KEY, text);
 }
 
 export function save(state, renderer, ui) {
@@ -255,6 +275,18 @@ function sweep(store) {
  * The session to restore: this tab's own after a reload, else the last one
  * any tab saved (a new tab, or the first visit after the per-tab slots).
  */
+/** This tab's id, which names its slots: the cells here, Render compare in comparekeep.js (2.98.0). */
+export function tabSlot() {
+  return tabId();
+}
+
+/** This tab's own slot only, never the shared one (a window opened for what someone sent). */
+export function loadOwn() {
+  const store = storage();
+  if (!store) return null;
+  try { return parse(store.getItem(tabKey())); } catch { return null; }
+}
+
 export function load() {
   const store = storage();
   if (!store) return null;

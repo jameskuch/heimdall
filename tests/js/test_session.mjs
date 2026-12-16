@@ -120,6 +120,24 @@ test('withoutPageState: copies what it changes, and passes anything without Hold
   }
 });
 
+// Last: it leaves the module writing its own slot only.
+test('a window opened for what someone sent writes its own slot, never the shared one (2.98.0)', () => {
+  local.clear();
+  tab.clear();
+  session.saveNow(state, renderer, ui());
+  const shared = local.getItem(KEY);
+  assert.equal(session.ownSlotItem(), null);
+  const id = 'ab'.repeat(16);
+  session.keepOwnSlotOnly(id);
+  session.saveNow({ ...state, view: 'compare' }, renderer, ui());
+  assert.equal(local.getItem(KEY), shared, 'the shared slot is still what the person was doing elsewhere');
+  const slot = [...local.items.keys()].find((k) => k.startsWith(`${KEY}.tab.`));
+  assert.equal(JSON.parse(local.getItem(slot)).view, 'compare', 'its own slot has what it holds');
+  assert.equal(session.ownSlotItem(), id);
+  assert.equal(tab.getItem(`${KEY}.own`), id, 'kept in the tab, so a reload knows');
+  assert.equal(session.loadOwn().view, 'compare');
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

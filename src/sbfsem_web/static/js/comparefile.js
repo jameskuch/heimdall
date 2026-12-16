@@ -51,11 +51,20 @@ const isInt32 = (value) => {
  * The document as JSON with its large arrays taken out: `{ doc, arrays }`, `arrays` the typed
  * arrays in order.  A value that is not plain data (a function, a class instance other than a
  * typed array) is refused: what is saved must read back as it was.
+ *
+ * With `slotOf` (comparekeep.js, 2.100.0) each array is named by what `slotOf(array)` answers, and
+ * `arrays` is a Map of name to typed array.  A short list (a camera's position, made anew at each
+ * call) stays in the JSON either way.
  */
-export function pack(document) {
-  const arrays = [];
+export function pack(document, { slotOf = null } = {}) {
+  const arrays = slotOf ? new Map() : [];
   const seen = new Map();   // an array already taken out -> its slot
   const slot = (key, make) => {
+    if (slotOf) {
+      const name = slotOf(key);
+      if (!arrays.has(name)) arrays.set(name, make());
+      return name;
+    }
     let i = seen.get(key);
     if (i === undefined) {
       i = arrays.length;
@@ -102,14 +111,17 @@ export function pack(document) {
   return { doc: walk(document, 'document'), arrays };
 }
 
-/** `pack` undone: the document with its arrays put back (`arrays[i]` for `{ $array: i }`). */
+/** `pack` undone: the document with its arrays put back (`arrays[i]` for `{ $array: i }`; with
+ *  named arrays, `arrays` is a Map and `$array` a name). */
 export function unpack(doc, arrays) {
   const plain = new Map();   // one Array per slot, so an array saved once is one array again
+  const named = arrays instanceof Map;
   const walk = (value) => {
     if (value === null || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map(walk);
-    if (Number.isInteger(value.$array) && Object.keys(value).every((k) => k === '$array' || k === '$plain')) {
-      const typed = arrays[value.$array];
+    if ((named ? typeof value.$array === 'string' : Number.isInteger(value.$array))
+        && Object.keys(value).every((k) => k === '$array' || k === '$plain')) {
+      const typed = named ? arrays.get(value.$array) : arrays[value.$array];
       if (!typed) throw new Error(`the file names array ${value.$array}, which it does not hold`);
       if (!value.$plain) return typed;
       if (!plain.has(value.$array)) plain.set(value.$array, Array.from(typed));

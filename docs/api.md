@@ -533,6 +533,18 @@ not tied to a volume.
 | GET | `/api/saves/{folder}/{name}` | the document; 400 if it is no longer readable JSON |
 | PUT | `/api/saves/{folder}/{name}` | write the body as the document (any JSON object), replacing the one of that name, through a temporary file of its own so a reader sees the old or the new |
 | DELETE | `/api/saves/{folder}/{name}` | remove the document (204) |
+| GET | `/api/store?path=` | 2.98.0: one folder of the saves, folders nesting up to 8 deep (`path` `a/b`; empty: the top): `{"path", "folders": [...], "files": [...]}`, each with `name`, `kind` (`folder`, `workspace`, `compare`), `bytes`, `created`, `modified`, `by` (who made it, since 2.98.0), and for a folder `files` and `folders` |
+| POST | `/api/store/folders` | `{"path", "name"}` as `application/json`: a folder in a folder (201) |
+| DELETE | `/api/store/folders?path=` | an empty folder (204) |
+| GET | `/api/store/file?path=&name=&kind=` | a workspace's JSON (`kind=workspace`, the default) or a Render compare's bytes (`kind=compare`, `application/octet-stream`, as `comparefile.js` writes them) |
+| PUT | `/api/store/file?path=&name=&kind=` | a workspace as `application/json` (at most 5 MB, 200 MB in all), or a Render compare as `application/octet-stream` (at most 256 MB, 20 GB in all, never leaving the disk under 10 GB free; refused, 400, when it is not one); 507 when it does not fit. nginx lets 256 MB through on this route only |
+| DELETE | `/api/store/file?path=&name=&kind=` | a document (204) |
+| GET | `/api/inbox` | 2.98.0: what was sent to the caller, newest first (`id`, `sender`, `kind`, `name`, `note`, `sent`, `opened`, `bytes`), and `me`; asking puts the caller in the Send list. With no sign-in configured everyone is `local`; a caller with none on a server with sign-in has no inbox (`me: null`) |
+| GET | `/api/inbox/people` | the names Send offers: everyone who has opened the site since 2.98.0, and the built-in accounts |
+| POST | `/api/inbox/send` | `{"path", "name", "kind", "to": [names], "note"}` as `application/json`, signed in: a copy of the saved document for each name (at most 20; 100 waiting per person; a note of 500 characters); all or none |
+| GET | `/api/inbox/{id}/file` | the item as it was sent; only to its recipient |
+| POST | `/api/inbox/{id}/opened` | mark it opened (`application/json`) |
+| DELETE | `/api/inbox/{id}` | let it go (204); an item is otherwise kept 90 days |
 
 A name is letters, digits, spaces, dots, dashes and underscores, starts with a
 letter or digit and is at most 63 characters (400 otherwise; nothing can name a

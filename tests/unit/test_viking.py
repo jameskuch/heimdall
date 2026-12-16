@@ -1378,6 +1378,16 @@ def test_every_route_with_a_body_is_gated_by_the_guard_or_by_itself(signed_in):
         ("POST", "/api/browser/clear-cache"),
         # No volume: the render speeds for each kind of cell (a site admin's, 2.97.0).
         ("PUT", "/api/render-speeds/{kind}/{tier}"),
+        # No volume: the saves in folders that nest, Render compares among them (2.98.0).
+        # Outside the guard's router, so it never reads a 256 MB compare for a volume.
+        ("POST", "/api/store/folders"),
+        ("DELETE", "/api/store/folders"),
+        ("PUT", "/api/store/file"),
+        ("DELETE", "/api/store/file"),
+        # No volume: what one person sends another from those saves (2.98.0).
+        ("POST", "/api/inbox/send"),
+        ("POST", "/api/inbox/{item_id}/opened"),
+        ("DELETE", "/api/inbox/{item_id}"),
     }, "a route with a body is new: does the guard see its volume?"
 
 

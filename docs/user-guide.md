@@ -3415,6 +3415,17 @@ and the panel settings come back either way.
 A tab you cleared (*Clear all cells*, or the last cell removed) comes back
 empty: no banner, and nobody else's cells.
 
+**The tab you were on, fully (2.98.0).** The page opens on the tab you last used
+(Render compare, GraphApp, Analyses, Settings …) whether or not you have pressed
+Restore yet. Render compare is kept whole in the browser's own database a few
+seconds after it changes and when you leave the page: its panes, every layer's
+settings, the surfaces built, the error maps and Differences, and each pane's
+camera. **Restore** puts it back at once, without building or measuring anything,
+when its cell is among the cells restored; **Discard** forgets it too. Past 300 MB
+of renders only the settings are kept, and the panes come back unbuilt for
+**Compare** to build. Each tab keeps its own, and a new tab starts from the last
+one kept by any tab. Settings → reset *Saved sessions* lets go of it.
+
 **After a new version is deployed**, an open page shows a banner within 20 s
 (*A new version … has been deployed*) with **Reload now**, and the reload restores
 your session without asking. A page the browser showed from its own copy (a tab it
@@ -4200,8 +4211,13 @@ frame by their own annotation's offset before measuring.
 ### Saving and opening a comparison
 
 Since 2.84.0, **Save…** at the end of Render compare's toolbar writes everything
-the tab holds to a file on your computer (`.sbfcompare`), and **Open…** puts it
-all back, in this browser or another, a day or a year later:
+the tab holds, and **Open…** puts it all back, in this browser or another, a day
+or a year later. Since 2.98.0 both use the server's **Save on server** and **Open
+on server** windows (see *Saving a workspace on the server*): a Render compare is
+saved in a folder there, beside the workspaces, and anyone signed in can open it
+or send it on. **Download a copy** in the Save window still writes it to a file on
+your computer (`.sbfcompare`), and **From this computer…** in the Open window
+opens one. What it holds:
 
 - the cell compared, the number of panes and what each one compares: every layer
   with its technique and all its options, its registration, color, opacity and
@@ -4215,7 +4231,7 @@ all back, in this browser or another, a day or a year later:
 - the Position shift and its settings, Sync cameras, the pane in focus or
   maximized, and each pane's camera.
 
-Chrome and Edge ask where to save it; other browsers put it in your downloads,
+Saved as a file (Download a copy), Chrome and Edge ask where to save it; other browsers put it in your downloads,
 named for the cell, the panes and the time (*c943 im compare 3 panes 2026-12-12
 1405.sbfcompare*). Chrome can show the dialog and then refuse to write the file,
 when File editing is blocked for the site (in its site settings, or by your
@@ -4225,9 +4241,9 @@ that browser. Clearing *Render compare Save… downloads* under Settings → thi
 browser's saved items brings the dialog back. The file holds the renders, so its size follows them: 1.3 MB
 for Inferior Monkey c943 in three panes (Tube and Voxel remesh with their error
 maps, and their Difference), and about 120 MB for a render of 7 million
-triangles with its error map, which takes a few seconds to save. It is yours: the
-server keeps no copy (a workspace's **Save…** under Files keeps one on the
-server, without renders).
+triangles with its error map, which takes a few seconds to save. On the server one
+may be up to 256 MB, and all of them together up to 20 GB; one that does not fit is
+refused with the reason, and Download a copy still works.
 
 **Open…** loads the cell first when it is not loaded, in its own volume. When the
 cell's annotations have changed since the file was saved, or the cell is loaded
@@ -4531,10 +4547,34 @@ returns the view to exactly that viewpoint, while one saved without it opens
 framing the cells. Every save asks for a folder and name — clicking an
 existing document fills in its name and the button becomes **Overwrite**.
 
-**Open…** browses folders and documents — sizes, dates, per-document delete —
-and selecting a document shows what is inside it (cells, volume, save time,
-whether a viewport was captured) before you commit. Opening replaces whatever
-is on screen. A document saved by a newer version of the site than the page you
+**Open…** browses folders and documents, and selecting a document shows what is
+inside it (cells, volume, save time, who made it, whether a viewport was
+captured) before you commit. Opening replaces whatever is on screen; opening a
+Render compare goes to the Render compare tab.
+
+**The Save and Open windows (2.98.0).** Folders nest, up to eight deep: the bar
+at the top shows where you are (*Saves › Lab › RC2*), each name in it goes back
+up, ↑ goes up one, and **New folder** makes one inside the folder shown. One
+list shows the folder's folders first and then its documents, workspaces and
+Render compares together, with when each was **Created** (and by whom, on hover),
+when it was last **Modified**, and its **Size**. Click a column's head to sort by
+it, again to turn it around; the column you sorted by before sorts the ties, so
+Created and then Name lists each day's documents by name. Drag the window's
+lower-right corner to make it larger for long names. The size, the sort and the
+folder each window was last in are kept on this computer (Settings → this
+browser's saved items → *Save and Open windows*). ✕ deletes a document, after
+asking, or an empty folder.
+
+**Send… (2.98.0).** Pick a document in the Open window and press **Send…** to
+give a copy to other people: type their names, separated by commas (anyone who
+has opened the site since 2.98.0 is offered as you type; any other name a person
+signs in with may be typed), and a note if you like. Each gets a copy of their
+own, kept as it was sent: saving over the document later does not change what
+they get. The next time they open the site, a banner at the top says who sent
+what, with **Open in a new window**, **Later** (offered again at the next visit)
+and **Dismiss**. It opens in a window of its own, which never writes the session
+that Restore brings back: what they were doing stays theirs. Sending needs a
+signed-in account; an item waits 90 days. A document saved by a newer version of the site than the page you
 have open is not opened (since 2.60.0): the banner says so and asks you to reload
 the page, and the cells on screen stay.
 
@@ -4560,8 +4600,10 @@ re-checked after resolution rather than trusting the name check alone.
 
 **Saved workspaces are shared, not per person.** Only signed-in people reach
 the site, but every one of them can read, write and delete every saved
-workspace. The quotas — 100 folders, 200 documents each, 5 MB per document,
-200 MB in total — bound what the site can hold.
+workspace and Render compare. The quotas — 1,000 folders at every depth
+together, 200 documents in each, a workspace up to 5 MB and 200 MB of them in
+all, a Render compare up to 256 MB and 20 GB of them in all, and never so that
+the server's disk drops under 10 GB free — bound what the site can hold.
 
 **Enter saves and Enter opens, once.** In the Save dialog's name and folder boxes
 Enter presses **Save** (or **Create**, in the New folder box); a held key or a

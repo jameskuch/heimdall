@@ -49,14 +49,22 @@ import { keptPlacement, normalizePlacement, placementText, samePlacement } from 
 export const STORAGE_GROUPS = [
   {
     id: 'session', label: 'Saved sessions',
-    help: 'The cells, their renders and the view each tab brings back after a reload',
-    keys: ['sbfsem.session.v1', 'sbfsem.restore.auto'], prefixes: ['sbfsem.session.v1.tab.'],
+    help: 'The cells, their renders and the view each tab brings back after a reload, and Render compare as '
+      + 'each tab left it, its renders included (in the browser\'s database, not counted here)',
+    // .own: a window opened for what someone sent writes its own slot only (2.98.0).
+    keys: ['sbfsem.session.v1', 'sbfsem.restore.auto', 'sbfsem.session.v1.own'], prefixes: ['sbfsem.session.v1.tab.'],
   },
   {
     id: 'render-prefs', label: 'Render preferences',
     help: 'Whether a restored session starts with default renders, and whether a cell its settings cannot '
       + 'build is left unbuilt (Settings → Your settings → Rendering)',
     keys: ['sbfsem:expert-render', 'sbfsem:restore-defaults'],
+  },
+  {
+    id: 'file-dialog', label: 'Save and Open windows',
+    help: 'The size you dragged the Save on server and Open on server windows to, how their list is sorted, '
+      + 'and the folder each was last in',
+    keys: ['sbfsem:file-dialog'],
   },
   {
     id: 'ipl-method', label: 'IPL depth measured',

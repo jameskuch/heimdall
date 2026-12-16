@@ -27,6 +27,15 @@
   <button id="restore-yes" class="primary">Restore</button>
   <button id="restore-no">Discard</button>
 </div>
+<!-- What someone sent this person (2.98.0): offered once a page has started, opened in a window
+     of its own so that it never takes the place of what Restore brings back. -->
+<div id="inbox-banner" class="update-banner restore-banner inbox-banner" role="status" hidden>
+  <span id="inbox-text"></span>
+  <button id="inbox-open" type="button" class="primary">Open in a new window</button>
+  <button id="inbox-next" type="button" hidden>Next</button>
+  <button id="inbox-later" type="button" title="Offer it again at the next visit">Later</button>
+  <button id="inbox-dismiss" type="button" title="Let it go: it is not offered again">Dismiss</button>
+</div>
 <!-- No title bar (2.86.0, the layout audit's D1): the status line is in the bar along the
      bottom, the account in Settings → Your settings.  Stamped by the server: the signed-in
      user (empty when login is off), and what a deep link (/open) asked for. -->
@@ -895,29 +904,34 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
   <button id="fullscreen-btn" class="statusbar-btn" type="button">Full screen</button>
 </footer>
 
-<dialog id="save-dialog" class="dlg dlg-wide">
+<!-- Save on server and Open on server (2.98.0, filebrowser.js): folders that nest, one table
+     sorted by any column, workspaces and Render compares together.  Resized by the corner;
+     the size, the sort and the last folder are kept on this computer. -->
+<dialog id="save-dialog" class="dlg dlg-files" aria-labelledby="save-title">
   <form method="dialog" class="dlg-body">
-    <h2>Save on the server</h2>
-
-    <div class="browser">
-      <div class="browser-pane browser-folders">
-        <div class="browser-head">Folders</div>
-        <ul id="save-folder-list" class="folder-list"></ul>
-        <div class="row browser-new">
-          <input id="save-new-folder" type="text" placeholder="New folder name" autocomplete="off" data-enter="save-create-folder">
-          <button id="save-create-folder" type="button">Create</button>
-        </div>
-      </div>
-      <div class="browser-pane browser-files">
-        <div class="browser-head">Documents <span id="save-file-count"></span></div>
-        <ul id="save-file-list" class="file-list"></ul>
-      </div>
+    <h2 id="save-title">Save on the server</h2>
+    <div class="files-bar">
+      <button id="save-up" type="button" class="icon-btn" title="Up one folder" aria-label="Up one folder">&#8593;</button>
+      <nav id="save-crumbs" class="files-crumbs" aria-label="Folder"></nav>
+      <span class="files-new">
+        <input id="save-new-folder" type="text" placeholder="New folder here" autocomplete="off" data-enter="save-create-folder">
+        <button id="save-create-folder" type="button">New folder</button>
+      </span>
+    </div>
+    <div class="files-scroll">
+      <table id="save-files" class="files-table">
+        <thead><tr>
+          <th data-sort="name">Name</th><th data-sort="kind">Kind</th><th data-sort="created">Created</th>
+          <th data-sort="modified">Modified</th><th data-sort="bytes">Size</th><th aria-label="Delete"></th>
+        </tr></thead>
+        <tbody id="save-file-list"></tbody>
+      </table>
     </div>
 
     <label class="field">Name
       <input id="save-name" type="text" autocomplete="off" placeholder="e.g. ipRGC survey">
     </label>
-    <label class="check"
+    <label class="check" id="save-camera-row"
            title="Also store the camera position and zoom. Opening the document then returns the view to exactly this viewpoint; without it, the opened workspace frames the cells instead.">
       <input type="checkbox" id="save-camera" checked> Capture current viewport
     </label>
@@ -925,30 +939,58 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
 
     <p class="dlg-error" id="save-error" hidden></p>
     <div class="dlg-actions">
+      <button id="save-download" type="button" hidden
+              title="Save it as a file on this computer instead, as Save… did before 2.98.0">Download a copy</button>
+      <span class="files-spacer"></span>
       <button type="button" data-dialog-cancel>Cancel</button>
       <button id="save-confirm" type="button" class="primary">Save</button>
     </div>
   </form>
 </dialog>
 
-<dialog id="open-dialog" class="dlg dlg-wide">
+<dialog id="open-dialog" class="dlg dlg-files" aria-labelledby="open-title">
   <form method="dialog" class="dlg-body">
-    <h2>Open from the server</h2>
-
-    <div class="browser">
-      <div class="browser-pane browser-folders">
-        <div class="browser-head">Folders</div>
-        <ul id="open-folder-list" class="folder-list"></ul>
-      </div>
-      <div class="browser-pane browser-files">
-        <div class="browser-head">Documents <span id="open-file-count"></span></div>
-        <ul id="open-file-list" class="file-list"></ul>
-      </div>
+    <h2 id="open-title">Open from the server</h2>
+    <div class="files-bar">
+      <button id="open-up" type="button" class="icon-btn" title="Up one folder" aria-label="Up one folder">&#8593;</button>
+      <nav id="open-crumbs" class="files-crumbs" aria-label="Folder"></nav>
+    </div>
+    <div class="files-scroll">
+      <table id="open-files" class="files-table">
+        <thead><tr>
+          <th data-sort="name">Name</th><th data-sort="kind">Kind</th><th data-sort="created">Created</th>
+          <th data-sort="modified">Modified</th><th data-sort="bytes">Size</th><th aria-label="Delete"></th>
+        </tr></thead>
+        <tbody id="open-file-list"></tbody>
+      </table>
     </div>
 
     <p class="dlg-note" id="open-details">Select a document to see what is in it.</p>
+    <!-- Send (2.98.0, inbox.py): a copy of the picked document for each person named, which
+         they are offered at their next visit, in a window of its own. -->
+    <fieldset id="open-send" class="files-send" hidden>
+      <legend>Send <span id="open-send-what"></span></legend>
+      <label class="field">To
+        <input id="open-send-to" type="text" autocomplete="off" list="open-send-people"
+               placeholder="Names, separated by commas"
+               title="Anyone who has opened this site since 2.98.0 is offered as you type; any other name a person signs in with may be typed. Each gets a copy of their own.">
+        <datalist id="open-send-people"></datalist>
+      </label>
+      <label class="field">Note
+        <input id="open-send-note" type="text" maxlength="500" autocomplete="off" placeholder="Optional">
+      </label>
+      <div class="row">
+        <button id="open-send-cancel" type="button">Cancel</button>
+        <button id="open-send-go" type="button" class="primary">Send</button>
+      </div>
+    </fieldset>
     <p class="dlg-error" id="open-error" hidden></p>
     <div class="dlg-actions">
+      <button id="open-send-show" type="button" disabled
+              title="Send a copy of the picked document to other people: each is offered it at their next visit, in a window of its own">Send…</button>
+      <button id="open-from-file" type="button" hidden
+              title="Open a Render compare saved as a file on this computer">From this computer…</button>
+      <span class="files-spacer"></span>
       <button type="button" data-dialog-cancel>Cancel</button>
       <button id="open-confirm" type="button" class="primary" disabled>Open</button>
     </div>

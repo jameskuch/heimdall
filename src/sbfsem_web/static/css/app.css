@@ -1334,8 +1334,6 @@ body.cells-hidden .cells-edge:hover { background: var(--hover); color: var(--acc
 }
 .dlg-error[hidden] { display: none; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-/* The Open/Save file browser: folders on the left, documents on the right. */
-.dlg-wide { width: min(720px, calc(100vw - 32px)); }
 /* Render compare's Registrations… (registrationdialog.js): a grid of boxes, correction down the
    side and the transforms across the top, and where the layers go. */
 .dlg-registrations { width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
@@ -1408,54 +1406,74 @@ table.rep-matrix tbody tr:hover { background: none; }
   .rep-table th:nth-child(5), .rep-table td:nth-child(5),
   .rep-table th:nth-child(6), .rep-table td:nth-child(6) { display: none; }
 }
-.browser {
-  display: grid; grid-template-columns: 200px 1fr; gap: 10px;
+/* Save on server and Open on server (2.98.0, filebrowser.js): a folder bar, one table that
+   fills what the window has, and the corner that resizes the window (kept on this computer). */
+.dlg-files {
+  width: min(820px, calc(100vw - 32px)); height: min(600px, calc(100vh - 48px));
+  min-width: min(520px, calc(100vw - 16px)); min-height: 380px;
+  max-width: 96vw; max-height: 92vh;
+  resize: both; overflow: hidden;
 }
-.browser-pane {
-  display: flex; flex-direction: column; min-width: 0;
-  border: 1px solid var(--line); border-radius: var(--radius);
-  overflow: hidden; background: var(--bg);
-}
-.browser-head {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 6px 10px; font-size: 11px; text-transform: uppercase;
-  letter-spacing: 0.06em; color: var(--muted);
-  border-bottom: 1px solid var(--line); background: var(--panel);
-}
-.folder-list, .file-list {
-  list-style: none; margin: 0; padding: 4px; flex: 1;
-  overflow-y: auto; min-height: 200px; max-height: 300px;
-}
-.folder-list li, .file-list li {
-  display: flex; align-items: center; gap: 8px;
-  padding: 6px 8px; border-radius: 5px; cursor: pointer; font-size: 13px;
-}
-.folder-list li:hover, .file-list li:hover {
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
-}
-.folder-list li.active, .file-list li.active {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-}
-.folder-list .folder-name, .file-list .doc-name {
-  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+.dlg-files .dlg-body { height: 100%; box-sizing: border-box; min-height: 0; }
+.files-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.files-crumbs { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; flex-wrap: wrap; }
+.files-crumb {
+  background: none; border: 1px solid transparent; padding: 2px 6px; font-size: 13px;
+  color: var(--accent); cursor: pointer; max-width: 22ch; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap;
 }
-.folder-list .count { color: var(--muted); font-size: 11px; }
-.file-list .doc-meta {
-  color: var(--muted); font-size: 11px; white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+.files-crumb:hover:not(:disabled) { border-color: var(--line); }
+.files-crumb:disabled { color: var(--ink); font-weight: 600; cursor: default; opacity: 1; }
+.files-sep { color: var(--muted); }
+.files-new { display: flex; gap: 6px; margin-left: auto; }
+.files-new input { width: 15ch; min-width: 0; font-size: 12px; }
+.files-scroll {
+  flex: 1; min-height: 120px; overflow: auto;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg);
 }
-.folder-list .empty, .file-list .empty {
-  color: var(--muted); cursor: default; justify-content: center;
-  padding: 16px 8px; font-size: 12px;
+table.files-table { width: 100%; border-collapse: collapse; font-size: 13px; font-family: inherit; }
+table.files-table th {
+  position: sticky; top: 0; z-index: 1; background: var(--panel); text-align: left;
+  font-weight: 600; font-size: 11px; color: var(--muted); padding: 5px 8px;
+  border-bottom: 1px solid var(--line); white-space: nowrap; cursor: pointer; user-select: none;
 }
-.folder-list .empty:hover, .file-list .empty:hover { background: none; }
-.browser-new { margin: 0; padding: 6px; border-top: 1px solid var(--line); }
-.browser-new input { min-width: 0; font-size: 12px; }
-/* On a phone the two panes stack rather than fighting over 300px. */
+table.files-table th:last-child { cursor: default; width: 28px; }
+table.files-table th.sorted { color: var(--ink); }
+table.files-table th.sorted[data-dir="up"]::after { content: " \25B2"; font-size: 9px; }
+table.files-table th.sorted[data-dir="down"]::after { content: " \25BC"; font-size: 9px; }
+table.files-table th.sorted-then[data-dir="up"]::after { content: " \25B3"; font-size: 9px; }
+table.files-table th.sorted-then[data-dir="down"]::after { content: " \25BD"; font-size: 9px; }
+table.files-table td {
+  text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap;
+  font-variant-numeric: tabular-nums; cursor: pointer;
+}
+table.files-table td.files-name { white-space: normal; overflow-wrap: anywhere; min-width: 12ch; width: 100%; }
+table.files-table td.files-kind, table.files-table td.files-when, table.files-table td.files-size {
+  color: var(--muted); font-size: 12px;
+}
+table.files-table tr.files-folder td.files-name::before {
+  content: "\1F4C1\FE0E"; color: var(--muted); display: inline-block; margin-right: 6px;
+}
+table.files-table tbody tr:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+table.files-table tbody tr.active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+table.files-table tr.empty td { color: var(--muted); text-align: center; padding: 18px 8px; cursor: default; }
+table.files-table tr.empty:hover { background: none; }
+.dlg-actions .files-spacer { flex: 1; }
+.files-send {
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; margin: 0;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.files-send[hidden] { display: none; }
+.files-send legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
+.files-send .row { justify-content: flex-end; gap: 8px; }
+/* What someone sent this person, at the top like Restore (2.98.0). */
+.inbox-banner #inbox-text { flex: 1; min-width: 0; line-height: 1.4; }
+/* On a phone the table keeps its name and size; the rest are a tap on the row away. */
 @media (max-width: 560px) {
-  .browser { grid-template-columns: 1fr; }
-  .folder-list { min-height: 90px; max-height: 130px; }
+  table.files-table th:nth-child(2), table.files-table td:nth-child(2),
+  table.files-table th:nth-child(4), table.files-table td:nth-child(4) { display: none; }
+  .files-new { margin-left: 0; width: 100%; }
+  .files-new input { flex: 1; }
 }
 
 /* -- cell panel as a tree -------------------------------------------------- */

@@ -64,6 +64,8 @@ import {
   sizeText,
 } from './comparefile.js';
 import { RegistrationDialog } from './registrationdialog.js';
+import { FileBrowser, KIND_WORDS, nameProblem, safeName, sizeText as fileSizeText } from './filebrowser.js';
+import { CompareKeeper } from './comparekeep.js';
 import { DisplayPanel } from './display.js';
 import { ViewCube } from './viewcube.js';
 import {
@@ -851,6 +853,7 @@ async function boot() {
   });
   compare.setPaneCount(4);
   keepCompareSettings();
+  keepCompareInBrowser();
   display = new DisplayPanel({
     renderer, api, state,
     flatParams: (source) => flatParams(source),
@@ -895,7 +898,12 @@ async function boot() {
     assets: pageAssets(import.meta.url),
     // A reload the tab asks for brings the session back without asking, as a redeploy's does.
     beforeReload: () => { session.saveNow(state, renderer, uiFlags()); session.restoreNextLoad(); },
-    stopSaving: () => session.stopSaving(),
+    stopSaving: () => {
+      session.stopSaving();
+      // Render compare kept in the browser goes with the saved sessions (2.98.0).
+      clearInterval(compareKeep.timer);
+      compareKeep.keeper.forget();
+    },
     // The Correction log's rows: an annotation of a cell this tab has is selected in the
     // 3D view; one of a cell it has not goes to the Structure ID box, with its volume.
     annotations: {
@@ -976,25 +984,39 @@ async function boot() {
   await loadLibraries();
   bindEditors();
 
-  // Cells come back only when asked for: the list first, then Restore or
-  // Discard -- except on the reload the redeploy banner offered.
-  const auto = session.takeRestoreNextLoad();
-  const saved = session.load();
-  if (saved && saved.neurons.length) {
-    if (auto) await restoreSession(saved, { automatic: true });
-    else offerSavedSession(saved);
-  } else if (saved) {
-    // A saved session with no cells is a tab its user cleared: it comes back
-    // empty, never filled with the cells other people have open (2026-10-09).
-    applyUiFlags(saved.ui);
-    settleVolumeDisplay(saved);
-    display?.syncTwoD();   // no cells, no camera restored: the box follows the default view
+  // A window opened for what someone sent (2.98.0): that, and nothing of the person's own
+  // session, which their other windows and their next visit keep.
+  const received = receivedRequest();
+  bindInbox();
+  if (received) {
+    await openReceived(received);
   } else {
-    // The volume the page opened on shows its own Flip Z.
-    settleVolumeDisplay(null);
-    // No session at all (a first visit, or storage unavailable): the shared
-    // list is offered, never pulled in unasked -- the redeploy reload included.
-    await offerServerCells();
+    // Cells come back only when asked for: the list first, then Restore or
+    // Discard -- except on the reload the redeploy banner offered.
+    const auto = session.takeRestoreNextLoad();
+    const saved = session.load();
+    if (saved && saved.neurons.length) {
+      if (auto) await restoreSession(saved, { automatic: true });
+      else offerSavedSession(saved);
+    } else if (saved) {
+      // A saved session with no cells is a tab its user cleared: it comes back
+      // empty, never filled with the cells other people have open (2026-10-09).
+      applyUiFlags(saved.ui);
+      settleVolumeDisplay(saved);
+      display?.syncTwoD();   // no cells, no camera restored: the box follows the default view
+    } else {
+      // The volume the page opened on shows its own Flip Z.
+      settleVolumeDisplay(null);
+      // No session at all (a first visit, or storage unavailable): the shared
+      // list is offered, never pulled in unasked -- the redeploy reload included.
+      await offerServerCells();
+    }
+    // Render compare is kept from now on unless a Restore is still on offer: until then what was
+    // kept waits for it (2.98.0; armed by Restore, Discard, or a cell chosen in Render compare).
+    if (!(saved && saved.neurons.length && !auto)) compareKeep.armed = true;
+    // The tab the page was on, whether or not its cells are back yet (2.98.0): Restore then
+    // fills it, Render compare's panes included.
+    if (saved?.view && saved.view !== 'render' && state.view !== saved.view) activateView(saved.view);
   }
 
   // After the restore: a link someone followed on purpose outranks whatever
@@ -1003,6 +1025,9 @@ async function boot() {
 
   // A reload the Settings tab asked for comes back to it, saying what it did.
   if (settings?.hasNote()) activateView('settings');
+
+  // What others sent this person since their last visit, offered once the page has started.
+  if (!received) checkInbox();
 
   // Nothing emits a state change on an empty boot, so state the scope once.
   updateScopeNote();
@@ -1172,6 +1197,9 @@ function offerSavedSession(saved) {
     onNo: () => {
       session.setPending(null);
       persist();
+      // Render compare as it was kept goes with the cells (2.98.0).
+      compareKeep.armed = true;
+      compareKeep.keeper.clear(compareKeepSlots()).catch(() => {});
       statusEl.textContent = `Discarded ${n} saved cell${n === 1 ? '' : 's'}`;
       statusEl.className = 'status';
     },
@@ -1376,6 +1404,8 @@ async function restoreSession(saved, { workspace = false, automatic = false } = 
     // The 2D box was set from the saved view when the restore began; the
     // camera is decided now, so the box can be judged against it.
     display?.syncTwoD();
+    // Render compare as it was, from this browser (2.98.0): not for a workspace opened.
+    if (!workspace) await restoreKeptCompare(saved);
     if (saved.view && saved.view !== 'render') activateView(saved.view);
     const graph = saved.ui?.graph;
     if (graph?.on) {
@@ -1720,9 +1750,11 @@ function bindEvents() {
   $('compare-sync').addEventListener('change', (e) => {
     compare.setSync(e.target.checked);
   });
-  // A saved Render compare (2.84.0): a file with everything the tab holds, and Open… to read it back.
-  $('compare-save').addEventListener('click', singleFlight(saveCompare));
-  $('compare-open').addEventListener('click', () => $('compare-open-file').click());
+  // A saved Render compare (2.84.0): everything the tab holds, and Open… to read it back; on the
+  // server since 2.98.0, in the same windows as a workspace (a file on this computer is a
+  // button inside them).
+  $('compare-save').addEventListener('click', () => showSaveDialog('compare'));
+  $('compare-open').addEventListener('click', () => showOpenDialog('compare'));
   $('compare-open-file').addEventListener('change', singleFlight(async (e) => {
     const [file] = e.target.files;
     e.target.value = '';
@@ -9515,6 +9547,56 @@ const COMPARE_DOUBLE_CLICK_MS = 700;
  * meanwhile, then kept a moment after every change and when the page closes.  Where the
  * server cannot say who it is, or the browser keeps nothing, they last as long as the page.
  */
+// -- Render compare kept in the browser (2.98.0, comparekeep.js) ---------------------------
+// Everything it holds, renders included, written to IndexedDB a few seconds after it changes and
+// when the page is hidden or left; Restore puts it back without building anything.
+const compareKeep = { keeper: new CompareKeeper(), armed: false, timer: null };
+
+/** This tab's slot, and the last kept by any tab, which a new tab's Restore reads (not from a window
+ *  opened for what someone sent). */
+function compareKeepSlots() {
+  return [`tab:${session.tabSlot()}`, ...(session.ownSlotItem() ? [] : ['last'])];
+}
+
+function keepCompareNow() {
+  if (!compare || !compareKeep.keeper.available) return;
+  // Before Restore or Discard is chosen, only a cell chosen in Render compare starts it again.
+  if (!compareKeep.armed && !compare.record) return;
+  compareKeep.armed = true;
+  let held;
+  try { held = compare.savedState(); } catch { return; }
+  compareKeep.keeper.keep(held, compareKeepSlots()).catch((error) => {
+    console.warn('Render compare not kept in the browser:', error);
+  });
+}
+
+function keepCompareInBrowser() {
+  if (!compareKeep.keeper.available) return;
+  // The document is compared before anything is written: a pane untouched costs a walk of a few kilobytes.
+  compareKeep.timer = setInterval(() => {
+    if (document.visibilityState === 'visible') keepCompareNow();
+  }, 3000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') keepCompareNow();
+  });
+  window.addEventListener('pagehide', keepCompareNow);
+}
+
+/** On Restore: Render compare as this tab, or the last tab, kept it, when its cell is among the cells
+ *  restored.  Its renders come back as they were; past the limit kept, its panes come back unbuilt. */
+async function restoreKeptCompare(saved) {
+  let kept = null;
+  try { kept = await compareKeep.keeper.load(compareKeepSlots()); } catch { kept = null; }
+  compareKeep.armed = true;
+  const cell = kept?.state?.cell;
+  if (!cell || !saved.neurons.some((n) => n.source === cell.source && n.id === cell.id)) return;
+  const opened = await openCompareState(kept.state, 'Render compare as you left it', kept.saved_at);
+  if (opened && kept.light) {
+    setCompareStatus(`${$('compare-status').textContent} Its renders were too large to keep in this browser `
+      + '(over 300 MB): press Compare to build them again.');
+  }
+}
+
 async function keepCompareSettings() {
   const view = compare;
   const untouched = JSON.stringify(view.settings());
@@ -9539,8 +9621,30 @@ async function keepCompareSettings() {
 }
 
 /**
- * Render compare's Save…: everything it holds (CompareView.savedState) as a file on this computer
- * (comparefile.js).  Where the browser has a Save dialog (Chrome, Edge) it is asked first, while
+ * Render compare's Save… on the server (2.98.0): everything it holds, encoded as the file is
+ * (comparefile.js), sent to the folder chosen in the Save window.  Errors are the window's.
+ */
+async function saveCompareToServer(folder, name) {
+  const held = compare.savedState();
+  const counts = savedCounts(held);
+  const building = compare.running;
+  setCompareStatus(`Saving ${countsText(counts)}…`);
+  const bytes = await encodeCompareFile(compareDocument(held, { build: pageAssets(import.meta.url) }));
+  setCompareStatus(`Sending ${sizeText(bytes.length)} to the server…`);
+  let written;
+  try {
+    written = await api.storeWriteBytes(folder, name, bytes);
+  } catch (error) {
+    setCompareStatus(`Not saved: ${error?.detail || error?.message || error}`, 'error');
+    throw error;
+  }
+  setCompareStatus(`Saved ${folder}/${written.name} on the server (${sizeText(written.bytes)}): ${countsText(counts)}`
+    + `${building ? '; the layers still being built were saved with their settings, not their renders' : ''}.`);
+}
+
+/**
+ * Render compare's Save… as a file on this computer (the Save window's Download a copy since
+ * 2.98.0): everything it holds (CompareView.savedState) (comparefile.js).  Where the browser has a Save dialog (Chrome, Edge) it is asked first, while
  * the click still counts as one; elsewhere the file is downloaded under the name it suggests.
  */
 async function saveCompare() {
@@ -9595,15 +9699,29 @@ function downloadCompareFile(blob, name) {
  * (CompareView.openSaved) without anything being built.
  */
 async function openCompareFile(file) {
+  return openCompareBytes(await file.arrayBuffer(), file.name);
+}
+
+/** A saved Render compare's bytes put back (a file on this computer, the server's, or one someone sent);
+ *  `label` names it in the status line.  Resolves true once the panes are back. */
+async function openCompareBytes(buffer, label) {
+  const file = { name: label };
   setCompareStatus(`Opening ${file.name}…`);
   let doc;
   try {
-    doc = await decodeCompareFile(await file.arrayBuffer());
+    doc = await decodeCompareFile(buffer);
   } catch (error) {
     setCompareStatus(`${file.name} could not be opened: ${error?.message || error}.`, 'error');
-    return;
+    return false;
   }
-  const held = doc.state;
+  return openCompareState(doc.state, label, doc.saved_at);
+}
+
+/** A saved Render compare's state put back (`CompareView.savedState`, from a file or kept in the
+ *  browser): the cells it shows loaded first when they are not.  Resolves true once it is back. */
+async function openCompareState(held, label, savedAt) {
+  const file = { name: label };
+  const doc = { saved_at: savedAt };
   const cell = held.cell;
   let record = null;
   if (cell) {
@@ -9616,7 +9734,7 @@ async function openCompareFile(file) {
     if (!record) {
       setCompareStatus(`${file.name} could not be opened: c${cell.id} · ${volumeName(cell.source)} `
         + 'could not be loaded (see the status line under the cell list).', 'error');
-      return;
+      return false;
     }
     fillCompareCells();
     $('compare-cell').value = key;
@@ -9633,7 +9751,7 @@ async function openCompareFile(file) {
   } catch (error) {
     console.warn('open failed', error);
     setCompareStatus(`${file.name} could not be opened: ${error?.message || error}.`, 'error');
-    return;
+    return false;
   }
   // Each volume where the file placed it, kept as this person's from now on, where they may
   // place it (2.92.0).
@@ -9665,6 +9783,7 @@ async function openCompareFile(file) {
       + `${PLACE_RIGHT_TEXT.slice(1)}.`;
   }
   setCompareStatus(text, kind);
+  return true;
 }
 
 /** The cells a saved Render compare's layers show besides the compared one (2.89.0), each once. */
@@ -11001,179 +11120,127 @@ function dialogError(id, error) {
   el.textContent = error instanceof ApiError ? error.detail : String(error.message || error);
 }
 
-// One browser per dialog: which folder is open and which document is picked.
-const fileBrowser = {
-  save: { folder: null, files: [] },
-  open: { folder: null, files: [], picked: null },
-};
+// The two windows' file browsers (2.98.0, filebrowser.js): folders that nest, one sortable
+// table, workspaces and Render compares together.  What Save writes is `saveKind`: a workspace
+// from the toolbar's Save, a Render compare from its own Save….
+const fileDialogs = { saveKind: 'workspace', openKind: 'workspace', saveBrowser: null, openBrowser: null };
 
-/** Rebuild one dialog's folder pane, then its document pane. */
-async function refreshFolders(mode, keep) {
-  const errorId = mode === 'save' ? 'save-error' : 'open-error';
-  let folders = [];
-  try {
-    folders = await api.saveFolders();
-  } catch (error) { dialogError(errorId, error); }
-
-  const browser = fileBrowser[mode];
-  if (keep) browser.folder = keep;
-  if (!folders.some((f) => f.name === browser.folder)) {
-    browser.folder = folders.length ? folders[0].name : null;
-  }
-
-  const list = $(`${mode}-folder-list`);
-  list.replaceChildren();
-  if (!folders.length) {
-    list.append(emptyRow(mode === 'save' ? 'Create a folder below' : 'Nothing saved yet'));
-  }
-  for (const f of folders) {
-    const li = document.createElement('li');
-    li.className = f.name === browser.folder ? 'active' : '';
-
-    const name = document.createElement('span');
-    name.className = 'folder-name';
-    name.textContent = f.name;
-
-    const count = document.createElement('span');
-    count.className = 'count';
-    count.textContent = f.files;
-    count.title = `${f.files} document${f.files === 1 ? '' : 's'}`;
-    li.append(name, count);
-
-    if (!f.files) {
-      // Deletable only when empty, which is also the server's rule.
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'icon-btn';
-      remove.textContent = '✕';
-      remove.title = `Delete the empty folder ${f.name}`;
-      remove.addEventListener('click', async (event) => {
-        event.stopPropagation();
-        try {
-          await api.saveDeleteFolder(f.name);
-          await refreshFolders(mode);
-        } catch (error) { dialogError(errorId, error); }
-      });
-      li.append(remove);
-    }
-
-    li.addEventListener('click', () => {
-      browser.folder = f.name;
-      refreshFolders(mode);
-    });
-    list.append(li);
-  }
-  await refreshFiles(mode);
-  return folders;
-}
-
-/** Rebuild one dialog's document pane for its open folder. */
-async function refreshFiles(mode) {
-  const browser = fileBrowser[mode];
-  const errorId = mode === 'save' ? 'save-error' : 'open-error';
-  const list = $(`${mode}-file-list`);
-  const count = $(`${mode}-file-count`);
-  list.replaceChildren();
-  browser.files = [];
-  if (mode === 'open') { browser.picked = null; updateOpenControls(); }
-
-  if (!browser.folder) {
-    count.textContent = '';
-    if (mode === 'save') updateSaveButton();
-    return;
-  }
-  let docs = [];
-  try {
-    docs = await api.saveList(browser.folder);
-  } catch (error) { dialogError(errorId, error); return; }
-  browser.files = docs.map((d) => d.name);
-  count.textContent = docs.length || '';
-  if (mode === 'save') updateSaveButton();
-  if (!docs.length) { list.append(emptyRow('This folder is empty')); return; }
-
-  for (const doc of docs) {
-    const li = document.createElement('li');
-    li.dataset.name = doc.name;
-
-    const name = document.createElement('span');
-    name.className = 'doc-name';
-    name.textContent = doc.name;
-
-    const meta = document.createElement('span');
-    meta.className = 'doc-meta';
-    const when = new Date(doc.modified);
-    meta.textContent = `${Math.max(1, Math.round(doc.bytes / 1024))} kB · `
-      + `${when.toLocaleDateString()} `
-      + when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'icon-btn';
-    remove.textContent = '✕';
-    remove.title = `Delete ${doc.name}`;
-    remove.addEventListener('click', async (event) => {
-      event.stopPropagation();
-      try {
-        await api.saveDelete(browser.folder, doc.name);
-        // Folder counts changed with the file, so rebuild both panes.
-        await refreshFolders(mode);
-      } catch (error) { dialogError(errorId, error); }
-    });
-
-    li.append(name, meta, remove);
-    if (mode === 'open') {
-      li.addEventListener('click', () => pickDocument(li, doc.name));
-      li.addEventListener('dblclick', () => openDocument(browser.folder, doc.name));
-    } else {
-      // Clicking an existing document is "save over this one".
-      li.addEventListener('click', () => {
-        $('save-name').value = doc.name;
-        markSavePick();
-      });
-    }
-    list.append(li);
-  }
-  if (mode === 'save') markSavePick();
+function fileBrowsers() {
+  if (fileDialogs.saveBrowser) return fileDialogs;
+  const storage = browserStore('localStorage');
+  fileDialogs.saveBrowser = new FileBrowser({
+    dialog: $('save-dialog'), prefix: 'save', api, storage,
+    // A document of the kind being saved is "save over this one".
+    onPick: (row) => {
+      if (row.kind === fileDialogs.saveKind) $('save-name').value = row.name;
+      markSavePick();
+    },
+    onOpen: (row) => {
+      if (row.kind !== fileDialogs.saveKind) return;
+      $('save-name').value = row.name;
+      $('save-confirm').click();
+    },
+    onError: (error) => dialogError('save-error', error),
+    onPath: () => markSavePick(),
+  });
+  fileDialogs.openBrowser = new FileBrowser({
+    dialog: $('open-dialog'), prefix: 'open', api, storage,
+    onPick: (row) => pickDocument(row),
+    onOpen: (row) => openPicked(row),
+    onError: (error) => dialogError('open-error', error),
+    onPath: () => updateOpenControls(),
+  });
+  return fileDialogs;
 }
 
 /** Highlight the document the current name would overwrite, if any. */
 function markSavePick() {
   const name = $('save-name').value.trim();
-  for (const li of $('save-file-list').children) {
-    li.classList.toggle('active', !!li.dataset.name && li.dataset.name === name);
+  const kind = fileDialogs.saveKind;
+  for (const tr of $('save-file-list').children) {
+    tr.classList.toggle('active', !!tr.dataset.name && tr.dataset.name === name && tr.dataset.kind === kind);
   }
   updateSaveButton();
 }
 
 function updateSaveButton() {
+  const browser = fileDialogs.saveBrowser;
   const name = $('save-name').value.trim();
-  const exists = fileBrowser.save.files.includes(name);
+  const exists = !!browser && browser.names(fileDialogs.saveKind).includes(name);
   const button = $('save-confirm');
   button.textContent = exists ? 'Overwrite' : 'Save';
-  button.title = exists
-    ? `Replace the existing ${fileBrowser.save.folder}/${name}` : '';
+  button.title = exists ? `Replace the existing ${browser.path}/${name}` : '';
 }
 
-/** Select a document in the Open dialog and peek inside it. */
-async function pickDocument(li, name) {
-  fileBrowser.open.picked = name;
-  for (const row of $('open-file-list').children) {
-    row.classList.toggle('active', row === li);
-  }
+/** What a Render compare Save would hold now, said before it is saved. */
+function describeCompare() {
+  const held = compare.savedState();
+  const what = held.cell ? `c${held.cell.id} · ${volumeAbbrev(held.cell.source)}: ` : '';
+  return `Saves ${what}${countsText(savedCounts(held))}, on the server for everyone, in the folder above. `
+    + `Up to ${fileSizeText(256 * 1024 * 1024)}; the renders and error maps make up most of it.`
+    + `${compare.running ? ' The layers still being built are saved with their settings, not their renders.' : ''}`;
+}
+
+/** Save on server, of a workspace (the toolbar's Save) or of Render compare (its Save…). */
+async function showSaveDialog(kind = 'workspace') {
+  const { saveBrowser } = fileBrowsers();
+  fileDialogs.saveKind = kind;
+  dialogError('save-error', null);
+  const isCompare = kind === 'compare';
+  $('save-title').textContent = isCompare ? 'Save Render compare on the server' : 'Save on the server';
+  $('save-camera-row').hidden = isCompare;
+  $('save-download').hidden = !isCompare;
+  $('save-summary').textContent = isCompare ? describeCompare() : describeDocument();
+  $('save-name').value = isCompare
+    ? safeName(compareFileName(compare.savedState().cell, compare.panes.length, new Date(), volumeAbbrev)
+      .replace(/\.sbfcompare$/, ''), 'compare')
+    : defaultDocumentName();
+  saveBrowser.applySize();
+  $('save-dialog').showModal();
+  await saveBrowser.show();
+  markSavePick();
+}
+
+/** Open from server; from Render compare (`compare`) it also offers a file on this computer. */
+async function showOpenDialog(kind = 'workspace') {
+  const { openBrowser } = fileBrowsers();
+  fileDialogs.openKind = kind;
+  dialogError('open-error', null);
+  $('open-title').textContent = kind === 'compare' ? 'Open a Render compare from the server' : 'Open from the server';
+  $('open-from-file').hidden = kind !== 'compare';
+  $('open-send').hidden = true;
+  openBrowser.picked = null;
+  updateOpenControls();
+  openBrowser.applySize();
+  $('open-dialog').showModal();
+  await openBrowser.show();
+}
+
+/** Select a document in the Open dialog and say what is in it. */
+async function pickDocument(row) {
+  const browser = fileDialogs.openBrowser;
+  $('open-send').hidden = true;
   updateOpenControls();
   const details = $('open-details');
+  const by = row.by ? `, made by ${row.by}` : '';
+  if (row.kind === 'compare') {
+    details.textContent = `A Render compare (${fileSizeText(row.bytes)}${by}, `
+      + `${new Date(row.created).toLocaleString()}). Open puts every pane back in Render compare as it was saved, `
+      + 'its renders, error maps and Differences included, loading the cell first if it is not.';
+    return;
+  }
   details.textContent = 'Reading…';
   try {
-    const doc = await api.saveRead(fileBrowser.open.folder, name);
-    if (fileBrowser.open.picked !== name) return; // the user moved on
+    const doc = await api.storeRead(browser.path, row.name);
+    if (browser.picked !== row) return; // the user moved on
     const cells = Array.isArray(doc.neurons) ? doc.neurons : [];
     const names = cells.slice(0, 6).map((n) => `c${n.id}`);
     const more = cells.length > names.length ? `, +${cells.length - names.length} more` : '';
     const volume = state.volumes.find((v) => v.name === doc.source)?.display_name
       || doc.source || 'an unknown volume';
     const when = doc.saved_at ? new Date(doc.saved_at).toLocaleString() : 'an unknown date';
-    details.textContent = `${cells.length} cell${cells.length === 1 ? '' : 's'}`
-      + `${names.length ? ` (${names.join(', ')}${more})` : ''} in ${volume}, saved ${when}. `
+    details.textContent = `A workspace: ${cells.length} cell${cells.length === 1 ? '' : 's'}`
+      + `${names.length ? ` (${names.join(', ')}${more})` : ''} in ${volume}, saved ${when}${by}. `
       + (doc.camera
         ? 'Opens at its captured viewport.'
         : 'No viewport captured — opens framing the cells.');
@@ -11184,24 +11251,65 @@ async function pickDocument(li, name) {
 }
 
 function updateOpenControls() {
-  $('open-confirm').disabled = !fileBrowser.open.picked;
-  if (!fileBrowser.open.picked) {
+  const picked = fileDialogs.openBrowser?.picked ?? null;
+  $('open-confirm').disabled = !picked;
+  $('open-send-show').disabled = !picked;
+  if (!picked) {
     $('open-details').textContent = 'Select a document to see what is in it.';
+    $('open-send').hidden = true;
   }
 }
 
+/** The names the Send panel offers as the last one is typed, each after the ones typed before. */
+let sendPeople = [];
+function offerSendNames() {
+  const box = $('open-send-to');
+  const parts = box.value.split(',');
+  const typed = parts.slice(0, -1).map((p) => p.trim()).filter(Boolean);
+  const last = (parts.at(-1) || '').trim().toLowerCase();
+  const taken = new Set(typed.map((t) => t.toLowerCase()));
+  const options = sendPeople
+    .filter((p) => !taken.has(p.toLowerCase()) && p.toLowerCase().startsWith(last))
+    .slice(0, 40)
+    .map((p) => new Option([...typed, p].join(', ')));
+  $('open-send-people').replaceChildren(...options);
+}
+
+async function showSendPanel() {
+  const picked = fileDialogs.openBrowser?.picked;
+  if (!picked) return;
+  $('open-send-what').textContent = `${picked.name} (${KIND_WORDS[picked.kind]})`;
+  $('open-send').hidden = false;
+  $('open-send-to').focus();
+  try {
+    const { people } = await api.inboxPeople();
+    sendPeople = Array.isArray(people) ? people : [];
+    offerSendNames();
+  } catch { /* names are typed instead */ }
+}
+
+const sendPicked = singleFlight(async () => {
+  const browser = fileDialogs.openBrowser;
+  const picked = browser?.picked;
+  if (!picked) return;
+  const to = $('open-send-to').value.split(',').map((t) => t.trim()).filter(Boolean);
+  if (!to.length) { dialogError('open-error', new Error('Name at least one person to send it to')); return; }
+  dialogError('open-error', null);
+  try {
+    const out = await api.inboxSend({ path: browser.path, name: picked.name, kind: picked.kind, to,
+      note: $('open-send-note').value.trim() });
+    $('open-send').hidden = true;
+    $('open-send-to').value = '';
+    $('open-send-note').value = '';
+    $('open-details').textContent = `Sent ${picked.name} to ${out.sent.join(', ')}. Each is offered it at their `
+      + 'next visit, in a window of its own; what you save over it from now on does not change what they get.';
+  } catch (error) { dialogError('open-error', error); }
+});
+
 function bindSaveDialogs() {
   const saveDlg = $('save-dialog');
-  const openDlg = $('open-dialog');
 
-  $('save-store').addEventListener('click', async () => {
-    dialogError('save-error', null);
-    $('save-summary').textContent = describeDocument();
-    $('save-name').value = defaultDocumentName();
-    await refreshFolders('save');
-    saveDlg.showModal();
-  });
-
+  $('save-store').addEventListener('click', () => showSaveDialog('workspace'));
   $('save-name').addEventListener('input', markSavePick);
   $('save-camera').addEventListener('change', () => {
     $('save-summary').textContent = describeDocument();
@@ -11212,10 +11320,11 @@ function bindSaveDialogs() {
   $('save-create-folder').addEventListener('click', singleFlight(async () => {
     const name = $('save-new-folder').value.trim();
     if (!name) return;
+    const problem = nameProblem(name, 'Folder name');
+    if (problem) { dialogError('save-error', new Error(problem)); return; }
     try {
-      await api.saveCreateFolder(name);
+      await fileBrowsers().saveBrowser.mkdir(name);
       $('save-new-folder').value = '';
-      await refreshFolders('save', name);
       dialogError('save-error', null);
     } catch (error) { dialogError('save-error', error); }
   }));
@@ -11225,34 +11334,48 @@ function bindSaveDialogs() {
   // (the server answered one of the two with a 500).
   const confirmSave = $('save-confirm');
   confirmSave.addEventListener('click', singleFlight(async () => {
-    const folder = fileBrowser.save.folder;
+    const folder = fileBrowsers().saveBrowser.path;
     const name = $('save-name').value.trim();
-    if (!folder) { dialogError('save-error', new Error('Create a folder first')); return; }
-    if (!name) { dialogError('save-error', new Error('Give the document a name')); return; }
+    if (!folder) {
+      dialogError('save-error', new Error('Saves are kept in folders: open one above, or make one with New folder'));
+      return;
+    }
+    const problem = nameProblem(name);
+    if (problem) { dialogError('save-error', new Error(problem)); return; }
     confirmSave.disabled = true;
     try {
-      const written = await api.saveWrite(folder, name, currentDocument());
+      if (fileDialogs.saveKind === 'compare') {
+        await saveCompareToServer(folder, name);
+      } else {
+        const written = await api.storeWrite(folder, name, currentDocument());
+        statusEl.textContent = `Saved ${folder}/${written.name} (${fileSizeText(written.bytes)})`;
+        statusEl.className = 'status';
+      }
       saveDlg.close();
-      statusEl.textContent =
-        `Saved ${folder}/${written.name} (${Math.max(1, Math.round(written.bytes / 1024))} kB)`;
-      statusEl.className = 'status';
     } catch (error) {
       dialogError('save-error', error);
     } finally {
       confirmSave.disabled = false;
     }
   }));
+  $('save-download').addEventListener('click', singleFlight(async () => {
+    saveDlg.close();
+    await saveCompare();
+  }));
 
-  $('save-open').addEventListener('click', async () => {
-    dialogError('open-error', null);
-    await refreshFolders('open');
-    openDlg.showModal();
-  });
-
+  $('save-open').addEventListener('click', () => showOpenDialog('workspace'));
   $('open-confirm').addEventListener('click', () => {
-    const { folder, picked } = fileBrowser.open;
-    if (picked) openDocument(folder, picked);
+    const picked = fileDialogs.openBrowser?.picked;
+    if (picked) openPicked(picked);
   });
+  $('open-from-file').addEventListener('click', () => {
+    $('open-dialog').close();
+    $('compare-open-file').click();
+  });
+  $('open-send-show').addEventListener('click', showSendPanel);
+  $('open-send-cancel').addEventListener('click', () => { $('open-send').hidden = true; });
+  $('open-send-to').addEventListener('input', offerSendNames);
+  $('open-send-go').addEventListener('click', sendPicked);
 }
 
 function defaultDocumentName() {
@@ -11323,13 +11446,113 @@ async function openWorkspace(doc, label) {
 // read, used to replace the cells twice over.  Only the read is guarded: the
 // workspace's cells then load for as long as they take, and another Open during
 // that is a real request, not a repeat of the first.
-const readDocument = singleFlight((folder, name) => api.saveRead(folder, name));
-async function openDocument(folder, name) {
+const readPicked = singleFlight((path, row) => (row.kind === 'compare'
+  ? api.storeReadBytes(path, row.name) : api.storeRead(path, row.name)));
+async function openPicked(row) {
+  const path = fileDialogs.openBrowser.path;
+  const label = `${path}/${row.name}`;
   try {
-    const doc = await readDocument(folder, name);
+    const doc = await readPicked(path, row);
     if (!doc) return;
     $('open-dialog').close();
-    await openWorkspace(doc, `${folder}/${name}`);
+    if (row.kind === 'compare') {
+      activateView('compare');
+      await openCompareBytes(doc, label);
+    } else {
+      await openWorkspace(doc, label);
+    }
+  } catch (error) { fail(error); }
+}
+
+// -- what others sent (2.98.0, api/inbox.py) ----------------------------------
+// Offered at the top once a page has started, each in a window of its own, so that opening it
+// never takes the place of what Restore brings back.
+
+/** The item this window was opened for (`/?received=<id>`), or null. */
+function receivedRequest() {
+  const id = new URLSearchParams(window.location.search).get('received');
+  return id && /^[0-9a-f]{32}$/.test(id) ? id : null;
+}
+
+const inboxOffer = { items: [], at: 0 };
+
+async function checkInbox() {
+  let got;
+  try { got = await api.inbox(); } catch { return; }
+  inboxOffer.items = (got?.items ?? []).filter((item) => !item.opened);
+  inboxOffer.at = 0;
+  drawInboxBanner();
+}
+
+function drawInboxBanner() {
+  const n = inboxOffer.items.length;
+  if (inboxOffer.at >= n) inboxOffer.at = 0;
+  const item = inboxOffer.items[inboxOffer.at];
+  $('inbox-banner').hidden = !item;
+  if (!item) return;
+  const what = item.kind === 'compare' ? 'a Render compare' : 'a workspace';
+  const sent = new Date(item.sent);
+  const when = Number.isNaN(sent.getTime()) ? '' : ` on ${sent.toLocaleString()}`;
+  $('inbox-text').textContent = `${item.sender} sent you ${what}, “${item.name}”${when}`
+    + `${item.note ? `: “${item.note}”` : '.'}${n > 1 ? ` (${inboxOffer.at + 1} of ${n})` : ''}`;
+  $('inbox-next').hidden = n < 2;
+}
+
+function takeInboxItem() {
+  const [item] = inboxOffer.items.splice(inboxOffer.at, 1);
+  drawInboxBanner();
+  return item;
+}
+
+function bindInbox() {
+  $('inbox-open').addEventListener('click', () => {
+    const item = inboxOffer.items[inboxOffer.at];
+    if (!item) return;
+    // A window of its own, sharing nothing of this tab's sessionStorage (noopener).
+    window.open(`${window.location.pathname}?received=${encodeURIComponent(item.id)}`, '_blank', 'noopener');
+    takeInboxItem();
+  });
+  $('inbox-next').addEventListener('click', () => {
+    inboxOffer.at = (inboxOffer.at + 1) % Math.max(1, inboxOffer.items.length);
+    drawInboxBanner();
+  });
+  $('inbox-later').addEventListener('click', () => { $('inbox-banner').hidden = true; });
+  $('inbox-dismiss').addEventListener('click', () => {
+    const item = takeInboxItem();
+    if (item) api.inboxDismiss(item.id).catch(fail);
+  });
+}
+
+/** This window was opened for what someone sent: open it, or after a reload, this window's own slot. */
+async function openReceived(id) {
+  const again = session.ownSlotItem() === id;
+  session.keepOwnSlotOnly(id);
+  const own = again ? session.loadOwn() : null;
+  if (own && own.neurons.length) {
+    await restoreSession(own, { automatic: true });
+    return;
+  }
+  settleVolumeDisplay(null);
+  let item;
+  try {
+    item = ((await api.inbox())?.items ?? []).find((i) => i.id === id);
+  } catch { item = null; }
+  if (!item) {
+    fail(new Error('What was sent to this window is no longer waiting: it was dismissed, or it was sent to '
+      + 'another account than the one signed in here'));
+    return;
+  }
+  const label = `“${item.name}” from ${item.sender}`;
+  document.title = `${item.name} · from ${item.sender}`;
+  try {
+    const response = await api.inboxFile(id);
+    api.inboxOpened(id).catch(() => {});
+    if (item.kind === 'compare') {
+      activateView('compare');
+      await openCompareBytes(await response.arrayBuffer(), label);
+    } else {
+      await openWorkspace(await response.json(), label);
+    }
   } catch (error) { fail(error); }
 }
 
@@ -11348,6 +11571,9 @@ function bindUpdateBanner() {
 // browser console, and it is how the render state is debugged.
 window.sbfsem = {
   get renderer() { return renderer; },
+  // The Save and Open windows' file browsers (2.98.0), for the browser checks.
+  saveBrowser: () => fileBrowsers().saveBrowser,
+  openBrowser: () => fileBrowsers().openBrowser,
   get shifts() { return shifts; },
   get moves() { return moves; },
   get compare() { return compare; },

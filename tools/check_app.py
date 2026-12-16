@@ -581,7 +581,7 @@ def save(c: Chrome, r: Report, ctx):
     folder = f'check-app-{int(time.time())}'
     js(c, """(() => { window.__puts = 0; const real = window.fetch;
         window.fetch = async (url, init) => {
-          if (init && init.method === 'PUT' && String(url).includes('/api/saves/')) {
+          if (init && init.method === 'PUT' && ['/api/saves/', '/api/store/file'].some((p) => String(url).includes(p))) {
             window.__puts += 1; await new Promise((resolve) => setTimeout(resolve, 500));
           }
           return real(url, init); }; })()""")
@@ -592,7 +592,8 @@ def save(c: Chrome, r: Report, ctx):
     try:
         js(c, """(() => { document.getElementById('save-new-folder').value = %s;
             document.getElementById('save-create-folder').click(); })()""" % json.dumps(folder))
-        c.wait_for("!!document.querySelector('#save-folder-list li.active, #save-folder-list li.selected')", 10)
+        # A new folder is opened (2.98.0): the window shows what is inside it.
+        c.wait_for("document.getElementById('save-dialog').dataset.path === %s" % json.dumps(folder), 10)
         time.sleep(0.5)
         js(c, "document.getElementById('save-name').value = 'one'")
         # A press, its key repeat, and another press while the first is still being written.
@@ -656,7 +657,8 @@ def workspace(c: Chrome, r: Report, ctx):
         c.wait_for("document.getElementById('save-dialog').open", 10)
         js(c, """(() => { document.getElementById('save-new-folder').value = %s;
             document.getElementById('save-create-folder').click(); })()""" % json.dumps(folder))
-        c.wait_for("!!document.querySelector('#save-folder-list li.active, #save-folder-list li.selected')", 10)
+        # A new folder is opened (2.98.0): the window shows what is inside it.
+        c.wait_for("document.getElementById('save-dialog').dataset.path === %s" % json.dumps(folder), 10)
         time.sleep(0.5)
         js(c, "document.getElementById('save-name').value = 'ws'; document.getElementById('save-confirm').click()")
         c.wait_for("!document.getElementById('save-dialog').open", 15)
@@ -4161,7 +4163,10 @@ def comparesave(c: Chrome, r: Report, ctx):
         HTMLAnchorElement.prototype.click = function () {
           if (this.download) { window.__download = { name: this.download, href: this.href }; return; }
           return click.call(this); }; })()""")
+    # Save… opens the server's Save window (2.98.0); Download a copy in it is the file on this computer.
     _click_js(c, "document.getElementById('compare-save')")
+    c.wait_for("document.getElementById('save-dialog').open && !document.getElementById('save-download').hidden", 10)
+    _click_js(c, "document.getElementById('save-download')")
     saved = c.wait_for("window.__download", 120)
     status = js(c, "document.getElementById('compare-status').textContent")
     r.check('a Save dialog whose write the browser refuses: the file is downloaded instead, the status says why, '
@@ -4172,6 +4177,8 @@ def comparesave(c: Chrome, r: Report, ctx):
     first = js(c, 'window.__download.href')
     js(c, 'window.__download = null')
     _click_js(c, "document.getElementById('compare-save')")
+    c.wait_for("document.getElementById('save-dialog').open", 10)
+    _click_js(c, "document.getElementById('save-download')")
     again = c.wait_for("window.__download", 120)
     r.check('... and the next Save… downloads without showing the dialog',
             again and js(c, 'window.__picked') == 1 and js(c, 'window.__download.href') != first,
@@ -4189,6 +4196,24 @@ def comparesave(c: Chrome, r: Report, ctx):
         Path(ctx.shots).mkdir(parents=True, exist_ok=True)
         (Path(ctx.shots) / name).write_bytes(base64.b64decode(b64))
 
+    # And on the server (2.98.0): a folder made in the Save window, the compare saved in it.
+    folder = f'check-app-cmp-{int(time.time())}'
+    _click_js(c, "document.getElementById('compare-save')")
+    c.wait_for("document.getElementById('save-dialog').open", 10)
+    js(c, """(() => { document.getElementById('save-new-folder').value = %s;
+        document.getElementById('save-create-folder').click(); })()""" % json.dumps(folder))
+    c.wait_for("document.getElementById('save-dialog').dataset.path === %s" % json.dumps(folder), 10)
+    js(c, "document.getElementById('save-name').value = 'three panes'")
+    _click_js(c, "document.getElementById('save-confirm')")
+    on_server = c.wait_for("!document.getElementById('save-dialog').open"
+                           " && document.getElementById('compare-status').textContent.includes('on the server')", 120)
+    listing = js(c, "fetch('/api/store?path=' + encodeURIComponent(%s)).then((r) => r.json())" % json.dumps(folder),
+                 wait=True)
+    files = [(f['name'], f['kind']) for f in (listing or {}).get('files', [])]
+    r.check('Save… on the server: a Render compare in the folder made for it, the status says so',
+            bool(on_server) and files == [('three panes', 'compare')],
+            {'files': files, 'status': js(c, "document.getElementById('compare-status').textContent")})
+
     # A fresh page: nothing stored, nothing loaded.
     boot(c, ctx.url)
     c.emulate('mac', 1440, 900)
@@ -4202,21 +4227,21 @@ def comparesave(c: Chrome, r: Report, ctx):
         window.__chooser = 0; const click = HTMLInputElement.prototype.click;
         HTMLInputElement.prototype.click = function () {{ if (this.type === 'file') {{ window.__chooser += 1; return; }} return click.call(this); }};
     }})()""")
+    # Open… from the server: into the folder, the compare picked, Open.
     _click_js(c, "document.getElementById('compare-open')")
-    chooser = js(c, 'window.__chooser')
-    js(c, """(() => { const raw = atob(%s); const b = new Uint8Array(raw.length);
-        for (let i = 0; i < raw.length; i += 1) b[i] = raw.charCodeAt(i);
-        const input = document.getElementById('compare-open-file'); const dt = new DataTransfer();
-        dt.items.add(new File([b], %s)); input.files = dt.files;
-        input.dispatchEvent(new Event('change', { bubbles: true })); })()""" % (json.dumps(b64), json.dumps(name)))
+    c.wait_for("document.getElementById('open-dialog').open", 10)
+    js(c, "window.sbfsem.openBrowser().cd(%s)" % json.dumps(folder), wait=True)
+    c.wait_for("!!document.querySelector('#open-file-list tr[data-kind=compare]')", 10)
+    _click_js(c, "document.querySelector('#open-file-list tr[data-kind=compare]')")
+    _click_js(c, "document.getElementById('open-confirm')")
     opened = c.wait_for("document.getElementById('compare-status').textContent.startsWith('Opened')", 300)
     c.settle(3)
     after = js(c, held)
     status = js(c, "document.getElementById('compare-status').textContent")
-    r.check('Open… asks for a file, loads the cell on a page that has none, and says what it opened',
-            fresh == {'cells': 0, 'panes': 4} and chooser == 1 and opened and after['cell'] == key
+    r.check('Open… from the server loads the cell on a page that has none, and says what it opened',
+            fresh == {'cells': 0, 'panes': 4} and opened and after['cell'] == key
             and js(c, f"{STATE}.neurons.has({json.dumps(key)})") and '3 panes, 2 renders' in status
-            and 'out of date' not in status, {'fresh': fresh, 'chooser': chooser, 'status': status})
+            and 'out of date' not in status, {'fresh': fresh, 'status': status})
     r.check('every setting comes back: the panes, each layer, the look, Hide within, the stages, Worst spots',
             after['panes'] == 3 and after['settings'] == before['settings'] and after['look'] == '#00ff00' and after['spots'],
             {'before': before['settings'][:300], 'after': after['settings'][:300]})
@@ -4233,6 +4258,22 @@ def comparesave(c: Chrome, r: Report, ctx):
     r.check('Compare after Open builds nothing: every pane is up to date',
             js(c, 'window.__asked') == [] and 'up to date' in js(c, "document.getElementById('compare-status').textContent"),
             js(c, "document.getElementById('compare-status').textContent"))
+    # The file on this computer, through the Open window's From this computer…
+    _click_js(c, "document.getElementById('compare-open')")
+    c.wait_for("document.getElementById('open-dialog').open && !document.getElementById('open-from-file').hidden", 10)
+    _click_js(c, "document.getElementById('open-from-file')")
+    chooser = js(c, 'window.__chooser')
+    js(c, """(() => { const raw = atob(%s); const b = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i += 1) b[i] = raw.charCodeAt(i);
+        const input = document.getElementById('compare-open-file'); const dt = new DataTransfer();
+        dt.items.add(new File([b], %s)); input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true })); })()""" % (json.dumps(b64), json.dumps(name)))
+    reopened = c.wait_for("document.getElementById('compare-status').textContent.startsWith('Opened ' + %s)"
+                          % json.dumps(name), 300)
+    r.check('From this computer… asks for a file and opens it', chooser == 1 and bool(reopened),
+            {'chooser': chooser, 'status': js(c, "document.getElementById('compare-status').textContent")})
+    _delete(ctx.url.rstrip('/') + '/api/store/file?' + urllib.parse.urlencode({'path': folder, 'name': 'three panes', 'kind': 'compare'}))
+    _delete(ctx.url.rstrip('/') + '/api/store/folders?' + urllib.parse.urlencode({'path': folder}))
     # A file that is not one is refused in words.
     js(c, """(() => { const input = document.getElementById('compare-open-file'); const dt = new DataTransfer();
         dt.items.add(new File(['{"cells": []}'], 'workspace.json')); input.files = dt.files;
