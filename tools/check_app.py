@@ -6876,6 +6876,61 @@ def hiddensurface(c: Chrome, r: Report, ctx):
             [js(c, now), js(c, count)])
 
 
+def outlinechoice(c: Chrome, r: Report, ctx):
+    """The Annotations step's choice (the render audit's §1e, 2.151.0): a cell with traced
+    outlines shows them drawn as outlines or as discs, the way its technique draws them marked;
+    the other sets the technique as the picker does (Hybrid at the Outline detail a load gives
+    the cell, or Voxel remesh), and Apply builds it; a cell of discs alone shows no choice."""
+    r.start('outlinechoice: traced outlines drawn as outlines or as discs, from the Annotations step')
+    boot(c, ctx.url)
+    js(c, "localStorage.removeItem('sbfsem:cell-renders')")
+    key = load(c, 1178, source='NeitzInferiorMonkey', mesh=False)
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click())")
+    # The panel takes the cell's render (Hybrid, seeded for its annotations) once its load has read them.
+    c.wait_for("document.getElementById('rp-technique').value === 'hybrid'", 90)
+    c.settle(2)
+    now = """(() => { const box = document.getElementById('rp-outlines');
+        const pick = (w) => box.querySelector(`[data-outlines="${w}"]`);
+        return { shown: !box.hidden && box.getClientRects().length > 0,
+                 outlines: pick('outlines').getAttribute('aria-checked'), discs: pick('discs').getAttribute('aria-checked'),
+                 tech: document.getElementById('rp-technique').value,
+                 pixel: Number(document.querySelector('[data-key="pixel_size_um"] input, #pixel-size')?.value),
+                 warn: !document.getElementById('rp-annotations-warn').hidden,
+                 note: document.getElementById('rp-annotations').textContent,
+                 helpOther: pick('discs').dataset.help || '', status: document.getElementById('status').textContent }; })()"""
+    first = js(c, now)
+    r.check('c1178 (discs and traced outlines), loaded as Hybrid, shows its outlines drawn as outlines',
+            bool(first) and first['shown'] and first['outlines'] == 'true' and first['discs'] == 'false'
+            and first['tech'] == 'hybrid' and not first['warn'] and 'traced outlines' in first['note'], first)
+    r.check('As discs says on hover which technique it sets and that Apply builds it',
+            'Voxel remesh' in first['helpOther'] and 'Apply builds it' in first['helpOther'], first['helpOther'])
+    # The status is read with the click: a load still running writes its progress over it.
+    said = js(c, """(document.querySelector('#rp-outlines [data-outlines="discs"]').click(),
+        document.getElementById('status').textContent)""")
+    c.settle(2)
+    discs = js(c, now)
+    r.check('As discs sets Voxel remesh in the render options, marks itself and says what it does',
+            bool(discs) and discs['tech'] == 'voxel2' and discs['discs'] == 'true' and discs['outlines'] == 'false'
+            and discs['warn'] and str(said).startswith('Voxel remesh set in the render options'), [discs, said])
+    js(c, "document.querySelector('#rp-outlines [data-outlines=\"outlines\"]').click()")
+    c.settle(2)
+    back = js(c, now)
+    r.check('As outlines sets Hybrid at the Outline detail a load gives it (0.25 µm)',
+            bool(back) and back['tech'] == 'hybrid' and back['outlines'] == 'true' and not back['warn']
+            and abs(back['pixel'] - 0.25) < 1e-9, back)
+    rec = f'{STATE}.neurons.get({json.dumps(key)})'
+    r.check('nothing is built until Apply: the cell keeps its render', js(c, f"{rec}.render.method") == 'hybrid',
+            js(c, f"{rec}.render.method"))
+    # A cell of discs alone has nothing to choose.
+    js(c, "document.querySelector('#rp-outlines [data-outlines=\"discs\"]').click()")
+    k943 = load(c, 943, source='NeitzInferiorMonkey', mesh=False)
+    c.settle(2)
+    ticked = js(c, f"[...{STATE}.neurons.values()].filter((x) => x.selected || {STATE}.selected === x.key).map((x) => x.id)")
+    only = js(c, now)
+    r.check('a cell of discs alone (c943, ticked once loaded) shows no choice', bool(only) and not only['shown'],
+            [only, ticked, k943])
+
+
 def showpresets(c: Chrome, r: Report, ctx):
     """Show presets (2.126.0): keys 1 to 5 switch what every cell shows of its surface,
     annotations and skeleton, drawn from the layers fetched ahead once a cell is drawn; one
@@ -10530,6 +10585,7 @@ SECTIONS = {
     'conflicts': conflicts,
     'compareconflicts': compareconflicts,
     'hiddensurface': hiddensurface,
+    'outlinechoice': outlinechoice,
     'compare': compare, 'comparekeys': comparekeys, 'comparestate': comparestate, 'comparememory': comparememory,
     'comparenamed': comparenamed,
     'compareoptions': compareoptions,

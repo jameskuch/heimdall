@@ -94,6 +94,17 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.151.0 — 2026-12-16
+
+### Traced outlines as outlines or as discs, chosen in the render options' Annotations step
+
+The render audit's §1e asked for an Annotations step that says what a cell was traced with and lets it be changed. The step has said what it holds since 2.56.0; for a cell with traced outlines it now also offers the one choice those make: **Traced outlines: As outlines | As discs**.
+
+- The way the panel's technique draws them is marked. The other sets the render options as the Technique list does, and says so on the status line; **Apply** builds it. Nothing is built or changed until then, and no default changes.
+- **As outlines** is what a load gives such a cell: Hybrid where it has discs too (Inferior c1178: 2,254 discs and 178 traced outlines), Closed curve where it has outlines alone, at the Outline detail a load gives it (0.25 µm on c1178). **As discs** is your startup default when it draws outlines as discs (Voxel remesh, Original or Tube), else Voxel remesh. Each button says on hover which technique it sets.
+- A cell of discs alone shows no choice.
+- **Fixed:** the render options now show the render a newly loaded cell was given when the load gives it the focus. Until now the first cell loaded kept the panel's earlier settings: c1178, built as Hybrid, read Voxel remesh in the panel, with the warning that Voxel remesh draws its outlines as discs.
+
 ## 2.150.0 — 2026-12-16
 
 ### Face cap's hover movie under Screened Poisson shows what the build makes now

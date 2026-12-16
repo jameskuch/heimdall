@@ -396,6 +396,30 @@ test('A speed a site admin set for one kind is that kind\'s alone, and Apply giv
   assert.equal(rp.speedTierRender('best', {}, 'traced').method, 'closedcurve');
 });
 
+test('the Annotations step offers a traced cell its outlines as outlines or as discs', () => {
+  const mixed = { n_disc_annotations: 1937, n_curve_annotations: 1269 };
+  const traced = { n_disc_annotations: 0, n_curve_annotations: 1396 };
+  const voxel2 = { ...DEFAULT_RENDER, method: 'cylinder', pathway: 'voxel2' };
+  // Under a technique that draws them as discs: the other way is what a load seeds.
+  assert.deepEqual(rp.outlineChoice(mixed, voxel2), { drawn: 'discs', other: 'hybrid' });
+  assert.deepEqual(rp.outlineChoice(traced, voxel2), { drawn: 'discs', other: 'closedcurve' });
+  assert.deepEqual(rp.outlineChoice(mixed, { ...DEFAULT_RENDER, method: 'curvemesh', pathway: 'original' }),
+    { drawn: 'discs', other: 'hybrid' });
+  // Under one that draws them as outlines: the startup default when it reads them as discs, else Voxel remesh.
+  for (const method of ['closedcurve', 'hybrid', 'poisson']) {
+    assert.deepEqual(rp.outlineChoice(mixed, { ...DEFAULT_RENDER, method }), { drawn: 'outlines', other: 'voxel2' }, method);
+  }
+  const original = { ...DEFAULT_RENDER, method: 'cylinder', pathway: 'original' };
+  assert.deepEqual(rp.outlineChoice(mixed, { ...DEFAULT_RENDER, method: 'hybrid' }, original),
+    { drawn: 'outlines', other: 'original' });
+  // A startup default that draws outlines as outlines is not "as discs".
+  assert.deepEqual(rp.outlineChoice(mixed, { ...DEFAULT_RENDER, method: 'hybrid' }, { ...DEFAULT_RENDER, method: 'poisson' }),
+    { drawn: 'outlines', other: 'voxel2' });
+  // Nothing to choose for a cell with no traced outlines, or none in hand.
+  assert.equal(rp.outlineChoice({ n_disc_annotations: 189 }, voxel2), null);
+  assert.equal(rp.outlineChoice(null, voxel2), null);
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

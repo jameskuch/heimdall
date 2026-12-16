@@ -547,7 +547,13 @@ options put away while the first tab's window holds them.
   would add ("6 more at Standard, 4 at Advanced, 1 at Expert").
 - **The steps, in the order a surface is made:** *Annotations* (what the cell
   was traced with: "1,927 discs and 1,269 traced outlines", and a warning when
-  the technique draws traced outlines as discs, as every disc technique does),
+  the technique draws traced outlines as discs, as every disc technique does;
+  for a cell with traced outlines, *Traced outlines: As outlines | As discs*, the
+  way the panel's technique draws them marked. The other sets the panel as the
+  Technique list does, and Apply builds it: as outlines is Hybrid (a cell with
+  discs too) or Closed curve (outlines alone), at the Outline detail a load gives
+  the cell; as discs is your startup default when it is Voxel remesh, Original
+  or Tube, else Voxel remesh. Since 2.151.0),
   *Technique* (the same family list as the toolbar's, which here sets the panel
   for Apply rather than applying at once),
   *Detail and fit*, *Connection*, *Triangles and finishing*, and *View*. A step

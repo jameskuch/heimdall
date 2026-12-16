@@ -31,7 +31,7 @@ import {
 import { buildRenderForm } from './renderform.js';
 import {
   LEVELS, LEVEL_OF, STEPS, STEP_KEYS, clampLevel, loadLevel, storeLevel, levelPlan, moreText, panelTitle,
-  annotationNote, customRender, customText, rememberedFor, remember as rememberRender,
+  annotationNote, outlineChoice, customRender, customText, rememberedFor, remember as rememberRender,
   forget as forgetRender, techniqueGroups, mostAccurateRender, mostAccurateButton,
   SPEED_TIERS, speedTierRender, speedTierEntries, speedTierPixel,
   setSpeedTable, speedKindOf, speedKindLabel, commonSpeedKind, speedTierMatch, speedTierForCell,
@@ -1824,6 +1824,10 @@ function bindEvents() {
   $('quick-technique').addEventListener('change', () => applyQuickTechnique());
 
   $('rp-technique').addEventListener('change', () => applyPanelTechnique());
+  $('rp-outlines').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-outlines]');
+    if (button) pickOutlineWay(button.dataset.outlines);
+  });
   $('rp-remember').addEventListener('click', () => rememberRenders(selectedRecords()));
   $('rp-reset').addEventListener('click', () => resetRenders(selectedRecords()));
   $('rp-accurate').addEventListener('click', () => setMostAccurate());
@@ -2552,7 +2556,10 @@ function onStateChange(event) {
     }
     // Focusing a neuron loads its own settings into the panel, so the panel
     // describes the neuron being looked at rather than the last one rendered.
-    if (event === 'selection' && focusMoved) {
+    // A load moves the focus too, to the first cell loaded (state.js addNeuron):
+    // until 2.151.0 the panel kept the settings it seeded that cell from, so a
+    // traced cell built as Hybrid read Voxel remesh, warning included.
+    if ((event === 'selection' || event === 'neurons') && focusMoved) {
       const record = selectedRecord();
       if (record) writeControls(record.render);
     }
@@ -3200,6 +3207,7 @@ function updatePanelHeader() {
   $('rp-annotations').textContent = note.text;
   $('rp-annotations-warn').textContent = note.warn;
   $('rp-annotations-warn').hidden = !note.warn;
+  showOutlineChoice(one, options);
   $('rp-body').querySelector('[data-step="annotations"]').hidden = !note.text;
   const cells = one ? `c${one.id}` : `${chosen.length} cells`;
   const rememberBtn = $('rp-remember');
@@ -3214,6 +3222,41 @@ function updatePanelHeader() {
   resetBtn.dataset.help = 'Forget the render remembered for the ticked cells and rebuild each '
     + 'with its default: the render attached to it on the server if there is one, else the '
     + 'startup default (Voxel remesh unless you set one), seeded for its annotations.';
+}
+
+/**
+ * The Annotations step's choice for a cell with traced outlines (the render audit's
+ * §1e): drawn as outlines or as discs, the one the panel's technique draws them as
+ * marked.  Each says, on hover, the technique it sets (renderpanel.js outlineChoice).
+ */
+function showOutlineChoice(record, options) {
+  const box = $('rp-outlines');
+  const choice = record ? outlineChoice(record.summary, options, startupRender()) : null;
+  box.hidden = !choice;
+  if (!choice) return;
+  for (const button of box.querySelectorAll('[data-outlines]')) {
+    const way = button.dataset.outlines;
+    const on = way === choice.drawn;
+    button.setAttribute('aria-checked', String(on));
+    const named = techniqueFor(on ? matchPreset(normalizeRender(options))?.id : choice.other);
+    const label = named ? named.short || named.label : techniqueLabel(options);
+    button.dataset.help = on
+      ? `${label} draws c${record.id}'s traced outlines ${way === 'outlines'
+        ? 'as outlines: each one as traced, in its section' : 'as discs, each of its stored radius'}.`
+      : `Set the render options to ${label}, which draws them ${way === 'outlines'
+        ? 'as outlines, each as traced in its section, at the Outline detail a load gives this cell'
+        : 'as discs, each of its stored radius'}. Apply builds it.`;
+  }
+}
+
+/** The Annotations step's choice pressed: the technique it names, set as the picker sets one. */
+function pickOutlineWay(way) {
+  const one = selectedRecords().length === 1 ? selectedRecords()[0] : null;
+  const choice = one ? outlineChoice(one.summary, readControls(), startupRender()) : null;
+  if (!choice || way === choice.drawn) return;
+  $('rp-technique').value = choice.other;
+  applyPanelTechnique();
+  updatePanelHeader();
 }
 
 /** Remember each cell's current render (renderpanel.js), under the person's sign-in (personalsync.js). */

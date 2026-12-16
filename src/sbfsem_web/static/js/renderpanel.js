@@ -169,6 +169,29 @@ export function annotationNote(summary, options, techniqueName = '', { tracedFro
   return { text: parts.join(' and '), warn };
 }
 
+/** The app's techniques that draw a traced outline as a disc of its stored radius. */
+const DISC_TECHNIQUES = ['voxel2', 'original', 'tube'];
+
+/**
+ * How a cell's traced outlines are drawn under `options`, and the technique the
+ * Annotations step's choice turns to for the other way (the render audit's §1e,
+ * 2.151.0): null for a cell with none; else `{ drawn, other }`, `drawn` 'outlines' or
+ * 'discs'.  As outlines: the technique a load seeds for the cell (app.js
+ * renderForAnnotations): Hybrid where it has discs too, Closed curve where it has only
+ * outlines.  As discs: the technique `start` (the startup default) names when it is one
+ * that reads them so, else Voxel remesh, the app's own default.  No default changes:
+ * the choice sets the panel as picking that technique does, and Apply builds it.
+ */
+export function outlineChoice(summary, options, start = null) {
+  const curves = Number(summary?.n_curve_annotations) || 0;
+  if (!curves) return null;
+  const discs = Number(summary?.n_disc_annotations) || 0;
+  const drawn = OUTLINE_METHODS.has(normalizeRender(options).method) ? 'outlines' : 'discs';
+  if (drawn === 'discs') return { drawn, other: discs ? 'hybrid' : 'closedcurve' };
+  const named = start ? matchPreset(normalizeRender(start))?.id : null;
+  return { drawn, other: DISC_TECHNIQUES.includes(named) ? named : 'voxel2' };
+}
+
 // -- a render of the cell's own ---------------------------------------------------
 /**
  * Whether `render` is a cell's own: something other than `base`, what loading
