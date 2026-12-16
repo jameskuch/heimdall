@@ -89,12 +89,14 @@ function meshAndResult(id = 'm1') {
   return { mesh, result };
 }
 
-function setup({ result = null, fail = null, storage = memoryStore(), skeleton = null } = {}) {
+function setup({ result = null, fail = null, storage = memoryStore(), skeleton = null, spans = 'error' } = {}) {
   const renderer = fakeRenderer();
   const host = new FakeEl('div');
   const draws = [];
   const asked = [];
   const look = new L.LookStore(null);
+  // Most cases are about something else: the surface between annotations as error, unless asked.
+  if (spans) look.set({ spans });
   let resolve = null;
   const map = new E.RenderErrorMap({
     renderer, host, look, storage, skeleton,
@@ -474,6 +476,39 @@ test('Display → Whiskers draws a line from each rim point past the tolerance, 
   assert.equal(s.renderer.whiskers.size, 0);
 });
 
+test('the ribbon draws a link that is too big only between annotated sections in that surface\'s color', async () => {
+  const { mesh, result } = meshAndResult();
+  // The first link's too big is vertex 2's, which lies between sections; the second link is too small.
+  // No rims: a rim too big beside the link would be error on an annotated section, and the link red.
+  mesh.vertices = Float32Array.from([1, 0, 0, 2, 0, 0, 3, 0, 0, 13, 0, 0]);
+  Object.assign(result, { rim_xyz: [], rim_signed_um: [], rim_ring: [], rim_um: [] });
+  const s = setup({
+    result, spans: null,
+    skeleton: () => Promise.resolve({ segments: [{ points_um: [[0, 0, 0], [10, 0, 0], [20, 0, 0]] }] }),
+  });
+  s.map.surfaceDrawn(cell(), mesh, { technique: 'voxel2' });
+  await flush();
+  s.look.set({ ribbon: true });
+  await flush();
+  const colorOf = () => {
+    const { positions, rgba } = s.renderer.ribbons.get('i:943');
+    const first = positions[0] === 0 ? 0 : 1;  // the links are drawn worst last
+    return { big: [...rgba.slice(4 * first, 4 * first + 4)], small: [...rgba.slice(4 * (1 - first), 4 * (1 - first) + 4)] };
+  };
+  const marked = colorOf();
+  assert.ok(marked.big[1] > marked.big[0] && marked.big[1] > marked.big[2], `green: ${marked.big}`);
+  assert.ok(marked.small[2] > marked.small[0], 'the too-small link is blue as ever');
+  s.look.set({ spans: 'error' });
+  await flush();
+  const asError = colorOf();
+  assert.ok(asError.big[0] > asError.big[2], 'as error, red');
+  assert.equal(asError.big[3], marked.big[3], 'as strong either way');
+  s.look.set({ spans: 'plain' });
+  await flush();
+  const plain = colorOf();
+  assert.ok(Math.abs(plain.big[0] - plain.big[2]) < 0.1 && plain.big[3] <= 0.31, `agreeing, a faint line: ${plain.big}`);
+});
+
 test('Display → Error in × radius paints the error over the local radius; the scale and Hide within change unit', async () => {
   const { mesh, result } = meshAndResult();
   const s = setup({ result });
@@ -509,28 +544,27 @@ test('Display → Error in × radius paints the error over the local radius; the
   assert.equal(old.map.unit(), 'µm');
 });
 
-test('Display → Between draws the surface between annotated sections in its own color, or as agreeing; the legend says how much it is', async () => {
+test('the surface between annotated sections is drawn in its own color to start; Display → Between draws it as error or as agreeing; the legend says how much it is', async () => {
   const { mesh, result } = meshAndResult();
-  const s = setup({ result });
+  const s = setup({ result, spans: null });
   s.map.surfaceDrawn(cell(), mesh, { technique: 'voxel2' });
   await flush();
   const colorsNow = () => [...s.renderer.painted.get('i:943')];
-  const asError = colorsNow();
-  assert.ok(asError[8] > asError[10], 'as error, the span is red');
-  // Half the surface's area hangs on vertex 2 and 1 (two triangles share them): the span is a third of it.
-  assert.match(s.map.legend.brief.textContent, /between annotations \d+ % of the surface · 100 % of too big/);
-  assert.match(s.map.legend.stats.textContent, /between annotations/);
-  s.look.set({ spans: 'mark' });
+  assert.equal(s.look.get().spans, 'mark');
   const marked = colorsNow();
   assert.ok(marked[9] > marked[8] && marked[9] > marked[10], 'its own color, green to start');
-  assert.equal(marked[11], asError[11], 'as strong as its error was');
-  assert.deepEqual(marked.slice(12), asError.slice(12), 'the too-small vertex is left as it was');
+  assert.match(s.map.legend.brief.textContent, /between annotations \d+ % of the surface · 100 % of too big/);
+  assert.match(s.map.legend.stats.textContent, /between annotations/);
+  s.look.set({ spans: 'error' });
+  const asError = colorsNow();
+  assert.ok(asError[8] > asError[10], 'as error, the span is red');
+  assert.equal(marked[11], asError[11], 'its own color was as strong as its error is');
+  assert.deepEqual(marked.slice(12), asError.slice(12), 'the too-small vertex is the same either way');
   s.look.set({ spans: 'plain' });
   const plain = colorsNow();
   assert.deepEqual(plain.slice(8, 12), plain.slice(0, 4), 'drawn as where they agree');
   // A result with no gap along Z has nothing to tell apart: drawn as error, and the legend says nothing.
-  const bare = setup({ result: { ...result, axial_um: [] } });
-  bare.look.set({ spans: 'mark' });
+  const bare = setup({ result: { ...result, axial_um: [] }, spans: null });
   bare.map.surfaceDrawn(cell(), mesh, { technique: 'voxel2' });
   await flush();
   assert.ok(!/between annotations/.test(bare.map.legend.brief.textContent));

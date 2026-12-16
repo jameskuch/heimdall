@@ -86,6 +86,16 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.134.0 — 2026-12-16
+
+### The error map draws the surface between annotated sections in its own color to start
+
+The user's choice of 2026-12-16 ("Yes, Own color"), on 2.130.0's finding that 89 % of what reads too big on Inferior Monkey c1178 lies between annotated sections.
+
+- **Display → Between starts at Own color**: that surface is green, as strong as its error would have been, and red is left for the surface that is too big on an annotated section. **As error** draws every map as before; **Reset** now goes to Own color. A look this browser kept before 2.130.0 has no choice in it and takes the new default; one kept since, with As error in it, stays as it is until Own color is pressed.
+- **The ribbon along the skeleton follows properly.** In 2.130.0 it took that surface out of each link's error, so under Own color a link whose error was all between annotations went gray: on c943 the Overview look's ribbon had no colored link at all. It now draws such a link in the same green, as strong as its error, and a link with error on an annotated section in the map's colors by that error alone. Under Agreeing those links are a faint line, as before.
+- Checked: `tests/js/test_rendererror.mjs` (20, one new: the ribbon under the three choices), `test_errorvalues.mjs` (8). `tools/check_app.py --only rendererror` 12 of 12 on c943 with a real mouse.
+
 ## 2.133.0 — 2026-12-16
 
 ### A grid on the flattened IPL, set by a site admin in Volume alignment, to finish the flattening where the markers lay it wrong

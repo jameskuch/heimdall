@@ -120,7 +120,7 @@ test('the Display settings (2.81.0) come back made safe: the defaults for what i
     rimStyle: 'dots', rimStroke: 0, rimStrokeColor: '#000000', rimPaint: 'error', rimColor: '#ffffff',
     smallColor: '#3b73eb', agreeColor: '#d9dee6', bigColor: '#db3838', opacity: 1, fill: 'solid', lighting: 'lit',
     ribbon: false, ribbonWidth: 5, ribbonStat: 'mean', quiet: false, whiskers: false, whiskerGain: 5,
-    measure: 'um', spans: 'error', spanColor: '#3fae7a',
+    measure: 'um', spans: 'mark', spanColor: '#3fae7a',
   });
   assert.deepEqual(plain(cs.normalizeErrorDisplay({
     colors: 'rainbow', agree: 7, solidAt: 0, ghost: -1, tolerance: 'yes', rims: 'no', rimSize: 2.6,

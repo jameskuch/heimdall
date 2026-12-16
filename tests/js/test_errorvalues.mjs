@@ -117,11 +117,13 @@ test('mapValues: µm as the result has them; shares on request; the spans taken 
 
 test('the look keeps the two choices and the span\'s color, and makes a bad one the default', () => {
   assert.equal(L.ERROR_DISPLAY.measure, 'um');
-  assert.equal(L.ERROR_DISPLAY.spans, 'error');
-  const kept = L.normalizeErrorDisplay({ measure: 'radius', spans: 'mark', spanColor: '#112233' });
-  assert.deepEqual([kept.measure, kept.spans, kept.spanColor], ['radius', 'mark', '#112233']);
+  assert.equal(L.ERROR_DISPLAY.spans, 'mark');
+  const kept = L.normalizeErrorDisplay({ measure: 'radius', spans: 'error', spanColor: '#112233' });
+  assert.deepEqual([kept.measure, kept.spans, kept.spanColor], ['radius', 'error', '#112233']);
+  // A look kept before there was a choice has none: it takes the default.
+  assert.equal(L.normalizeErrorDisplay({ colors: 'side' }).spans, 'mark');
   const bad = L.normalizeErrorDisplay({ measure: 'x', spans: 'y', spanColor: 'green' });
-  assert.deepEqual([bad.measure, bad.spans, bad.spanColor], ['um', 'error', '#3fae7a']);
+  assert.deepEqual([bad.measure, bad.spans, bad.spanColor], ['um', 'mark', '#3fae7a']);
 });
 
 let failed = 0;

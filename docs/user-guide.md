@@ -4266,10 +4266,12 @@ surface to, so it reads too big by about how far the next annotation is. The
 legend says how much of a map that is: `between annotations 53 % of the surface
 · 89 % of too big` on Inferior Monkey c1178. Two Display choices act on it:
 
-- **Between**: *As error* (the default), *Own color* (that surface in the color
+- **Between**: *Own color* (the default since 2.134.0: that surface in the color
   beside it, green to start, as strong as its error would have been, so what is
-  unsupported and what is wrong read apart) or *Agreeing* (drawn as where they
-  agree, leaving the error on annotated sections). The ribbon follows.
+  unsupported and what is wrong read apart), *As error* (colored like the rest)
+  or *Agreeing* (drawn as where they agree, leaving the error on annotated
+  sections). The ribbon follows: a link whose error is all between annotations
+  is green.
 - **Error in**: *µm*, or *× radius*: each distance over the radius of the
   annotation nearest it, so 0.1 µm on a dendrite 0.2 µm across reads stronger
   than 0.1 µm on a soma. The scale and Hide within are then shares of the

@@ -41,8 +41,10 @@ export const ERROR_DISPLAY = Object.freeze({
   // The rims' error as lines, this many times its length (errorwhiskers.js).  Off to start.
   whiskers: false, whiskerGain: 5,
   // The error in µm or as a share of the local radius, and how the surface between annotated
-  // sections is drawn: as error, in a color of its own, or as agreeing (errorvalues.js).
-  measure: 'um', spans: 'error', spanColor: '#3fae7a',
+  // sections is drawn: as error, in a color of its own, or as agreeing (errorvalues.js).  In its
+  // own color to start (2.134.0, the user's choice of 2026-12-16): on Inferior Monkey c1178 it is
+  // 89 % of what reads too big, and red there says how far the next annotation is.
+  measure: 'um', spans: 'mark', spanColor: '#3fae7a',
 });
 
 /**
@@ -109,7 +111,7 @@ export function normalizeErrorDisplay(raw) {
     whiskers: bool(r.whiskers, false),
     whiskerGain: displayNumber('whiskerGain', r.whiskerGain),
     measure: r.measure === 'radius' ? 'radius' : 'um',
-    spans: r.spans === 'mark' || r.spans === 'plain' ? r.spans : 'error',
+    spans: r.spans === 'error' || r.spans === 'plain' ? r.spans : 'mark',
     spanColor: hex(r.spanColor, ERROR_DISPLAY.spanColor),
   });
 }
@@ -574,11 +576,11 @@ export function displayPanel({ kind = 'error', onChange, onToggle, help = (node)
       'Color the error by its distance, or by its share of the local radius'));
     row('Between', 'The surface between annotated sections: it reads too big, and its nearest annotation lies '
       + 'on another section, more than the tolerance away along Z. Nothing on its own section holds it to anything, '
-      + 'so its distance is mostly how far the next annotation is, not how wrong the surface is. As error: colored '
-      + 'like the rest. Own color: in the color beside, as strong as its error would have been, so what is '
-      + 'unsupported and what is wrong read apart. Agreeing: drawn as where they agree. The ribbon follows. '
+      + 'so its distance is mostly how far the next annotation is, not how wrong the surface is. Own color (the '
+      + 'default): in the color beside, as strong as its error would have been, so what is unsupported and what '
+      + 'is wrong read apart. As error: colored like the rest, as every map was before 2.134.0. Agreeing: drawn as where they agree. The ribbon follows. '
       + 'The numbers under the bar count it either way and say how much of the surface it is.',
-    ...choice('spans', [['error', 'As error'], ['mark', 'Own color'], ['plain', 'Agreeing']],
+    ...choice('spans', [['mark', 'Own color'], ['error', 'As error'], ['plain', 'Agreeing']],
       'How the surface between annotated sections is drawn'),
     swatch('spanColor', 'The color of the surface between annotated sections', { spans: 'mark' }));
     const preset = el('button', 'choice', 'Overview look');

@@ -19,7 +19,7 @@ import {
   displayPanel, errorLook, paintOf, legendBrief, legendMiddle, legendStage, legendStats, lookGradient, lookPaint, overallError,
   rimPaint, rimStyleOf, rimsRedrawn, stageControls, surfaceRedrawn, syncDisplayPanel, syncStage,
 } from './errorlook.js';
-import { ribbonAlpha, ribbonOf, ribbonValues, skeletonLinks } from './errorribbon.js';
+import { linkErrors, ribbonAlpha, ribbonOf, ribbonValues, skeletonLinks } from './errorribbon.js';
 import { rimWhiskers, whiskerColors } from './errorwhiskers.js';
 import { ErrorSectionPanel } from './errorsection.js';
 import { betweenShares, mapValues, paintBetween, vertexRadii } from './errorvalues.js';
@@ -558,17 +558,32 @@ export class RenderErrorMap {
       const mesh = cell.mesh;
       Promise.resolve(this.skeleton(cell.record)).then((skeleton) => {
         if (cell.result !== dev || cell.values !== values || cell.mesh !== mesh || !this.cells.has(cell.key)) return;
-        const sets = [{ xyz: mesh.vertices, values: values.surface }];
-        if (values.rims?.length && dev.rim_xyz?.length) sets.push({ xyz: dev.rim_xyz, values: values.rims });
-        cell.ribbon = ribbonOf(skeletonLinks(skeleton), sets);
+        const rims = values.rims?.length && dev.rim_xyz?.length ? [{ xyz: dev.rim_xyz, values: values.rims }] : [];
+        // The links by all of the error, and again by the error on annotated sections alone, so a link
+        // whose error is only between annotations can be told (Display → Between).
+        cell.ribbon = ribbonOf(skeletonLinks(skeleton), [{ xyz: mesh.vertices, values: values.raw }, ...rims]);
+        cell.ribbonHeld = values.spans === 'error' ? null
+          : { ...linkErrors(cell.ribbon.positions, [{ xyz: mesh.vertices, values: values.surface }, ...rims]), n: cell.ribbon.n };
         if (this._wants(cell) && cell.painted) this._ribbon(cell, this.scale());
       }).catch(() => { cell.ribbon = null; });
       return;
     }
     const ribbon = cell.ribbon;
     if (!ribbon?.n) return;
+    const opts = this._options(cell);
+    const held = cell.ribbonHeld;
     cell.ribbonValues = ribbonValues(ribbon, cell.ribbonValues, look.ribbonStat);
-    cell.buffers.ribbon = ribbonAlpha(lookPaint(cell.ribbonValues, scale, cell.buffers.ribbon, this._options(cell), look));
+    cell.ribbonHeldValues = held ? ribbonValues(held, cell.ribbonHeldValues, look.ribbonStat) : null;
+    const rgba = lookPaint(cell.ribbonHeldValues ?? cell.ribbonValues, scale, cell.buffers.ribbon, opts, look);
+    // A link too big only between annotated sections: in that surface's own color, as the surface is.
+    if (held && values.spans === 'mark') {
+      const all = cell.ribbonValues;
+      const on = cell.ribbonHeldValues;
+      const between = new Uint8Array(ribbon.n);
+      for (let i = 0; i < ribbon.n; i += 1) between[i] = all[i] > opts.tolerance && !(Math.abs(on[i]) > opts.tolerance) ? 1 : 0;
+      paintBetween(rgba, all, between, scale, opts, look.spanColor, look.opacity ?? 1);
+    }
+    cell.buffers.ribbon = ribbonAlpha(rgba);
     const style = `${look.ribbonWidth}`;
     if (cell.ribbonDrawn === style && this.renderer.recolorErrorRibbon(cell.key, cell.buffers.ribbon)) return;
     this.renderer.setErrorRibbon(cell.key, ribbon.positions, cell.buffers.ribbon, { width: look.ribbonWidth });

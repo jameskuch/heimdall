@@ -4724,9 +4724,11 @@ def rendererror(c: Chrome, r: Report, ctx):
         const look = {ERRMAP}.look.get(); const d = R.discs.get({k});
         let orange = 0;
         const over = g?.children[g.children.length - 1]; const a = over?.geometry.getAttribute('lineColor');
-        if (a) for (let i = 0; i < a.count; i += 1) if (a.array[3 * i] > a.array[3 * i + 2] + 0.3) orange += 1;
+        let green = 0;
+        if (a) for (let i = 0; i < a.count; i += 1) {{ if (a.array[3 * i] > a.array[3 * i + 2] + 0.3) orange += 1;
+          else if (a.array[3 * i + 1] > a.array[3 * i] + 0.1 && a.array[3 * i + 1] > a.array[3 * i + 2] + 0.1) green += 1; }}
         return {{ links: g?.userData.links ?? 0, parts: g?.children.length ?? 0, width: g?.userData.width ?? null,
-          orange, quiet: R._quietCells.has({k}), discs: d ? d.visible : null, rims: !!R.points.get({k}),
+          orange, green, quiet: R._quietCells.has({k}), discs: d ? d.visible : null, rims: !!R.points.get({k}),
           ribbon: look.ribbon, big: look.bigColor }}; }})()"""
     before = js(c, ribbon)
     js(c, f"window.sbfsem.renderer.setDiscs({k}, [{{ id: 1, xyz_um: [0, 0, 0], radius_um: 1, z: 1 }}], {{}})")
@@ -4738,10 +4740,10 @@ def rendererror(c: Chrome, r: Report, ctx):
     c.settle(1)
     back = js(c, ribbon)
     js(c, f"window.sbfsem.renderer.removeDiscs({k})")
-    r.check('Overview look draws the error along the skeleton, a line under a line 5 px wide with links too big in '
-            'orange, puts the cell\'s rings and the rims away; Reset takes the ribbon away and brings them back',
+    r.check('Overview look draws the error along the skeleton, a line under a line 5 px wide with links too big in orange or, where only between annotations, green; it '
+            'puts the cell\'s rings and the rims away; Reset takes the ribbon away and brings them back',
             before['links'] == 0 and not before['quiet']
-            and overview['links'] > 10 and overview['parts'] == 2 and overview['width'] == 5 and overview['orange'] > 0
+            and overview['links'] > 10 and overview['parts'] == 2 and overview['width'] == 5 and overview['orange'] + overview['green'] > 0
             and overview['quiet'] and overview['discs'] is not True and not overview['rims'] and overview['big'] == '#ff8a1f'
             and back['links'] == 0 and not back['quiet'] and back['rims'] and not back['ribbon'],
             {'before': before, 'overview': overview, 'back': back})
@@ -4809,22 +4811,23 @@ def rendererror(c: Chrome, r: Report, ctx):
             and shares['scale'] > 0 and abs(shares['scale'] - um['scale']) > 1e-6
             and abs(shares['um'] - um['scale']) < 1e-9 and js(c, state)['unit'] == 'µm',
             {'um': um, 'shares': shares})
-    click(*center(pick('Own color')))
+    click(*center(pick('As error')))
     c.settle(1)
-    marked = js(c, state)
+    as_error = js(c, state)
     click(*center(pick('Agreeing')))
     c.settle(1)
     plain = js(c, state)
-    click(*center(pick('As error')))
+    click(*center(pick('Own color')))
     c.settle(1)
     back = js(c, state)
-    r.check('the legend says how much of the surface lies between annotated sections; Display → Between draws it in '
-            'its own color (green to start), as agreeing, or as error again',
-            'between annotations' in um['brief'] and um['between'] > 10 and um['red'] > 0 and um['green'] == 0
-            and marked['spans'] == 'mark' and marked['green'] == marked['between']
+    r.check('the legend says how much of the surface lies between annotated sections, and it is drawn in its own '
+            'color (green) to start; Display → Between draws it as error, as agreeing, or in its own color again',
+            'between annotations' in um['brief'] and um['between'] > 10
+            and um['spans'] == 'mark' and um['green'] == um['between']
+            and as_error['spans'] == 'error' and as_error['red'] > 0 and as_error['green'] == 0
             and plain['spans'] == 'plain' and plain['green'] == 0 and plain['red'] == 0
-            and back['spans'] == 'error' and back['red'] == um['red'],
-            {'um': um, 'marked': marked, 'plain': plain, 'back': back})
+            and back['spans'] == 'mark' and back['green'] == um['green'],
+            {'um': um, 'as_error': as_error, 'plain': plain, 'back': back})
     js(c, f"{COMPARE}.setErrorDisplay({{ colors: 'side', agree: 0.125, solidAt: 0.5, ghost: 0.04, tolerance: 'auto', "
           f"rims: true, rimSize: 3, rimStyle: 'dots', rimStroke: 0, rimPaint: 'error' }}); {ERRMAP}.setThreshold(0); "
           f"{ERRMAP}.setStage('brief')")
