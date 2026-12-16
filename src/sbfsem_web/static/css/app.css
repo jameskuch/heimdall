@@ -230,9 +230,14 @@ fieldset.groupbox legend {
 }
 .neuron-sub span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* An open row's second line: the cell's look (vismenu.js). */
-.neuron-sub.vis-row { align-items: center; gap: 6px; padding-bottom: 4px; }
-.vis-row .vis-label { flex: none; }
-.vis-row .vis-select { flex: 1 1 auto; min-width: 0; max-width: 100%; font-size: 11px; padding: 1px 2px; }
+.neuron-sub.vis-row { align-items: center; gap: 3px 10px; padding-bottom: 4px; flex-wrap: wrap; }
+/* Look and, since 2.114.0, Render (rendermenu.js): side by side, each on its own line when narrow. */
+.vis-row .vis-pair { display: flex; align-items: center; gap: 6px; flex: 1 1 130px; min-width: 0; overflow: visible; }
+/* One width for both labels, so the dropdowns line up when they stack. */
+.vis-row .vis-label { flex: none; min-width: 3.6em; }
+.vis-row .vis-select, .vis-row .render-select {
+  flex: 1 1 auto; min-width: 0; max-width: 100%; font-size: 11px; padding: 1px 2px;
+}
 /* The right-click menu's follow-up: apply the look to every cell; any other click takes it away. */
 .vis-offer {
   position: fixed; z-index: 60; padding: 4px; border-radius: 6px;

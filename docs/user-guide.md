@@ -529,6 +529,22 @@ with other settings because the asked ones failed shows *auto* instead of ◆
 (*When a render fails*, below). Remembered renders are kept per volume and ID,
 since an ID is numbered per volume.
 
+**Several renders for one cell: the Render list** (2.114.0). An open cell's second
+line has a **Render** dropdown beside its Look (each on a line of its own when the
+list is narrow), and the cell's right-click menu has the same list under **Renders**.
+It offers the cell's **Default**, its **Remembered** render when that is not the
+default, and the renders saved for it under names of your own: a fine soma to look
+at and a coarse one to export, for example. Choosing one draws the cell with it at
+once. **Save this render as…** keeps the render the cell is drawn with now under a
+name (a name it already has replaces that one), and the list names the render the
+cell is drawn with, or says *Unsaved render*. **Rename** and **Delete** act on the
+named render the cell is drawn with. A cell keeps up to 30 named renders, in this
+browser, by volume and ID; they are not in a workspace or a saved session (those
+keep the render each cell is drawn with), and Settings → this browser's saved items
+lists them as *Named renders*. Choosing one changes nothing that is remembered: the
+cell loads as before, with its Remembered render if it has one. To load it with a
+named render, choose it, then **Remember**.
+
 A reload, a Restore and an opened workspace bring each cell back with the render it
 was saved with. Before 2.77.0 they seeded Voxel remesh, Original and Tube again on
 a cell with traced outlines, so one chosen on such a cell came back as Hybrid or
@@ -2808,7 +2824,8 @@ cell's annotations); the bulk SWC archive is built from each cell's plain copy.
 
 ### Visualizations: a cell's whole look at one pick
 
-An open cell's second line is its **Look**: a dropdown of visualizations, each a
+An open cell's second line is its **Look** (and, beside it since 2.114.0, its
+**Render** list: *A render of a cell's own*, above): a dropdown of visualizations, each a
 cell's whole look under one name -- the technique and every render option, the
 surface's material and opacity, what is shown (surface, wireframe, annotations,
 annotation wireframe, skeleton, synapses and each synapse type, Position shift,

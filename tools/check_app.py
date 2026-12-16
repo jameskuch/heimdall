@@ -5913,6 +5913,107 @@ def visualizations(c: Chrome, r: Report, ctx):
     r.check('and deletes it from this browser', js(c, "localStorage.getItem('sbfsem.visualizations.v1')") == '[]')
 
 
+def namedrenders(c: Chrome, r: Report, ctx):
+    """Renders kept for one cell under names (2.114.0): the open row's Render dropdown beside
+    Look, Save this render as…, drawing the cell with one, the right-click Renders submenu,
+    Rename and Delete."""
+    r.start('namedrenders: several renders kept for one cell under names, drawn with one pick')
+    boot(c, ctx.url)
+    js(c, "localStorage.removeItem('sbfsem:cell-named-renders'); localStorage.removeItem('sbfsem:cell-renders')")
+    key = load(c, ctx.cell, source=ctx.source)
+    rec = f'{STATE}.neurons.get({json.dumps(key)})'
+    sel = "document.querySelector('.neuron-item.expanded .render-select')"
+    js(c, """(() => { const li = [...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s);
+        if (!li.classList.contains('expanded')) li.querySelector('.neuron-head').click(); })()""" % json.dumps(key))
+    c.settle(2)
+
+    def shown() -> dict | None:
+        return js(c, """(() => { const s = %s; if (!s) return null;
+            return { shown: s.selectedOptions[0]?.textContent, values: [...s.options].map((o) => o.value),
+                     groups: [...s.querySelectorAll('optgroup')].map((g) => g.label) }; })()""" % sel)
+
+    row = shown()
+    pairs = js(c, """[...document.querySelectorAll('.neuron-item.expanded .vis-row .vis-pair')].map((p) =>
+        [p.querySelector('.vis-label').textContent, Math.round(p.querySelector('select').getBoundingClientRect().width)])""")
+    r.check('an open row offers Render beside Look, drawn with its default',
+            bool(row) and row['shown'] == 'Default' and row['groups'] == ['This cell', 'More']
+            and [p[0] for p in pairs or []] == ['Look', 'Render'] and all(p[1] >= 60 for p in pairs or []),
+            [row, pairs])
+
+    def pick(value: str) -> None:
+        js(c, """(() => { const s = %s; s.value = %s; s.dispatchEvent(new Event('change', { bubbles: true })); })()"""
+           % (sel, json.dumps(value)))
+
+    def rebuilt(voxel: float) -> bool:
+        return bool(c.wait_for(f"{rec}.render.voxel2_um === {voxel} && window.sbfsem.renderer.meshes.has({json.dumps(key)})"
+                               " && /^Rebuilt|already use/.test(document.getElementById('status').textContent)", 240))
+
+    # Drawn with another Detail: its own, and the list says unsaved.
+    set_control(c, 'voxel2-um', '0.2')
+    js(c, "document.getElementById('apply-all').click()")
+    r.check('a render of its own is built', rebuilt(0.2))
+    c.settle(2)
+    row = shown()
+    r.check('and the list says it is unsaved', bool(row) and row['shown'] == 'Unsaved render', row)
+    js(c, "window.prompt = () => '  fine   detail '; window.confirm = () => true")
+    pick('@save')
+    c.settle(2)
+    kept = js(c, "JSON.parse(localStorage.getItem('sbfsem:cell-named-renders') || '{}')")
+    entries = (kept or {}).get(f'{ctx.source}:{ctx.cell}', []) if isinstance(kept, dict) else []
+    if not entries and isinstance(kept, dict) and len(kept) == 1:
+        entries = next(iter(kept.values()))
+    row = shown()
+    r.check('Save this render as… keeps it for the cell under its name, by volume and ID',
+            len(entries) == 1 and entries[0]['name'] == 'fine detail' and entries[0]['options']['voxel2_um'] == 0.2
+            and list(kept)[0].endswith(f':{ctx.cell}'), kept)
+    r.check('and the list names it, under Saved for the cell, with Rename and Delete',
+            bool(row) and row['shown'] == 'fine detail' and f'Saved for c{ctx.cell}' in row['groups']
+            and '@rename' in row['values'] and '@delete' in row['values'], row)
+    # Default, then the named one again, from the list.
+    pick('default')
+    r.check('Default draws the cell with its default again', rebuilt(0))
+    c.settle(2)
+    r.check('and the list says Default', (shown() or {}).get('shown') == 'Default', shown())
+    pick('named:0')
+    r.check('the named render draws it as saved', rebuilt(0.2))
+    c.settle(2)
+    panel = js(c, "document.getElementById('voxel2-um').value")
+    r.check('and the list and the render options say so', (shown() or {}).get('shown') == 'fine detail'
+            and float(panel or 0) == 0.2, [shown(), panel])
+    # The right-click menu lists the same renders.
+    js(c, """(() => { const head = [...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s)
+        .querySelector('.neuron-head'); const b = head.getBoundingClientRect();
+        head.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
+          clientX: b.left + 60, clientY: b.top + 8 })); })()""" % json.dumps(key))
+    c.settle(1)
+    # The submenu's heading is a div ('Renders ▸'); its entries are buttons.
+    items = js(c, """(() => { const p = [...document.querySelectorAll('#ctx-menu .ctx-parent')]
+        .find((x) => x.firstChild?.textContent.startsWith('Renders'));
+        return p ? [...p.querySelectorAll('.ctx-sub button')].map((b) => b.textContent.trim()) : null; })()""")
+    r.check('the right-click menu has a Renders submenu with the same list, the one drawn ticked',
+            items == ['Default', '✓ fine detail', 'Save this render as…'], items)
+    js(c, """[...document.querySelectorAll('#ctx-menu .ctx-parent')].find((x) => x.firstChild?.textContent.startsWith('Renders'))
+        .querySelector('.ctx-sub button').click()""")
+    r.check('choosing Default from it draws the default', rebuilt(0))
+    c.settle(2)
+    pick('named:0')
+    rebuilt(0.2)
+    c.settle(2)
+    # Rename and Delete.
+    js(c, "window.prompt = () => 'export'")
+    pick('@rename')
+    c.settle(1)
+    names = js(c, "Object.values(JSON.parse(localStorage.getItem('sbfsem:cell-named-renders') || '{}')).flat().map((e) => e.name)")
+    r.check('Rename gives it the new name', names == ['export'] and (shown() or {}).get('shown') == 'export',
+            [names, shown()])
+    pick('@delete')
+    c.settle(1)
+    left = js(c, "localStorage.getItem('sbfsem:cell-named-renders')")
+    r.check('Delete forgets it and leaves the cell drawn as it is', left == '{}'
+            and (shown() or {}).get('shown') == 'Unsaved render' and js(c, f'{rec}.render.voxel2_um') == 0.2,
+            [left, shown()])
+
+
 # -- locate ------------------------------------------------------------------------
 
 #: The selection, and whether its yellow ring is drawn: `{ id, kind, drawn }`, or null.
@@ -8371,6 +8472,7 @@ SECTIONS = {
     'panelcards': panelcards,
     'shiftpulls': shiftpulls,
     'visualizations': visualizations,
+    'namedrenders': namedrenders,
     'locate': locate,
     'hover': hover,
     'download': download,

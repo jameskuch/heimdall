@@ -84,6 +84,11 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem:cell-renders'],
   },
   {
+    id: 'named-renders', label: 'Named renders',
+    help: 'The renders you saved for single cells under names, with Save this render as… in a cell\'s Render list',
+    keys: ['sbfsem:cell-named-renders'],
+  },
+  {
     id: 'layout', label: 'Layout',
     help: "The size tier, the cell list's mode, whether it is shown and how wide, the render options' level, whether "
       + 'they are open or in a window, and where that window was, which panels are folded, and where '

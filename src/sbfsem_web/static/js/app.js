@@ -124,6 +124,8 @@ import { MoveController } from './movecontrol.js';
 import { movesBody } from './manualmoves.js';
 import { applied as visualizationLook, lookPlacement, normalizeScene } from './visualizations.js';
 import { dismissApplyAll, visualizationItems, visualizationSelect } from './vismenu.js';
+import { deleteNamed, namedRenders, renameNamed, renderChoices, saveNamed } from './namedrenders.js';
+import { renderItems, renderSelect } from './rendermenu.js';
 import { bindHelp, hideHelp, setHelp } from './helphover.js';
 import { ENDED as PIVOT_ENDED, pivotAtPointer } from './pivot.js';
 import { DAMAGED_COLOR, damagedText } from './damaged.js';
@@ -5496,10 +5498,20 @@ function neuronRow(record) {
     // the volume, the technique, the label -- is the volume tag's hover.
     const sub = document.createElement('div');
     sub.className = 'neuron-sub vis-row';
-    const label = document.createElement('span');
-    label.className = 'vis-label';
-    label.textContent = 'Look';
-    sub.append(label, visualizationSelect(record, visualizationContext()));
+    // Beside it, the cell's render (2.114.0): its default, the remembered one, and those
+    // saved for it under names (rendermenu.js).  The two wrap onto lines of their own
+    // when the list is narrow.
+    const pair = (text, select) => {
+      const span = document.createElement('span');
+      span.className = 'vis-pair';
+      const label = document.createElement('span');
+      label.className = 'vis-label';
+      label.textContent = text;
+      span.append(label, select);
+      return span;
+    };
+    sub.append(pair('Look', visualizationSelect(record, visualizationContext())),
+      pair('Render', renderSelect(record, renderMenuContext())));
     sub.title = `${volumeLongName(record.source)} · ${techniqueLabel(record.render)}`
       + (record.summary.label ? ` · ${record.summary.label}` : '');
     head.append(sub);
@@ -5625,6 +5637,52 @@ function visualizationContext() {
     placement: (source) => (mayPlaceVolume(source) ? placementOf(source).placement : null),
     changed: () => renderNeuronList(),
     fail,
+  };
+}
+
+/** The Render dropdown's choices for a cell: its default, remembered and named renders (namedrenders.js). */
+function cellRenderChoices(record) {
+  const store = browserStore('localStorage');
+  let remembered = null;
+  try { remembered = rememberedFor(store, record.source, record.id); } catch { /* none */ }
+  return renderChoices({
+    render: record.render,
+    base: cellDefaultRender(record),
+    remembered,
+    named: namedRenders(store, record.source, record.id),
+    defaultTitle: record.attached
+      ? 'The render attached to this cell on the server'
+      : 'This browser\'s startup default (Voxel remesh unless you set one), seeded for the cell\'s annotations',
+  });
+}
+
+/**
+ * Draw one cell with a render from its Render list.  The render options panel is the
+ * ticked cells' editor: it shows what was built, and goes back to what it had when
+ * the cell is not one of them.
+ */
+async function applyCellRender(record, choice) {
+  const live = state.neurons.get(record.key) ?? record;
+  const before = readControls();
+  writeControls(choice.options);
+  await applyRenderTo([live]);
+  if (!selectedRecords().includes(live)) writeControls(before);
+  else updatePanelHeader();
+  renderNeuronListWhenIdle();
+}
+
+/** What the Render menus act through (rendermenu.js). */
+function renderMenuContext() {
+  return {
+    choices: (record) => cellRenderChoices(state.neurons.get(record.key) ?? record),
+    apply: (record, choice) => applyCellRender(record, choice),
+    save: (record, name) => saveNamed(browserStore('localStorage'), record.source, record.id, name,
+      (state.neurons.get(record.key) ?? record).render),
+    rename: (record, from, to) => renameNamed(browserStore('localStorage'), record.source, record.id, from, to),
+    remove: (record, name) => deleteNamed(browserStore('localStorage'), record.source, record.id, name),
+    status: (text) => { statusEl.textContent = text; statusEl.className = 'status'; },
+    flare: (text) => flareStatus(text),
+    changed: () => renderNeuronList(),
   };
 }
 
@@ -6796,6 +6854,8 @@ function contextMenuFor({
   });
   // The cell's look at one pick (2026-10-19), then a button to give it to every cell.
   submenu('Visualizations', visualizationItems(record, visualizationContext(), { x: clientX, y: clientY }));
+  // Its default, remembered and named renders, as the open row's Render list (2.114.0).
+  submenu('Renders', renderItems(record, renderMenuContext()));
   submenu('Change Transparency', [1, 0.75, 0.5, 0.25, 0.1].map((v) => [
     `${Math.round(v * 100)}%`, () => {
       record.opacity = v;

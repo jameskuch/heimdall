@@ -241,12 +241,16 @@ export function rememberedFor(storage, source, id, { raw = false } = {}) {
   return raw ? kept : normalizeRender(kept);
 }
 
+/** What a kept render holds of `options`: the panel's options, completed and clamped. */
+export function keptOptions(options) {
+  const full = normalizeRender(options);
+  return Object.fromEntries(KEPT.filter((k) => full[k] !== undefined).map((k) => [k, full[k]]));
+}
+
 /** Remember `options` for a cell; false when the browser will not keep it. */
 export function remember(storage, source, id, options) {
   const all = readStore(storage);
-  const full = normalizeRender(options);
-  all[cellKey(source, id)] = Object.fromEntries(
-    KEPT.filter((k) => full[k] !== undefined).map((k) => [k, full[k]]));
+  all[cellKey(source, id)] = keptOptions(options);
   return writeStore(storage, all);
 }
 

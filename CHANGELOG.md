@@ -76,6 +76,18 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.114.0 — 2026-12-16
+
+### Several renders for one cell, kept under names: the Render list beside Look
+
+The render audit's §2b ("no way to keep *fine soma* and *export* for one cell"), at the user's word of 2026-12-16.
+
+- **An open cell's second line has a Render dropdown beside its Look**, and the cell's right-click menu the same list under **Renders**. It offers the cell's **Default** (the render attached on the server, else this browser's startup default, seeded for its annotations), its **Remembered** render when that is not the default, and the renders saved for the cell under names. Choosing one draws the cell with it at once; the list names the render the cell is drawn with, or says *Unsaved render*. The two dropdowns share the line, each on a line of its own when the cell list is narrow.
+- **Save this render as…** keeps the render the cell is drawn with now under a name; a name it already has (case ignored) replaces that one, after asking. **Rename** and **Delete** act on the named render the cell is drawn with; deleting one leaves the cell drawn as it is. Up to 30 per cell.
+- **Kept in this browser, by volume and ID** (`sbfsem:cell-named-renders`), as Remember and the saved Looks are; not in a workspace or a saved session, which keep the render each cell is drawn with. Settings → this browser's saved items lists them as *Named renders*. Choosing one changes nothing that loads: to load a cell with a named render, choose it, then Remember.
+- A render matches on what it draws: an option its technique does not use (Fit α under Voxel remesh) does not make it another render. Choosing one for a cell that is not ticked rebuilds that cell only and leaves the render options panel as it was.
+- `namedrenders.js` (the store and the list's choices, pure: `tests/js/test_namedrenders.mjs`, 9 cases), `rendermenu.js` (the dropdown and the submenu); `renderpanel.keptOptions` is what Remember and a named render both keep. `tools/check_app.py --only namedrenders` walks it in the browser.
+
 ## 2.113.0 — 2026-12-16
 
 ### Settings → Volume alignment: a site admin places each volume for everyone, beside a view of cells from many volumes
