@@ -293,12 +293,22 @@ def popped(c: Chrome, r: Report, ctx) -> None:
         win.hover('#rp-body [data-key="pixel_size_um"]')
         time.sleep(1.6)
         size = win.ev('[innerWidth, innerHeight]')
-        r.check(f'hover help shows in the window ({size[0]}×{size[1]} px), whole',
-                win.ev("(() => { const h = document.querySelector('.help-pop'); "
-                       "return !!h && !h.classList.contains('scroll'); })()"), size)
-        # A person moves to the next control: the help goes.
-        win.hover('#rp-title')
+        # Outline detail's words alone take 740 of the window's 820 px: the help keeps its
+        # movie, at its smallest, and scrolls inside the window (the user's choice, 2026-12-16).
+        shown = win.ev("(() => { const h = document.querySelector('.help-pop'); if (!h) return null; "
+                       "const r = h.getBoundingClientRect(); return { movie: !!h.querySelector('.help-movie'), "
+                       "scroll: h.classList.contains('scroll'), inside: r.top >= 0 && r.bottom <= innerHeight + 0.5, "
+                       "scrolls: h.scrollHeight > h.clientHeight }; })()")
+        r.check(f'hover help shows in the window ({size[0]}×{size[1]} px) with its movie, scrolling inside it',
+                bool(shown) and shown['movie'] and shown['inside'] and shown['scroll'] == shown['scrolls'], shown)
+        # A help that scrolls takes the pointer and covers the controls under it (x 14 to
+        # 354 of 400): a person moves off it, into the window's margin, and it goes.
+        x, y = win.ev("""(() => { const r = document.querySelector('.help-pop').getBoundingClientRect();
+            return [r.right + 6 < innerWidth ? r.right + 6 : r.left - 6, r.top + 20]; })()""")
+        win.send('Input.dispatchMouseEvent', type='mouseMoved', x=(x + 200) / 2, y=y)
+        win.send('Input.dispatchMouseEvent', type='mouseMoved', x=x, y=y)
         time.sleep(0.2)
+        r.check('moving off the help puts it away', win.ev("!document.querySelector('.help-pop')"))
         # More, in the window.
         win.click('#defaults-menu-btn')
         box = win.ev("""(() => { const m = document.getElementById('defaults-menu');
@@ -541,13 +551,174 @@ def zoomed(c: Chrome, r: Report, ctx) -> None:
         z.close()
 
 
+# -- every hover keeps its picture (the render audit's §8) ---------------------------
+# The help of a render option shows a movie of real renders above its words
+# (helpmovies.js), or a drawing (helpfigures.js).  A window too small for the movie and
+# the words draws the movie smaller, then drops it (helphover.js): the render options'
+# own window is 400 px wide.  The audit's last to-do of §8 was to look at every one,
+# docked and in the window; this hovers each control that has a picture under each
+# technique, in both, with a real pointer, and says which lost it.
+
+TECHNIQUES = "[...document.getElementById('rp-technique').options].map((o) => o.value).filter(Boolean)"
+
+# The controls shown now that have a picture under the panel's technique, from the
+# page's own manifest: [key, selector, 'movie' | 'figure'].
+WITH_PICTURES = """(async () => {
+  const m = await import('/static/js/helpmovies.js');
+  await m.loadMovies();
+  const doc = %s;
+  const technique = doc.getElementById('rp-technique').value;
+  const out = [];
+  const picker = doc.querySelector('.rp-technique');
+  if (picker && !picker.closest('.rp-step').hidden && m.movieFor(m.movieManifest(), 'technique', technique)) {
+    out.push(['technique', '.rp-technique', 'movie']);
+  }
+  for (const label of doc.querySelectorAll('#rp-body .field[data-key]')) {
+    if (label.hidden || label.closest('.rp-step')?.hidden) continue;
+    const key = label.dataset.key;
+    const sel = `#rp-body .field[data-key="${key}"]`;
+    if (label.dataset.helpFigure) out.push([key, sel, 'figure']);
+    else if (m.movieFor(m.movieManifest(), key, technique)) out.push([key, sel, 'movie']);
+  }
+  return out;
+})()"""
+
+# What the help shows: its picture, whether the movie was drawn smaller, and whether
+# the help fits the window whole.
+SHOWN = """(() => {
+  const h = document.querySelector('.help-pop');
+  if (!h) return null;
+  const r = h.getBoundingClientRect();
+  const movie = h.querySelector('.help-movie');
+  const stage = movie?.querySelector('.hm-stage');
+  return { movie: !!movie, figure: !!h.querySelector('.help-fig'),
+           movieWidth: stage ? Math.round(stage.getBoundingClientRect().width) : 0,
+           shrunk: stage ? stage.style.width : '',
+           scroll: h.classList.contains('scroll'),
+           inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5,
+           box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] };
+})()"""
+
+SMALLEST = '55%'     # helpmovies.js MOVIE_SHRINK's last share
+
+SCROLL_TO = """(() => { const el = document.querySelector(%s); el.scrollIntoView({ block: 'center' });
+  const r = el.getBoundingClientRect(); return [r.left + Math.min(20, r.width / 2), r.top + r.height / 2]; })()"""
+
+
+def _hover_all(ev, move, shot, where: str, ctx, may_scroll: bool = False) -> dict[str, list]:
+    """Each technique's controls with a picture, hovered one by one: the problems found,
+    by technique.  ``may_scroll``: a help too long for the window keeps its picture and
+    scrolls (the render options' own window); docked, every help fits whole."""
+    found: dict[str, list] = {}
+    for technique in ev(TECHNIQUES):
+        ev(f"""(() => {{ const s = document.getElementById('rp-technique'); s.value = {json.dumps(technique)};
+            s.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()""")
+        time.sleep(0.3)
+        problems = found.setdefault(technique, [])
+        targets = ev(WITH_PICTURES % 'document')
+        for key, selector, kind in targets:
+            # Away first, so the next hover starts a fresh help.
+            ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
+            x, y = ev(SCROLL_TO % json.dumps(selector))
+            # The page puts a help away on any scroll, and the scroll's event comes a frame
+            # after scrollIntoView: a pointer that arrived before it would lose its hover.
+            time.sleep(0.25)
+            x, y = ev(SCROLL_TO.replace("el.scrollIntoView({ block: 'center' }); ", '') % json.dumps(selector))
+            move(x, y)
+            shown = None
+            for _ in range(40):
+                time.sleep(0.1)
+                shown = ev(SHOWN)
+                if shown:
+                    break
+            if ctx.shots and shown:
+                (ctx.shots / f'pictures-{where}-{technique}-{key}.png').write_bytes(shot())
+            if not shown:
+                problems.append([key, 'no help'])
+            elif kind == 'movie' and not shown['movie']:
+                problems.append([key, 'movie dropped', shown['box']])
+            elif kind == 'figure' and not shown['figure']:
+                problems.append([key, 'drawing missing', shown['box']])
+            elif not shown['inside']:
+                problems.append([key, 'help runs past the window', shown['box']])
+            elif shown['scroll'] and not may_scroll:
+                problems.append([key, 'help scrolls', shown['box']])
+            elif shown['scroll'] and kind == 'movie' and shown['shrunk'] != SMALLEST:
+                # A help scrolls only when even the smallest movie leaves the words no room.
+                problems.append([key, f'scrolls with the movie at {shown["shrunk"] or "full size"}', shown['box']])
+            else:
+                problems.append([key, 'ok', shown['movieWidth'], shown['scroll']])
+            move(2, 2)
+        ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
+    return found
+
+
+def pictures(c: Chrome, r: Report, ctx) -> None:
+    r.start('every hover keeps its picture, docked and in its own window (§8)')
+    movies = js(c, """(async () => { const m = await import('/static/js/helpmovies.js'); await m.loadMovies();
+        const doc = m.movieManifest(); const urls = [...new Set(Object.values(doc.movies ?? doc).map((v) => v.image))];
+        const bad = [];
+        for (const u of urls) { const a = await fetch(m.IMAGE_BASE + u, { method: 'HEAD' }); if (!a.ok) bad.push(u); }
+        return [urls.length, bad]; })()""", wait=True)
+    r.check(f'every movie\'s picture is served ({movies[0]} files)', movies[0] > 0 and not movies[1], movies[1])
+    # Docked: the panel beside the cell list, at Expert so every control shows.
+    if js(c, "document.getElementById('panel-render')?.hidden !== false"):
+        x, y, *_ = c.center('#toggle-render')
+        c.click(x, y)
+        c.settle(2)
+    js(c, "document.querySelector('[data-level-pick=\"3\"]').click()")
+    c.settle(2)
+    docked = _hover_all(lambda e: js(c, e, wait=True) if 'await' in e else js(c, e),
+                        lambda x, y: c.move(x, y), c.shot, 'docked', ctx)
+    for technique, rows in docked.items():
+        bad = [row for row in rows if row[1] != 'ok']
+        r.check(f'docked, {technique}: {len(rows) - len(bad)} of {len(rows)} hovers keep their picture, whole',
+                rows and not bad, bad)
+    # In its own window.
+    js(c, "document.getElementById('rp-close')?.click()")
+    x, y, *_ = c.center('#pop-render')
+    c.click(x, y)
+    if not c.wait_for("document.getElementById('panel-render') === null", 10):
+        r.check('the options moved into their own window', False)
+        return
+    win = Popup(c)
+    try:
+        win.ev("document.querySelector('[data-level-pick=\"3\"]').click()")
+        time.sleep(0.4)
+        size = win.ev('[innerWidth, innerHeight]')
+
+        def wev(expression: str):
+            if 'await' not in expression:
+                return win.ev(expression)
+            done = win.send('Runtime.evaluate', expression=expression, returnByValue=True,
+                            awaitPromise=True, userGesture=True)
+            if 'exceptionDetails' in done:
+                raise RuntimeError(json.dumps(done['exceptionDetails'])[:600])
+            return done['result'].get('value')
+
+        def wmove(x: float, y: float):
+            win.send('Input.dispatchMouseEvent', type='mouseMoved', x=x, y=y)
+
+        own = _hover_all(wev, wmove, win.shot, 'window', ctx, may_scroll=True)
+        for technique, rows in own.items():
+            bad = [row for row in rows if row[1] != 'ok']
+            r.check(f'in its own window ({size[0]}×{size[1]}), {technique}: '
+                    f'{len(rows) - len(bad)} of {len(rows)} hovers keep their picture, whole', rows and not bad, bad)
+        if ctx.verbose:
+            scrolled = sorted({(t, row[0]) for t, rows in own.items() for row in rows if row[1] == 'ok' and row[3]})
+            print('  scrolling, with the movie kept at its smallest:', scrolled)
+    finally:
+        win.detach()
+        js(c, f"(() => {{ const w = {WINDOW}; w.close(); }})()")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--url', default='http://127.0.0.1:8765', help='the dev server')
     parser.add_argument('--chrome', help="Chrome for Testing, if not in Playwright's cache")
     parser.add_argument('--cell', type=int, default=943)
     parser.add_argument('--source', default='NeitzInferiorMonkey')
-    parser.add_argument('--only', help='beside,popped,reload,zoom')
+    parser.add_argument('--only', help='beside,popped,reload,zoom,pictures')
     parser.add_argument('--shots', type=Path, help='save screenshots here')
     parser.add_argument('-v', '--verbose', action='store_true')
     ctx = parser.parse_args()
@@ -559,7 +730,8 @@ def main() -> int:
         c.emulate('mac')
         c.goto(ctx.url.rstrip('/') + '/', extra_script=CLEAR)
         load(c, ctx.cell, ctx.source)
-        sections = {'beside': beside, 'popped': popped, 'reload': reloaded, 'zoom': zoomed}
+        sections = {'beside': beside, 'popped': popped, 'reload': reloaded, 'zoom': zoomed,
+                    'pictures': pictures}
         wanted = ctx.only.split(',') if ctx.only else list(sections)
         for name in wanted:
             sections[name](c, r, ctx)

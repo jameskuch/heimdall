@@ -106,21 +106,17 @@ class Hover {
     });
     let layout = fit();
     // A window too small for the movie and the words (the render options' own
-    // window): the movie drawn smaller, then the words alone, before a panel that
-    // scrolls, which has to take the pointer and then covers the controls under it.
+    // window, 400 px wide): the movie drawn smaller.  When even the smallest leaves
+    // the words no room, the help keeps the movie and scrolls, and a person moves
+    // onto it to read on.  Until 2.143.0 the movie was dropped instead, so the words
+    // fitted whole: 13 helps in that window showed no picture (Outline detail, Exact
+    // tubes, Tube depth among them); the user chose the picture, 2026-12-16.
     if (!layout.fits && movie) {
       for (const share of MOVIE_SHRINK) {
         setMovieWidth(movie.el, share);
         layout = fit();
         if (layout.fits) break;
       }
-    }
-    if (!layout.fits && movie) {
-      movie.stop();
-      movie.el.remove();
-      this.stopMovie = null;
-      if (!figure) el.classList.remove('has-figure');
-      layout = fit();
     }
     el.classList.toggle('scroll', !layout.fits);
     el.style.maxHeight = layout.fits ? '' : `${limit}px`;
