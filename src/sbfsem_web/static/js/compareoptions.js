@@ -220,10 +220,13 @@ const POPUPS_OF_THE_PANEL = ['.help-pop', '.color-pop', '.sel-pop', '.menu-pop']
 export class OptionsPanel {
   constructor(host, {
     caps = () => ({}), onInput, onTechnique, onBridge, onPick, onClose, onAccurate, onSpeed,
-    estimates = null, level = null,
+    estimates = null, level = null, speedKind = () => null,
   }) {
     this.host = host;
     this.caps = caps;
+    // The kind of cell compared (discs only, both, outlines only: renderpanel.js speedKindOf),
+    // which picks the render speeds' row (2.97.0).
+    this.speedKind = speedKind;
     this._ownLevel = 0;
     this.level = level || { get: () => this._ownLevel, set: (n) => { this._ownLevel = clampLevel(n); } };
     // The server's estimates (renderestimate.js), for the chip of an outline method
@@ -549,7 +552,7 @@ export class OptionsPanel {
     this.accurate.textContent = accurate.label;
     // A pane has no Clip IPL, and Compare, not Apply, builds it.
     this.accurate.dataset.help = paneHelp(accurate.help);
-    for (const entry of speedTierEntries(this.caps(), options)) {
+    for (const entry of speedTierEntries(this.caps(), options, this.speedKind())) {
       const button = this.speeds.get(entry.id);
       if (!button) continue;
       button.textContent = entry.label;

@@ -1376,6 +1376,8 @@ def test_every_route_with_a_body_is_gated_by_the_guard_or_by_itself(signed_in):
         ("POST", "/api/admin/recycle-workers"),
         ("POST", "/api/admin/restart"),
         ("POST", "/api/browser/clear-cache"),
+        # No volume: the render speeds for each kind of cell (a site admin's, 2.97.0).
+        ("PUT", "/api/render-speeds/{kind}/{tier}"),
     }, "a route with a body is new: does the guard see its volume?"
 
 

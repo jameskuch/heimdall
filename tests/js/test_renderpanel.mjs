@@ -318,6 +318,50 @@ test('The More menu ticks the speed the panel is set to, and greys one the serve
   }
 });
 
+test('A cell\'s kind is read from its own annotations: discs only, both, outlines only', () => {
+  assert.equal(rp.speedKindOf({ n_disc_annotations: 40, n_curve_annotations: 0 }), 'discs');
+  assert.equal(rp.speedKindOf({}), 'discs');
+  assert.equal(rp.speedKindOf({ n_disc_annotations: 4, n_curve_annotations: 9 }), 'mixed');
+  assert.equal(rp.speedKindOf({ n_disc_annotations: 0, n_curve_annotations: 9 }), 'traced');
+  assert.deepEqual(rp.SPEED_KINDS.map((k) => k.id), ['discs', 'mixed', 'traced']);
+  assert.equal(rp.commonSpeedKind([{ n_curve_annotations: 2 }, { n_curve_annotations: 5 }]), 'traced');
+  assert.equal(rp.commonSpeedKind([{ n_curve_annotations: 2 }, { n_disc_annotations: 5 }]), null);
+  assert.equal(rp.commonSpeedKind([]), null);
+  assert.equal(rp.speedKindLabel('mixed'), 'Discs and outlines');
+});
+
+test('A speed a site admin set for one kind is that kind\'s alone, and Apply gives each cell its own', () => {
+  const poisson = { method: 'poisson', pathway: 'original', poisson_weight: 32 };
+  try {
+    rp.setSpeedTable({ traced: { best: poisson } });
+    const traced = rp.speedTierRender('best', { clip_ipl: 0.3 }, 'traced');
+    assert.equal(traced.method, 'poisson');
+    assert.equal(traced.poisson_weight, 32);
+    assert.equal(traced.clip_ipl, 0.3, 'the view is the panel\'s');
+    assert.equal(rp.speedTierRender('best', {}, 'mixed').method, 'closedcurve');
+    assert.equal(rp.speedTierRender('best', {}).method, 'closedcurve', 'no kind: the tier\'s own');
+    assert.equal(rp.speedTierOf(traced, 'traced'), 'best');
+    assert.equal(rp.speedTierOf(traced, 'mixed'), null);
+    // The panel set to Best for an outlines-only cell still reads Best for a mixed cell: each its own.
+    assert.deepEqual(rp.speedTierMatch(traced, 'mixed'), { id: 'best', kind: 'traced' });
+    const mixedCell = { n_disc_annotations: 3, n_curve_annotations: 4 };
+    assert.equal(rp.speedTierForCell(traced, mixedCell, 'traced').method, 'closedcurve');
+    assert.equal(rp.speedTierForCell(traced, { n_curve_annotations: 4 }, 'traced').method, 'poisson');
+    // Not a speed: the panel's own, untouched.
+    const own = { ...DEFAULT_RENDER, voxel_smooth_um: 1.7 };
+    assert.equal(rp.speedTierForCell(own, mixedCell, 'mixed'), own);
+    // The menu says the speed was set by a site admin, and needs MeshLab for Screened Poisson.
+    const entries = rp.speedTierEntries({}, traced, 'traced');
+    assert.equal(entries.find((e) => e.done).id, 'best');
+    assert.match(entries.find((e) => e.id === 'best').help, /site admin set it .*Screened Poisson/);
+    assert.equal(rp.speedTierEntries({ meshlabOff: true }, traced, 'traced').find((e) => e.id === 'best').disabled, true);
+    assert.equal(rp.speedTierEntries({ meshlabOff: true }, traced, 'mixed').find((e) => e.id === 'best').disabled, false);
+  } finally {
+    rp.setSpeedTable(null);
+  }
+  assert.equal(rp.speedTierRender('best', {}, 'traced').method, 'closedcurve');
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

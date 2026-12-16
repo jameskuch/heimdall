@@ -21,6 +21,9 @@
 //                   (/api/admin/activity), asked every 2 s while it is open; since 2.96.0
 //                   kept across restarts, with any past day kept (/api/admin/activity/history)
 //                   and saved as .jsonl (/api/admin/activity/export)
+//   Render speeds   Fast, Recommended and Best for each kind of cell (discs only, both,
+//                   outlines only), as shipped or as a site admin set them (2.97.0,
+//                   /api/render-speeds), and who changed them
 //
 // Each section's bar says whose it is (SCOPES, 2.94.0): yours, this browser's, or
 // everyone's, as the user asked of the Correction log and the Volumes on 2026-12-15.
@@ -30,7 +33,8 @@
 
 import { sectionRanges } from './damaged.js';
 import { MODE_LABELS, correctionSetting } from './regstatus.js';
-import { FIELD_BY_KEY } from './renderoptions.js';
+import { FIELD_BY_KEY, DEFAULT_RENDER, knobSummary, normalizeRender } from './renderoptions.js';
+import { techniqueWords } from './renderpanel.js';
 import { Drawer, makeDrawer } from './drawer.js';
 import { TIERS, TIER_LABELS, sizeText, tierText } from './layout.js';
 import { keptPlacement, normalizePlacement, placementText, samePlacement } from './placement.js';
@@ -1142,6 +1146,58 @@ export function volumeRows(volumes, { facts = {}, ipl = {}, settings = null } = 
 
 // -- the view ----------------------------------------------------------------
 
+// -- render speeds by kind of cell (2.97.0) -------------------------------------------
+
+/** The options a render speed may set: the ones that make the surface (speed_table.SPEED_KEYS). */
+export const SPEED_KEYS = Object.freeze(Object.values(FIELD_BY_KEY)
+  .filter((f) => f.scope !== 'view' && f.inRender !== false).map((f) => f.key));
+
+/** The render panel's options as a speed: the ones that make the surface, nothing of the view. */
+export function speedFromPanel(options) {
+  const full = normalizeRender({ ...DEFAULT_RENDER, ...(options || {}) });
+  return Object.fromEntries(SPEED_KEYS.filter((k) => full[k] !== undefined).map((k) => [k, full[k]]));
+}
+
+/** A speed's set in words: `{ technique, knobs }`, the knobs as the render panel names them. */
+export function speedWords(set) {
+  const full = normalizeRender({ ...DEFAULT_RENDER, ...(set || {}) });
+  return { technique: techniqueWords(full), knobs: knobSummary(full) };
+}
+
+/**
+ * The Render speeds table from `/api/render-speeds`: a row per kind of cell, a cell per speed,
+ * each with its words and, when a site admin changed it, by whom and when.
+ */
+export function speedRows(answer) {
+  if (!answer?.kinds || !answer?.tiers) return [];
+  return answer.kinds.map((kind) => ({
+    kind: kind.id, label: kind.label, help: kind.help,
+    cells: answer.tiers.map((tier) => {
+      const set = answer.table?.[kind.id]?.[tier.id] ?? answer.builtin?.[tier.id] ?? {};
+      const change = answer.changed?.[kind.id]?.[tier.id] ?? null;
+      return {
+        tier: tier.id, label: tier.label, set, ...speedWords(set), change,
+        title: change ? `Set by ${change.by || 'someone'} on ${utcMinute(change.at)} for everyone; `
+          + `the app ships ${speedWords(answer.builtin?.[tier.id]).technique}` : 'As the app ships it',
+      };
+    }),
+  }));
+}
+
+/** The speeds' change history, newest first: `[{ when, who, kind, speed, from, to, right }]`. */
+export function speedHistoryRows(answer) {
+  const kindLabel = (id) => answer?.kinds?.find((k) => k.id === id)?.label ?? id;
+  const tierLabel = (id) => answer?.tiers?.find((t) => t.id === id)?.label ?? id;
+  const words = (set) => {
+    const w = speedWords(set);
+    return [w.technique, ...w.knobs].join(', ');
+  };
+  return (answer?.history || []).map((entry) => ({
+    when: utcMinute(entry.at), who: entry.user || '—', right: entry.right || '',
+    kind: kindLabel(entry.kind), speed: tierLabel(entry.tier), from: words(entry.old), to: words(entry.new),
+  }));
+}
+
 function el(tag, props = {}, children = []) {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(props)) {
@@ -1177,6 +1233,8 @@ export const SCOPES = Object.freeze({
     + 'Placement may also be set for yourself alone, in Display & context → Volumes' },
   'correction-log': { text: 'everyone’s cells', help: 'Every cell loaded on this server, by anyone, in the '
     + 'volumes you may open. Its ratio is yours, kept in this browser' },
+  speeds: { text: 'everyone', help: 'The same for everyone: Fast, Recommended and Best in the render options’ '
+    + 'More menus, for each kind of cell, as the app ships them or as a site admin set them' },
   activity: { text: 'everyone · admin', help: 'Every person’s requests and builds on this server since it last '
     + 'started, held in its memory only; only a site admin sees this' },
 });
@@ -1415,7 +1473,14 @@ export class SettingsPanel {
     root, api, assets, beforeReload = () => {}, stopSaving = () => {}, annotations = null, onRatioChange = null,
     onExpertChange = null, onIplMethodChange = null, volumes = () => [], iplThickness = null,
     onVolumesChange = null, account = null, layout = null, panels = null, placementOf = null,
+    renderOptions = null, onSpeedsChange = null,
   }) {
+    // The 3D render panel's options (`() => options`), which Render speeds' "Use the render
+    // panel's" takes; and what to do when the speeds changed (`(table) => ...`).
+    this.renderOptions = renderOptions;
+    this.onSpeedsChange = onSpeedsChange;
+    this.speeds = null;
+    this.editingSpeeds = false;
     this.account = account || { user: null };
     this.layout = layout;
     this.panels = panels;
@@ -1454,7 +1519,7 @@ export class SettingsPanel {
     this._drawLayout();
     this._startPolling();
     await Promise.all([this._refreshBuild(), this._refreshStorage(), this._refreshVolumes(), this._refreshLog(),
-      this._refreshServer({ whoami: true })]);
+      this._refreshServer({ whoami: true }), this._refreshSpeeds()]);
   }
 
   /** Called when another tab is shown: the server is no longer asked. */
@@ -1505,6 +1570,7 @@ export class SettingsPanel {
     this._section('browser', 'This browser', this._buildBrowser(), { open: 'spacious', className: 'settings-browser',
       parent: main });
     this._section('volumes', 'Volumes', this._buildVolumes(), { open: 'spacious', className: 'settings-volumes' });
+    this._section('speeds', 'Render speeds', this._buildSpeeds(), { open: 'spacious', className: 'settings-speeds' });
     this._section('correction-log', 'Correction log', this._buildLog(),
       { open: 'spacious', className: 'settings-log-section', id: 'correction-log', popout: !!this.panels });
     // An admin's: hidden until the server says this is one (_drawAccount).
@@ -1905,6 +1971,124 @@ export class SettingsPanel {
       this.ipl[source] = { error };
     }
     this._drawVolumes();
+  }
+
+  // -- render speeds (2.97.0) ------------------------------------------------------
+
+  _buildSpeeds() {
+    this.speedBody = el('tbody');
+    this.speedHead = el('tr');
+    this.speedStatus = el('p', { class: 'settings-text muted', role: 'status' });
+    this.speedEditButton = el('button', { type: 'button', text: 'Change speeds', hidden: true,
+      title: 'Set Fast, Recommended or Best for a kind of cell, for everyone', onclick: () => {
+        this.editingSpeeds = !this.editingSpeeds;
+        this._drawSpeeds();
+      } });
+    this.speedEditNote = el('p', { class: 'settings-text', hidden: true, text: 'Set the 3D render’s options as '
+      + 'the speed should build (Render options), then press “Use the render panel’s” in its box: every cell of '
+      + 'that kind takes it, for everyone, at once, and the change is listed below with your name. ↺ puts the '
+      + 'speed the app ships back. The view’s options (Clip IPL) are never part of a speed.' });
+    this.speedHistoryCount = el('span');
+    this.speedHistoryBody = el('tbody');
+    this.speedHistory = el('details', { class: 'settings-speed-history', hidden: true }, [
+      el('summary', {}, this.speedHistoryCount),
+      el('div', { class: 'settings-scroll' }, el('table', { class: 'settings-table settings-log-table' }, [
+        el('thead', {}, el('tr', {}, ['When', 'Who', 'Cells', 'Speed', 'From', 'To'].map((t) => el('th', { text: t })))),
+        this.speedHistoryBody,
+      ])),
+    ]);
+    return [
+      el('p', { class: 'settings-text', text: 'What Fast, Recommended and Best build, in the 3D render’s Render '
+        + 'options → More and each Render compare pane’s options, by what a cell was annotated with: discs only, '
+        + 'discs and traced outlines, or traced outlines only. The same for everyone; a site admin may change '
+        + 'them. Each speed sets the options named here and leaves the rest at the app’s defaults.' }),
+      this.speedEditNote,
+      el('div', { class: 'settings-scroll' }, el('table', { class: 'settings-table settings-speed-table' }, [
+        el('thead', {}, this.speedHead), this.speedBody,
+      ])),
+      this.speedStatus,
+      el('div', { class: 'row settings-actions' }, [
+        el('button', { type: 'button', text: 'Check again', onclick: () => this._refreshSpeeds() }),
+        this.speedEditButton,
+      ]),
+      this.speedHistory,
+    ];
+  }
+
+  async _refreshSpeeds() {
+    if (!this.speedBody) return;
+    try {
+      this.speeds = await this.api.renderSpeeds();
+      this.speedStatus.textContent = '';
+    } catch (error) {
+      this.speedStatus.textContent = `The server did not say (${error?.message || error}).`;
+    }
+    this._drawSpeeds();
+  }
+
+  _drawSpeeds() {
+    const answer = this.speeds;
+    const rows = speedRows(answer);
+    const mayEdit = !!answer?.editable;
+    if (!mayEdit) this.editingSpeeds = false;
+    this.speedEditButton.hidden = !mayEdit;
+    this.speedEditButton.textContent = this.editingSpeeds ? 'Done' : 'Change speeds';
+    this.speedEditNote.hidden = !this.editingSpeeds;
+    const changed = Object.values(answer?.changed || {}).reduce((n, tiers) => n + Object.keys(tiers).length, 0);
+    this.drawers?.speeds?.summary(rows.length
+      ? (changed ? `${plural(changed, 'speed')} set by a site admin` : 'as the app ships them')
+        + (mayEdit ? ' · you may change them' : '')
+      : 'not read yet');
+    this.speedHead.replaceChildren(el('th', { text: 'Cells annotated with' }),
+      ...(answer?.tiers || []).map((t) => el('th', { text: t.label })));
+    this.speedBody.replaceChildren(...rows.map((row) => el('tr', { 'data-kind': row.kind }, [
+      el('th', { text: row.label, title: row.help, scope: 'row' }),
+      ...row.cells.map((cell) => el('td', { 'data-tier': cell.tier, class: cell.change ? 'settings-changed' : null,
+        title: cell.title }, [
+        el('div', { class: 'settings-speed-technique', text: `${cell.change ? '◆ ' : ''}${cell.technique}` }),
+        el('div', { class: 'settings-speed-knobs muted', text: cell.knobs.join(' · ') }),
+        this.editingSpeeds ? el('div', { class: 'row settings-speed-edit' }, [
+          el('button', { type: 'button', text: 'Use the render panel’s', 'data-speed-use': `${row.kind}:${cell.tier}`,
+            disabled: !this.renderOptions,
+            title: `Set ${cell.label} for ${row.label.toLowerCase()} to what the 3D render’s options say now`,
+            onclick: () => this._useRenderPanel(row, cell) }),
+          cell.change ? el('button', { type: 'button', class: 'icon-btn', text: '↺', 'data-speed-reset': `${row.kind}:${cell.tier}`,
+            title: `Put back the ${cell.label} the app ships (${speedWords(answer.builtin?.[cell.tier]).technique})`,
+            onclick: () => this._changeSpeed(row, cell, null) }) : null,
+        ]) : null,
+      ])),
+    ])));
+    const history = speedHistoryRows(answer);
+    this.speedHistory.hidden = !history.length;
+    this.speedHistoryCount.textContent = `Changes to the render speeds (${history.length})`;
+    this.speedHistoryBody.replaceChildren(...history.map((r) => el('tr', {}, [
+      el('td', { text: r.when }), el('td', { text: r.who, title: r.right ? `As ${r.right}` : null }),
+      el('td', { text: r.kind }), el('td', { text: r.speed }), el('td', { text: r.from }), el('td', { text: r.to }),
+    ])));
+  }
+
+  _useRenderPanel(row, cell) {
+    const set = speedFromPanel(this.renderOptions?.());
+    const words = speedWords(set);
+    const ask = `Set ${cell.label} for cells with ${row.label.toLowerCase()} to ${words.technique}`
+      + `${words.knobs.length ? ` (${words.knobs.join(', ')})` : ''}, for everyone?`;
+    const view = this.root?.ownerDocument?.defaultView;
+    if (view?.confirm && !view.confirm(ask)) return;
+    this._changeSpeed(row, cell, set);
+  }
+
+  async _changeSpeed(row, cell, set) {
+    this.speedStatus.textContent = 'Saving…';
+    try {
+      this.speeds = await this.api.changeRenderSpeed(row.kind, cell.tier, set);
+      this.speedStatus.textContent = this.speeds?.change
+        ? `${cell.label} for ${row.label.toLowerCase()} is now ${speedWords(this.speeds.change.new).technique}, for everyone.`
+        : `${cell.label} for ${row.label.toLowerCase()} was already that.`;
+      this.onSpeedsChange?.(this.speeds?.table ?? null);
+    } catch (error) {
+      this.speedStatus.textContent = `Not changed: ${error?.detail || error?.message || error}`;
+    }
+    this._drawSpeeds();
   }
 
   _iplMethodChanged() {

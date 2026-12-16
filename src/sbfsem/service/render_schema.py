@@ -52,6 +52,8 @@ from typing import Any
 
 __all__ = [
     "MOST_ACCURATE",
+    "SPEED_KINDS",
+    "SPEED_KIND_IDS",
     "SPEED_TIERS",
     "FIELDS",
     "FAMILIES",
@@ -81,6 +83,8 @@ __all__ = [
     "fixture_source",
     "js_source",
     "preset_by_id",
+    "speed_kind",
+    "speed_set",
     "speed_tier",
     "technique_name",
     "technique_table",
@@ -1356,17 +1360,57 @@ SPEED_TIERS: tuple[SpeedTier, ...] = (
 
 _TIER_BY_ID = {t.id: t for t in SPEED_TIERS}
 
+#: What a cell was annotated with, which picks the row of the speeds a render speed
+#: takes (2.97.0, the user's request of 2026-12-15: "based on whether a cell was
+#: annotated entirely with discs, with both discs and closed paths, or fully closed
+#: paths ... 3 different defaults to each").  ``(id, label, help)``, in the order
+#: the Settings tab lists them.  Read from the cell's own annotations as
+#: ``renderForAnnotations`` in ``app.js`` reads them (Hybrid where it has both).
+SPEED_KINDS: tuple[tuple[str, str, str], ...] = (
+    ("discs", "Discs only",
+     "Cells annotated with discs alone: no traced outline (closed curve or polygon)"),
+    ("mixed", "Discs and outlines",
+     "Cells with discs and traced outlines both (closed curves or polygons)"),
+    ("traced", "Outlines only",
+     "Cells traced with outlines (closed curves or polygons) alone: no disc"),
+)
+SPEED_KIND_IDS: tuple[str, ...] = tuple(k for k, _, _ in SPEED_KINDS)
 
-def speed_tier(tier_id: str, current: Mapping[str, Any] | None = None) -> dict[str, Any]:
+
+def speed_kind(n_discs: int, n_curves: int) -> str:
+    """The row of the speeds a cell takes: ``discs`` with no traced outline (an empty
+    cell too), ``traced`` with no disc, ``mixed`` with both."""
+    if int(n_curves or 0) <= 0:
+        return "discs"
+    if int(n_discs or 0) <= 0:
+        return "traced"
+    return "mixed"
+
+
+def speed_set(tier_id: str, kind: str | None = None,
+              table: Mapping[str, Mapping[str, Mapping[str, Any]]] | None = None) -> dict[str, Any]:
+    """The options one render speed sets for a kind of cell: ``table[kind][tier_id]``
+    where a site admin set it (Settings → Render speeds, :mod:`.speed_table`), else
+    the tier's own :attr:`SpeedTier.set`, which every kind starts with."""
+    tier = _TIER_BY_ID[tier_id]
+    if kind is not None and kind not in SPEED_KIND_IDS:
+        raise ValueError(f"no annotation kind named {kind!r}; the kinds are {', '.join(SPEED_KIND_IDS)}")
+    chosen = (table or {}).get(kind or "", {}).get(tier_id) if kind else None
+    return dict(chosen if chosen is not None else tier.set)
+
+
+def speed_tier(tier_id: str, current: Mapping[str, Any] | None = None, *, kind: str | None = None,
+               table: Mapping[str, Mapping[str, Mapping[str, Any]]] | None = None) -> dict[str, Any]:
     """Every render option for one of :data:`SPEED_TIERS`: the app's defaults, the
     view's options from ``current``, and the tier's own over them, as
-    :func:`most_accurate`.  ``renderpanel.js``'s ``speedTierRender`` does the same
-    in the browser."""
+    :func:`most_accurate`.  ``kind`` and ``table`` pick a site's set for that kind
+    of cell (:func:`speed_set`); without them, the tier's own.
+    ``renderpanel.js``'s ``speedTierRender`` does the same in the browser."""
     options = app_defaults()
     for f in FIELDS:
         if f.scope == "view" and current is not None and f.key in current:
             options[f.key] = current[f.key]
-    options.update(_TIER_BY_ID[tier_id].set)
+    options.update(speed_set(tier_id, kind, table))
     return options
 
 
@@ -1645,6 +1689,12 @@ def js_source() -> str:
         lines.append("  " + json.dumps(t.to_js(), ensure_ascii=False) + ",")
     lines += [
         "];",
+        "",
+        "// What a cell was annotated with, which picks the row of the render speeds a",
+        "// site admin may set (2.97.0; renderpanel.js speedKindOf): [{id, label, help}].",
+        "export const RENDER_SPEED_KINDS = "
+        + json.dumps([{"id": k, "label": label, "help": help} for k, label, help in SPEED_KINDS],
+                     ensure_ascii=False) + ";",
         "",
         "// The techniques retired from the app (2.57.0): a render that names one loads",
         "// as Voxel remesh, and these name what it was.",

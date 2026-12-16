@@ -11,10 +11,10 @@
 
 import {
   RENDER_FIELDS, RENDER_LEVELS, RENDER_STEPS, RENDER_LAYOUT, RENDER_FAMILIES, RENDER_PRESETS,
-  RENDER_MOST_ACCURATE, RENDER_REQUIRES, RENDER_SPEED_TIERS,
+  RENDER_MOST_ACCURATE, RENDER_REQUIRES, RENDER_SPEED_TIERS, RENDER_SPEED_KINDS,
 } from './render-schema.js';
 import {
-  FIELD_BY_KEY, DEFAULT_RENDER, fieldState, normalizeRender, curvePixelFor,
+  FIELD_BY_KEY, DEFAULT_RENDER, fieldState, normalizeRender, curvePixelFor, matchPreset, knobSummary,
 } from './renderoptions.js';
 
 export const LEVELS = RENDER_LEVELS;
@@ -335,25 +335,85 @@ export function mostAccurateButton(level, ctx = {}, options = null) {
   };
 }
 
-// -- the render speeds (2.79.0) ----------------------------------------------------
+// -- the render speeds (2.79.0; by kind of cell, 2.97.0) ----------------------------
 /** The speeds the More menus list, fastest first (render_schema.py SPEED_TIERS). */
 export const SPEED_TIERS = RENDER_SPEED_TIERS;
+/** What a cell was annotated with, which picks its row of the speeds (render_schema.py SPEED_KINDS). */
+export const SPEED_KINDS = RENDER_SPEED_KINDS;
+
+// Each kind's speeds as the server has them (/api/render-speeds' `table`: what a site admin
+// set, else the tiers' own); null until it answers, and then every kind takes the tiers' own.
+let speedTable = null;
+
+/** Take the server's table of speeds (`{ kind: { tier: set } }`), or null for the tiers' own. */
+export function setSpeedTable(table) {
+  speedTable = table && typeof table === 'object' ? table : null;
+}
+
+/** The kind of cell a summary is: discs only, both, or traced outlines only (render_schema.speed_kind). */
+export function speedKindOf(summary) {
+  const curves = Number(summary?.n_curve_annotations) || 0;
+  const discs = Number(summary?.n_disc_annotations) || 0;
+  if (curves <= 0) return 'discs';
+  return discs <= 0 ? 'traced' : 'mixed';
+}
+
+/** A kind's label ("Discs and outlines"), or '' for none. */
+export function speedKindLabel(kind) {
+  return SPEED_KINDS.find((k) => k.id === kind)?.label ?? '';
+}
+
+/** The one kind every summary is, or null when they differ (or there are none). */
+export function commonSpeedKind(summaries) {
+  const kinds = new Set((summaries || []).map(speedKindOf));
+  return kinds.size === 1 ? [...kinds][0] : null;
+}
+
+/** What one speed sets for a kind of cell: the table's, else the tier's own. */
+export function speedSet(id, kind = null) {
+  const tier = RENDER_SPEED_TIERS.find((t) => t.id === id);
+  if (!tier) throw new Error(`no render speed named ${id}`);
+  const chosen = kind ? speedTable?.[kind]?.[id] : null;
+  return chosen && typeof chosen === 'object' ? chosen : tier.set;
+}
 
 /**
  * The panel's options set to one of the render speeds: the app's defaults, the
- * view's options as `current` has them, and the speed's own over them, as
- * mostAccurateRender (render_schema.speed_tier on the server's side).
+ * view's options as `current` has them, and the speed's own for `kind` of cell
+ * over them, as mostAccurateRender (render_schema.speed_tier on the server's side).
  */
-export function speedTierRender(id, current = {}) {
-  const tier = RENDER_SPEED_TIERS.find((t) => t.id === id);
-  if (!tier) throw new Error(`no render speed named ${id}`);
-  return overAppDefaults(tier.set, current);
+export function speedTierRender(id, current = {}, kind = null) {
+  return overAppDefaults(speedSet(id, kind), current);
 }
 
-/** The speed `options` already build (every option it sets is as it sets it), or null. */
-export function speedTierOf(options) {
+/** The speed `options` already build for `kind` of cell (every option it sets is as it sets it), or null. */
+export function speedTierOf(options, kind = null) {
   if (!options) return null;
-  return RENDER_SPEED_TIERS.find((t) => setsAll(t.set, options))?.id ?? null;
+  return RENDER_SPEED_TIERS.find((t) => setsAll(speedSet(t.id, kind), options))?.id ?? null;
+}
+
+/**
+ * The speed and kind `options` are set to: `kind`'s first, then any other kind's, so a
+ * panel set to Fast for one cell's kind is still read as Fast when Apply reaches cells
+ * of another kind, each of which then takes its own kind's Fast.  Null for none.
+ */
+export function speedTierMatch(options, kind = null) {
+  if (!options) return null;
+  const kinds = [kind, ...SPEED_KINDS.map((k) => k.id).filter((k) => k !== kind)];
+  for (const k of kinds) {
+    const id = speedTierOf(options, k);
+    if (id) return { id, kind: k };
+  }
+  return null;
+}
+
+/**
+ * The options Apply builds one cell with: when the panel is set to a render speed (for any
+ * kind), that speed for the cell's own kind, the panel's view options kept; else the panel's.
+ */
+export function speedTierForCell(options, summary, focusKind = null) {
+  const match = speedTierMatch(options, focusKind);
+  return match ? speedTierRender(match.id, options, speedKindOf(summary)) : options;
 }
 
 /**
@@ -363,26 +423,44 @@ export function speedTierOf(options) {
  * speed stays quick there.  Null for any other options or cell.
  */
 export function speedTierPixel(options, summary) {
-  const tier = RENDER_SPEED_TIERS.find((t) => t.id === speedTierOf(options));
+  const tier = RENDER_SPEED_TIERS.find((t) => t.id === speedTierOf(options, speedKindOf(summary)));
   if (!tier?.coarserSeed) return null;
   const seed = curvePixelFor(summary);
   return seed > Number(options.pixel_size_um) ? seed : null;
 }
 
 /**
- * The More menu's speed entries as they should be: the one the panel is set to
- * ticked, and one whose technique the server lacks (Screened Poisson without
- * MeshLab) disabled, its help saying why.
+ * The More menu's speed entries as they should be, for `kind` of cell: the one the
+ * panel is set to ticked, and one whose technique the server lacks (Screened Poisson
+ * without MeshLab) disabled, its help saying why.
  */
-export function speedTierEntries(ctx = {}, options = null) {
-  const current = speedTierOf(options);
+export function speedTierEntries(ctx = {}, options = null, kind = null) {
+  const current = speedTierOf(options, kind);
   return RENDER_SPEED_TIERS.map((t) => {
-    const off = !!(t.requires && ctx[`${t.requires}Off`]);
+    const set = speedSet(t.id, kind);
+    const requires = set.method === 'poisson' || (set.meshlab && set.meshlab !== 'none') ? 'meshlab' : t.requires;
+    const off = !!(requires && ctx[`${requires}Off`]);
     const done = !off && t.id === current;
+    const own = kind && set !== t.set;
     const help = off
-      ? `${t.label} builds with ${t.set.method === 'poisson' ? 'Screened Poisson' : 'MeshLab'}: `
-        + RENDER_REQUIRES[t.requires]
-      : t.help + (done ? ' The panel is set to it now.' : '');
+      ? `${t.label} builds with ${set.method === 'poisson' ? 'Screened Poisson' : 'MeshLab'}: `
+        + RENDER_REQUIRES[requires]
+      : (own ? speedHelp(t, set, kind) : t.help) + (done ? ' The panel is set to it now.' : '');
     return { id: t.id, label: done ? `${t.label} ✓` : t.label, help, disabled: off, done };
   });
+}
+
+/** A speed a site admin set for a kind of cell, in words for its hover help. */
+function speedHelp(tier, set, kind) {
+  // The technique's own knobs, as a failed build names them; not every option the set holds.
+  const knobs = knobSummary({ ...DEFAULT_RENDER, ...set });
+  return `${tier.label} for ${speedKindLabel(kind).toLowerCase()}, as a site admin set it (Settings → `
+    + `Render speeds): ${techniqueWords(set)}${knobs.length ? `, ${knobs.join(', ')}` : ''}, and the app's `
+    + 'defaults for the rest. Clip IPL is left as it is. Apply builds it.';
+}
+
+/** The technique a set of options builds, by its picker's name. */
+export function techniqueWords(set) {
+  const o = normalizeRender({ ...DEFAULT_RENDER, ...set });
+  return matchPreset(o)?.label ?? `${o.method} / ${o.pathway}`;
 }

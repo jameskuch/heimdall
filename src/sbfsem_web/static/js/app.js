@@ -32,7 +32,8 @@ import {
   LEVELS, LEVEL_OF, STEPS, STEP_KEYS, clampLevel, loadLevel, storeLevel, levelPlan, moreText, panelTitle,
   annotationNote, customRender, customText, rememberedFor, remember as rememberRender,
   forget as forgetRender, techniqueGroups, mostAccurateRender, mostAccurateButton,
-  SPEED_TIERS, speedTierRender, speedTierEntries, speedTierOf, speedTierPixel,
+  SPEED_TIERS, speedTierRender, speedTierEntries, speedTierPixel,
+  setSpeedTable, speedKindOf, speedKindLabel, commonSpeedKind, speedTierMatch, speedTierForCell,
 } from './renderpanel.js';
 import { RenderDock, markToggle } from './renderdock.js';
 import {
@@ -911,6 +912,10 @@ async function boot() {
       volumeName: volumeLongName,
     },
     onRatioChange: () => renderNeuronList(),
+    // Render speeds (2.97.0): "Use the render panel's" takes the 3D render's options, and a
+    // change reaches the More menus here at once.
+    renderOptions: () => readControls(),
+    onSpeedsChange: (table) => { setSpeedTable(table); updatePanelHeader(); },
     // The render panel's note on settings that will not build says what Apply will do.
     onExpertChange: () => updateMethodControls(),
     onIplMethodChange: () => iplMethodChanged(),
@@ -1606,6 +1611,8 @@ function bindEvents() {
   $('rp-reset').addEventListener('click', () => resetRenders(selectedRecords()));
   $('rp-accurate').addEventListener('click', () => setMostAccurate());
   fillSpeedTiers();
+  // Each kind of cell's speeds as a site admin set them (2.97.0): asked once, not waited for.
+  loadSpeedTable();
   // The button's own window asks before a heavy build: the panel may be in a window of its own.
   $('apply-selected').addEventListener('click',
     (event) => applyRenderTo(selectedRecords(), { askIn: event.currentTarget }));
@@ -2816,13 +2823,46 @@ function applyPanelLevel(options) {
   accurate.disabled = state.disabled;
   accurate.textContent = state.label;
   accurate.dataset.help = state.help;
-  // The More menu's render speeds: the one the panel is set to ticked.
-  for (const entry of speedTierEntries(renderCtx(), options)) {
+  // The More menu's render speeds for the ticked cells' kind (2.97.0): the one the panel is set to ticked.
+  const kinds = speedKinds();
+  const head = $('speed-tiers')?.querySelector('.menu-head');
+  if (head) {
+    head.textContent = kinds.common ? `Render speed · ${speedKindLabel(kinds.common).toLowerCase()}`
+      : kinds.focus ? 'Render speed · each cell’s kind' : 'Render speed';
+    head.title = kinds.common ? `Fast, Recommended and Best as set for cells with ${speedKindLabel(kinds.common)
+      .toLowerCase()} (Settings → Render speeds)` : kinds.focus ? 'The ticked cells were annotated differently: '
+      + 'Apply builds each with the speed set for its own kind (Settings → Render speeds)' : '';
+  }
+  for (const entry of speedTierEntries(renderCtx(), options, kinds.focus)) {
     const button = $('speed-tiers')?.querySelector(`[data-speed="${entry.id}"]`);
     if (!button) continue;
     button.textContent = entry.label;
     button.disabled = entry.disabled;
     button.dataset.help = entry.help;
+  }
+}
+
+/**
+ * The kind of cell the render speeds are read for (2.97.0): `common`, the kind every ticked
+ * cell is, else null; `focus`, the first ticked cell's (the panel shows its speed, and Apply
+ * gives each cell its own kind's).  Both null with no cell ticked: the tiers' own.
+ */
+function speedKinds() {
+  const records = selectedRecords();
+  return {
+    common: commonSpeedKind(records.map((r) => r.summary)),
+    focus: records.length ? speedKindOf(records[0].summary) : null,
+  };
+}
+
+/** Read the render speeds a site admin set per kind of cell (2.97.0); the tiers' own until it answers. */
+async function loadSpeedTable() {
+  try {
+    const answer = await api.renderSpeeds();
+    setSpeedTable(answer?.table ?? null);
+    updatePanelHeader();
+  } catch {
+    // An older server, or none: the tiers' own for every kind.
   }
 }
 
@@ -2849,10 +2889,14 @@ function fillSpeedTiers() {
  * Apply builds it, as with Most accurate.
  */
 function setSpeedTier(id) {
-  writeControls(speedTierRender(id, readControls()));
+  const kinds = speedKinds();
+  writeControls(speedTierRender(id, readControls(), kinds.focus));
   updateScopeNote();
   const tier = SPEED_TIERS.find((t) => t.id === id);
-  statusEl.textContent = `The render options are set to ${tier.label}: Apply builds it`;
+  statusEl.textContent = `The render options are set to ${tier.label}`
+    + (kinds.common ? ` for ${speedKindLabel(kinds.common).toLowerCase()}`
+      : kinds.focus ? `; Apply builds each cell with ${tier.label} for its own kind` : '')
+    + ': Apply builds it';
   statusEl.className = 'status';
 }
 
@@ -3205,13 +3249,16 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
     return;
   }
   const fitted = new Map();
-  // Fast keeps a blood vessel at the app's 1 µm (renderpanel.js speedTierPixel).
-  const speed = speedTierOf(options);
+  // A render speed is each cell's own kind's (2.97.0); Fast keeps a blood vessel at the
+  // app's 1 µm (renderpanel.js speedTierPixel).
+  const match = speedTierMatch(options, speedKinds().focus);
+  const speed = match?.id ?? null;
   const changed = records.filter((r) => {
-    const seeded = (fitPixel ? curvePixelSeed(r, options) : null) ?? speedTierPixel(options, r.summary);
+    const own = speedTierForCell(options, r.summary, match?.kind);
+    const seeded = (fitPixel ? curvePixelSeed(r, own) : null) ?? speedTierPixel(own, r.summary);
     if (seeded) fitted.set(r, seeded);
     const asked = setRenderOptions(r.key, {
-      ...keptHybrid(options, r.summary), ...(seeded ? { pixel_size_um: seeded } : {}),
+      ...keptHybrid(own, r.summary), ...(seeded ? { pixel_size_um: seeded } : {}),
       color_by_strata: r.render.color_by_strata,
     });
     // Settings asked for anew: what the cell fell back from is no longer what it asks.
@@ -3275,12 +3322,16 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
  * says no (2.71.0, for Outline detail's 0.0125 µm at Expert).
  */
 async function heavyBuildsAgreed(records, options, askIn) {
-  const planned = records.map((r) => ({
-    r, o: normalizeRender({
-      ...keptHybrid(options, r.summary), color_by_strata: r.render.color_by_strata,
-      ...(speedTierPixel(options, r.summary) ? { pixel_size_um: speedTierPixel(options, r.summary) } : {}),
-    }),
-  })).filter(({ r, o }) => CURVE_METHODS.has(o.method)
+  const focus = speedKinds().focus;
+  const planned = records.map((r) => {
+    const own = speedTierForCell(options, r.summary, focus);
+    return {
+      r, o: normalizeRender({
+        ...keptHybrid(own, r.summary), color_by_strata: r.render.color_by_strata,
+        ...(speedTierPixel(own, r.summary) ? { pixel_size_um: speedTierPixel(own, r.summary) } : {}),
+      }),
+    };
+  }).filter(({ r, o }) => CURVE_METHODS.has(o.method)
     && (effectiveSignature(r.render) !== effectiveSignature(o) || !!r.drawFailed));
   if (!planned.length) return true;
   statusEl.textContent = `Estimating ${planned.length} outline build(s)…`;

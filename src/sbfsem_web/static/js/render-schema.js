@@ -92,6 +92,10 @@ export const RENDER_SPEED_TIERS = [
   {"id": "best", "label": "Best", "set": {"method": "closedcurve", "pathway": "original", "pixel_size_um": 0.05, "curve_blur": "none", "curve_tie_um": 5}, "help": "The closest surface in well under a minute: Closed curve at Outline detail 0.05 µm, Outline blur none (each outline drawn as traced, with a step at every section), Join gaps 5 µm, and the app's defaults for the rest. Clip IPL is left as it is. Apply builds it. Measured on RPC1 c262 and Inferior c4555 (the render sweep, 2026-12-12, at 0.05 µm with the blur): 25 to 32 s, 1.4 to 2 million triangles, one body each. Without the blur the traced outlines of c262 lie 0.017 µm from the surface, as close as Most accurate's Screened Poisson (0.018 µm), which took 149 s and drew 2 bodies. The cost chip says beforehand what each cell's build takes, and a cell too large for 0.05 µm is built at the finest size that fits.", "requires": null, "coarserSeed": false},
 ];
 
+// What a cell was annotated with, which picks the row of the render speeds a
+// site admin may set (2.97.0; renderpanel.js speedKindOf): [{id, label, help}].
+export const RENDER_SPEED_KINDS = [{"id": "discs", "label": "Discs only", "help": "Cells annotated with discs alone: no traced outline (closed curve or polygon)"}, {"id": "mixed", "label": "Discs and outlines", "help": "Cells with discs and traced outlines both (closed curves or polygons)"}, {"id": "traced", "label": "Outlines only", "help": "Cells traced with outlines (closed curves or polygons) alone: no disc"}];
+
 // The techniques retired from the app (2.57.0): a render that names one loads
 // as Voxel remesh, and these name what it was.
 export const RENDER_RETIRED = [

@@ -1081,6 +1081,14 @@ export const api = {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ changes }),
     }, 'saving…').then((r) => r.json()),
+  /** Fast, Recommended and Best for each kind of cell as they stand, and whether this account may change them. */
+  renderSpeeds: () => getJSON('/api/render-speeds'),
+  /** Set one speed for one kind of cell, for everyone (a site admin's); `set` null puts the tier's own back. */
+  changeRenderSpeed: (kind, tier, set) =>
+    request(`/api/render-speeds/${encodeURIComponent(kind)}/${encodeURIComponent(tier)}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ set }),
+    }, 'saving…').then((r) => r.json()),
   stratification: (source, id, opts = {}) =>
     getJSON(`/api/neurons/${source}/${id}/stratification${q(opts)}`, 'stratification…'),
   synapseStratification: (source, id, type, opts = {}) =>

@@ -29,6 +29,7 @@ const {
   VOLUME_COLUMNS, volumeRows, organizationCell, damagedCell, iplCell, VOLUME_EDITS, settingText, changedTitle, historyRows,
   NO_FIT_NOW, RATIO_HELP, SCOPES, whoText, agoText, clockText, activityPeople, activityBuilds, activityRequests,
   activitySummary, dayRange, dayLabel, historyDays, historyText, dateTimeText,
+  SPEED_KEYS, speedFromPanel, speedWords, speedRows, speedHistoryRows,
 } = await load('settings.js');
 
 const cases = [];
@@ -863,6 +864,54 @@ test('a past day reads in the same tables: when each was seen, and its counts', 
   assert.match(alice.title, / that day; /);
   assert.equal(activityBuilds(day)[0].when, clockText(day.builds.ended[0].created), 'a clock, not "ago"');
   assert.match(activitySummary(day), /: 1 signed in · 52 requests · 1 builds ended$/);
+});
+
+// -- render speeds by kind of cell (2.97.0) ----------------------------------------
+const SPEEDS = {
+  kinds: [{ id: 'discs', label: 'Discs only', help: 'd' }, { id: 'mixed', label: 'Discs and outlines', help: 'm' },
+    { id: 'traced', label: 'Outlines only', help: 't' }],
+  tiers: [{ id: 'fast', label: 'Fast' }, { id: 'best', label: 'Best' }],
+  builtin: { fast: { method: 'closedcurve', pixel_size_um: 0.25 }, best: { method: 'closedcurve', pixel_size_um: 0.05 } },
+  table: {
+    discs: { fast: { method: 'closedcurve', pixel_size_um: 0.25 }, best: { method: 'closedcurve', pixel_size_um: 0.05 } },
+    mixed: { fast: { method: 'closedcurve', pixel_size_um: 0.25 }, best: { method: 'closedcurve', pixel_size_um: 0.05 } },
+    traced: { fast: { method: 'closedcurve', pixel_size_um: 0.25 }, best: { method: 'poisson', pathway: 'original' } },
+  },
+  changed: { traced: { best: { by: 'alice', at: '2026-12-15T20:01:00Z' } } },
+  history: [{ at: '2026-12-15T20:01:00Z', user: 'alice', right: 'site admin', kind: 'traced', tier: 'best',
+    old: { method: 'closedcurve', pixel_size_um: 0.05 }, new: { method: 'poisson', pathway: 'original' } }],
+};
+
+test('the render panel\'s options become a speed of what makes the surface, never the view', () => {
+  assert.ok(SPEED_KEYS.includes('method') && SPEED_KEYS.includes('pixel_size_um'));
+  assert.ok(!SPEED_KEYS.includes('clip_ipl') && !SPEED_KEYS.includes('color_by_strata'));
+  const set = speedFromPanel({ method: 'closedcurve', pixel_size_um: 0.1, clip_ipl: 0.4, color_by_strata: true });
+  assert.equal(set.method, 'closedcurve');
+  assert.equal(set.pixel_size_um, 0.1);
+  assert.ok(!('clip_ipl' in set) && !('color_by_strata' in set));
+  assert.deepEqual(Object.keys(set).sort(), [...SPEED_KEYS].sort());
+  assert.match(speedWords({ method: 'poisson' }).technique, /^Screened Poisson/);
+  assert.ok(speedWords({ method: 'closedcurve', pixel_size_um: 0.25 }).knobs.includes('Outline detail 0.25'));
+});
+
+test('the speeds table is a row per kind, a box per speed, and says who changed one', () => {
+  const rows = speedRows(SPEEDS);
+  assert.deepEqual(rows.map((r) => r.kind), ['discs', 'mixed', 'traced']);
+  assert.deepEqual(rows[0].cells.map((c) => c.tier), ['fast', 'best']);
+  const best = rows[2].cells[1];
+  assert.match(best.technique, /^Screened Poisson/);
+  assert.deepEqual(best.change, { by: 'alice', at: '2026-12-15T20:01:00Z' });
+  assert.match(best.title, /^Set by alice on .* for everyone; the app ships Closed curve/);
+  assert.equal(rows[1].cells[1].change, null);
+  assert.equal(rows[1].cells[1].title, 'As the app ships it');
+  assert.deepEqual(speedRows(null), []);
+  const history = speedHistoryRows(SPEEDS);
+  assert.equal(history.length, 1);
+  assert.equal(history[0].kind, 'Outlines only');
+  assert.equal(history[0].speed, 'Best');
+  assert.match(history[0].from, /^Closed curve/);
+  assert.match(history[0].to, /^Screened Poisson/);
+  assert.deepEqual(speedHistoryRows(undefined), []);
 });
 
 let failed = 0;

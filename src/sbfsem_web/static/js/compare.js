@@ -61,7 +61,7 @@ import {
   curvePixelSeed, techniqueDefaults, hybridPathwayFor, DEFAULT_RENDER,
 } from './renderoptions.js';
 import {
-  mostAccurateRender, techniqueGroups, SPEED_TIERS, speedTierRender, speedTierPixel,
+  mostAccurateRender, techniqueGroups, SPEED_TIERS, speedTierRender, speedTierPixel, speedKindOf,
 } from './renderpanel.js';
 import {
   sectionAtFraction, sectionLanes, signedErrorPaint, signedFaintGradient, stripScale,
@@ -314,6 +314,7 @@ export class CompareView {
       onBridge: (id) => this._bridge(id),
       onAccurate: () => this._mostAccurate(),
       onSpeed: (id) => this._speedTier(id),
+      speedKind: () => (this._compareRecord() ? speedKindOf(this._compareRecord().summary) : null),
       onPick: (set) => this._fixPicked(set),
       onClose: (how) => this._closeFromPanel(how),
       level: level || null,
@@ -2080,8 +2081,10 @@ export class CompareView {
     if (!layer || !tier || (tier.requires && this.caps()?.[`${tier.requires}Off`])) return;
     // The tier chose the raster (Best's 0.05 µm is not the untouched default to seed
     // over); Fast keeps a blood vessel at the app's 1 µm, as in the 3D render.
-    const options = speedTierRender(id, this._layerOptions(layer));
-    const coarser = speedTierPixel(options, this._compareRecord()?.summary);
+    // The speed set for this cell's kind (discs only, both, outlines only; 2.97.0).
+    const summary = this._compareRecord()?.summary;
+    const options = speedTierRender(id, this._layerOptions(layer), summary ? speedKindOf(summary) : null);
+    const coarser = speedTierPixel(options, summary);
     this._setLayerOptions(layer, coarser ? { ...options, pixel_size_um: coarser } : options,
       `${this._where(layer)} is set to ${tier.label}`
       + `${coarser ? `, with Outline detail ${coarser} µm for this blood vessel` : ''}.`);

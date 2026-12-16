@@ -35,6 +35,7 @@ from sbfsem import __version__
 from sbfsem.core.external import NotFromViking
 from sbfsem.io.cache import default_cache_dir
 from sbfsem.service.facade import SbfsemService
+from sbfsem.service.speed_table import SpeedTableStore
 from sbfsem.service.volume_settings import VolumeSettingsStore
 
 from . import sources
@@ -42,6 +43,7 @@ from .activity import KEEP_DAYS as ACTIVITY_KEEP_DAYS
 from .activity import ActivityLog, ActivityMiddleware
 from .api.admin import finish_restart
 from .api.admin import router as admin_router
+from .api.render_speeds import router as render_speeds_router
 from .api.routes import router
 from .api.volume_settings import router as volume_settings_router
 from .auth import COOKIE_NAME, MIN_PASSWORD_LENGTH, SESSION_TTL, AuthManager
@@ -519,6 +521,9 @@ async def lifespan(app: FastAPI):
         os.environ.get("SBFSEM_VOLUME_SETTINGS_DIR") or Path.home() / ".sbfsem" / "volume-settings")
     volume_settings.ensure_base()
     log.info("volume settings directory: %s", volume_settings.base)
+    # The render speeds a site admin set per kind of cell (Settings -> Render speeds,
+    # 2.97.0): files of their own in the same directory, which the unit may write.
+    app.state.speed_table = SpeedTableStore(volume_settings.base)
     # The volumes from outside Viking (webKnossos), from the file
     # SBFSEM_SOURCES_FILE names; none without it (sbfsem_web/sources.py).
     sources.configure()
@@ -636,6 +641,7 @@ def create_app() -> FastAPI:
     # Before ``router``: its /volumes/{source} would take "settings" and
     # "parameters" for a volume's name.
     app.include_router(volume_settings_router)
+    app.include_router(render_speeds_router)
     app.include_router(router)
     app.include_router(admin_router)
 

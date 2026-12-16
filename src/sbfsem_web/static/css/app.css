@@ -635,18 +635,19 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 10%, transparent);
 #view-settings { container-type: inline-size; container-name: settings; }
 .settings-panel {
   grid-template-columns: minmax(0, 1fr) minmax(320px, 38%);
-  grid-template-areas: "note note" "main server" "activity activity" "volumes volumes" "log log";
+  grid-template-areas: "note note" "main server" "activity activity" "volumes volumes" "speeds speeds" "log log";
   align-items: start;
 }
 .settings-panel > .settings-note { grid-area: note; }
 .settings-panel > .settings-server { grid-area: server; }
 .settings-panel > .settings-main { grid-area: main; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .settings-panel > .settings-volumes { grid-area: volumes; }
+.settings-panel > .settings-speeds { grid-area: speeds; }
 .settings-panel > .settings-log-section { grid-area: log; }
 .settings-panel > .settings-activity { grid-area: activity; }
 @container settings (max-width: 820px) {
   .settings-panel { grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "note" "server" "activity" "main" "volumes" "log"; }
+    grid-template-areas: "note" "server" "activity" "main" "volumes" "speeds" "log"; }
 }
 /* Whose a section is (2.94.0): a small tag at the right of its bar. */
 .settings-scope {
@@ -771,6 +772,13 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 /* The Volumes card: one line per volume, scrolling inside the card when the row is
    wider than it (a long damaged list is cut; the whole of it is in its title). */
 .settings-volume-table th { cursor: help; }
+/* Render speeds (2.97.0): a row per kind of cell, a box per speed. */
+.settings-speed-table th[scope="row"] { cursor: help; white-space: nowrap; }
+.settings-speed-table td { min-width: 180px; }
+.settings-speed-technique { font-weight: 600; }
+.settings-speed-knobs { font-size: 12px; }
+.settings-speed-table td.settings-changed .settings-speed-technique { color: var(--accent); }
+.settings-speed-edit { gap: 4px; margin-top: 4px; flex-wrap: wrap; }
 .settings-volume-table th, .settings-volume-table td { white-space: nowrap; }
 .settings-volume-table td[title]:not(:has(button)) { cursor: help; }
 .settings-volume-table th.num { text-align: right; }
@@ -786,8 +794,8 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .settings-volume-table button.settings-reset {
   font: inherit; font-size: 11px; padding: 0 4px; margin-left: 4px; line-height: 1.2;
 }
-.settings-volume-history { margin-top: 10px; }
-.settings-volume-history summary { cursor: pointer; font-size: 13px; }
+.settings-volume-history, .settings-speed-history { margin-top: 10px; }
+.settings-volume-history summary, .settings-speed-history summary { cursor: pointer; font-size: 13px; }
 /* The outlines table's heading, and its "Show all" under a cell's first rows. */
 .settings-subhead { margin: 14px 0 4px; font-size: 13px; font-weight: 600; }
 .settings-log-table button.settings-more {

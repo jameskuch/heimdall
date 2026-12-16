@@ -491,6 +491,21 @@ three Outline detail sizes:
 | **Recommended** | 0.1 µm | across 3 sections (the default) | 11 to 12 s, 0.05 to 0.09 µm, one body each, smooth |
 | **Best** | 0.05 µm | none | 25 to 32 s, 1.4 to 2 million triangles, one body each |
 
+**By kind of cell (2.97.0).** Each speed is kept three times over, one for
+each kind of cell, read from the cell's own annotations: **discs only**, **discs
+and outlines** (traced closed curves or polygons beside discs), and **outlines
+only**. The heading of the speeds in **More ▾** names the kind of the ticked
+cells. With cells of more than one kind ticked it says *each cell's kind*, and
+**Apply** builds each one with the speed set for its own kind. Render compare's
+options use the kind of the cell compared. All nine start as the table above, so
+nothing changes until a site admin sets one: Settings → **Render speeds** shows
+the table for everyone, and a site admin's **Change speeds** puts a **Use the
+render panel's** button in each box. It takes what the 3D render's options say
+then (never Clip IPL or the other view options), for everyone, at once. A
+speed set this way is marked ◆, with who set it and when in its hover, and ↺ puts
+the shipped one back. Every change is listed under the table. The library, the
+API and `sbfsem-measure --technique fast` keep the shipped speeds.
+
 They were picked by the render defaults sweep (2026-12-12) from 162 builds of
 its first stage, with no failures. The sweep turned each knob alone on
 two cells, RPC1 c262 (discs and traced outlines) and Inferior c4555 (discs
@@ -5109,7 +5124,7 @@ being shown, and the pair 3D render | GraphApp, are never in it.
 
 Since 2.86.0 the tab is in sections that fold to their title and a line saying what is in
 them: **This server** at the top right (first, where the tab is narrow), **Your settings**
-and **This browser** beside it, **Volumes** and the **Correction log** under them, and for a
+and **This browser** beside it, **Volumes**, **Render speeds** (since 2.97.0) and the **Correction log** under them, and for a
 site admin **Activity** under the first two (since 2.94.0). Each opens or folds with a click
 on its title, and stays as you leave it. Below Spacious (*The page's frame*) only This
 server, Your settings and Activity start open.
@@ -5122,6 +5137,7 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
 | Your settings | you | your account, and your choices kept in this browser |
 | This browser | this browser | what this browser cached and saved of the site |
 | Volumes | everyone | the same for everyone who may open a volume; which volumes are listed is your account's, and Flip Z and Placement may also be set for yourself in Display & context |
+| Render speeds | everyone | Fast, Recommended and Best for each kind of cell (since 2.97.0); a site admin may change them |
 | Correction log | everyone's cells | every cell loaded on the server, by anyone, in the volumes you may open; its ratio is yours |
 | Activity | everyone · admin | everyone's requests and builds; only a site admin sees it |
 
