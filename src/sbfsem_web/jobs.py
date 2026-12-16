@@ -57,7 +57,6 @@ import os
 import threading
 import time
 import uuid
-from collections import deque
 from collections.abc import Callable, Hashable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -125,10 +124,6 @@ DEFAULT_MEMORY_MB = _env_int("SBFSEM_MESH_MEMORY_MB", 1700)
 #: How many queued and running jobs the load report lists by name.
 ACTIVE_LISTED = 20
 
-#: How many ended jobs the Settings tab's Activity lists (2.94.0): kept past the
-#: sweep, which forgets a finished job ten minutes after it ends.
-ENDED_KEPT = 100
-
 
 @dataclass
 class MeshJob:
@@ -168,13 +163,6 @@ class MeshJob:
     #: The stage that was running when the job failed, so the message can say
     #: where ("failed during MeshLab remesh"), not only that it did.
     failed_stage: str = ""
-    #: Who asked for it (2.94.0, the Settings tab's Activity): the signed-in name of the
-    #: request that started it, then of each that joined it while it was queued or
-    #: running; a request with no name (the machine itself, a server with no sign-in)
-    #: adds none.
-    users: list[str] = field(default_factory=list)
-    #: Its ended line is kept (``MeshJobStore._record_end``): once, whichever way it ended.
-    recorded: bool = field(default=False, repr=False, compare=False)
     #: A running job of a :data:`STOPPABLE_KINDS` kind was asked to stop: it
     #: stops at its next :func:`sbfsem.progress.check_stop`.
     stop_asked: bool = False
@@ -200,24 +188,6 @@ class MeshJob:
         if self.started is None:
             return 0.0
         return (self.finished or time.time()) - self.started
-
-
-def _job_line(job: MeshJob, now: float) -> dict:
-    """A job as the Activity section lists it."""
-    waited = job.gate_seconds if job.started is not None else now - job.created
-    return {
-        "id": job.id, "kind": job.kind, "label": job.label, "status": job.status,
-        "waiting": job.waiting if job.status == "queued" else None,
-        "users": list(job.users), "waiters": job.waiters,
-        "created": round(job.created, 3),
-        "started": None if job.started is None else round(job.started, 3),
-        "finished": None if job.finished is None else round(job.finished, 3),
-        "waited_s": round(max(0.0, waited), 1),
-        "run_s": None if job.started is None else round((job.finished or now) - job.started, 1),
-        "stage": job.stage or job.failed_stage, "done": job.done, "total": job.total,
-        "weight_mb": round(job.weight_mb), "stop_asked": job.stop_asked,
-        "detail": job.detail[:300] if job.status == "error" else "",
-    }
 
 
 def _wake(job: MeshJob) -> None:
@@ -248,11 +218,9 @@ class MeshJobStore:
         self._gate_waits = 0
         self._gate_wait_s = 0.0
         self._gate_wait_max_s = 0.0
-        # The latest jobs to end, newest last, for the Settings tab's Activity.
-        self._ended: deque[dict] = deque(maxlen=ENDED_KEPT)
 
     def submit(self, key: Hashable, fn: Callable[[], Any], *, weight_mb: float = 0.0,
-               kind: str = "mesh", label: str = "", user: str | None = None) -> MeshJob:
+               kind: str = "mesh", label: str = "") -> MeshJob:
         """Start a build, or return the live/finished job for the same request.
 
         A job that errored or was cancelled does not block a retry: only
@@ -263,8 +231,7 @@ class MeshJobStore:
         if that one stopped first.
         ``weight_mb`` is the build's estimated peak memory; the gate holds it
         until it fits beside what is already running (a build heavier than
-        the whole budget still runs -- alone).  ``user`` is who asked (the
-        signed-in name, or None): kept on the job, and added to one it joins.
+        the whole budget still runs -- alone).
         """
         with self._lock:
             self._sweep()
@@ -275,11 +242,9 @@ class MeshJobStore:
                         and not existing.stop_asked:
                     if existing.status != "done":
                         existing.waiters += 1
-                        if user and user not in existing.users:
-                            existing.users.append(user)
                     return existing
             job = MeshJob(id=uuid.uuid4().hex[:12], key=key, kind=kind, label=label,
-                          weight_mb=max(0.0, float(weight_mb)), users=[user] if user else [])
+                          weight_mb=max(0.0, float(weight_mb)))
             self._jobs[job.id] = job
             self._by_key[key] = job.id
         self._pool.submit(self._run, job, fn)
@@ -338,7 +303,6 @@ class MeshJobStore:
                          job.gate_seconds)
             job.waiting = ""
             if job.status == "cancelled":
-                self._record_end(job)
                 return
             job.status = "running"
             job.started = time.time()
@@ -359,7 +323,6 @@ class MeshJobStore:
                     job.finished = time.time()
                     job.status = "cancelled"
                     _wake(job)
-                    self._record_end(job)
                 return
             except BuildInterrupted:
                 # The service is stopping (a deploy or a restart) and took the build
@@ -383,7 +346,6 @@ class MeshJobStore:
                     job.detail, job.failed_stage, job.finished = str(exc), job.stage, time.time()
                     job.status = "error"
                     _wake(job)
-                    self._record_end(job)
                 return
             with self._lock:
                 # The status last, for the same reason: a poll that saw "done"
@@ -391,7 +353,6 @@ class MeshJobStore:
                 job.result, job.finished = result, time.time()
                 job.status = "done"
                 _wake(job)
-                self._record_end(job)
             # The only record of how long builds and measurements really take
             # on the server: until 2026-10-15 the journal had no durations.
             log.info("%s job %s (%s) done in %.1f s (weight %.0f MB, last stage %r)",
@@ -424,8 +385,7 @@ class MeshJobStore:
                 "active": [{"kind": j.kind, "label": j.label, "status": j.status, "stage": j.stage,
                             "waiting": j.waiting if j.status == "queued" else None,
                             "seconds": round(now - (j.started or j.created), 1),
-                            "weight_mb": round(j.weight_mb), "users": list(j.users)}
-                           for j in active[:ACTIVE_LISTED]],
+                            "weight_mb": round(j.weight_mb)} for j in active[:ACTIVE_LISTED]],
                 "running": self._running,
                 "running_mb": round(self._running_mb),
                 "queued": len(queued),
@@ -437,27 +397,6 @@ class MeshJobStore:
                 "gate_wait_max_s": round(self._gate_wait_max_s, 1),
                 "by_kind": by_kind,
             }
-
-    def _record_end(self, job: MeshJob) -> None:
-        """Keep an ended job's line for the Activity section.  Called under the lock,
-        once per job, however many ways it is told it ended."""
-        if job.recorded:
-            return
-        job.recorded = True
-        self._ended.append(_job_line(job, job.finished or time.time()))
-
-    def report(self) -> dict:
-        """Every queued and running job and the latest :data:`ENDED_KEPT` to end, with
-        who asked for each, for the Settings tab's Activity (2.94.0): oldest first, and
-        newest first."""
-        with self._lock:
-            now = time.time()
-            active = sorted((j for j in self._jobs.values() if j.status in ("queued", "running")),
-                            key=lambda j: j.created)
-            return {"now": round(now, 3), "workers": self.workers, "memory_mb": self.memory_mb,
-                    "running_mb": round(self._running_mb),
-                    "active": [_job_line(j, now) for j in active],
-                    "ended": list(reversed(self._ended))}
 
     def get(self, job_id: str) -> MeshJob | None:
         with self._lock:
@@ -529,7 +468,6 @@ class MeshJobStore:
                     job.waiting = ""
                 self._gate.notify_all()
                 _wake(job)
-                self._record_end(job)
                 return True
             return False
 

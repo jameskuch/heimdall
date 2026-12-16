@@ -27,8 +27,6 @@ const {
   STALE_RELOAD_KEY, fromBrowserCache, staleStart,
   IPL_METHOD_KEY, IPL_METHOD_CHOICES, IPL_METHOD_DEFAULT, IPL_METHOD_HELP, iplMethod, setIplMethod,
   VOLUME_COLUMNS, volumeRows, organizationCell, damagedCell, iplCell, VOLUME_EDITS, settingText, changedTitle, historyRows,
-  NO_FIT_NOW, RATIO_HELP, SCOPES, whoText, agoText, clockText, activityPeople, activityBuilds, activityRequests,
-  activitySummary,
 } = await load('settings.js');
 
 const cases = [];
@@ -701,127 +699,6 @@ test('a setting and the change history read in words', () => {
       from: 'Residual field', to: 'None' },
   ]);
   assert.deepEqual(historyRows(undefined), []);
-});
-
-test('the Correction log says the curve fit went on 2026-10-27 and that a cell’s ticked switch is the residual field', () => {
-  // The user's report of 2026-12-15: the ticked "Viking's section correction" read as the fit still on.
-  assert.match(NO_FIT_NOW, /stopped running its curve fit on 2026-10-27/);
-  assert.match(NO_FIT_NOW, /“Viking’s section correction” in each cell’s Registration section/);
-  assert.match(NO_FIT_NOW, /its chip says “residual field”/);
-  assert.match(RATIO_HELP, /^Wider by at least: a pull is listed only when/);
-  assert.match(RATIO_HELP, /does not change Viking’s correction/);
-});
-
-test('every section says whose it is', () => {
-  for (const name of ['server', 'you', 'browser', 'volumes', 'correction-log', 'activity']) {
-    assert.ok(SCOPES[name]?.text && SCOPES[name]?.help, name);
-  }
-  assert.equal(SCOPES.volumes.text, 'everyone');
-  assert.match(SCOPES.volumes.help, /Which volumes are listed is your account’s/);
-  assert.match(SCOPES['correction-log'].help, /by anyone/);
-  assert.equal(SCOPES.browser.text, 'this browser');
-});
-
-test('the builds by name say who asked for each', () => {
-  const lines = activeBuildLines({ active: [
-    { kind: 'mesh', label: 'c1178 NeitzInferiorMonkey voxel2', status: 'running', stage: 'decimating', seconds: 41,
-      weight_mb: 900, users: ['alice', 'bob'] },
-  ] });
-  assert.equal(lines[0].text, 'c1178 NeitzInferiorMonkey voxel2 · running 41 s: decimating · alice, bob');
-});
-
-/** An /api/admin/activity answer: alice building, bob idle, the machine's poll. */
-const NOW = 1797378500;
-const REPORT = {
-  now: NOW, since: NOW - 3600, ring_from: NOW - 3000, kept: 3000,
-  people: [
-    { user: 'alice', origin: 'user', first_seen: NOW - 1200, last_seen: NOW - 3, requests: 40, polls: 300,
-      recent: 12, failed: 0, refused: 2, in_flight: 1, last: 'GET /api/neurons/RC1/1178/mesh-job',
-      cells: ['RC1 c1178', 'RC1 c943', 'RC2 c5', 'RC1 c6', 'RC1 c7'] },
-    { user: 'bob', origin: 'user', first_seen: NOW - 2000, last_seen: NOW - 900, requests: 3, polls: 0,
-      recent: 0, failed: 1, refused: 0, in_flight: 0, last: 'GET /api/volumes', cells: [] },
-    { user: null, origin: 'machine', first_seen: NOW - 3500, last_seen: NOW - 60, requests: 0, polls: 5,
-      recent: 0, failed: 0, refused: 0, in_flight: 0, last: '', cells: [] },
-  ],
-  in_flight: [{ id: 90, at: NOW - 4, user: 'alice', origin: 'user', method: 'GET',
-    path: '/api/neurons/RC1/1178/mesh-job', query: 'method=voxel2', kind: 'api', status: null, ms: null }],
-  recent: [
-    { id: 89, at: NOW - 5, user: 'alice', origin: 'user', method: 'GET', path: '/api/volumes', query: '',
-      kind: 'api', status: 200, ms: 12.4 },
-    { id: 88, at: NOW - 60, user: null, origin: 'machine', method: 'GET', path: '/api/neurons/RC1/9/summary',
-      query: '', kind: 'api', status: 404, ms: 3 },
-  ],
-  builds: {
-    now: NOW,
-    active: [
-      { id: 'a1', kind: 'mesh', label: 'c1178 NeitzInferiorMonkey voxel2', status: 'running', waiting: null,
-        users: ['alice'], waiters: 2, created: NOW - 30, started: NOW - 28, finished: null, waited_s: 0,
-        run_s: 28, stage: 'contouring', done: 412, total: 1830, weight_mb: 900, stop_asked: false, detail: '' },
-      { id: 'a2', kind: 'deviation', label: 'c943 RC1 voxel2', status: 'queued', waiting: 'memory',
-        users: [], waiters: 1, created: NOW - 10, started: null, finished: null, waited_s: 10, run_s: null,
-        stage: '', done: null, total: null, weight_mb: 1200, stop_asked: false, detail: '' },
-    ],
-    ended: [
-      { id: 'e1', kind: 'mesh', label: 'c5 RC2 closedcurve', status: 'error', waiting: null, users: ['bob'],
-        waiters: 1, created: NOW - 400, started: NOW - 399, finished: NOW - 300, waited_s: 0, run_s: 99,
-        stage: 'MeshLab remesh', done: null, total: null, weight_mb: 2400, stop_asked: false, detail: 'out of memory' },
-    ],
-  },
-};
-
-test('the Activity section: who, in words', () => {
-  assert.equal(whoText('alice', 'user'), 'alice');
-  assert.equal(whoText(null, 'machine'), 'this machine');
-  assert.equal(whoText(null, 'guest'), 'not signed in');
-  assert.equal(whoText(null, 'open'), 'no sign-in');
-  assert.equal(agoText(0.4), 'now');
-  assert.equal(agoText(75), '1 min 15 s ago');
-  assert.equal(agoText(NaN), '—');
-  assert.equal(clockText(undefined), '—');
-  assert.match(clockText(NOW), /^\d\d:\d\d:\d\d$/);
-});
-
-test('the Activity section: a line per person, with their builds and cells', () => {
-  const people = activityPeople(REPORT);
-  assert.deepEqual(people.map((p) => [p.key, p.who, p.idle]),
-    [['alice', 'alice', false], ['bob', 'bob', true], ['machine', 'this machine', false]]);
-  const [alice, bob] = people;
-  assert.equal(alice.lastSeen, '3 s ago');
-  assert.equal(alice.builds, '1 running');
-  assert.equal(alice.inFlight, 1);
-  assert.equal(alice.recent, 12);
-  assert.equal(alice.cells, 'RC1 c1178, RC1 c943, RC2 c5, RC1 c6 +1');
-  assert.equal(alice.cellsTitle, 'Latest first: RC1 c1178, RC1 c943, RC2 c5, RC1 c6, RC1 c7');
-  assert.match(alice.title, /^40 requests and 300 polls since \d\d:\d\d:\d\d; 2 refused \(4xx\), 0 failed \(5xx\)$/);
-  assert.equal(bob.builds, '—', 'a build that ended is not one of theirs now');
-  assert.equal(bob.cells, '—');
-  assert.deepEqual(activityPeople(undefined), []);
-});
-
-test('the Activity section: the builds, running and waiting first, then the ones that ended', () => {
-  const rows = activityBuilds(REPORT);
-  assert.deepEqual(rows.map((r) => [r.id, r.who, r.kind, r.state, r.time, r.ended]), [
-    ['a1', 'alice', 'render', 'running: contouring 412 of 1,830', '28 s', false],
-    ['a2', 'this machine or no sign-in', 'error map', 'waiting for memory', '10 s', false],
-    ['e1', 'bob', 'render', 'failed during MeshLab remesh', '1 min 39 s', true],
-  ]);
-  assert.equal(rows[2].when, '5 min 0 s ago');
-  assert.equal(rows[2].mb, '2,400');
-  assert.match(rows[0].title, /2 requests waiting on it/);
-  assert.match(rows[2].title, /The server said: out of memory/);
-  assert.deepEqual(activityBuilds({}), []);
-});
-
-test('the Activity section: requests in flight first, then the latest, newest first', () => {
-  const lines = activityRequests(REPORT);
-  assert.deepEqual(lines.map((l) => [l.id, l.who, l.what, l.status, l.ms, l.flying, l.bad]), [
-    [90, 'alice', 'GET /api/neurons/RC1/1178/mesh-job?method=voxel2', '…', '4 s', true, false],
-    [89, 'alice', 'GET /api/volumes', '200', '12 ms', false, false],
-    [88, 'this machine', 'GET /api/neurons/RC1/9/summary', '404', '3 ms', false, true],
-  ]);
-  assert.equal(activitySummary(REPORT), '1 signed in and active in the last 5 min · 1 building, 1 waiting · '
-    + '1 request in flight');
-  assert.equal(activitySummary(null), '');
 });
 
 let failed = 0;

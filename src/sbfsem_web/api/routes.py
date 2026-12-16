@@ -1020,13 +1020,6 @@ def neuron_mesh(request: Request, source: str, neuron_id: int,
 # mesh is collected whenever it is done.
 
 
-def _asker(request: Request) -> str | None:
-    """Who asked for a job: the signed-in name, or None (the machine itself, or a
-    server with no sign-in).  The Settings tab's Activity lists it (2.94.0)."""
-    user = getattr(request.state, "user", None)
-    return user if isinstance(user, str) and user else None
-
-
 def _job_label(neuron_id: int, source: str, options: dict) -> str:
     """"c1178 NeitzInferiorMonkey voxel2+isotropic": what a job log line is about."""
     pathway = options.get("method", "cylinder") if options.get("method") != "cylinder" \
@@ -1063,7 +1056,7 @@ def start_mesh_job(request: Request, source: str, neuron_id: int,
         weight = 0.0
     job = request.app.state.mesh_jobs.submit(
         key, lambda: _encoded_mesh(svc.render_buffers(neuron_id, src, neuron=neuron, **params)),
-        weight_mb=weight, label=_job_label(neuron_id, src, params), user=_asker(request),
+        weight_mb=weight, label=_job_label(neuron_id, src, params),
     )
     return {"job_id": job.id, "status": job.status, "weight_mb": weight}
 
@@ -1097,7 +1090,6 @@ def start_grid_job(request: Request, source: str, neuron_id: int,
     job = request.app.state.mesh_jobs.submit(
         key, lambda: svc.prepare_grid(neuron_id, src, neuron=neuron, **params),
         weight_mb=weight, kind="grid", label=_job_label(neuron_id, src, params) + " grid",
-        user=_asker(request),
     )
     return {"job_id": job.id, "status": job.status, "weight_mb": weight}
 
@@ -1499,7 +1491,7 @@ def start_deviation_job(request: Request, source: str, neuron_id: int, body: Mes
     job = request.app.state.mesh_jobs.submit(
         key, lambda: _measured(lambda: svc.deviation_buffers(neuron, options)), weight_mb=weight,
         kind="deviation",
-        label=_job_label(neuron_id, src, options), user=_asker(request),
+        label=_job_label(neuron_id, src, options),
     )
     return {"job_id": job.id, "status": job.status, "kind": job.kind, "weight_mb": weight}
 
@@ -1535,7 +1527,7 @@ def start_diff_job(request: Request, source: str, neuron_id: int, body: MeshDiff
         key, lambda: _measured(lambda: svc.diff_buffers(neuron, options_a, options_b, body.samples,
                                                         sign=body.sign, both=body.both,
                                                         neuron_b=None if neuron_b is neuron else neuron_b)),
-        weight_mb=weight, kind="diff", label=label, user=_asker(request),
+        weight_mb=weight, kind="diff", label=label,
     )
     return {"job_id": job.id, "status": job.status, "kind": job.kind, "weight_mb": weight}
 
@@ -1717,7 +1709,6 @@ def start_compare_report_job(request: Request, source: str, neuron_id: int,
     job = request.app.state.mesh_jobs.submit(
         key, lambda: svc.compare_report(neuron, spec, copies), weight_mb=weight, kind="report",
         label=f"c{neuron_id} {src} report: {len(spec.renderings)} renderings, {len(spec.pairs)} pairs",
-        user=_asker(request),
     )
     return {"job_id": job.id, "status": job.status, "kind": job.kind, "weight_mb": weight,
             "pages": Plan(spec).total}

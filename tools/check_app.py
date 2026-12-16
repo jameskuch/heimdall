@@ -5317,9 +5317,12 @@ def annodepth(c: Chrome, r: Report, ctx):
         c.settle(1)
         sect = js(c, f'{RING_PIXELS}({at})')
         buttons = js(c, DEPTH_BUTTONS)
-        r.check(f'"{section}": the default\'s triangles in one pass, taller edge-on than one pixel, '
+        # The same passes as the default too: one with Through the surface on, three.js's own
+        # with it off (the default since 2.87.0), where the rings are depth tested and opaque.
+        r.check(f'"{section}": the default\'s triangles in its passes, taller edge-on than one pixel, '
                 'and its button greyed',
-                bool(nm) and sect and sect['lifted'] and sect['indices'] == close['indices'] and sect['single']
+                bool(nm) and sect and sect['lifted'] and sect['indices'] == close['indices']
+                and sect['single'] == close['single']
                 and sect['pixels'] > close['pixels'] and [section, True] in buttons,
                 {'one pixel': close, 'one section': sect, 'buttons': buttons})
         if ctx.shots:
@@ -5333,9 +5336,9 @@ def annodepth(c: Chrome, r: Report, ctx):
         summary = js(c, """[...document.querySelectorAll('.cell-panel .cell-section')]
             .find((s) => s.querySelector('.sec-name')?.textContent === 'Annotations')
             ?.querySelector('.sec-summary')?.textContent""")
-        r.check('a typed Depth of 200 nm: the default\'s triangles in one pass, taller edge-on again, '
+        r.check('a typed Depth of 200 nm: the default\'s triangles in its passes, taller edge-on again, '
                 'and the summary says 200 nm deep',
-                typed and typed['lifted'] and typed['indices'] == close['indices'] and typed['single']
+                typed and typed['lifted'] and typed['indices'] == close['indices'] and typed['single'] == close['single']
                 and typed['pixels'] > sect['pixels'] and '200 nm deep' in (summary or ''),
                 {'typed': typed, 'summary': summary})
         if ctx.shots:

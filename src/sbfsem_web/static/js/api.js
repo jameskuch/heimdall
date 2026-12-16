@@ -828,9 +828,6 @@ export const api = {
   correctionLog: (ratio) => getJSON(`/api/correction-log${q({ ratio })}`),
   adminWhoami: () => getJSON('/api/admin/whoami'),
   adminStatus: () => getJSON('/api/admin/status', 'server status…'),
-  // The Settings tab's Activity (2.94.0): asked every 2 s, so no status line of its own.
-  adminActivity: ({ polls = false, user = null, limit = null } = {}) =>
-    getJSON(`/api/admin/activity${q({ polls: polls ? 'true' : null, user, limit })}`),
   adminClearRenders: (disk) =>
     postJSON('/api/admin/clear-renders', { confirm: 'clear', disk: Boolean(disk) }, 'clearing cached renders…'),
   adminRecycleWorkers: () =>

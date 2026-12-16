@@ -10,8 +10,7 @@ Two kinds of route live here:
 
 ``/api/admin/...``
     An admin's.  They act on the server everyone shares: clear its cached
-    renders, replace its build processes, restart it; and ``activity`` lists
-    who is asking it what, and the builds each person started (2.94.0).  An admin is a name in
+    renders, replace its build processes, restart it.  An admin is a name in
     ``SBFSEM_ADMIN_USERS`` (comma-separated; a built-in or a Viking user name,
     compared without case), any request from the machine itself (the deploy
     scripts' loopback calls), or anyone at all when no sign-in is configured
@@ -40,7 +39,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, HTTPException, Query, Request
+from fastapi import Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from ..json_response import SafeJSONRouter
@@ -169,29 +168,6 @@ def status(request: Request) -> dict:
         "builds": jobs.load() if jobs is not None else None,
         "machine": _machine(),
     }
-
-
-@router.get("/admin/activity")
-def activity(request: Request,
-             polls: bool = Query(False, description="Also list the requests a page repeats on a "
-                                                    "timer (a job's progress, the build stamp)"),
-             limit: int = Query(300, ge=1, le=3000, description="The most recent requests listed"),
-             user: str | None = Query(None, max_length=200,
-                                      description="Only this person's: a name, or machine, guest or open")) -> dict:
-    """Who is asking this server what (2.94.0, the Settings tab's Activity): a line per
-    person, the requests in flight and the latest ones, and every queued, running and
-    recently ended job with who asked for it.  In memory only, since the last start
-    (:mod:`sbfsem_web.activity`)."""
-    _require_admin(request)
-    state = request.app.state
-    log = getattr(state, "activity", None)
-    report = log.report(polls=polls, limit=limit, user=user or None,
-                        skip=getattr(request.state, "activity_id", None)) if log is not None else {
-        "people": [], "in_flight": [], "recent": []}
-    jobs = getattr(state, "mesh_jobs", None)
-    report["builds"] = jobs.report() if jobs is not None else None
-    report["viewer"] = getattr(request.state, "user", None)
-    return report
 
 
 def _machine() -> dict:
