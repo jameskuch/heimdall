@@ -44,6 +44,11 @@ is checked here, on synthetic meshes, so it needs no cell:
   a click names the surface; with Through the surface on, drawn over it and a click
   names the skeleton, as lines and as tubes (front faces only), kept through an
   opacity change; off again, hidden again and tubes two-sided.
+* ``throughown`` -- Through the surface goes through the cell's own surface only (2.116.0):
+  a skeleton and an error map's rims behind their own cell's opaque sheet are drawn over it,
+  and hidden where another cell's opaque quad stands in front of them, which is what a click
+  there names; a translucent or hidden quad hides nothing, a quad behind them hides nothing,
+  and with no other cell's solid part on show the layer is drawn once, as before.
 * ``placement`` -- a volume's placement (2.89.0): the identity draws the same pixels and
   leaves every matrix alone; a move alone is the old volume offset; a scale of −1 along Z
   draws what Flip Z draws, and with Flip Z the unplaced pixels (a mirror lit and wound
@@ -906,8 +911,9 @@ window.__passes = ({ through = true, painted = false, depth = 0.07, elev = 30 } 
     const palette = ['#ff0000', '#00ff00', '#0000ff'];
     const colors = painted ? { ringColors: (n, i) => palette[i % 3], outlineColors: (o, i) => palette[i % 3] } : {};
     x.setDiscs('P/1', nodes, { color: '#ffd400', opacity: 0.6, stroke: 0.1, through, depth, outlines, ...colors });
-    // A surface under them (the sheet rises to 3 um), as a cell's would be.
-    x.setMesh('S/1', window.__sheet(20, -20, -20), { color: '#3050ff', opacity: 1 });
+    // A surface under them (the sheet rises to 3 um), as their cell's would be: its own, so the
+    // layer goes through it in one draw (another cell's would have it drawn twice, 2.116.0).
+    x.setMesh('P/1', window.__sheet(20, -20, -20), { color: '#3050ff', opacity: 1 });
     const e = elev * Math.PI / 180; const t = x.controls.target; t.set(0.45, 0.25, 4.77);
     x.camera.up.set(0, 0, 1);
     x.camera.position.set(t.x, t.y - 500 * Math.cos(e), t.z + 500 * Math.sin(e));
@@ -1101,6 +1107,93 @@ def skeleton(c: Chrome, r: Report):
             and back['sides'] == [out['sides']['double']] and back['top'] == 'surface', back)
 
 
+def throughown(c: Chrome, r: Report):
+    """Through the surface through the cell's own surface only (2.116.0)."""
+    r.start('throughown')
+    out = js(c, """(() => {
+      const x = window.__make(); x.setPaused(true);
+      x.setMesh('B/1', window.__sheet(60), { color: '#2f6fed', opacity: 1 });
+      x.resetView(); x.group.updateMatrixWorld(true);
+      const V = x.camera.position.constructor;
+      const forward = x.camera.getWorldDirection(new V());
+      const right = new V().crossVectors(forward, x.camera.up).normalize();
+      const up = new V().crossVectors(right, forward).normalize();
+      // A line across the view 15 um behind the sheet's middle, as the camera sees it.
+      const mid = new V(20, 20, 0).addScaledVector(forward, 15);
+      const along = (s) => mid.clone().addScaledVector(right, s);
+      const line = Array.from({ length: 17 }, (_, i) => x.toVolume(along(-8 + i), 'B'));
+      // Another cell's quad facing the camera over the line's left half, `ahead` um nearer
+      // the camera than the sheet's middle (behind it when negative).
+      const quad = (ahead) => {
+        const c0 = new V(20, 20, 0).addScaledVector(forward, -ahead);
+        const corners = [[-12, -6], [-1, -6], [-1, 6], [-12, 6]].map(([s, t]) =>
+          x.toVolume(c0.clone().addScaledVector(right, s).addScaledVector(up, t), 'A'));
+        return { vertices: Float32Array.from(corners.flat()), faces: [0, 1, 2, 0, 2, 3], n_faces: 2, n_vertices: 4 };
+      };
+      const gl = x.webgl.getContext();
+      const rect = x.webgl.domElement.getBoundingClientRect();
+      // How many of the 7 x 7 pixels about `p` pass `test` (r, g, b).
+      const block = (p, test) => {
+        const at = p.clone().project(x.camera);
+        x._syncPlanes(); x.webgl.render(x.scene, x.camera);
+        const bx = Math.round((at.x + 1) / 2 * gl.drawingBufferWidth) - 3;
+        const by = Math.round((at.y + 1) / 2 * gl.drawingBufferHeight) - 3;
+        const px = new Uint8Array(7 * 7 * 4); gl.readPixels(bx, by, 7, 7, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        let n = 0;
+        for (let i = 0; i < px.length; i += 4) if (test(px[i], px[i + 1], px[i + 2])) n += 1;
+        return n;
+      };
+      const red = (p) => block(p, (r, g) => r > 150 && r - g > 90);
+      const green = (p) => block(p, (r, g, b) => g > 150 && g - r > 90 && g - b > 90);
+      const top = (p) => { const at = p.clone().project(x.camera);
+        return x.pickAt(rect.left + (at.x + 1) / 2 * rect.width, rect.top + (1 - at.y) / 2 * rect.height)?.kind ?? null; };
+      const skel = () => { let m = null; x.skeletons.get('B/1').traverse((o) => { if (o.material && !m) m = o.material; }); return m; };
+      const L = along(-4); const R = along(4);
+      const res = {};
+      x.setSkeleton('B/1', { segments: [{ points_um: line }] }, { color: '#ff0000', width: 0.6, opacity: 1, through: true });
+      res.alone = { left: red(L), right: red(R), stencil: skel().stencilWrite, topRight: top(R) };
+      x.setMesh('A/1', quad(10), { color: '#ffd400', opacity: 1 });
+      res.front = { left: red(L), right: red(R), stencil: skel().stencilWrite, own: skel().userData.ownPass > 0,
+                    depthTest: skel().depthTest, topLeft: top(L), topRight: top(R) };
+      x.setStyle('A/1', { opacity: 0.5 });
+      res.translucent = { left: red(L), right: red(R), stencil: skel().stencilWrite };
+      x.setStyle('A/1', { opacity: 1 });
+      x.setStyle('A/1', { visible: false });
+      res.hidden = { left: red(L), right: red(R), stencil: skel().stencilWrite };
+      x.setStyle('A/1', { visible: true });
+      x.setSkeletonStyle('B/1', { through: false });
+      res.tested = { left: red(L), right: red(R), stencil: skel().stencilWrite };
+      x.removeSkeleton('B/1');
+      // The error map's rims along the same line, drawn as dots through the surface.
+      const xyz = line.flat(); const rgba = line.flatMap(() => [0, 1, 0, 1]);
+      x.setRims('B/1', xyz, rgba, { style: 'dots', size: 8 });
+      res.rims = { left: green(L), right: green(R) };
+      x.setRims('B/1', xyz, rgba, { style: 'line', size: 4, ring: line.map(() => 1) });
+      res.rimLines = { left: green(L), right: green(R) };
+      // The quad behind the line, and the cell's own sheet off: the rims are in front of it.
+      x.setRims('B/1', xyz, rgba, { style: 'dots', size: 8 });
+      x.setMesh('A/1', quad(-25), { color: '#ffd400', opacity: 1 });
+      x.setSurface('B/1', false);
+      res.behind = { left: green(L), right: green(R) };
+      x.dispose(); x.__div.remove(); return res;
+    })()""")
+    alone, front, tr, hid, tested = out['alone'], out['front'], out['translucent'], out['hidden'], out['tested']
+    r.check('one cell: its skeleton is drawn through its own sheet, once, with no stencil, and a click names it',
+            alone['left'] > 0 and alone['right'] > 0 and alone['stencil'] is False and alone['topRight'] == 'skeleton', alone)
+    r.check('another cell\'s opaque quad in front hides it there; its own sheet still does not, and a click names what is seen',
+            front['left'] == 0 and front['right'] > 0 and front['stencil'] and front['own'] and front['depthTest'] is False
+            and front['topLeft'] == 'surface' and front['topRight'] == 'skeleton', front)
+    r.check('a translucent quad hides nothing: drawn once over everything, as before',
+            tr['left'] > 0 and tr['right'] > 0 and tr['stencil'] is False, tr)
+    r.check('a hidden quad hides nothing', hid['left'] > 0 and hid['right'] > 0 and hid['stencil'] is False, hid)
+    r.check('Through the surface off: hidden by both, as before', tested['left'] == 0 and tested['right'] == 0, tested)
+    r.check('the error map\'s rims as dots: through their own sheet, not through the other cell\'s quad',
+            out['rims']['left'] == 0 and out['rims']['right'] > 0, out['rims'])
+    r.check('the rims as lines: the same', out['rimLines']['left'] == 0 and out['rimLines']['right'] > 0, out['rimLines'])
+    r.check('another cell\'s quad behind the rims hides nothing', out['behind']['left'] > 0 and out['behind']['right'] > 0,
+            out['behind'])
+
+
 def undo(c: Chrome, r: Report, cell: int):
     r.start(f'undo and the gradient editor (c{cell})')
     key = load_cell(c, cell)
@@ -1173,11 +1266,11 @@ def main() -> int:
     parser.add_argument('--url', default='http://127.0.0.1:8765', help='the dev server')
     parser.add_argument('--chrome', help='Chrome for Testing, if not in Playwright\'s cache')
     parser.add_argument('--cell', type=int, help='load this cell for the undo checks')
-    parser.add_argument('--only', help='comma list of: lifecycle, layers, planes, glow, edgeon, skeleton, placement, undo')
+    parser.add_argument('--only', help='comma list of: lifecycle, layers, planes, glow, edgeon, skeleton, throughown, placement, undo')
     parser.add_argument('--cycles', type=int, default=20, help='Render compare pane rebuilds')
     parser.add_argument('-v', '--verbose', action='store_true')
     args = parser.parse_args()
-    wanted = set((args.only or 'lifecycle,layers,planes,glow,edgeon,skeleton,placement,undo').split(','))
+    wanted = set((args.only or 'lifecycle,layers,planes,glow,edgeon,skeleton,throughown,placement,undo').split(','))
     report = Report(args.verbose)
     chrome = find_chrome(args.chrome)
     page = open_page(chrome, args.url)
@@ -1206,6 +1299,8 @@ def main() -> int:
             run('edgeon', edgeon)
         if 'skeleton' in wanted:
             run('skeleton', skeleton)
+        if 'throughown' in wanted:
+            run('throughown', throughown)
         if 'placement' in wanted:
             run('placement', placement)
         if 'lifecycle' in wanted:

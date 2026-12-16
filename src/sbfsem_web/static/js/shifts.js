@@ -958,8 +958,9 @@ export const SHIFT_HELP = Object.freeze({
     + 'corner of the render shows the one in use, with its numbers.',
   colorMax: 'The move that gets the ramp\'s last color; longer ones get it too. Auto is the 95th '
     + 'percentile of the moves, so one outlier does not wash out the rest.',
-  through: 'On: the arrows and rings are drawn over the surface, so the ones inside or behind the cell '
-    + 'show. Off: the surface hides them where it is in front, like any other object.',
+  through: 'On: the arrows and rings are drawn over this cell\'s own surface, so the ones inside or behind '
+    + 'it show; another cell\'s opaque surface in front still hides them. Off: the surface hides them '
+    + 'where it is in front, like any other object.',
   opacity: 'How opaque the arrows and rings are. An arrow\'s tail is always fainter than its head.',
   focusDim: 'While an annotation is selected, its own arrow is drawn in its marker\'s color -- yellow for the '
     + 'selection, red for the marker above it, blue for the one below -- wider and over everything, with the '

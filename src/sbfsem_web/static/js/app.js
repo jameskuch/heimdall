@@ -8584,9 +8584,9 @@ function cellPanel(record) {
         renderer.setDiscStyle(record.key, { through: on });
         persist();
         renderNeuronList();
-      }, 'Draw every annotation over the surface, whatever is in front of it. '
-        + 'Off, only the rings that poke out of the surface are visible; on an '
-        + 'opaque soma that is nearly none of them.');
+      }, 'Draw every annotation over this cell\'s own surface, whatever of it is in front. '
+        + 'Another cell\'s opaque surface in front still hides them. Off, only the rings that '
+        + 'poke out of the surface are visible; on an opaque soma that is nearly none of them.');
 
       // A color of their own, or the cell's hue turned (2.103.0, asked for 2026-12-15): the
       // turn follows the cell's color, and copied to other cells gives each its own.
@@ -8715,8 +8715,9 @@ function cellPanel(record) {
         renderer.setAnnoWireStyle(record.key, { through: on });
         persist();
         renderNeuronList();
-      }, 'Draw the wireframe over the surface, whatever is in front of it. Off, the '
-        + 'surface hides the lines behind it.');
+      }, 'Draw the wireframe over this cell\'s own surface, whatever of it is in front. '
+        + 'Another cell\'s opaque surface in front still hides it. Off, the surface hides the '
+        + 'lines behind it.');
 
       const wColor = document.createElement('input');
       wColor.type = 'color';
@@ -8813,9 +8814,9 @@ function cellPanel(record) {
         renderer.setSkeletonStyle(record.key, { through: on });
         persist();
         renderNeuronList();
-      }, 'Draw the skeleton over the surface, whatever is in front of it, so it shows '
-        + 'inside an opaque cell and a click picks it there. Off, the surface hides the '
-        + 'parts of the skeleton it covers.');
+      }, 'Draw the skeleton over this cell\'s own surface, so it shows inside the cell '
+        + 'when it is opaque and a click picks it there. Another cell\'s opaque surface in '
+        + 'front still hides it. Off, the surface hides the parts of the skeleton it covers.');
 
       const skColor = document.createElement('input');
       skColor.type = 'color';

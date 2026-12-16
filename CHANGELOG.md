@@ -80,6 +80,29 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.116.0 — 2026-12-16
+
+### Through the surface goes through the cell's own surface only
+
+The user's report of 2026-12-16. On production, Inferior Monkey c1178's skeleton, drawn *Through the surface*, showed over webKnossos c9556332, which stood in front of it. With c1178's error map shown, its rims did too.
+
+- **Everything a cell draws *Through the surface* now goes through that cell's own surface only.** That covers its annotations, annotation wireframe, skeleton, Position shift arrows and rings, an error map's rims (in the 3D render and in Render compare), and the dots shown while a cell builds.
+  - Another cell's opaque surface in front hides them, as it hides any other part of that cell.
+  - The IPL boundary sheets and the vasculature count as no cell's, and hide them too.
+  - A translucent surface (opacity under 1) writes no depth and hides nothing, as before.
+  - The selection's yellow, red and blue markers, the manual-move arrows and GraphApp's markers are still drawn over everything.
+- **How it is drawn.** The renderer now asks WebGL for a stencil buffer, and each cell gets a number in it for the frame. Every solid part writes its cell's number where it is nearest. A layer drawn through the surface is then drawn twice (`render3d.js` `_syncOwnDepth`, `drawThroughRest`):
+  - with no depth test where its own cell is nearest;
+  - depth-tested everywhere else.
+  The two draws cover different pixels. With no other cell's solid part on show, the layer is drawn once, as before; with one, its vertex work doubles.
+- **A click, a triple click and the pick readout follow the same rule.** A ring or skeleton drawn through the surface, behind another cell's surface, is not offered (`candidatesAt`; hoverpick.js `behindSurface`'s new `owns`). The readout asks whose surface it is only when such a ring is under the pointer, with one more one-pixel pass of that cell's surface.
+- **Measured** on a dev server with c1178 and c9556332, c9556332's process in front of c1178's dendrites. c1178's skeleton (0.05 µm tubes, colored green to count) drew 2,101 pixels under the old rule and 2,061 under the new one. The 40 gone are where c9556332 stands in front.
+- **Tests.**
+  - `tests/js/test_hoverpick.mjs`: +1 case, which fails on the old code.
+  - `tools/check_renderer.py --only throughown` (new, 9 checks): a skeleton, and an error map's rims as dots and as lines, behind their own sheet and behind another cell's quad. 3 fail on the old code.
+  - `--only edgeon`'s one-pass check now puts the rings' own cell's surface under them; another cell's has them drawn twice.
+- The hover help of the four *Through the surface* boxes, and the user guide, say so.
+
 ## 2.115.0 — 2026-12-16
 
 ### A Motifs card: reciprocal pairs and triads among the loaded cells against random networks

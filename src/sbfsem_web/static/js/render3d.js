@@ -100,6 +100,13 @@ function setOpacity(material, opacity) {
  */
 const SOLID_ALPHA = 0.999;
 
+/**
+ * How much farther along the pointer's ray, microns, a cell's surface drawn alone may be than
+ * every solid surface drawn together, and still be the one under the pointer (`_readout`'s
+ * `owns`).  The same triangles drawn to the same pixel give the same depth, to the bit.
+ */
+const OWN_SURFACE_UM = 1e-3;
+
 /** The wash of a surface whose colors carry an opacity: its material, blended and writing no depth. */
 function washMaterial(source) {
   const wash = source.clone();
@@ -509,7 +516,10 @@ export class Renderer3D {
     this.camera = this.perspective;
     this.camera.up.copy(UP);
 
-    this.webgl = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    // A stencil buffer: a layer drawn through the surface goes through its own cell's only
+    // (`_syncOwnDepth`, before every draw of the scene, however it is asked for).
+    this.webgl = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, stencil: true });
+    this.scene.onBeforeRender = () => this._syncOwnDepth();
     this.webgl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     // Axis limits are global clipping planes; a cell's own Z range (setZHide)
     // is a pair of planes on that cell's materials, which needs this on.
@@ -1002,6 +1012,64 @@ export class Renderer3D {
     this.webgl.render(this.scene, this.camera);
     this.onFrame?.();
   };
+
+  /**
+   * Through the surface goes through the layer's own cell only (2.116.0; the user's report of
+   * 2026-12-16: c1178's skeleton, and its error map's rims, drawn over c9556332, which stood in
+   * front of it).  Each cell is a number in the stencil buffer for the frame, 1 to 255 by its
+   * place in the render layer (two may share one past 255).  Every part that writes depth
+   * writes its cell's number where it is nearest, and the IPL sheets and the vasculature write
+   * 0, so once the solid parts are drawn each pixel holds whose solid part is nearest.  A layer
+   * drawn through the surface is then drawn twice (`drawThroughRest`): ignoring depth where
+   * its own cell is nearest, and tested against depth everywhere else, so another cell's
+   * opaque surface in front of it hides it and its own never does.  A translucent surface
+   * writes no depth, so it hides nothing, as before.  With nothing solid of another cell's on
+   * show, a layer is drawn once, as it was before.  Called before every draw of the scene
+   * (`scene.onBeforeRender`); it walks what is on show and sets what the draw reads.
+   */
+  _syncOwnDepth() {
+    const ids = this._ownIds ??= new Map();
+    ids.clear();
+    const writers = new Set();
+    const through = [];
+    const visit = (root, id) => root.traverseVisible((object) => {
+      const material = object.material;
+      if (!material || Array.isArray(material)) return;
+      // A slice's faded copy goes through as the part it copies does (sliceGhosts).
+      const rule = object.userData.sliceGhost ? object.parent?.material : material;
+      if (id > 0 && rule?.userData?.throughOwn === true && rule.depthTest === false) {
+        through.push(object, id);
+      } else if (material.depthTest && material.depthWrite) {
+        stencilWriter(material, id);
+        writers.add(id);
+      } else {
+        stencilOff(material);
+      }
+    });
+    for (const layer of this.renderLayer.children) {
+      const key = layer.name;
+      let id = 0;
+      if (key) {
+        id = ids.get(key);
+        if (id === undefined) {
+          id = (ids.size % 255) + 1;
+          ids.set(key, id);
+        }
+      }
+      visit(layer, id);
+    }
+    if (this.contextGroup) visit(this.contextGroup, 0);
+    for (let i = 0; i < through.length; i += 2) {
+      const object = through[i];
+      const id = through[i + 1];
+      if (writers.size > (writers.has(id) ? 1 : 0)) {
+        stencilOwn(object.material, id);
+        if (object.onAfterRender !== drawThroughRest) object.onAfterRender = drawThroughRest;
+      } else {
+        stencilOff(object.material);
+      }
+    }
+  }
 
   // -- content ------------------------------------------------------------
   setMesh(key, mesh, {
@@ -1720,6 +1788,7 @@ export class Renderer3D {
         child.renderOrder = 2;
         if (child.material.depthTest === through) child.material.needsUpdate = true;
         child.material.depthTest = !through;
+        seeThroughOwn(child.material, through);
         return;
       }
       if (opacity !== undefined) setOpacity(child.material, opacity * dim);
@@ -2140,6 +2209,7 @@ export class Renderer3D {
       size, sizeAttenuation: false, vertexColors: true,
       transparent: true, depthTest: false, depthWrite: false,
     }));
+    seeThroughOwn(object.material, true);
     object.raycast = () => {};
     object.renderOrder = 4;
     object.name = key;
@@ -4131,7 +4201,11 @@ export class Renderer3D {
 
     // Opaque surfaces hide what is behind them; the first face each visible
     // mesh shows the ray also tells whether its wireframe is under the pointer.
+    // Whose surface is nearest (`blockKey`): what a cell draws through the surface is
+    // hidden by another cell's surface in front of it, never by its own (2.116.0), as
+    // it is drawn (`_syncOwnDepth`).
     let blockAt = Infinity;
+    let blockKey = null;
     const missed = [];      // context: surfaces no ray went through, for the pass a few pixels around the pointer
     for (const [key, object] of this.meshes) {
       if (!shown(object)) continue;
@@ -4146,8 +4220,10 @@ export class Renderer3D {
         if (context) missed.push({ key, solid });
         continue;
       }
-      if (solid.visible && !solid.material.transparent && solid.material.opacity >= 0.999) {
-        blockAt = Math.min(blockAt, along(hit.distance));
+      if (solid.visible && !solid.material.transparent && solid.material.opacity >= 0.999
+          && along(hit.distance) < blockAt) {
+        blockAt = along(hit.distance);
+        blockKey = key;
       }
       if (context && solid.visible) {
         out.push({
@@ -4281,7 +4357,8 @@ export class Renderer3D {
     if (readout) this._readoutCandidates(out, readout, { context, select });
 
     const slack = (d) => Math.max(0.05, d * 0.002);
-    const seen = out.filter((c) => c.named || c.through === true || c.depth <= blockAt + slack(blockAt));
+    const seen = out.filter((c) => c.named || (c.through === true && c.key === blockKey)
+      || c.depth <= blockAt + slack(blockAt));
     seen.sort((a, b) => (Number(!!b.named) - Number(!!a.named))
       || (Math.round(a.px) - Math.round(b.px)) || (a.depth - b.depth));
     // A stack of rings seen down Z can put dozens under one pixel.
@@ -4471,6 +4548,18 @@ export class Renderer3D {
     const cos = direction.dot(cam.getWorldDirection(new THREE.Vector3()));
     const along = (t) => (t - back) * cos;
     const deep = surface === null ? null : along(surface);
+    // Whether the surface under the pointer is the cell `key`'s (2.116.0: a ring drawn through
+    // the surface goes through its own cell's only): asked only of such a ring behind it, and
+    // answered by that cell's surface alone, drawn again under the pointer, being as near.
+    const owned = new Map();
+    const owns = (key) => {
+      if (!owned.has(key)) {
+        const own = solids.get(key);
+        const t = own && solids.size > 1 ? this._surfaceDepth(clientX, clientY, [own]) : null;
+        owned.set(key, !!own && (solids.size === 1 || (t !== null && t <= surface + OWN_SURFACE_UM)));
+      }
+      return owned.get(key);
+    };
     const chosen = this.look === 'render' ? this._chosenUnder(clientX, clientY) : null;
     if (chosen) {
       const { item } = chosen;
@@ -4481,7 +4570,7 @@ export class Renderer3D {
       return { found: { cell, node, hit: true, px: 0, depth: chosen.depth, chosen: chosen.slot }, surface: deep };
     }
     const ring = this.look === 'render' && this.discs.size
-      ? ringUnder(this._ringCandidates([...this.discs], this._screenAt(clientX, clientY)), deep) : null;
+      ? ringUnder(this._ringCandidates([...this.discs], this._screenAt(clientX, clientY)), deep, owns) : null;
     const cell = ring && drawn.find((c) => c.key === ring.key);
     const node = cell?.nodes.find((n) => n.id === ring.locationId);
     if (node) return { found: { cell, node, hit: true, px: 0, depth: ring.depth }, surface: deep };
@@ -6013,7 +6102,9 @@ export class Renderer3D {
 }
 
 /**
- * Rings drawn through the surface ignore the depth buffer and render last.
+ * Rings drawn through the surface ignore the depth buffer and render last: through their own
+ * cell's surface only since 2.116.0 (`Renderer3D._syncOwnDepth`), as everything a cell draws
+ * through the surface (`seeThroughOwn`).
  *
  * "Last" is only true inside three.js's transparent pass: `renderOrder` sorts
  * within a pass, and every opaque material is drawn before every translucent
@@ -6044,15 +6135,88 @@ function applyDiscDepth(object, through) {
   // order decides which of two overlapping rings is kept, and a painted layer's
   // overlapping rings differ in color: both keep the two passes.
   material.forceSinglePass = through && !object.userData.painted;
+  seeThroughOwn(material, through);
   // The children are the rest of a layer too large for one draw call.
   object.traverse((child) => { child.renderOrder = through ? 3 : 0; });
 }
 
 /**
+ * Mark a material drawn with no depth test as a cell's layer drawn through the surface, which
+ * goes through its own cell's surface only (`Renderer3D._syncOwnDepth`).  A material with no
+ * depth test left unmarked (a chosen ring's highlight, the markers, the move arrows) is drawn
+ * over everything, as it always was.
+ */
+function seeThroughOwn(material, on) {
+  if (material) material.userData.throughOwn = !!on;
+}
+
+// The stencil settings `_syncOwnDepth` gives each material, every frame.  three.js turns the
+// stencil test on only for a material with `stencilWrite`, so a layer that reads the stencil
+// sets it too, with a write mask of 0.
+function stencilWriter(material, id) {
+  material.userData.ownPass = 0;
+  material.stencilWrite = true;
+  material.stencilWriteMask = 0xff;
+  material.stencilFunc = THREE.AlwaysStencilFunc;
+  material.stencilRef = id;
+  material.stencilFuncMask = 0xff;
+  material.stencilFail = THREE.KeepStencilOp;
+  material.stencilZFail = THREE.KeepStencilOp;
+  material.stencilZPass = THREE.ReplaceStencilOp;
+}
+
+function stencilOwn(material, id) {
+  material.userData.ownPass = id;
+  material.stencilWrite = true;
+  material.stencilWriteMask = 0;
+  material.stencilFunc = THREE.EqualStencilFunc;
+  material.stencilRef = id;
+  material.stencilFuncMask = 0xff;
+  material.stencilFail = THREE.KeepStencilOp;
+  material.stencilZFail = THREE.KeepStencilOp;
+  material.stencilZPass = THREE.KeepStencilOp;
+}
+
+function stencilOff(material) {
+  material.userData.ownPass = 0;
+  material.stencilWrite = false;
+}
+
+/**
+ * The second draw of a layer drawn through the surface (`onAfterRender`, so three.js has just
+ * drawn it where its own cell is nearest): the same object again where another cell, or no
+ * cell, is nearest, tested against depth.  The two draws cover different pixels, so nothing
+ * is blended twice.  A two-sided translucent material is drawn back faces first, as three.js
+ * draws it (`renderObject`).
+ */
+function drawThroughRest(renderer, scene, camera, geometry, material, group) {
+  if (!material?.userData?.ownPass || material.depthTest) return;
+  material.stencilFunc = THREE.NotEqualStencilFunc;
+  material.depthTest = true;
+  try {
+    if (material.transparent && material.side === THREE.DoubleSide && !material.forceSinglePass) {
+      material.side = THREE.BackSide;
+      material.needsUpdate = true;
+      renderer.renderBufferDirect(camera, scene, geometry, material, this, group);
+      material.side = THREE.FrontSide;
+      material.needsUpdate = true;
+      renderer.renderBufferDirect(camera, scene, geometry, material, this, group);
+      material.side = THREE.DoubleSide;
+    } else {
+      renderer.renderBufferDirect(camera, scene, geometry, material, this, group);
+    }
+  } finally {
+    material.stencilFunc = THREE.EqualStencilFunc;
+    material.depthTest = false;
+  }
+}
+
+/**
  * A skeleton drawn through the surface (its section's "Through the surface",
  * 2.58.0): no depth tested or written, in the transparent pass after the
- * surfaces, as the rings are (`applyDiscDepth`), so an opaque surface does not
- * hide it.  Tubes then show their front faces only: two-sided with no depth to
+ * surfaces, as the rings are (`applyDiscDepth`), so its own cell's opaque surface
+ * does not hide it; since 2.116.0 another cell's in front of it does
+ * (`Renderer3D._syncOwnDepth`).  Tubes then show their front faces only: two-sided with no depth to
  * sort by, the far side of a tube drawn after its near side would cover it.
  * Off, the skeleton is as it always was: depth tested, tubes two-sided.
  */
@@ -6071,6 +6235,7 @@ function applySkeletonDepth(object, through) {
     material.depthWrite = !through;
     material.transparent = transparent;
     material.side = side;
+    seeThroughOwn(material, through);
   });
 }
 
@@ -6189,6 +6354,7 @@ function rimDots(xyz, colors, { size, stroke, strokeColor }) {
     uniforms, vertexShader: RIM_DOT_VERTEX, fragmentShader: RIM_DOT_FRAGMENT,
     clipping: true, transparent: true, depthTest: false, depthWrite: false,
   });
+  seeThroughOwn(material, true);
   const object = new THREE.Points(geometry, material);
   object.renderOrder = 4;
   object.onBeforeRender = (renderer) => {
@@ -6230,6 +6396,7 @@ function rimLines(xyz, colors, ring, { size, stroke, strokeColor }) {
     object.userData.setWidth(width);
     object.material.depthTest = false;
     object.material.depthWrite = false;
+    seeThroughOwn(object.material, true);
     object.renderOrder = order;
     group.add(object);
     parts.push(object);

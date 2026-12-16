@@ -170,27 +170,32 @@ class Least {
 }
 
 /**
- * Whether a ring (`{ front, through }`, its disc's least depth along the view, and whether it is
- * drawn through the surface) lies behind a surface `surface` deep, out of sight.  A ring drawn
- * through the surface is drawn over it, so it is never behind it: until 2.101.0 it was, and where
- * another part of the cell lay in front of it along the view a click on the ring named that part
- * (c1178's Location 39428 at 15 and 30 um, Through the surface on: 39426, 6 um away).
+ * Whether a ring (`{ front, through, key }`, its disc's least depth along the view, whether it is
+ * drawn through the surface, and its cell) lies behind a surface `surface` deep, out of sight.  A
+ * ring drawn through the surface is drawn over its own cell's surface, so it is never behind
+ * that: until 2.101.0 it was, and where another part of the cell lay in front of it along the
+ * view a click on the ring named that part (c1178's Location 39428 at 15 and 30 um, Through the
+ * surface on: 39426, 6 um away).  Since 2.116.0 it goes through its own cell's surface only:
+ * `owns(key)`, when given, says whether the surface drawn under the pointer is the cell `key`'s,
+ * and a ring drawn through the surface behind another cell's is out of sight.  Asked only of a
+ * ring drawn through the surface that lies behind it.
  */
-export function behindSurface(ring, surface) {
-  return !ring.through && surface !== null && surface !== undefined && ring.front > surface + HIDDEN_BEHIND_UM;
+export function behindSurface(ring, surface, owns = null) {
+  if (surface === null || surface === undefined || !(ring.front > surface + HIDDEN_BEHIND_UM)) return false;
+  return !ring.through || (typeof owns === 'function' && !owns(ring.key));
 }
 
 /**
  * The drawn ring the pointer is plainly on, or null: of `rings` (`{ px, front, locationId,
  * key }`, the renderer's candidates, any order), the one within ON_RING_PX of the pointer
  * when no other is.  Rings behind the surface drawn under the pointer (`surface`, its depth
- * along the view, or null) are not there to be on.
+ * along the view, or null) are not there to be on; `owns` is `behindSurface`'s.
  */
-export function ringUnder(rings, surface = null) {
+export function ringUnder(rings, surface = null, owns = null) {
   let first = null;
   let second = null;
   for (const ring of rings || []) {
-    if (behindSurface(ring, surface)) continue;
+    if (behindSurface(ring, surface, owns)) continue;
     if (!first || ring.px < first.px) {
       second = first;
       first = ring;

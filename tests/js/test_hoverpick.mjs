@@ -255,6 +255,25 @@ test('a ring drawn through the surface is never behind it: what is drawn on top 
   assert.equal(ringUnder([{ ...clicked, through: false }], 6.13), null);
 });
 
+test('a ring drawn through the surface goes through its own cell\'s surface only (2.116.0)', () => {
+  // c1178's ring behind c9556332's soma, which stood in front of it (2026-12-16).
+  const back = { ...r(6, 0, 10 + HIDDEN_BEHIND_UM + 4), key: 'RC2/1178', through: true };
+  const asked = [];
+  const mine = (key) => { asked.push(key); return key === 'RC2/1178'; };
+  const theirs = (key) => { asked.push(key); return key === 'RC2/9556332'; };
+  assert.ok(!behindSurface(back, 10, mine), 'its own cell\'s surface in front: drawn over it');
+  assert.ok(behindSurface(back, 10, theirs), 'another cell\'s surface in front: out of sight');
+  assert.ok(!behindSurface(back, 10), 'with no owner to ask, as before 2.116.0');
+  assert.equal(ringUnder([back], 10, theirs), null);
+  assert.equal(ringUnder([back], 10, mine), back);
+  // Asked only of a ring drawn through the surface that lies behind it.
+  asked.length = 0;
+  behindSurface({ ...back, front: 11 }, 10, mine);
+  behindSurface({ ...back, through: false }, 10, mine);
+  behindSurface(back, null, mine);
+  assert.deepEqual(asked, []);
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {
