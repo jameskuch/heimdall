@@ -406,6 +406,40 @@ await test('claim takes back a panel that is not a drawer, once, and front and t
   assert.deepEqual(keptOut(store).sort(), ['an-density', 'an-links', 'display', 'readout'], 'the ones still waiting are kept too');
 });
 
+await test('a panel popped out unlisted (Display & context) has no button on the status line; ⧉ again fronts it, ↩ says so', () => {
+  opened.length = 0;
+  const { windows, taskbar, store } = panels();
+  const node = element('div', pageDoc);
+  const home = element('div', pageDoc);
+  home.append(node);
+  const changes = [];
+  const open = () => windows.popOut({
+    id: 'display', title: 'Display & context · 3D render', node, listed: false, onChange: (out) => changes.push(out),
+  });
+  assert.equal(open(), true);
+  assert.deepEqual(changes, [true]);
+  assert.equal(taskbar.children.length, 0, 'nothing on the status line');
+  assert.deepEqual(keptOut(store), ['display'], 'kept for a reload all the same');
+  const focused = opened[0].focused;
+  // ⧉ pressed again: the same window to the front and focused, no second one.
+  assert.equal(open(), true);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].focused, focused + 1);
+  assert.deepEqual(changes, [true], 'no second change');
+  // Back to the page (its window's ↩, or the window closed): the change says it is in.
+  windows.back('display');
+  assert.deepEqual(changes, [true, false]);
+  assert.equal(opened[0].closed, true);
+  assert.equal(node.parentNode, home);
+  assert.equal(taskbar.children.length, 0);
+  // The readout and the marker table, whose ⧉ go into the window with them, keep theirs.
+  const readout = element('div', pageDoc);
+  element('div', pageDoc).append(readout);
+  windows.popOut({ id: 'readout', title: 'Readout · 3D render', node: readout });
+  assert.equal(taskbar.children[0].dataset.panel, 'readout');
+  windows.back('readout');
+});
+
 await test('windowlookup finds an element in a panel\'s window after the page', async () => {
   opened.length = 0;
   const { byId } = await import(pathToFileURL(path.join(jsDir, 'windowlookup.js')).href);

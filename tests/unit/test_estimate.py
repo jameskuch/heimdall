@@ -425,6 +425,37 @@ def test_a_viking_cell_and_a_refused_raster_keep_the_gates_price(service, monkey
     assert gate() == refused
 
 
+def test_an_averaged_raster_over_the_limit_is_priced_at_the_limit(service, monkeypatch):
+    """2.162.0: the gate counts the annotations as traced and the build counts them
+    averaged, which may be under the limit when they are over it.  webKnossos c5163688 at
+    0.08 um with Smooth outlines 0.25 um was 300.3 M voxels at the gate and 299.9 M in the
+    build: priced 255 MB, it made 10.8 million triangles (4.4 GB).  Without averaging the
+    two counts are one, and a raster over the limit is refused: it weighs its start."""
+    from sbfsem.service import facade
+
+    counted: list[float] = []
+    count = facade.curve_grid_voxels
+
+    def counting(*args, **kwargs):
+        counted.append(count(*args, **kwargs))
+        return counted[-1]
+
+    monkeypatch.setattr(facade, "curve_grid_voxels", counting)
+
+    def gate(averaging):
+        return service.estimate_peak_mb(CELL, SOURCE, method="closedcurve", pixel_size_um=0.02,
+                                        curve_averaging=averaging)
+
+    averaged, plain = gate(True), gate(False)
+    assert counted and counted[-1] > 1
+    # One voxel under the count: the build may still fit, once averaged.
+    monkeypatch.setattr(facade, "CURVE_MAX_VOXELS", int(counted[-1]) - 1)
+    assert gate(True) == pytest.approx(averaged, rel=1e-4)
+    assert gate(False) < plain, "not averaged, it is refused and weighs its start"
+    monkeypatch.setattr(facade, "CURVE_MAX_VOXELS", 1)
+    assert gate(True) < averaged, "at the limit, not at the count"
+
+
 def test_other_methods_get_only_the_build_gates_memory(service):
     answer = _estimate(service, 0.05, method="cylinder")
     assert answer["applies"] is False

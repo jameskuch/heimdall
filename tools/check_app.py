@@ -5577,20 +5577,26 @@ def panelcards(c: Chrome, r: Report, ctx):
     _dismiss_offer(c)
     key = load(c, ctx.cell)
 
-    # Display & context: ⧉ in the toolbar, its controls working from the window.
+    # Display & context: ⧉ in the toolbar, its controls working from the window.  Since
+    # 2.161.0 the ⧉ stays outlined while it is out, as the render options' does, and the
+    # status line has no button for it.
     disp = PANEL_WIN % 'display'
     real_click(c, "document.getElementById('pop-display')")
-    out = c.wait_for("!document.getElementById('opt-invert') && !!document.querySelector('#taskbar [data-panel=\"display\"]')", 15)
+    out = c.wait_for("!document.getElementById('opt-invert') && document.getElementById('pop-display').classList.contains('open')", 15)
     # Its style sheet comes a moment after its content: until then the panel is as `hidden` leaves it.
     c.wait_for(f"""(() => {{ const w = {disp}; const p = w.document.getElementById('panel-display');
         return !!p && w.getComputedStyle(p).display === 'flex'; }})()""", 15)
     inside = js(c, f"""(() => {{ const w = {disp}; const p = w.document.getElementById('panel-display');
         return {{ head: w.document.querySelector('.panel-window-head h2')?.textContent,
                  shown: !!p && p.getClientRects().length > 0 && w.getComputedStyle(p).display !== 'none',
-                 pressed: document.getElementById('pop-display').getAttribute('aria-pressed') }}; }})()""")
-    r.check('⧉ beside Display & context moves the panel into a window of its own, shown there',
+                 pressed: document.getElementById('pop-display').getAttribute('aria-pressed'),
+                 border: getComputedStyle(document.getElementById('pop-display')).borderTopColor,
+                 color: getComputedStyle(document.getElementById('pop-display')).color,
+                 listed: !!document.querySelector('#taskbar [data-panel="display"]') }}; }})()""")
+    r.check('⧉ beside Display & context moves the panel into a window of its own, shown there; '
+            '⧉ stays outlined and the status line has no button for it',
             bool(out) and inside['head'] == 'Display & context · 3D render' and inside['shown']
-            and inside['pressed'] == 'true', inside)
+            and inside['pressed'] == 'true' and inside['border'] == inside['color'] and not inside['listed'], inside)
     js(c, f"{disp}.document.getElementById('opt-invert').click()")
     inverted = c.wait_for(f'{R}.inverted === true', 5)
     js(c, f"{disp}.document.getElementById('opt-invert').click()")
@@ -5600,14 +5606,34 @@ def panelcards(c: Chrome, r: Report, ctx):
     found = js(c, """(async () => { const m = await import('/static/js/windowlookup.js');
         const b = m.byId('grad-delete'); return !!b && b.ownerDocument !== document; })()""", wait=True)
     r.check("the page's modules find Display & context's controls in its window", found)
+    # Each brings the window to the front (its `focus`, counted here) and leaves the panel in it.
+    js(c, f"""(() => {{ const w = {disp}; w.__fronted = 0; const f = w.focus.bind(w);
+        w.focus = () => {{ w.__fronted += 1; f(); }}; }})()""")
     js(c, "document.getElementById('toggle-display').click()")
     c.settle(1)
     r.check('Display & context in the toolbar leaves it in its window (it brings the window to the front)',
-            js(c, f"!document.getElementById('panel-display') && !{disp}.closed"))
-    real_click(c, "document.querySelector('#taskbar [data-panel=\"display\"] .taskbar-back')")
+            js(c, f"!document.getElementById('panel-display') && !{disp}.closed && {disp}.__fronted === 1"),
+            js(c, f"{disp}.__fronted"))
+    real_click(c, "document.getElementById('pop-display')")
+    c.settle(1)
+    again = js(c, f"""(() => {{ const w = {disp}; return {{ fronted: w.__fronted,
+        windows: !!w.document.getElementById('panel-display') && !document.getElementById('panel-display'),
+        lit: document.getElementById('pop-display').classList.contains('open') }}; }})()""")
+    r.check('⧉ pressed again brings its window to the front and gives it the focus, and stays outlined',
+            again['fronted'] == 2 and again['windows'] and again['lit'], again)
+    js(c, f"{disp}.document.querySelector('.panel-window-back').click()")
     home = c.wait_for("!!document.querySelector('#view-render .tool-panels > #panel-display')", 10)
-    r.check('↩ along the bottom puts it back in its place, closed as it was',
-            bool(home) and js(c, "document.getElementById('panel-display').hidden"))
+    r.check('↩ Back to the page in its window puts it back in its place, closed as it was, and ⧉ is plain again',
+            bool(home) and js(c, "document.getElementById('panel-display').hidden")
+            and js(c, "!document.getElementById('pop-display').classList.contains('open')"
+                      " && document.getElementById('pop-display').getAttribute('aria-pressed') === 'false'"))
+    # Closed by its own ✕: back in the page too, ⧉ plain.
+    real_click(c, "document.getElementById('pop-display')")
+    c.wait_for(f"!document.getElementById('panel-display') && !!{disp}.document.getElementById('panel-display')", 15)
+    js(c, f"{disp}.close()")
+    shut = c.wait_for("!!document.querySelector('#view-render .tool-panels > #panel-display')"
+                      " && !document.getElementById('pop-display').classList.contains('open')", 10)
+    r.check('closing its window puts it back too, and ⧉ is plain again', bool(shut))
 
     # The readout: it follows the pointer in its window.
     real_click(c, "document.getElementById('pick-pop')")
@@ -5718,7 +5744,8 @@ def panelcards(c: Chrome, r: Report, ctx):
             js(a, "document.getElementById('restore-yes').click()")
         again = a.wait_for(f"""(() => {{ const n = {win}.document.querySelector('.card[data-card="an-morphology"]');
             return !!n && n.dataset.title.includes('c{ctx.cell}') && n.querySelectorAll('tr').length >= 5
-              && document.querySelectorAll('#taskbar [data-panel]').length === 2; }})()""", 120)
+              && document.querySelectorAll('#taskbar [data-panel]').length === 1
+              && document.getElementById('pop-display').classList.contains('open'); }})()""", 120)
         r.check('after a reload both windows are taken back, the card\'s with a note while no cell is loaded',
                 bool(waiting) and 'the card is made for the cell' in note, note)
         r.check('and once the cells are restored the card is made for the cell in its window', bool(again),

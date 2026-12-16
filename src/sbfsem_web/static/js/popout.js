@@ -27,6 +27,10 @@
 // card's place in the page while it is out, and `claim` for the reload).  A card made
 // again for another cell takes the place of the one in the window (`swap`).  Modules
 // whose controls may be in a window find them through windowlookup.js, which asks here.
+//
+// Since 2.161.0 (the user's request) Display & context has no button on the status line
+// (`listed: false`): its ⧉ in the toolbar stays outlined while it is out and brings its
+// window to the front, as the render options' ⧉ does, and they never had one there.
 
 import { bindHelp, hideHelp } from './helphover.js';
 import { storedGeometry, windowFeatures, windowGeometry } from './renderdock.js';
@@ -191,9 +195,11 @@ export class PanelWindows {
    * in the page while it is out; without one the place stays empty, as a drawer's body's.
    * A node with no place in the page (a note) is let go when its window closes.
    * `onMount()` once it is in the window (the page's `[hidden]` is !important, so a panel
-   * hidden in the page is shown there by this).
+   * hidden in the page is shown there by this).  `listed`: whether it has a button on the
+   * status line while it is out; a panel whose own ⧉ stays in the page and says it is out
+   * (Display & context's) has none.
    */
-  popOut({ id, title, node, onChange = () => {}, restoring = false, standIn = null, onMount = null }) {
+  popOut({ id, title, node, onChange = () => {}, restoring = false, standIn = null, onMount = null, listed = true }) {
     const had = this.out.get(id);
     if (had) { had.win.focus(); return true; }
     const kept = storedGeometry(read(PANEL_GEOMETRY_KEY + id));
@@ -224,7 +230,7 @@ export class PanelWindows {
     this.remember();
     const started = Date.now();
     entry.timer = setInterval(() => this.check(id, started), 100);
-    entry.button = this.button(id, title);
+    entry.button = listed ? this.button(id, title) : null;
     onChange(true);
     if (!restoring) win.focus();
     return true;

@@ -2138,8 +2138,8 @@ table.files-table tr.empty:hover { background: none; }
 .quick-render .panel-toggle:hover, .quick-render .panel-toggle.open,
 .quick-display .panel-toggle:hover, .quick-display .panel-toggle.open { position: relative; z-index: 1; }
 .quick-render .pop-toggle, .quick-display .pop-toggle { padding-left: 6px; padding-right: 6px; }
-/* Display & context in a window of its own (2.110.0): its toolbar button brings the window to the front. */
-.quick-display .pop-toggle[aria-pressed="true"] { color: var(--accent); }
+/* Either ⧉ is outlined (.open) while its panel is in a window of its own, and brings that
+   window to the front (renderdock.js markWindowButton; Display & context's since 2.161.0). */
 .quick-render select {
   border-radius: 0 6px 6px 0; font-size: 12px; padding: 5px 6px;
   max-width: 168px;

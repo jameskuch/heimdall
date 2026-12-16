@@ -13,7 +13,7 @@ Typical use::
 
 from __future__ import annotations
 
-__version__ = "2.160.0"
+__version__ = "2.162.0"
 
 from .core.structure import Neuron, Structure
 from .core.transforms import Transforms, viking2micron

@@ -122,6 +122,19 @@ export function markToggle(button, open) {
   if (caret) caret.textContent = open ? '▾' : '▸';
 }
 
+/**
+ * A toolbar ⧉ (the render options', Display & context's): outlined in the accent and pressed
+ * while its panel is in a window of its own, when a click brings that window to the front;
+ * plain once the window has closed, when a click opens one.  `open` and `front`: its title,
+ * and what a screen reader names it, out of the window and in it.
+ */
+export function markWindowButton(button, out, { open, front }) {
+  button.classList.toggle('open', out);
+  button.setAttribute('aria-pressed', String(out));
+  button.title = out ? front : open;
+  button.setAttribute('aria-label', button.title);
+}
+
 const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, value) => {
   try {
@@ -395,11 +408,9 @@ export class RenderDock {
       : (this.popped ? 'Bring the render options back from their window, beside the cell list'
         : 'Show the render options beside the cell list');
     // ⧉ is lit while the window is open.
-    this.windowButton.classList.toggle('open', this.popped);
-    this.windowButton.setAttribute('aria-pressed', String(this.popped));
-    this.windowButton.title = this.popped
-      ? 'The render options are in their own window: bring it to the front' : IN_WINDOW;
-    this.windowButton.setAttribute('aria-label', this.windowButton.title);
+    markWindowButton(this.windowButton, this.popped, {
+      open: IN_WINDOW, front: 'The render options are in their own window: bring it to the front',
+    });
     this.popButton.textContent = this.popped ? '⇤' : '⧉';
     this.popButton.title = this.popped
       ? 'Put the render options back in the page, beside the cell list' : IN_WINDOW;

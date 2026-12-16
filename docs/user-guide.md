@@ -19,7 +19,8 @@ through it but on its buttons. While the page has nothing to say (*ready*) it is
 - Next, a button for each panel moved into a window of its own: a click brings that window
   to the front, and the **↩** beside it puts the panel back where it was. Closing the window
   puts it back too. They come before the message (since 2.127.0), so a new message never
-  moves them.
+  moves them. The render options and Display & context have none: their **⧉** in the
+  toolbar stays outlined while they are out, and brings their window to the front.
 - The **status line** says what the page is doing and what it last did. It is one line;
   hover it for the whole message. A long message gives way to the buttons before it, and ▾
   and the buttons stay where they are while it changes.
@@ -52,8 +53,11 @@ Since 2.110.0 the **Analyses cards** and the 3D render's own panels move out too
   tab is shown, as the window is on screen. Only the cards in windows are filled then; the
   rest are filled when the Analyses tab is shown. With no cell loaded, or a card that needs
   more (Loaded cells needs two), the window says why and waits.
-- **Display & context**: ⧉ beside its button in the toolbar. While it is out, its button
-  brings the window to the front. ↩ puts it back closed, or open if it was.
+- **Display & context**: ⧉ beside its button in the toolbar. While it is out, that ⧉ stays
+  outlined, as the render options' does, and a click on it or on Display & context brings the
+  window to the front and gives it the focus. It has no button on the status line (since
+  2.161.0). **↩ Back to the page** in the window, or closing the window, puts it back closed,
+  or open if it was, and the ⧉ is plain again.
 - **The readout**: ⧉ at the end of the readout line. In its window it still names the
   annotation nearest the pointer as you move over the view, with its Viking place and
   Location ID to copy (a right click types one, as over the view).
@@ -519,8 +523,9 @@ they were docked at the bottom of the left column, under the cell list, from 2.5
 to 2.60.0). They are as tall as their options, up to the top of the view, and the
 steps scroll between the header and the foot. **⧉** in the toolbar or in their
 header opens them in a window of their own, which you can put beside the render or
-on another screen; **⇤** in that window, or Render options in the toolbar, brings
-them back beside the cell list. Closing the window puts them away. The page and the
+on another screen. While they are there the toolbar's ⧉ stays outlined, and a click
+on it brings the window to the front and gives it the focus. **⇤** in that window, or
+Render options in the toolbar, brings them back beside the cell list. Closing the window puts them away. The page and the
 window share one set of controls: a setting typed in the window is the page's, Apply
 in the window rebuilds in the page, and the hover help with its movies shows in the
 window too. **✕** puts them away; Render options brings them back. Whether they are

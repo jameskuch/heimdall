@@ -261,6 +261,16 @@ def popped(c: Chrome, r: Report, ctx) -> None:
         r.check('the toolbar\'s ⧉ is lit and says the options are in their own window; Render options shows ▸',
                 state['window'] and 'own window' in js(c, "document.getElementById('pop-render').title")
                 and state['renderButton'] == SHUT, state)
+        # ⧉ again while they are out: their window to the front and focused, not a second one.
+        js(c, f"""(() => {{ const w = {WINDOW}; w.__fronted = 0; const f = w.focus.bind(w);
+            w.focus = () => {{ w.__fronted += 1; f(); }}; }})()""")
+        x, y, *_ = c.center('#pop-render')
+        c.click(x, y)
+        time.sleep(0.3)
+        again = js(c, f"""(() => {{ const w = {WINDOW}; return {{ fronted: w.__fronted,
+            here: !!w.document.getElementById('panel-render'), lit: document.getElementById('pop-render').classList.contains('open') }}; }})()""")
+        r.check('⧉ pressed again brings their window to the front and gives it the focus, and stays lit',
+                again['fronted'] == 1 and again['here'] and again['lit'], again)
         # Display & context opens in the page, and the window stays.
         x, y, *_ = c.center('#toggle-display')
         c.click(x, y)
@@ -354,10 +364,10 @@ def popped(c: Chrome, r: Report, ctx) -> None:
     c.click(x, y)
     c.wait_for("document.getElementById('panel-render') === null", 10)
     js(c, f'{WINDOW}.close()')
-    r.check('closing the window puts the options away',
+    r.check('closing the window puts the options away, and ⧉ is no longer lit',
             c.wait_for("!!document.getElementById('panel-render') && "
                        "document.getElementById('panel-render').hidden", 4)
-            and js(c, TOGGLES)['renderButton'] == SHUT, js(c, TOGGLES))
+            and js(c, TOGGLES)['renderButton'] == SHUT and not js(c, TOGGLES)['window'], js(c, TOGGLES))
     x, y, *_ = c.center('#toggle-render')
     c.click(x, y)
     r.check('…Render options opens them again, and the controls still work there',

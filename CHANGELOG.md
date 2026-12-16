@@ -94,6 +94,27 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.162.0 — 2026-12-16
+
+### The build queue no longer prices an averaged build at the raster's limit as nothing
+
+- **Production's queue let a 4.4 GB build in at a weight of 255 MB.** webKnossos c5163688 at Outline detail 0.08 µm with Smooth outlines 0.25 µm built 10,765,600 triangles in 122.4 s. The queue prices a Closed curve build from its raster's voxels, counted from the annotations as traced: 300.3 M, just over the 300 M limit. It priced such a raster at nothing, because the build refuses it before allocating anything. But the build counts the annotations averaged, as it draws them: 299.9 M, just under, so it ran. A build priced that low can start beside another large one, and together they can pass the server's memory.
+- With Smooth outlines or Smooth discs on, a raster counted over the limit is now priced at the limit (`facade.estimate_peak_mb`). c5163688 at 0.08 µm is priced 5,165 MB once its estimate knows its surface (2.107.1), as at 0.081 µm (5,108 MB on production). A build the limit does refuse holds that weight only until it refuses: 3 s at 0.05 µm, 32 s at 0.078 µm, most of it before rasterizing. Without averaging the two counts are the same, and a raster over the limit still weighs only its start.
+- `tests/unit/test_estimate.py`: +1 test. A raster one voxel over the limit, averaged, keeps its price; not averaged, it weighs its start. On the old pricing it fails with 255 MB, production's weight.
+- Not changed: the estimate still counts the outlines as traced, so at 0.08 µm it reports c5163688 over the limit (300.3 M) and the page refits to 0.081 µm, though the build would fit by 0.1 M.
+
+## 2.161.0 — 2026-12-16
+
+### Display & context's ⧉ works as the render options' does
+
+Your request of 2026-12-16. Display & context in a window of its own put a *⧉ Display & context · 3D render* button with ↩ on the status line at the top of the view, and the render options in theirs put nothing there, so the line said one panel was out and not the other.
+
+- **No button on the status line for Display & context.** The readout and the marker table keep theirs: their ⧉ goes into the window with them, so the status line is the way back to them. The Analyses cards and the drawers keep theirs too.
+- **⧉ beside Display & context stays outlined** in the accent while the panel is in its window, as the render options' ⧉ is, and says so in its hover. It is plain again as soon as the panel is back in the page, by **↩ Back to the page** in the window or by closing the window.
+- **⧉ pressed while the panel is out** brings its window to the front and gives it the focus, for either panel. Pressed while it is in the page, it opens the window, as before.
+- **Fixed:** Display & context in the toolbar did nothing while the panel was in its window, though the guide said it brought the window to the front (since 2.110.0). The page found the panel shown in the window and asked to close it, and the window only came forward when asked to open. Now it brings the window to the front.
+- Both ⧉ are drawn by one function (`renderdock.js` `markWindowButton`); `popout.js` `popOut` takes `listed: false` for a panel with no button on the status line. Tests: `tests/js/test_popout.mjs` and `test_renderdock.mjs` (+2). Browser checks: `tools/check_app.py --only panelcards` (⧉ outlined, nothing on the status line, Display & context and ⧉ again each front the window, ↩ Back to the page and the window's ✕ each clear the outline, and a reload keeps it) and `tools/check_renderdock.py` (⧉ again fronts the render options' window; closing it clears the outline).
+
 ## 2.160.0 — 2026-12-16
 
 ### A chosen ring over an opaque surface: solid in front, dashed behind

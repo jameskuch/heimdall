@@ -152,6 +152,21 @@ test('markToggle is Display & context\'s look: ▾ and lit while open, ▸ other
   assert.equal(plain.getAttribute('aria-expanded'), 'true');
 });
 
+test('markWindowButton is either ⧉\'s look: outlined and pressed while out, titled for what a click does', () => {
+  const button = element();
+  const titles = { open: 'Open it in a window', front: 'In its window: bring it to the front' };
+  dock.markWindowButton(button, true, titles);
+  assert.equal(button.classList.contains('open'), true);
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  assert.equal(button.title, titles.front);
+  assert.equal(button.getAttribute('aria-label'), titles.front);
+  dock.markWindowButton(button, false, titles);
+  assert.equal(button.classList.contains('open'), false);
+  assert.equal(button.getAttribute('aria-pressed'), 'false');
+  assert.equal(button.title, titles.open);
+  assert.equal(button.getAttribute('aria-label'), titles.open);
+});
+
 test('Render options opens them beside the list and puts Display & context away; a second click puts them away', () => {
   const { panel, toggle, calls } = setup();
   toggle.click();

@@ -37,7 +37,7 @@ import {
   SPEED_TIERS, speedTierRender, speedTierEntries, speedTierPixel,
   setSpeedTable, speedKindOf, speedKindLabel, commonSpeedKind, speedTierMatch, speedTierForCell,
 } from './renderpanel.js';
-import { RenderDock, markToggle } from './renderdock.js';
+import { RenderDock, markToggle, markWindowButton } from './renderdock.js';
 import {
   TECH_KNOBS, loadTechDefaults, storeTechDefaults, techKey, techniqueDefaults,
   curvePixelFor, CURVE_METHODS, curvePixelSeed, estimateBuildSeconds,
@@ -10411,6 +10411,10 @@ function applyPanelTechnique() {
 // 2.60.0 the render options were docked under the cell list.  The render options'
 // own toggle is renderdock.js's, through the same markToggle.
 function togglePanel(buttonId, panelId) {
+  // In a window of its own, Display & context's button brings the window to the front.  The
+  // panel is found there, shown, so asking setPanelOpen to toggle it asked to close it, and
+  // the window stayed behind (until 2.161.0).
+  if (panelId === 'panel-display' && panelWindows?.front('display')) return;
   setPanelOpen(buttonId, panelId, $(panelId).hidden);
 }
 
@@ -10437,6 +10441,15 @@ function setPanelOpen(buttonId, panelId, open) {
 // marker table (⧉ on its line) move into windows as the drawers do (popout.js), and a
 // reload of the page takes each back into its window.  The readout follows the pointer
 // there, and the marker table lists the markers there; both keep the view's dark box.
+// The readout's and the marker table's ⧉ go into the window with them, so the status
+// line gives each a button while it is out.  Display & context's ⧉ stays in the toolbar:
+// since 2.161.0 it is outlined while the panel is out and brings the window to the front,
+// as the render options' ⧉ does, and the status line has no button for it.
+
+const DISPLAY_WINDOW = {
+  open: 'Open Display & context in a window of its own',
+  front: 'Display & context is in its own window: bring it to the front',
+};
 
 /** Display & context in a window of its own, or its window brought to the front. */
 function popDisplay(restoring = false) {
@@ -10444,11 +10457,11 @@ function popDisplay(restoring = false) {
   const panel = $('panel-display');
   const wasOpen = !panel.hidden;
   return panelWindows.popOut({
-    id: 'display', title: 'Display & context · 3D render', node: panel, restoring,
+    id: 'display', title: 'Display & context · 3D render', node: panel, restoring, listed: false,
     // Shown in its window; closed in the page's slot until it is there.
     onMount: () => { panel.hidden = false; },
     onChange: (out) => {
-      $('pop-display').setAttribute('aria-pressed', String(out));
+      markWindowButton($('pop-display'), out, DISPLAY_WINDOW);
       panel.hidden = true;
       if (out) {
         markToggle($('toggle-display'), false);

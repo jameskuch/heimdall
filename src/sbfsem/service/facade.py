@@ -2524,9 +2524,16 @@ class SbfsemService:
             except (KeyError, ValueError, TypeError):
                 voxels = 0.0
             # Over the raster's limit the build refuses before allocating
-            # anything (and the page refits the pixel), so it costs nothing.
+            # anything (and the page refits the pixel), so it costs nothing,
+            # unless it averages the annotations first (2.162.0).  They are
+            # counted here as traced, and the build counts them averaged,
+            # which may be under the limit: webKnossos c5163688 at 0.08 um
+            # with Smooth outlines 0.25 um is 300.3 M voxels here and 299.9 M
+            # in the build, which made 10.8 million triangles (4.4 GB) under a
+            # price of 255 MB.  Such a raster is priced at the limit; one the
+            # build does refuse holds that only until it refuses.
             if voxels > CURVE_MAX_VOXELS:
-                voxels = 0.0
+                voxels = float(CURVE_MAX_VOXELS) if curve_averaging else 0.0
             if voxels or curves:
                 # The tiles, then the mesh: a surface over the raster's
                 # limit is refused before it is contoured.  Averaging the
