@@ -94,6 +94,16 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.150.0 — 2026-12-16
+
+### Face cap's hover movie under Screened Poisson shows what the build makes now
+
+2.137.0 priced a Screened Poisson build from each section's union instead of its outlines' perimeters (on Inferior c1178 4,132 µm² instead of 4,664), and a Face cap sets how fine the solve may be from that area. So the movie of Face cap under Screened Poisson, recorded before, showed two of its four frames at a detail the build no longer uses (ground rule 13).
+
+- **Recorded again** on c1178's traced wall (`tools/help_movies.py poisson_faces`). At caps of 50,000 and 200,000 the solve is 0.141 µm instead of 0.150, and the surfaces sit 0.153 and 0.107 µm from the annotations (0.157 and 0.109 before). At 1,000,000 and with no cap the solve is the automatic 0.078 µm as before, and the distances are unchanged (0.062 and 0.057 µm).
+- Its times are this Mac's on a busy day: 12.0, 11.5, 24.7 and 25.6 s, where the same two unchanged builds took 19.8 and 18.5 s when first recorded. Peak memory 1.85 GB.
+- No other movie changed: every other Screened Poisson movie is of c1178 or c774 with no cap, whose automatic detail 2.137.0 left as it was.
+
 ## 2.149.0 — 2026-12-16
 
 ### A hidden surface is not built until it is shown
