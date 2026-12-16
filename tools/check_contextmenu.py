@@ -1010,9 +1010,10 @@ def compare(c: Chrome, r: Report, ctx):
         r.check('and the cell is one thing there, not two: no list', m is not None and m['title'] == cell and m['heading'] is None,
                 m and (m['title'], m['heading'], m['rows']))
         close_menu(c)
-    # The pane's annotations overlay (one per pane, under a key of its own): a ring names its annotation,
-    # and a row of the list only says what the menu is about, since a pane has no selection.
-    js(c, "window.sbfsem.compare.setAnnotations(window.sbfsem.compare.panes[0], true); true")
+    # A layer's annotations (one overlay a layer since 2.66.0, `setLayerAnnotations`; per pane before):
+    # a ring names its annotation, and a row of the list only says what the menu is about, since a pane
+    # has no selection.
+    js(c, "window.sbfsem.compare.setLayerAnnotations(window.sbfsem.compare.panes[0].layers[0], true); true")
     ok = c.wait_for("window.sbfsem.compare.panes[0].renderer.discs.size > 0", 120)
     r.check('the pane draws the annotations', ok)
     if ok:
@@ -1040,7 +1041,7 @@ def compare(c: Chrome, r: Report, ctx):
                         js(c, 'window.sbfsem.renderer.selection === null && !window.sbfsem.renderer.markers.above'
                            ' && !window.sbfsem.renderer.markers.below'))
         close_menu(c)
-        js(c, "window.sbfsem.compare.setAnnotations(window.sbfsem.compare.panes[0], false); true")
+        js(c, "window.sbfsem.compare.setLayerAnnotations(window.sbfsem.compare.panes[0].layers[0], false); true")
 
     # A pane with nothing under the pointer opens nothing.
     left, top, width, height = js(c, """(() => { const r = window.sbfsem.compare.panes[0].renderer.webgl.domElement.getBoundingClientRect();

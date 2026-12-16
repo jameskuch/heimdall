@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The right-click check's Render compare section runs to its end again (2026-12-15)
+
+- `tools/check_contextmenu.py --only compare` stopped with an error two-thirds of the way through since 2.66.0, which made a pane's annotations a layer's: it still turned them on and off with `setAnnotations(pane, on)`, which became `setLayerAnnotations(layer, on)`. So the checks after it had not run since then: the pane draws the annotations, a right click on a ring names its annotation, the list names the cell once, a row there selects nothing in the main render, and empty space opens nothing. It now calls `setLayerAnnotations` on the pane's first layer: 15 of 15 on c1178, the app unchanged. No other check tool calls a Render compare method that is gone (`check_inspector.py`'s `setAnnotations` is the Section view's, still there).
+
 ### A browser check written for the old annotation defaults (2026-12-15)
 
 - `tools/check_app.py --only annodepth` held a Depth set by hand (one section, a typed 200 nm) to one draw pass, which only the old default *Through the surface* gives (`forceSinglePass` is set through the surface alone); since 2.87.0 the rings start depth tested and opaque, drawn in three.js's own passes, and 4 of its checks failed. They now ask for the same passes as the one-pixel default, as the check's own reason says ("a Depth set by hand costs what the default does"): 13 of 14 pass on c943 under the new defaults. `--only locate` 6 of 6.
