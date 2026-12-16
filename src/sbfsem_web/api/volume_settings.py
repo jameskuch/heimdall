@@ -13,8 +13,9 @@
     may change them; and the last changes, newest first.
 
 ``PUT /api/volumes/{source}/settings``
-    A Reviewer's on that volume, or a site admin's (``placement`` and ``flatten`` a site
-    admin's only, :data:`~sbfsem.service.volume_settings.ADMIN_KEYS`): ``{"changes": {"flip_z":
+    A Reviewer's on that volume, or a site admin's (``placement``, ``flatten`` and
+    ``flatten_grid`` a site admin's only, :data:`~sbfsem.service.volume_settings.ADMIN_KEYS`):
+    ``{"changes": {"flip_z":
     true, "note": "..."}}`` (``null`` puts the built-in value back).  Sent as
     ``application/json`` only, as the admin tools are, so a page elsewhere cannot
     press it for a signed-in reviewer.  Each change is kept for everyone and
@@ -175,6 +176,12 @@ def change_volume_settings(request: Request, source: str, body: Any = _BODY):
             status_code=403,
             detail=(f"Changing {volume.display_name}'s settings needs Review on it in Viking, or a "
                     f"site admin; {user or 'this account'} has neither"))
+    # A grid is checked against the flat sheets it moves, which the store does not know.
+    if changes.get("flatten_grid") is not None and getattr(volume, "has_boundary", False):
+        try:
+            svc.check_flatten_grid(volume.source, changes["flatten_grid"])
+        except (ValueError, FileNotFoundError) as exc:  # a FlatGridError, or no sheets to measure
+            raise HTTPException(status_code=400, detail=f"flatten_grid: {exc}") from exc
     session = getattr(request.state, "viking_session", None)
     try:
         entries = store.change(

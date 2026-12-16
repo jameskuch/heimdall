@@ -2229,6 +2229,48 @@ export class Renderer3D {
   removePoints(key) { this._dispose(this.points, key); }
 
   /**
+   * Where points of a layer's own frame land on screen: `xyz` flat (x, y, z, …, the frame of
+   * `key`'s points, lines, surface or context sheet, its volume's placement and Flip Z
+   * included), as `[clientX, clientY, depth]` each (depth −1 near to 1 far; outside that, off
+   * the view).  [] when `key` holds nothing.  Settings → Volume alignment finds the grid handle
+   * under the pointer with it, and how far a drag along the volume's Z moves on screen.
+   */
+  projectPoints(key, xyz) {
+    const object = this.points.get(key) || this.lines.get(key) || this.meshes.get(key) || this.context?.get(key);
+    if (!object || !xyz?.length) return [];
+    object.updateMatrixWorld(true);
+    const rect = this.webgl.domElement.getBoundingClientRect();
+    const v = new THREE.Vector3();
+    const out = [];
+    for (let k = 0; k + 2 < xyz.length; k += 3) {
+      v.set(xyz[k], xyz[k + 1], xyz[k + 2]).applyMatrix4(object.matrixWorld).project(this.camera);
+      out.push([rect.left + ((v.x + 1) / 2) * rect.width, rect.top + ((1 - v.y) / 2) * rect.height, v.z]);
+    }
+    return out;
+  }
+
+  /**
+   * A surface's or context sheet's vertices moved in place: `xyz` flat, as many numbers as it
+   * has (false otherwise, and nothing changes).  Its normals are made again; its faces, colors
+   * and look stay.  Volume alignment's grid preview moves a flattened volume's surfaces with
+   * it while a handle is dragged, far cheaper than `setMesh` building them again.
+   */
+  setPositions(key, xyz) {
+    const object = this.meshes.get(key) || this.context?.get(key);
+    const solid = object?.isMesh ? object : object?.children?.find((c) => c.userData.part === 'surface');
+    const geometry = solid?.geometry;
+    const attribute = geometry?.getAttribute('position');
+    if (!attribute || attribute.array.length !== xyz?.length) return false;
+    attribute.array.set(xyz);
+    attribute.needsUpdate = true;
+    geometry.computeVertexNormals();
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    this._reachDirty = true;
+    return true;
+  }
+
+  /**
    * An error map's rims (2.82.0, the Display panel's Rims): the rim points `xyz` (flat, the
    * key's frame) with `colors`, four numbers a point (linear light and an opacity), drawn
    * through the surface as `setPoints` draws them, as `style` says.  'dots': round dots `size`

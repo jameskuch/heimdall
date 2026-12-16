@@ -76,12 +76,13 @@ export function normalizeRender(options) {
  * IPL depth, which is when the server reads it; otherwise `options` itself, so
  * a surface that neither clips nor colors is the same request and cache entry
  * whichever the method.  `flatten`: the cell is drawn with its IPL laid flat
- * (`flatQuery`: false, or `'warp'`, `'tilt'`; true is warp).  Never stored on a
- * cell: none of them is one of its render options (the schema's `inRender: false`).
+ * (`flatQuery`: false, or `'warp'`, `'tilt'`; true is warp), moved by the grid
+ * `grid` names (`flatQuery`).  Never stored on a cell: none of them is one of its
+ * render options (the schema's `inRender: false`).
  */
-export function withIplMethod(options, method, flatten = false) {
+export function withIplMethod(options, method, flatten = false, grid = '') {
   const depth = drawsIplDepth(options) ? { ipl_method: method } : {};
-  if (flatten) return { ...options, ...depth, ...flatQuery(method, flatten) };
+  if (flatten) return { ...options, ...depth, ...flatQuery(method, flatten, grid) };
   return drawsIplDepth(options) ? { ...options, ...depth } : options;
 }
 
@@ -97,12 +98,16 @@ export function flattenWay(flatten) {
  * (`ipl_flatten_by`), and for a warp the page's depth `method`, which places
  * every point on the flattened axis (a tilt turns the volume and measures no
  * depth); `{}` when it is not, so an unflattened request is the one it always was.
+ * `grid` (the volume-alignment plan's stage 3): the token of the grid the volume's
+ * site admin put on its sheets (flatgrid.js `gridToken`), so a changed grid's
+ * surfaces are asked for again, or `'none'` for none drawn; '' names none, as before.
  */
-export function flatQuery(method, flatten) {
+export function flatQuery(method, flatten, grid = '') {
   if (!flatten) return {};
   const by = flattenWay(flatten);
-  return by === 'tilt' ? { ipl_flatten: true, ipl_flatten_by: 'tilt' }
-    : { ipl_flatten: true, ipl_method: method, ipl_flatten_by: 'warp' };
+  const named = grid ? { ipl_grid: grid } : {};
+  return by === 'tilt' ? { ipl_flatten: true, ipl_flatten_by: 'tilt', ...named }
+    : { ipl_flatten: true, ipl_method: method, ipl_flatten_by: 'warp', ...named };
 }
 
 /** Whether a render is cut or colored by IPL depth: Clip IPL set (0 included), or Color by strata. */

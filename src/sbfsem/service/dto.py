@@ -113,6 +113,11 @@ class VolumeInfoDTO(BaseModel):
     #: How far the plane fitted through the volume's IPL boundary markers is tilted
     #: from the XY plane, in degrees: what Tilt turns it by.  ``None`` without markers.
     ipl_tilt_deg: float | None = None
+    #: The grids a site admin put on the flattened IPL's sheets (the volume-alignment
+    #: plan's stage 3): ``{"tilt": grid, "warp": grid}``, each ``{nx, ny, x_um, y_um,
+    #: inl_um, gcl_um}`` (:mod:`sbfsem.core.flatgrid`); one is drawn only while the
+    #: volume is flattened the way ``flatten`` names.  ``None``: none.
+    flatten_grid: dict[str, Any] | None = None
 
 
 class VolumeFactsDTO(BaseModel):
@@ -455,6 +460,9 @@ class MeshDTO(BaseModel):
     ipl_flatten_by: str | None = None
     #: Under tilt, the angle the volume was turned by, in degrees.
     ipl_flatten_tilt_deg: float | None = None
+    #: The grid that moved the flattened surface's Z (the volume's ``flatten_grid`` for
+    #: the way it was laid flat), as ``"nx × ny"``; ``None`` when none did.
+    ipl_flatten_grid: str | None = None
 
 
 class DeviationDTO(BaseModel):

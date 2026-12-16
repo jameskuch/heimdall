@@ -1139,6 +1139,12 @@ export const api = {
 
   /** How thick a volume's IPL is, along the layers' normals and along Z, and where it thins. */
   iplThickness: (source) => getJSON(`/api/volumes/${source}/ipl-thickness`, 'IPL thickness…'),
+  /**
+   * Where the volume's IPL lies laid flat `by` a way ('tilt' or 'warp'): the X and Y its markers
+   * span in that frame, the flat sheets' Z (`inl_z_um` 0, `gcl_z_um`) and, under tilt, the angle.
+   * Settings → Volume alignment spreads a new grid's lattice over it.
+   */
+  flattenFrame: (source, by) => getJSON(`/api/volumes/${source}/flatten-frame${q({ by })}`, 'flattened IPL…'),
   /** What Viking says of a volume beyond /api/volumes: the scale a load uses, its damaged sections. */
   volumeFacts: (source) => getJSON(`/api/volumes/${source}/facts`),
   /** Each volume's defaults as they stand, which were changed and by whom, and what this account may change. */

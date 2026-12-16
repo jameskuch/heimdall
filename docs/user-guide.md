@@ -897,7 +897,10 @@ the tilts are Inferior Monkey 12.82°, Temporal 7.63°, Nasal 3.22°, RC2 0.45°
 from the INL plane*, and a tilted export's name ends `-ipl-tilt-<°>deg`. Flatten
 IPL is now kept per volume, as Flip Z is: a volume starts flattened where its admin
 chose a way, otherwise off, and what you set on a volume is kept for it in this
-browser, so switching volumes shows each one's own.
+browser, so switching volumes shows each one's own. Since 2.133.0 a site admin may also put a grid on a volume's
+flattened IPL, which moves its cells up or down where the markers lay it flat wrong (Volume
+alignment's *Grid*, below); the note names it, and the drawing alone changes: IPL depth is
+measured from the markers as before.
 
 **Mark damaged sections** (since 2.43.0) draws a thin magenta ring where each
 cell crosses a damaged section of its volume. A damaged section is one the
@@ -5998,7 +6001,7 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   cells names it: the SWC header's `# RETINA` line, the cell JSON's `retina`, the notes
   of every mesh and wireframe file, and the About sheet of every analysis workbook.
   The *Flatten* column (since 2.124.0) is read-only too, set in Volume alignment by a site
-  admin: *Tilt* with its angle, *Warp*, or — (warp, off until turned on).
+  admin: *Tilt* with its angle, *Warp*, or — (warp, off until turned on); *· grid 8 × 8* after it where a grid is set for that way (since 2.133.0).
 - **Volume alignment** (since 2.113.0; a site admin's) places each volume for everyone,
   Viking's and webKnossos's alike: what is saved here is where every person starts. On the
   left, a volume's nine degrees of freedom: *Move* (µm), *Turn* (°, about X, then Y, then
@@ -6021,6 +6024,19 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   Flatten IPL starts on for that volume and lays it flat that way. Two switches over the
   view: *IPL sheets* draws each volume's INL and GCL in its color, and *Flatten (preview)*
   draws each volume laid flat as its Flatten (the draft included) says, before it is saved.
+  **Grid** (since 2.133.0), under Flatten IPL: where the markers lay a volume's IPL flat
+  but not quite (sparse markers, a fold, a stretch they miss), a grid finishes the job. Choose a
+  size (4 × 4 to 20 × 20; *None* takes it away) and a lattice of points is spread over the
+  volume's markers, on both flat sheets. Turn on *Flatten (preview)* and *Grid handles*: the
+  INL's points are orange, the GCL's blue, and the view frames them. Click a point to choose it
+  (it turns white), and drag it up or down: it moves along the volume's own Z, and the volume's
+  cells and sheets move with it at once. Or type the chosen point's *INL µm* and *GCL µm*. A
+  cell between the sheets stretches with them; one beyond a sheet moves with that sheet. A grid
+  that would bring the sheets within a tenth of their flat distance is refused, naming the
+  point. A volume has one grid for Tilt and one for Warp, each drawn only while the volume is
+  laid flat that way. The grid is part of the draft, and *Save for everyone* keeps it: every
+  person's flattened view of the volume, its exports and sheets included, is drawn with it.
+  The drawing only: IPL depth and every statistic still come from the markers.
 - **Activity** (since 2.94.0; a site admin's, the names in `SBFSEM_ADMIN_USERS`) shows who
   is asking the server what, as it happens, asked every 2 s while it is open (*Pause* stops
   that, *Refresh* asks once). *People* has a line per person seen since the server started,

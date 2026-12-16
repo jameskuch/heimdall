@@ -23,7 +23,10 @@ const $ = byId;
 
 /** A context request's flattening as one string ('' for none): what a loaded sheet is kept by. */
 export function flatTag(flat) {
-  return flat && flat.ipl_flatten ? `flat:${flat.ipl_flatten_by ?? 'warp'}:${flat.ipl_method ?? ''}` : '';
+  if (!flat || !flat.ipl_flatten) return '';
+  // The grid the request names (the volume-alignment plan's stage 3), only when it names one.
+  const grid = flat.ipl_grid ? `:${flat.ipl_grid}` : '';
+  return `flat:${flat.ipl_flatten_by ?? 'warp'}:${flat.ipl_method ?? ''}${grid}`;
 }
 
 /**

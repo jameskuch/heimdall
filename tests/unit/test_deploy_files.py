@@ -106,6 +106,28 @@ def test_redeploy_runs_the_checks_ground_rule_4_names():
     assert re.search(r"if \[\[ ! -x \$VENV/python \]\]; then\n.*\n\s*exit 1", preflight)
 
 
+def test_redeploy_will_not_put_an_older_release_over_a_newer_one():
+    """2026-12-16: a deploy whose tests began before 2.132.0 shipped put 2.131.1 over it."""
+    spec = importlib.util.spec_from_file_location("release_guard", DEPLOY / "release_guard.py")
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    assert guard.server_is_newer('{"version": "2.132.0"}', "2.131.1") == "2.132.0"
+    assert guard.server_is_newer('{"version": "2.132.0"}', "2.131.10") == "2.132.0"   # numbers, not text
+    assert guard.server_is_newer('{"version": "2.131.1"}', "2.132.0") is None
+    assert guard.server_is_newer('{"version": "2.132.0"}', "2.132.0") is None          # a redeploy of the same release
+    assert guard.server_is_newer('{"version": "2.9.0"}', "2.10.0") is None
+    # A server that is down, or a first deploy, is no reason to refuse.
+    for reply in ("{}", "", "not json", '{"version": "dev"}', "[]"):
+        assert guard.server_is_newer(reply, "2.132.0") is None
+    assert guard.main(["release_guard.py", '{"version": "2.132.0"}', "2.131.1"]) == 3
+    assert guard.main(["release_guard.py", '{"version": "2.131.1"}', "2.132.0"]) == 0
+    # The script asks after its tests and the server's build, before the upload, unless told to roll back.
+    script = (DEPLOY / "redeploy.sh").read_text(encoding="utf-8")
+    asked = script.index("release_guard.py")
+    assert script.index("# --- 1. preflight") < script.index("BEFORE=$(") < asked < script.index('deploy/sync.sh" "$HOST"')
+    assert "--over-newer) OVER_NEWER=1" in script
+
+
 @pytest.mark.skipif(shutil.which("bash") is None, reason="no bash")
 @pytest.mark.parametrize("script", sorted(path.name for path in DEPLOY.glob("*.sh")))
 def test_the_deploy_scripts_parse(script):

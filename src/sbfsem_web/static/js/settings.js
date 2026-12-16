@@ -39,7 +39,8 @@ import { Drawer, makeDrawer } from './drawer.js';
 import { TIERS, TIER_LABELS, sizeText, tierText } from './layout.js';
 import { MODE_LABELS as CELL_LIST_LABELS } from './celllist.js';
 import { normalizePlacement, placementText } from './placement.js';
-import { AlignmentPanel } from './alignpanel.js';
+import { AlignmentPanel, gridText } from './alignpanel.js';
+import { readGrids } from './flatgrid.js';
 
 /**
  * Everything this site keeps in the browser, by what it is for.  `keys` are
@@ -1027,6 +1028,21 @@ export const VOLUME_EDITS = Object.freeze({
 
 const EDIT_BY_KEY = Object.fromEntries(Object.values(VOLUME_EDITS).map((e) => [e.key, e]));
 
+/** The settings with no column of their own, by the name the history gives them. */
+const OTHER_LABELS = Object.freeze({ flatten_grid: 'Flatten grid' });
+
+/** A setting's name as the card and its history give it. */
+export function settingLabel(key) {
+  return EDIT_BY_KEY[key]?.label || OTHER_LABELS[key] || key;
+}
+
+/** A volume's grids in words: `tilt 8 × 8, warp 4 × 4`, or (none). */
+export function gridsText(value) {
+  const grids = readGrids(value);
+  const ways = Object.keys(grids);
+  return ways.length ? ways.map((w) => `${w} ${gridText(grids[w])}`).join(', ') : '(none)';
+}
+
 // -- where a volume sits in the retina (2.117.0; the analysis plan's C3) ---------------
 /** The quadrants a volume may be given, as sbfsem/core/retina.py QUADRANTS. */
 export const RETINA_QUADRANTS = Object.freeze([
@@ -1092,6 +1108,7 @@ export function settingText(key, value) {
   if (key === 'note') return value ? `“${value}”` : '(none)';
   if (key === 'placement') return value ? placementText(normalizePlacement(value)) : 'its own frame';
   if (key === 'retina') return retinaText(value) || '(none)';
+  if (key === 'flatten_grid') return gridsText(value);
   return value == null ? '—' : String(value);
 }
 
@@ -1114,7 +1131,7 @@ export function historyRows(history, { volumeName = (s) => s } = {}) {
     who: entry.user || '—',
     right: entry.right || '',
     volume: volumeName(entry.volume),
-    setting: EDIT_BY_KEY[entry.key]?.label || entry.key,
+    setting: settingLabel(entry.key),
     from: settingText(entry.key, entry.old),
     to: settingText(entry.key, entry.new),
   }));
@@ -1166,13 +1183,19 @@ export function damagedCell(facts, { max = 30 } = {}) {
 export function flattenCell(v) {
   const deg = Number.isFinite(v?.ipl_tilt_deg) ? `${v.ipl_tilt_deg.toFixed(2)}°` : '';
   if (!v?.has_boundary) return { text: '—', title: 'No IPL boundary markers: nothing to lay flat' };
+  // The grid on its flattened IPL for the way it is laid flat (the volume-alignment plan's stage 3).
+  const grid = v.flatten ? readGrids(v.flatten_grid)[v.flatten] : null;
+  const gridded = grid ? ` · grid ${gridText(grid)}` : '';
+  const gridTitle = grid ? `; a ${gridText(grid)} grid on its sheets moves cells up or down where the markers `
+    + 'lay them wrong' : '';
   if (v.flatten === 'tilt') {
-    return { text: `Tilt ${deg}`.trim(), title: `Flatten IPL starts on for ${v.display_name}, turning it ${deg} `
-      + 'so its IPL’s fitted plane is level (rigid), as a site admin set it in Settings → Volume alignment' };
+    return { text: `Tilt ${deg}`.trim() + gridded, title: `Flatten IPL starts on for ${v.display_name}, turning it ${deg} `
+      + 'so its IPL’s fitted plane is level (rigid), as a site admin set it in Settings → Volume alignment'
+      + gridTitle };
   }
   if (v.flatten === 'warp') {
-    return { text: 'Warp', title: `Flatten IPL starts on for ${v.display_name}, warped so both boundaries are flat, `
-      + 'as a site admin set it in Settings → Volume alignment' };
+    return { text: `Warp${gridded}`, title: `Flatten IPL starts on for ${v.display_name}, warped so both boundaries `
+      + `are flat, as a site admin set it in Settings → Volume alignment${gridTitle}` };
   }
   return { text: '—', title: `Flatten IPL starts off for ${v.display_name} and warps when turned on`
     + `${deg ? `; its IPL is tilted ${deg}` : ''}` };
@@ -1304,6 +1327,13 @@ export function volumeRows(volumes, { facts = {}, ipl = {}, settings = null } = 
         const value = mine.values?.[edit.key];
         cell.edit = { ...edit, value, changed: Boolean(change), builtin: mine.builtin?.[edit.key],
           inert: mine.inert?.[edit.key] || '' };
+      }
+      // The Flatten column also shows the grid on the flattened IPL, which has no column of its own.
+      const grid = edit.key === 'flatten' ? mine?.changed?.flatten_grid : null;
+      if (grid) {
+        if (!change) cell.class = [cell.class, 'settings-changed'].filter(Boolean).join(' ');
+        const said = changedTitle('flatten_grid', grid, mine.builtin?.flatten_grid);
+        cell.title = cell.title ? `${cell.title}\nGrid: ${said}` : `Grid: ${said}`;
       }
     });
     row.editable = Boolean(mine?.editable);
@@ -2279,7 +2309,7 @@ export class SettingsPanel {
           ...(this.volumeSettings.history || [])];
       }
       await this.onVolumesChange?.(source, Object.keys(changes));
-      const said = (answer.changes || []).map((c) => `${EDIT_BY_KEY[c.key]?.label || c.key} `
+      const said = (answer.changes || []).map((c) => `${settingLabel(c.key)} `
         + `${settingText(c.key, c.new)} (was ${settingText(c.key, c.old)})`);
       this.volumeStatus.textContent = said.length
         ? `${name}: ${said.join(', ')}, for everyone.` : `${name}: nothing changed.`;

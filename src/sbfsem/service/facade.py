@@ -17,6 +17,7 @@ import copy
 import functools
 import hashlib
 import itertools
+import json
 import logging
 import math
 import multiprocessing
@@ -81,6 +82,7 @@ from ..analysis.stratification import (
 from ..core.external import ExternalVolume, NotFromViking, external_volumes
 from ..core.external import lookup as lookup_external
 from ..core.external import register as register_external
+from ..core.flatgrid import FlatGrid, FlatGridError, clean_grids, grid_for
 from ..core.frames import TYPECODE_DISC, is_outline
 from ..core.moves import ManualMove, moved_copy, moves_token, normalize_moves
 from ..core.structure import Neuron
@@ -1768,19 +1770,21 @@ class SbfsemService:
             retina=values.get("retina"),
             flatten=values.get("flatten"),
             ipl_tilt_deg=self.ipl_tilt_deg(volume),
+            flatten_grid=values.get("flatten_grid"),
         )
 
     def builtin_volume_settings(self, source) -> dict[str, Any]:
         """The defaults a volume has before anyone changes them: the volume table's
         Flip Z, its lab's (else the service's) section correction, the service's live
-        registration, no note, no placement (the identity: the volume's own frame), and no
-        way to flatten its IPL chosen (warp, off until a person turns it on)."""
+        registration, no note, no placement (the identity: the volume's own frame), no
+        way to flatten its IPL chosen (warp, off until a person turns it on) and no grid
+        on its flattened IPL."""
         volume = Volumes.from_str(source)
         if isinstance(volume, ExternalVolume):
             # Nothing of Viking's applies: its cells are where the source has them.
             return {"flip_z": volume.flip_z, "default_correction": "off",
                     "default_registration": False, "note": "", "placement": None, "retina": None,
-                    "flatten": None}
+                    "flatten": None, "flatten_grid": None}
         return {
             "flip_z": volume.flip_z,
             "default_correction": self.lab_corrections.get(volume.lab or "", self.correction_mode),
@@ -1789,6 +1793,7 @@ class SbfsemService:
             "placement": None,
             "retina": volume.retina.as_dict() if volume.retina is not None else None,
             "flatten": None,
+            "flatten_grid": None,
         }
 
     def retina_of(self, source) -> dict[str, Any] | None:
@@ -3165,12 +3170,13 @@ class SbfsemService:
         return CellPartsDTO(neuron_id=neuron_id, **found.to_dict())
 
     def skeleton(self, neuron_id: int, source, *, ipl_flatten: bool = False,
-                 ipl_method: str = "column", ipl_flatten_by: str = "volume") -> SkeletonDTO:
+                 ipl_method: str = "column", ipl_flatten_by: str = "volume",
+                 ipl_grid: str = "volume") -> SkeletonDTO:
         """Per-segment polylines, for a lightweight 3D view.
 
         ``ipl_flatten``: each point on the flattened IPL (:meth:`flatten_points`,
-        laid flat by ``ipl_flatten_by``), a segment broken where a point has no
-        depth and that point left out.
+        laid flat by ``ipl_flatten_by``, moved by the volume's grid unless ``ipl_grid``
+        is ``none``), a segment broken where a point has no depth and that point left out.
         """
         neuron = self.neuron(neuron_id, source)
         result = dendrite_segmentation(neuron)
@@ -3179,7 +3185,8 @@ class SbfsemService:
             way = self.flatten_way(neuron.source, ipl_flatten_by)
 
             def flatten(points):
-                return self.flatten_points(points, neuron.source, ipl_method=ipl_method, ipl_flatten_by=way)
+                return self.flatten_points(points, neuron.source, ipl_method=ipl_method, ipl_flatten_by=way,
+                                           ipl_grid=ipl_grid)
 
         segments: list[SegmentDTO] = []
         for row in result.table.itertuples():
@@ -3328,6 +3335,7 @@ class SbfsemService:
         ipl_method: str = "column",
         ipl_flatten: bool = False,
         ipl_flatten_by: str = "volume",
+        ipl_grid: str = "volume",
         pathway: str = "original",
         post_order: str = "smooth_first",
         voxel_detail: float = 1.0,
@@ -3373,7 +3381,7 @@ class SbfsemService:
         return self.render_buffers(
             neuron_id, source, neuron=neuron, clip_z=clip_z, clip_ipl=clip_ipl,
             keep_above=keep_above, color_by_strata=color_by_strata, ipl_method=ipl_method,
-            ipl_flatten=ipl_flatten, ipl_flatten_by=ipl_flatten_by, method=method,
+            ipl_flatten=ipl_flatten, ipl_flatten_by=ipl_flatten_by, ipl_grid=ipl_grid, method=method,
             smooth_iterations=smooth_iterations,
             reduce_fraction=reduce_fraction, pixel_size_um=pixel_size_um,
             pathway=pathway, post_order=post_order,
@@ -3407,6 +3415,7 @@ class SbfsemService:
         ipl_method: str = "column",
         ipl_flatten: bool = False,
         ipl_flatten_by: str = "volume",
+        ipl_grid: str = "volume",
         **options: Any,
     ) -> MeshBuffers:
         """:meth:`render_mesh`'s render as its arrays (:class:`MeshBuffers`): the
@@ -3443,7 +3452,8 @@ class SbfsemService:
                            if colored else mesh.vertex_data)
             mesh = Mesh(mesh.vertices, mesh.faces, vertex_data, meta)
         if ipl_flatten:
-            mesh = self.flatten(mesh, neuron.source, ipl_method=ipl_method, ipl_flatten_by=ipl_flatten_by)
+            mesh = self.flatten(mesh, neuron.source, ipl_method=ipl_method, ipl_flatten_by=ipl_flatten_by,
+                                ipl_grid=ipl_grid)
         return self.mesh_buffers(f"c{neuron.id}", mesh)
 
     def flat_thickness_um(self, source) -> float:
@@ -3491,49 +3501,147 @@ class SbfsemService:
         except (ValueError, FileNotFoundError):
             return None
 
+    #: What ``ipl_grid`` takes besides a token (the volume-alignment plan's stage 3):
+    #: ``volume``, the volume's grid for the way it is laid flat (:meth:`flat_grid`), and
+    #: ``none``, no grid (Settings → Volume alignment draws a draft itself).  Any other
+    #: value is a token the page names the volume's grid by (``g`` and eight hex digits,
+    #: ``flatgrid.js`` ``gridToken``), read as ``volume``: it keeps a changed grid's jobs
+    #: and cached surfaces apart from the last one's.
+    IPL_GRID = ("volume", "none")
+
+    def flat_grid(self, source, way: str, ipl_grid: str = "volume") -> FlatGrid | None:
+        """The grid that moves ``source``'s IPL laid flat by ``way``: its ``flatten_grid``
+        for that way, only while ``way`` is the volume's own Flatten IPL (a grid belongs
+        to the way a site admin chose); ``None`` for ``ipl_grid="none"``, without one, or
+        when its offsets are all 0."""
+        if ipl_grid == "none":
+            return None
+        values = self.volume_settings_in_force(source)
+        if values.get("flatten") != way:
+            return None
+        grid = grid_for(values.get("flatten_grid"), way)
+        return None if grid is None or grid.is_zero else grid
+
+    def flatten_token(self, source) -> str:
+        """A short name for how ``source`` is laid flat now: its ``flatten`` and its
+        ``flatten_grid`` as they stand.  The web layer keys a flattened mesh job by it, so a
+        surface finished before a site admin saved another way or grid is not handed out
+        for the next ten minutes as the same request."""
+        values = self.volume_settings_in_force(source)
+        text = json.dumps([values.get("flatten"), values.get("flatten_grid")], sort_keys=True)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+    def flat_gcl_z(self, source, way: str) -> float:
+        """Where the flat GCL sheet lies when ``source``'s IPL is laid flat by ``way``, µm
+        (the INL's lies at 0): warp's thickness (:meth:`flat_thickness_um`), tilt's GCL
+        plane (below 0 where the GCL is under the INL)."""
+        if flatten_by(way) == "tilt":
+            return float(self.ipl_tilt(source).gcl_z_um)
+        return self.flat_thickness_um(source)
+
+    def check_flatten_grid(self, source, value) -> None:
+        """Raise :class:`~sbfsem.core.flatgrid.FlatGridError` for a ``flatten_grid`` that
+        cannot be kept: one that does not read as grids, or whose moved sheets come too
+        close, or cross, at a control point (:meth:`~sbfsem.core.flatgrid.FlatGrid.check_gap`,
+        against :meth:`flat_gcl_z` for its way)."""
+        for way, raw in (clean_grids(value) or {}).items():
+            try:
+                FlatGrid.from_dict(raw).check_gap(self.flat_gcl_z(source, way))
+            except FlatGridError as exc:
+                raise FlatGridError(f"{way} grid: {exc}") from exc
+
+    def flatten_frame(self, source, way: str) -> dict[str, Any]:
+        """Where ``source``'s IPL lies laid flat by ``way`` (``GET .../flatten-frame``): the
+        X and Y its markers span in that frame, whole µm outward (where Settings → Volume
+        alignment spreads a new grid's lattice), the flat sheets' Z (the INL at 0, the
+        GCL at :meth:`flat_gcl_z`) and, under tilt, the angle.  Raises :class:`ValueError`
+        for a volume with no boundary markers."""
+        way = flatten_by(way)
+        volume = Volumes.from_str(source)
+        if not volume.has_boundary:
+            raise ValueError(f"{volume.display_name} has no IPL boundary markers")
+        b = self.boundaries(volume.source)
+        markers = np.vstack([b.inl.marker_xyz_um(), b.gcl.marker_xyz_um()])
+        if way == "tilt":
+            markers = self.ipl_tilt(volume.source).apply(markers)
+        xy = markers[np.all(np.isfinite(markers[:, :2]), axis=1), :2]
+        if not len(xy):
+            raise ValueError(f"{volume.display_name}: its IPL boundary markers have no place")
+        lo = np.floor(xy.min(axis=0))
+        hi = np.ceil(xy.max(axis=0))
+        hi = np.where(hi > lo, hi, lo + 1.0)
+        out: dict[str, Any] = {
+            "source": volume.source, "by": way,
+            "x_um": [float(lo[0]), float(hi[0])], "y_um": [float(lo[1]), float(hi[1])],
+            "inl_z_um": 0.0, "gcl_z_um": round(self.flat_gcl_z(volume.source, way), 4),
+            "n_markers": int(len(xy)),
+        }
+        if way == "tilt":
+            out["tilt_deg"] = round(float(self.ipl_tilt(volume.source).angle_deg), 4)
+        return out
+
     def flatten_points(self, points, source, *, ipl_method: str = "column",
-                       ipl_flatten_by: str = "volume") -> np.ndarray:
+                       ipl_flatten_by: str = "volume", ipl_grid: str = "volume") -> np.ndarray:
         """``points`` (µm, N × 3) laid flat as :meth:`flatten` lays a mesh: warped (Z NaN
-        where a point has no depth) or turned with the volume."""
+        where a point has no depth) or turned with the volume, then moved by the volume's
+        grid (:meth:`flat_grid`)."""
         pts = np.asarray(points, dtype=float).reshape(-1, 3)
-        if self.flatten_way(source, ipl_flatten_by) == "tilt":
-            return self.ipl_tilt(source).apply(pts)
-        return self.boundaries(source).flatten(pts, ipl_method, self.flat_thickness_um(source))
+        way = self.flatten_way(source, ipl_flatten_by)
+        if way == "tilt":
+            flat = self.ipl_tilt(source).apply(pts)
+        else:
+            flat = self.boundaries(source).flatten(pts, ipl_method, self.flat_thickness_um(source))
+        grid = self.flat_grid(source, way, ipl_grid)
+        return flat if grid is None else grid.apply(flat, self.flat_gcl_z(source, way))
 
     def flat_note(self, source, *, ipl_method: str, ipl_flatten_by: str = "volume",
-                  dropped: int = 0) -> dict[str, Any]:
+                  dropped: int = 0, ipl_grid: str = "volume") -> dict[str, Any]:
         """What a flattened mesh's ``meta["ipl_flatten"]`` says: ``by`` (warp or tilt),
         ``thickness_um`` (warp: the thickness the depth fraction was scaled by; tilt:
         where the GCL plane lies, below 0 where the GCL is under the INL), the depth
-        ``method`` (warp's), ``dropped_vertices`` and, for tilt, ``tilt_deg``."""
+        ``method`` (warp's), ``dropped_vertices``, for tilt ``tilt_deg``, and ``grid``
+        (``"nx × ny"``) when the volume's grid moved it."""
         way = self.flatten_way(source, ipl_flatten_by)
         if way == "tilt":
             tilt = self.ipl_tilt(source)
-            return {"by": "tilt", "thickness_um": float(tilt.gcl_z_um), "method": ipl_method,
-                    "dropped_vertices": int(dropped), "tilt_deg": float(tilt.angle_deg)}
-        return {"by": "warp", "thickness_um": self.flat_thickness_um(source), "method": ipl_method,
-                "dropped_vertices": int(dropped)}
+            note: dict[str, Any] = {"by": "tilt", "thickness_um": float(tilt.gcl_z_um), "method": ipl_method,
+                                    "dropped_vertices": int(dropped), "tilt_deg": float(tilt.angle_deg)}
+        else:
+            note = {"by": "warp", "thickness_um": self.flat_thickness_um(source), "method": ipl_method,
+                    "dropped_vertices": int(dropped)}
+        grid = self.flat_grid(source, way, ipl_grid)
+        if grid is not None:
+            note["grid"] = f"{grid.nx} × {grid.ny}"
+        return note
 
     def flatten(self, mesh: Mesh, source, *, ipl_method: str = "column",
-                ipl_flatten_by: str = "volume") -> Mesh:
+                ipl_flatten_by: str = "volume", ipl_grid: str = "volume") -> Mesh:
         """``mesh`` with ``source``'s IPL laid flat, by ``ipl_flatten_by``
         (:meth:`flatten_way`).  Warp (:func:`~sbfsem.geometry.meshops.flatten_ipl`): Z is
         the depth fraction, measured by ``ipl_method``, times :meth:`flat_thickness_um`,
         the INL at 0; a vertex with no depth is left out.  Tilt (:meth:`ipl_tilt`): the
         whole surface turned with the volume so its IPL's plane is level, the INL plane
-        at Z = 0; rigid, nothing left out.  ``meta["ipl_flatten"]`` says which
-        (:meth:`flat_note`).  Never the cached mesh: it has no ``mesh_id``.  Raises
-        :class:`ValueError` for a volume with no boundary markers."""
+        at Z = 0; rigid, nothing left out.  Then the volume's grid for that way moves Z
+        (:meth:`flat_grid`; ``ipl_grid="none"`` leaves it off).  ``meta["ipl_flatten"]``
+        says which (:meth:`flat_note`).  Never the cached mesh: it has no ``mesh_id``.
+        Raises :class:`ValueError` for a volume with no boundary markers."""
         way = self.flatten_way(source, ipl_flatten_by)
         if way == "tilt":
             tilt = self.ipl_tilt(source)
             flat = (mesh.copy() if mesh.is_empty
                     else Mesh(tilt.apply(mesh.vertices), mesh.faces, mesh.vertex_data, dict(mesh.meta)))
-            flat.meta["ipl_flatten"] = self.flat_note(source, ipl_method=ipl_method, ipl_flatten_by="tilt")
+            flat.meta["ipl_flatten"] = self.flat_note(source, ipl_method=ipl_method, ipl_flatten_by="tilt",
+                                                      ipl_grid="none")
         else:
             thickness = self.flat_thickness_um(source)
             flat = flatten_ipl(mesh, self.boundaries(source), ipl_method, thickness)
             flat.meta["ipl_flatten"]["by"] = "warp"
+        grid = self.flat_grid(source, way, ipl_grid)
+        if grid is not None and not flat.is_empty:
+            note = flat.meta["ipl_flatten"]
+            flat = Mesh(grid.apply(flat.vertices, self.flat_gcl_z(source, way)), flat.faces, flat.vertex_data,
+                        dict(flat.meta))
+            flat.meta["ipl_flatten"] = {**note, "grid": f"{grid.nx} × {grid.ny}"}
         flat.meta.pop("mesh_id", None)
         return flat
 
@@ -4206,6 +4314,7 @@ class SbfsemService:
         ipl_flatten: bool = False,
         ipl_method: str = "column",
         ipl_flatten_by: str = "volume",
+        ipl_grid: str = "volume",
     ) -> MeshDTO:
         """Marker mesh for every synapse of one type.
 
@@ -4229,7 +4338,7 @@ class SbfsemService:
             if not ipl_flatten or not len(points):
                 return points, np.ones(len(points), dtype=bool)
             out = self.flatten_points(points, neuron.source, ipl_method=ipl_method,
-                                      ipl_flatten_by=ipl_flatten_by)
+                                      ipl_flatten_by=ipl_flatten_by, ipl_grid=ipl_grid)
             return out, np.isfinite(out[:, 2])
 
         if shape == "circle":
@@ -4244,7 +4353,7 @@ class SbfsemService:
             # A copy: an empty mesh may be the shared EMPTY_MESH.
             mesh = Mesh(mesh.vertices, mesh.faces, mesh.vertex_data, {**mesh.meta, "ipl_flatten": self.flat_note(
                 neuron.source, ipl_method=ipl_method, ipl_flatten_by=ipl_flatten_by,
-                dropped=int((~keep).sum()))})
+                dropped=int((~keep).sum()), ipl_grid=ipl_grid)})
         return self._mesh_dto(name, mesh)
 
     #: Coordinates are microns and the finest voxel is 7.5 nm, so four decimals
@@ -4293,6 +4402,7 @@ class SbfsemService:
             ipl_flatten_dropped=int(flat["dropped_vertices"]) if flat else None,
             ipl_flatten_by=str(flat.get("by", "warp")) if flat else None,
             ipl_flatten_tilt_deg=float(flat["tilt_deg"]) if flat and "tilt_deg" in flat else None,
+            ipl_flatten_grid=str(flat["grid"]) if flat and flat.get("grid") else None,
         )
         return MeshBuffers(head, vertices, faces, vertex_data)
 
@@ -4357,6 +4467,7 @@ class SbfsemService:
         ipl_method: str = "column",
         ipl_flatten: bool = False,
         ipl_flatten_by: str = "volume",
+        ipl_grid: str = "volume",
     ) -> Mesh:
         """``mesh`` cut the way :meth:`render_mesh` cuts a render, for an export
         of a render that is clipped on screen (``clip_z`` along Z, then
@@ -4374,7 +4485,8 @@ class SbfsemService:
                 mesh, self.boundaries(source), clip_ipl, keep_above=keep_above, method=ipl_method
             )
         if ipl_flatten:
-            mesh = self.flatten(mesh, source, ipl_method=ipl_method, ipl_flatten_by=ipl_flatten_by)
+            mesh = self.flatten(mesh, source, ipl_method=ipl_method, ipl_flatten_by=ipl_flatten_by,
+                                ipl_grid=ipl_grid)
         return mesh
 
     def mesh_for(self, neuron: Neuron, options: dict | None = None) -> Mesh:
@@ -4974,7 +5086,7 @@ class SbfsemService:
     #: lifetime rather than per request.
     def boundary_mesh(self, source, layer: str, *, decimate: int = 2,
                       ipl_flatten: bool = False, ipl_method: str = "column",
-                      ipl_flatten_by: str = "volume") -> MeshDTO:
+                      ipl_flatten_by: str = "volume", ipl_grid: str = "volume") -> MeshDTO:
         """The fitted INL or GCL surface as a renderable sheet.
 
         ``RenderApp``'s "Boundary Markers" checkboxes drew exactly this: the
@@ -4996,7 +5108,7 @@ class SbfsemService:
             if cached is not None:
                 self._meshes.move_to_end(key)
                 return self._context_dto(f"{volume.source}-{layer}", cached, volume.source,
-                                         ipl_flatten, ipl_method, ipl_flatten_by)
+                                         ipl_flatten, ipl_method, ipl_flatten_by, ipl_grid)
 
         boundaries = self.boundaries(volume.source)
         surface = boundaries.inl if layer == "INL" else boundaries.gcl
@@ -5010,20 +5122,21 @@ class SbfsemService:
         mesh = surf_to_mesh(grid_x, grid_y, z).drop_nan()
         self._cache_mesh(key, mesh)
         return self._context_dto(f"{volume.source}-{layer}", mesh, volume.source, ipl_flatten, ipl_method,
-                                 ipl_flatten_by)
+                                 ipl_flatten_by, ipl_grid)
 
     def _context_dto(self, name: str, mesh: Mesh, source, ipl_flatten: bool, ipl_method: str,
-                     ipl_flatten_by: str = "volume") -> MeshDTO:
+                     ipl_flatten_by: str = "volume", ipl_grid: str = "volume") -> MeshDTO:
         """A context mesh as it is drawn: laid flat on the IPL when ``ipl_flatten``."""
         if ipl_flatten:
-            mesh = self.flatten(mesh, source, ipl_method=ipl_method, ipl_flatten_by=ipl_flatten_by)
+            mesh = self.flatten(mesh, source, ipl_method=ipl_method, ipl_flatten_by=ipl_flatten_by,
+                                ipl_grid=ipl_grid)
         return self._mesh_dto(name, mesh)
 
     def vessel_mesh(self, source, *, method: str = "cylinder",
                     smooth_iterations: int = 1,
                     reduce_fraction: float = 0.15,
                     ipl_flatten: bool = False, ipl_method: str = "column",
-                    ipl_flatten_by: str = "volume") -> MeshDTO:
+                    ipl_flatten_by: str = "volume", ipl_grid: str = "volume") -> MeshDTO:
         """Every blood vessel in a volume, as one mesh.
 
         ``RenderApp``'s "Blood Vessels" checkbox.  Vessels are ordinary Viking
@@ -5056,10 +5169,10 @@ class SbfsemService:
             if cached is not None:
                 self._meshes.move_to_end(key)
                 return self._context_dto(f"{volume.source}-vessels", cached, volume.source,
-                                         ipl_flatten, ipl_method, ipl_flatten_by)
+                                         ipl_flatten, ipl_method, ipl_flatten_by, ipl_grid)
         if not len(group.ids):
             return self._context_dto(f"{volume.source}-vessels", EMPTY_MESH, volume.source,
-                                     ipl_flatten, ipl_method, ipl_flatten_by)
+                                     ipl_flatten, ipl_method, ipl_flatten_by, ipl_grid)
         parts = []
         # A miss is a vessel Viking has changed (or a first build): read past the
         # disk.  When Viking did not answer, the disk is all there is.
@@ -5081,7 +5194,7 @@ class SbfsemService:
             mesh = mesh.decimate(float(reduce_fraction))
         self._cache_mesh(key, mesh)
         return self._context_dto(f"{volume.source}-vessels", mesh, volume.source, ipl_flatten, ipl_method,
-                                 ipl_flatten_by)
+                                 ipl_flatten_by, ipl_grid)
 
     def _vessel_versions(self, client, ids: list[int]) -> tuple | None:
         """What Viking says of each vessel now, for the vessel mesh's memo key:

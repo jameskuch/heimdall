@@ -772,6 +772,25 @@ test('a tilted volume asks for its surfaces turned, and the cache tells tilt fro
   assert.ok(!('ipl_flatten_by' in ro.DEFAULT_RENDER));
 });
 
+test('a flattened request names the volume\'s grid by its token, and no other request does', () => {
+  // The volume-alignment plan's stage 3: a saved grid's surfaces are other cache entries.
+  const plain = ro.normalizeRender({});
+  assert.deepEqual(ro.flatQuery('normal', 'tilt', 'g0a1b2c3d'),
+    { ipl_flatten: true, ipl_flatten_by: 'tilt', ipl_grid: 'g0a1b2c3d' });
+  assert.equal(ro.flatQuery('column', 'warp', 'none').ipl_grid, 'none');
+  assert.ok(!('ipl_grid' in ro.flatQuery('normal', 'warp')), 'no grid named, the request it always was');
+  assert.deepEqual(ro.flatQuery('normal', false, 'g0a1b2c3d'), {}, 'not flattened, no grid');
+  const one = ro.withIplMethod(plain, 'normal', 'warp', 'g0a1b2c3d');
+  const two = ro.withIplMethod(plain, 'normal', 'warp', 'g99999999');
+  assert.notEqual(ro.effectiveSignature(one), ro.effectiveSignature(two));
+  assert.notEqual(ro.effectiveSignature(one), ro.effectiveSignature(ro.withIplMethod(plain, 'normal', 'warp')));
+  assert.ok(!('ipl_grid' in ro.withIplMethod(plain, 'normal', false, 'g0a1b2c3d')));
+  // The schema's: the volume's grid unless none is asked for, never a cell's option.
+  assert.equal(ro.FIELD_BY_KEY.ipl_grid.default, 'volume');
+  assert.equal(ro.FIELD_BY_KEY.ipl_grid.inRender, false);
+  assert.ok(!('ipl_grid' in ro.DEFAULT_RENDER));
+});
+
 // -- run -------------------------------------------------------------------------
 let failed = 0;
 for (const [name, fn] of cases) {

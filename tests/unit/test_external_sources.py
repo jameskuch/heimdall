@@ -578,7 +578,7 @@ def test_a_site_admin_places_a_webknossos_volume_and_changes_nothing_else(signed
     assert refused.status_code == 403 and "site admin" in refused.json()["detail"]
     monkeypatch.setenv(admin.ADMIN_ENV, "alice")
     other = client.put("/api/volumes/WkRetina/settings", json={"changes": {"flip_z": True}})
-    assert other.status_code == 404 and "but where it is drawn (placement, flatten)" in other.json()["detail"]
+    assert other.status_code == 404 and "but where it is drawn (placement, flatten, flatten_grid)" in other.json()["detail"]
     answer = client.put("/api/volumes/WkRetina/settings", json={"changes": {"placement": placed}})
     assert answer.status_code == 200, answer.text
     listed = {v["name"]: v for v in client.get("/api/volumes").json()}

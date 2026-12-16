@@ -770,6 +770,7 @@ backend or frontend:
 ./deploy/redeploy.sh                     # the normal case
 ./deploy/redeploy.sh --skip-tests        # you just ran them
 ./deploy/redeploy.sh --full              # the full bootstrap.sh, even for a code-only change
+./deploy/redeploy.sh --over-newer        # deploy though the server runs a newer release (a rollback)
 ./deploy/redeploy.sh --no-restore        # do not re-load the server's cells (browsers restore their own)
 ./deploy/redeploy.sh --restore-jobs 8    # re-load that many cells at a time (default 4)
 ```

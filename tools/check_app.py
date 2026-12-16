@@ -9284,6 +9284,256 @@ def alignment(c: Chrome, r: Report, ctx):
             left['meshes'] == [f'{src}/{other}'] and left['kept'] == [{'source': src, 'id': other}], left)
 
 
+def alignmentgrid(c: Chrome, r: Report, ctx):
+    """Settings → Volume alignment's grid (the volume-alignment plan's stage 3): --source laid flat by
+    a Warp draft, a 4 × 4 grid made over its markers, a handle dragged with a real mouse along the
+    volume's Z, offsets typed, one that would close the sheets refused, Revert, and (on a server on
+    this machine) the grid saved for everyone, a flattened mesh moved by it, and --source's Flatten
+    and grid always put back."""
+    r.start('alignmentgrid: Settings → Volume alignment, a grid on the flattened IPL (stage 3)')
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    home, key = ctx.source, f'{ctx.source}/{ctx.cell}'
+    js(c, "document.querySelector('[data-view=settings]').click()")
+    c.wait_for("!!document.getElementById('settings-alignment')"
+               " && document.querySelectorAll('#align-volume option').length > 1", 20)
+    js(c, """(() => { const s = document.getElementById('settings-alignment');
+        if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
+    c.settle(2)
+    js(c, """(() => { const v = document.getElementById('align-cell-volume'); v.value = %s;
+        document.getElementById('align-cell-ids').value = %s; document.getElementById('align-add').click(); })()"""
+       % (json.dumps(home), json.dumps(str(ctx.cell))))
+    drawn = c.wait_for("[...document.querySelectorAll('.align-cell')].some((e) => e.classList.contains('drawn'))", 240)
+    r.check('the cell is drawn on the view', drawn)
+    js(c, "document.querySelector('.align-table tr[data-source=%s]').click()" % json.dumps(home))
+
+    def change(box, value):
+        js(c, """(() => { const b = document.getElementById(%s); if (b.type === 'checkbox') b.checked = %s;
+            else b.value = %s; b.dispatchEvent(new Event('change')); })()"""
+           % (json.dumps(box), 'true' if value is True else 'false', json.dumps(value)))
+
+    row = """(() => { const g = (id) => document.getElementById(id);
+        return { size: g('align-grid-size').value, disabled: g('align-grid-size').disabled,
+          options: [...g('align-grid-size').options].map((o) => o.value), point: g('align-grid-point').textContent,
+          inl: g('align-grid-inl').value, gcl: g('align-grid-gcl').value, inlOff: g('align-grid-inl').disabled,
+          note: g('align-grid-note').textContent, problem: document.querySelector('.align-problem')?.hidden === false
+            ? document.querySelector('.align-problem').textContent : '', save: g('align-save').disabled,
+          line: document.querySelector('.align-saved').textContent }; })()"""
+    before = js(c, row)
+    r.check('with Flatten Off there is no grid to make', before['disabled'] and 'Tilt or Warp' in before['note'], before)
+    change('align-flatten', 'warp')
+    change('align-sheets', True)
+    change('align-flat-preview', True)
+    flat = c.wait_for("""(() => { const v = window.sbfsem.alignment.view;
+        return v.meshes.get(%s)?.ipl_flatten_by === 'warp' && v.bare.has(%s) && v.bare.has(%s); })()"""
+                      % (json.dumps(key), json.dumps(key), json.dumps(f'sheet:{home}:GCL')), 90)
+    asked = js(c, "window.sbfsem.alignment.view.drawnFlat.get(%s)" % json.dumps(key))
+    r.check('Flatten (preview) asks the server for the surface laid flat with no grid (ipl_grid none)',
+            flat and '"ipl_grid":"none"' in (asked or ''), asked)
+    offered = js(c, row)
+    r.check('Warp offers the grid sizes', not offered['disabled'] and '4x4' in offered['options']
+            and offered['size'] == '', offered)
+
+    change('align-grid-size', '4x4')
+    made = c.wait_for("""(() => { const v = window.sbfsem.alignment.view, e = v.grids.get(%s);
+        return !!e?.grid && Number.isFinite(e.gclZ) && v.renderer.points.has(%s) && v.renderer.lines.has(%s); })()"""
+                      % (json.dumps(home), json.dumps(f'{home}/grid-handles'), json.dumps(f'{home}/grid-lattice')), 20)
+    frame = js(c, "fetch('/api/volumes/' + %s + '/flatten-frame?by=warp').then((x) => x.json())" % json.dumps(home),
+               wait=True)
+    grid = js(c, "window.sbfsem.alignment.view.grids.get(%s)" % json.dumps(home))
+    r.check('a 4 × 4 grid is spread over the markers\' frame, its handles and lattice drawn',
+            made and grid['grid']['nx'] == 4 and grid['grid']['x_um'] == frame['x_um']
+            and grid['grid']['y_um'] == frame['y_um'] and abs(grid['gclZ'] - frame['gcl_z_um']) < 1e-6,
+            {'grid': grid, 'frame': frame})
+    drafted = js(c, row)
+    r.check('the grid is a draft, offered to save', 'Grid draft, not saved: 4 × 4' in drafted['line']
+            and not drafted['save'] and drafted['inlOff'], drafted)
+
+    # -- a handle dragged with a real mouse: the lattice point nearest the cell, which moves it --------------
+    js(c, "document.getElementById('align-canvas').scrollIntoView({ block: 'center' })")
+    c.settle(3)
+    # The handle where the window shows it: what scrolls the view is scrolled to bring it to the middle.
+    place = """(() => { const v = window.sbfsem.alignment.view, { grid, gclZ } = v.grids.get(%s);
+        const b = v.bare.get(%s).xyz; let sx = 0, sy = 0, sz = 0, n = 0;
+        for (let k = 0; k < b.length; k += 3) { sx += b[k]; sy += b[k + 1]; sz += b[k + 2]; n += 1; }
+        // The sheet nearer the cell: a cell beyond the INL moves with the INL's offsets alone.
+        const layer = sz / n / gclZ < 0.5 ? 'inl' : 'gcl';
+        const fx = (grid.nx - 1) / (grid.x_um[1] - grid.x_um[0]), fy = (grid.ny - 1) / (grid.y_um[1] - grid.y_um[0]);
+        const i = Math.min(grid.nx - 1, Math.max(0, Math.round((sx / n - grid.x_um[0]) * fx)));
+        const j = Math.min(grid.ny - 1, Math.max(0, Math.round((sy / n - grid.y_um[0]) * fy)));
+        const x = grid.x_um[0] + i / fx, y = grid.y_um[0] + j / fy;
+        const [p] = v.renderer.projectPoints(%s, [x, y, layer === 'inl' ? 0 : gclZ]);
+        const hit = v.handleAt(p[0], p[1]);
+        const under = document.elementFromPoint(p[0], p[1]);
+        return { x: p[0], y: p[1], i, j, layer, hit, under: under === v.renderer.webgl.domElement ? 'canvas'
+          : under ? `${under.tagName}#${under.id}.${under.className}` : null,
+          viewport: [innerWidth, innerHeight] }; })()""" % (json.dumps(home), json.dumps(key),
+                                                          json.dumps(f'{home}/grid-handles'))
+    at = js(c, place)
+    if not 40 < at['y'] < at['viewport'][1] - 40:
+        js(c, """(() => { let e = document.getElementById('align-canvas'), dy = %f;
+            while (e && e !== document.body) {
+              const o = getComputedStyle(e).overflowY;
+              if ((o === 'auto' || o === 'scroll') && e.scrollHeight > e.clientHeight) { e.scrollBy(0, dy); return e.id; }
+              e = e.parentElement;
+            }
+            window.scrollBy(0, dy); return 'window'; })()""" % (at['y'] - at['viewport'][1] / 2))
+        c.settle(3)
+        at = js(c, place)
+    pi, pj, layer = at['i'], at['j'], at['layer']
+    other_layer = 'gcl' if layer == 'inl' else 'inl'
+    r.check(f'the {layer.upper()} handle at point {pi + 1}, {pj + 1} (nearest the cell) is found under its place '
+            'on screen', at['hit'] and at['hit']['layer'] == layer and at['hit']['i'] == pi and at['hit']['j'] == pj
+            and at['under'] == 'canvas', at)
+    camera = js(c, "(() => { const c = window.sbfsem.alignment.view.renderer.camera; "
+                   "return [c.position.x, c.position.y, c.position.z]; })()")
+
+    def mouse(kind, x, y, buttons):
+        c.send('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left' if kind != 'mouseMoved' else 'none',
+               buttons=buttons, clickCount=1 if kind != 'mouseMoved' else 0)
+
+    x0, y0 = at['x'], at['y']
+    mouse('mouseMoved', x0, y0, 0)
+    mouse('mousePressed', x0, y0, 1)
+    for k in range(1, 9):
+        mouse('mouseMoved', x0, y0 - 5 * k, 1)
+        c.settle(1)
+    mouse('mouseReleased', x0, y0 - 40, 0)
+    c.settle(3)
+    dragged = js(c, """(() => { const a = window.sbfsem.alignment, g = a.gridDraft(%s);
+        const cam = a.view.renderer.camera;
+        return { gcl: g.gcl_um[%d][%d], inl: g.inl_um[%d][%d], point: a.point,
+          camera: [cam.position.x, cam.position.y, cam.position.z] }; })()""" % (json.dumps(home), pj, pi, pj, pi))
+    r.check(f'dragging the handle up moves its {layer.upper()} offset, and chooses it',
+            dragged[layer] != 0 and dragged[other_layer] == 0
+            and dragged['point'] == {'source': home, 'i': pi, 'j': pj, 'layer': layer}, dragged)
+    r.check('the view does not turn under the drag',
+            max(abs(a - b) for a, b in zip(dragged['camera'], camera, strict=True)) < 1e-6, {'before': camera, **dragged})
+    movement = """(() => { const v = window.sbfsem.alignment.view, out = {};
+        for (const key of %s) {
+          const b = v.bare.get(key), o = v.renderer.meshes.get(key) || v.renderer.context.get(key);
+          const m = o.isMesh ? o : o.children.find((c) => c.userData.part === 'surface');
+          const a = m.geometry.getAttribute('position').array; let z = 0, xy = 0;
+          for (let k = 0; k < a.length; k += 3) {
+            z = Math.max(z, Math.abs(a[k + 2] - b.xyz[k + 2]));
+            xy = Math.max(xy, Math.abs(a[k] - b.xyz[k]), Math.abs(a[k + 1] - b.xyz[k + 1]));
+          }
+          out[key] = { z, xy };
+        }
+        return out; })()""" % json.dumps([key, f'sheet:{home}:{layer.upper()}'])
+    moved = js(c, movement)
+    r.check(f'the cell\'s surface and the {layer.upper()} sheet move along Z with it, and only along Z',
+            all(m['z'] > 0.01 and m['xy'] == 0 for m in moved.values()), moved)
+    shown = js(c, row)
+    r.check('the row shows the chosen point and its offsets', shown['point'] == f'Point {pi + 1}, {pj + 1}'
+            and float(shown[layer]) == dragged[layer] and not shown['inlOff'], shown)
+
+    # -- typed offsets, and one that would close the sheets ----------------------------------------------
+    change('align-grid-inl', '2.345')
+    typed = js(c, "window.sbfsem.alignment.gridDraft(%s).inl_um[%d][%d]" % (json.dumps(home), pj, pi))
+    r.check('a typed INL offset is kept to 0.01 µm', typed == 2.35, typed)
+    gcl_z = grid['gclZ']
+    closing = round(-gcl_z * 0.95 + 2.35, 2) if gcl_z > 0 else round(-gcl_z * 0.95, 2)
+    before_gcl = js(c, "window.sbfsem.alignment.gridDraft(%s).gcl_um[%d][%d]" % (json.dumps(home), pj, pi))
+    change('align-grid-gcl', str(closing))
+    refused = js(c, row)
+    after_gcl = js(c, "window.sbfsem.alignment.gridDraft(%s).gcl_um[%d][%d]" % (json.dumps(home), pj, pi))
+    r.check('a GCL offset that brings the sheets within 10% is refused and not drawn',
+            f'Not drawn: at point {pi + 1}, {pj + 1}' in refused['problem'] and after_gcl == before_gcl,
+            {'closing': closing, 'gclZ': gcl_z, **refused})
+
+    js(c, "document.getElementById('align-revert').click()")
+    c.settle(3)
+    reverted = js(c, """(() => { const v = window.sbfsem.alignment.view, b = v.bare.get(%s);
+        const o = v.renderer.meshes.get(%s); const m = o.isMesh ? o : o.children.find((c) => c.userData.part === 'surface');
+        const a = m.geometry.getAttribute('position').array; let most = 0;
+        for (let k = 0; k < a.length; k += 1) most = Math.max(most, Math.abs(a[k] - b.xyz[k]));
+        return { most, grid: !!v.grids.get(%s), handles: v.renderer.points.has(%s),
+          flatten: document.getElementById('align-flatten').value }; })()"""
+                  % (json.dumps(key), json.dumps(key), json.dumps(home), json.dumps(f'{home}/grid-handles')))
+    r.check('Revert takes the grid away and the surface back as the server laid it flat',
+            reverted['most'] == 0 and not reverted['grid'] and not reverted['handles'] and reverted['flatten'] == '',
+            reverted)
+
+    # -- saved for everyone, then put back ---------------------------------------------------------------
+    local = urllib.parse.urlparse(ctx.url).hostname in ('127.0.0.1', 'localhost', '::1')
+    if not local:
+        r.check('the save is checked only against a server on this machine', True, ctx.url)
+        return
+    try:
+        change('align-flatten', 'warp')
+        change('align-grid-size', '4x4')
+        c.wait_for("!!window.sbfsem.alignment.view.grids.get(%s)?.grid" % json.dumps(home), 20)
+        js(c, "window.sbfsem.alignment.point = { source: %s, i: 2, j: 1, layer: 'inl' }; "
+              "window.sbfsem.alignment._drawGrid()" % json.dumps(home))
+        change('align-grid-inl', '-3')
+        js(c, "document.getElementById('align-save').click()")
+        saved = c.wait_for("/grid 4 × 4/.test(document.getElementById('align-status').textContent)", 15)
+        listed = js(c, """fetch('/api/volumes').then((x) => x.json()).then((l) => {
+            const v = l.find((e) => e.name === %s); return { flatten: v.flatten, grid: v.flatten_grid }; })"""
+                    % json.dumps(home), wait=True)
+        warp = (listed.get('grid') or {}).get('warp') or {}
+        r.check('Save keeps Warp and its grid for everyone', saved and listed['flatten'] == 'warp'
+                and warp.get('nx') == 4 and warp.get('inl_um', [[0] * 4] * 4)[1][2] == -3
+                and 'tilt' not in (listed.get('grid') or {}), listed)
+        history = js(c, "fetch('/api/volumes/settings').then((x) => x.json()).then((a) => a.history.slice(0, 3)"
+                        ".map((h) => h.key))", wait=True)
+        r.check('the history names the grid', 'flatten_grid' in history, history)
+        token = js(c, "import('/static/js/flatgrid.js').then((G) => G.gridToken(%s))" % json.dumps(warp), wait=True)
+        speed = js(c, "window.sbfsem.alignment.view.drawnFlat.get(%s)" % json.dumps(key))
+        base = {k: v for k, v in json.loads(speed or '{}').items() if k != 'ipl_grid'} if speed else {}
+        meshes = js(c, """(async () => { const a = window.sbfsem.api, opts = %s, out = {};
+            const ask = (extra) => a.mesh(%s, %d, { ...opts, ...extra });
+            for (const [name, extra] of [['token', { ipl_grid: %s }], ['none', { ipl_grid: 'none' }]]) {
+              const m = await ask(extra); out[name] = { grid: m.ipl_flatten_grid ?? null, z: [...m.vertices.slice(2, 3000)]
+                .filter((_, k) => k %% 3 === 0) };
+            }
+            return out; })()""" % (json.dumps(base), json.dumps(home), ctx.cell, json.dumps(token)), wait=True)
+        r.check('a flattened mesh asked with the grid\'s token is moved by it, and says so',
+                meshes['token']['grid'] == '4 × 4' and meshes['none']['grid'] is None
+                and meshes['token']['z'] != meshes['none']['z'], {k: v['grid'] for k, v in meshes.items()})
+        column = js(c, """(() => { const t = document.querySelector('.settings-volumes table');
+            const i = [...t.querySelectorAll('thead th')].findIndex((h) => h.textContent.trim() === 'Flatten');
+            const row = [...t.querySelectorAll('tbody tr')].find((tr) => tr.textContent.includes(%s));
+            return i < 0 || !row ? null : row.children[i].textContent; })()"""
+                    % json.dumps(js(c, "window.sbfsem.alignment._volume(%s).display_name" % json.dumps(home))))
+        r.check('the Volumes card says Warp and the grid', column == 'Warp · grid 4 × 4', column)
+
+        # The 3D render: the volume's cells drawn flattened move with its grid, and again when it changes.
+        main_source = js(c, "document.getElementById('volume').value")
+        if main_source != home:
+            r.check('the 3D render is checked only on --source', True, main_source)
+        else:
+            flat_on = c.wait_for("document.getElementById('ctx-flatten').checked", 15)
+            js(c, "document.querySelector('[data-view=render]').click()")
+            main_key = load(c, ctx.cell)
+            gridded = c.wait_for("%s.neurons.get(%s)?.flatGrid === '4 × 4'" % (STATE, json.dumps(main_key)), 120)
+            note = js(c, "document.getElementById('ctx-flatten-note')?.textContent || ''")
+            r.check('the 3D render draws the volume\'s cells moved by its grid, and its note says so',
+                    flat_on and gridded and 'a 4 × 4 grid moves cells up or down' in note,
+                    {'flat': flat_on, 'grid': js(c, "%s.neurons.get(%s)?.flatGrid" % (STATE, json.dumps(main_key))),
+                     'note': note})
+            js(c, "document.querySelector('[data-view=settings]').click()")
+            js(c, "document.querySelector('.align-table tr[data-source=%s]').click()" % json.dumps(home))
+            change('align-grid-size', '')
+            js(c, "document.getElementById('align-save').click()")
+            c.wait_for("/placed for everyone/.test(document.getElementById('align-status').textContent)"
+                       " && !/grid 4/.test(document.getElementById('align-status').textContent)", 15)
+            cleared = c.wait_for("%s.neurons.get(%s)?.flatBy === 'warp' && %s.neurons.get(%s)?.flatGrid === null"
+                                 % (STATE, json.dumps(main_key), STATE, json.dumps(main_key)), 120)
+            r.check('a grid taken away is taken off the 3D render\'s cells at once', cleared,
+                    js(c, "%s.neurons.get(%s)?.flatGrid" % (STATE, json.dumps(main_key))))
+    finally:
+        js(c, """fetch('/api/volumes/' + %s + '/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ changes: { flatten: null, flatten_grid: null } }) }).then((x) => x.status)"""
+           % json.dumps(home), wait=True)
+    back = js(c, """fetch('/api/volumes').then((x) => x.json()).then((l) => {
+        const v = l.find((e) => e.name === %s); return { flatten: v.flatten, grid: v.flatten_grid }; })"""
+              % json.dumps(home), wait=True)
+    r.check('Flatten and the grid are put back for everyone', back == {'flatten': None, 'grid': None}, back)
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -9342,6 +9592,7 @@ SECTIONS = {
     'workspace': workspace,
     'placement': placement,
     'alignment': alignment,
+    'alignmentgrid': alignmentgrid,
 }
 
 

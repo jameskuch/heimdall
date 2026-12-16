@@ -10,6 +10,11 @@
 // Stage 2 (2.124.0): a volume's Flatten (Off, Tilt or Warp) is part of its draft and saved with
 // its placement: how its IPL is laid flat when a person turns Flatten IPL on, and whether it
 // starts on.  The view's Flatten (preview) draws every volume as its draft says.
+//
+// Stage 3: a volume's grid, one per way of flattening, is part of its draft too: a lattice of
+// control points on its two flat sheets (flatgrid.js), each moved up or down by a drag on the view
+// or a typed offset, which stretches its cells between the sheets.  Drawn only while the volume is
+// flattened the way it was made for; the drawing only (no statistic reads it).
 
 import {
   normalizePlacement, keptPlacement, placementText, readPlacement, LIMITS,
@@ -18,6 +23,17 @@ import {
   MAX_CELLS, addCells, alignableVolumes, alignmentSummary, anchoredAt, cleanFlatten, draftChanged, flattenText,
   isInverted, parseIds, quarterTurn, readCells, removeCell, withInvertZ, writeCells,
 } from './alignment.js';
+import {
+  OFFSET_MAX_UM, blankGrid, closedGap, readGrids, resampleGrid, sameGrids, withGrid, withOffset,
+} from './flatgrid.js';
+
+/** The lattices the Grid choice offers, n × n control points. */
+export const GRID_SIZES = Object.freeze([4, 6, 8, 10, 12, 16, 20]);
+
+/** A grid's size in words: `8 × 8`. */
+export function gridText(grid) {
+  return grid ? `${grid.nx} × ${grid.ny}` : 'none';
+}
 
 /** The four rows of boxes: which part of a placement each is, its label, unit and step. */
 export const BOX_ROWS = Object.freeze([
@@ -82,6 +98,9 @@ export class AlignmentPanel {
     this.doc = doc;
     this.drafts = new Map();   // source -> placement (normalized) or null: the boxes' value
     this.flattens = new Map(); // source -> 'tilt' | 'warp' | null: the Flatten choice's draft
+    this.gridDrafts = new Map(); // source -> its flatten_grid draft ({ tilt?, warp? }, flatgrid.js)
+    this.frames = new Map();   // `${source}:${way}` -> where its IPL lies laid flat (api.flattenFrame)
+    this.point = null;         // { source, i, j, layer }: the grid point chosen on the view
     this.source = null;        // the volume the boxes show
     this.view = null;
     this.cells = readCells(storage);
@@ -91,8 +110,8 @@ export class AlignmentPanel {
 
   /** The folded section's line (alignment.js alignmentSummary). */
   summary() {
-    return alignmentSummary(this.volumes(), new Set([...this.drafts.keys(), ...this.flattens.keys()]).size,
-      this.cells.length);
+    return alignmentSummary(this.volumes(),
+      new Set([...this.drafts.keys(), ...this.flattens.keys(), ...this.gridDrafts.keys()]).size, this.cells.length);
   }
 
   // -- what is saved ---------------------------------------------------------------------------
@@ -135,12 +154,28 @@ export class AlignmentPanel {
     return flattenText(way, this._volume(source)?.ipl_tilt_deg);
   }
 
-  /** Whether `source` has a draft of either kind. */
+  /** `source`'s grids as everyone's view draws them: `{ tilt?, warp? }` (flatgrid.js). */
+  savedGrids(source) {
+    return readGrids(this._volume(source)?.flatten_grid);
+  }
+
+  /** `source`'s grids in the draft, else as saved. */
+  gridsDraft(source) {
+    return this.gridDrafts.has(source) ? readGrids(this.gridDrafts.get(source)) : this.savedGrids(source);
+  }
+
+  /** The draft grid of `source` for `way` (its Flatten draft's by default), or null. */
+  gridDraft(source, way = this.flattenDraft(source)) {
+    return way ? this.gridsDraft(source)[way] ?? null : null;
+  }
+
+  /** Whether `source` has a draft of any kind. */
   _changed(source) {
     if (!source) return false;
     return draftChanged(this.saved(source), this.draft(source))
       || (this.draft(source)?.note || '') !== (this.saved(source)?.note || '')
-      || this.flattenDraft(source) !== this.savedFlatten(source);
+      || this.flattenDraft(source) !== this.savedFlatten(source)
+      || !sameGrids(this.gridsDraft(source), this.savedGrids(source));
   }
 
   // -- the elements ----------------------------------------------------------------------------
@@ -180,6 +215,16 @@ export class AlignmentPanel {
       onchange: (e) => this._setFlatten(e.target.value || null) },
     FLATTEN_CHOICES.map(([value, label, help]) => el(d, 'option', { value, text: label, title: help })));
     this.flattenNote = el(d, 'span', { class: 'settings-text muted align-flatten-note', id: 'align-flatten-note' });
+    this.gridSize = el(d, 'select', { id: 'align-grid-size', 'aria-label': 'The grid on the flattened IPL',
+      onchange: (e) => this._resize(e.target.value) });
+    this.gridPoint = el(d, 'span', { class: 'settings-text', id: 'align-grid-point' });
+    const offsetBox = (layer, label) => el(d, 'input', { type: 'number', step: '0.1', min: -OFFSET_MAX_UM,
+      max: OFFSET_MAX_UM, id: `align-grid-${layer}`, class: 'align-box', 'aria-label': `${label} offset (µm)`,
+      title: `How far the chosen point moves the ${label} sheet along the flattened Z, in µm (+ up)`,
+      onchange: (e) => this._typedOffset(layer, e.target.value) });
+    this.gridInl = offsetBox('inl', 'INL');
+    this.gridGcl = offsetBox('gcl', 'GCL');
+    this.gridNote = el(d, 'p', { class: 'settings-text muted', id: 'align-grid-note' });
     this.note = el(d, 'input', { type: 'text', id: 'align-note', maxlength: LIMITS.note,
       placeholder: 'Why, for the history (kept with the placement)', class: 'align-note',
       onchange: () => this._typed() });
@@ -213,6 +258,8 @@ export class AlignmentPanel {
       onchange: (e) => this.view?.setSheets(e.target.checked) });
     this.preview = el(d, 'input', { type: 'checkbox', id: 'align-flat-preview',
       onchange: (e) => this.view?.setPreview(e.target.checked) });
+    this.handles = el(d, 'input', { type: 'checkbox', id: 'align-grid-handles', checked: true,
+      onchange: (e) => this.view?.setHandles?.(e.target.checked) });
     this.canvas = el(d, 'div', { class: 'align-canvas', id: 'align-canvas' });
     this.viewNote = el(d, 'p', { class: 'settings-text muted', id: 'align-view-note' });
 
@@ -230,6 +277,14 @@ export class AlignmentPanel {
         + '(Display), and whether it starts on. Flatten (preview) on the view draws it so' }, [
         el(d, 'label', { for: 'align-flatten', text: 'Flatten IPL' }), this.flatten, this.flattenNote,
       ]),
+      el(d, 'div', { class: 'row', title: 'Control points on the flattened IPL’s two sheets: each moves its sheet up '
+        + 'or down there, stretching the cells between them. The drawing only: IPL depth and every statistic stay '
+        + 'on the markers' }, [
+        el(d, 'label', { for: 'align-grid-size', text: 'Grid' }), this.gridSize, this.gridPoint,
+        el(d, 'label', { for: 'align-grid-inl', text: 'INL µm' }), this.gridInl,
+        el(d, 'label', { for: 'align-grid-gcl', text: 'GCL µm' }), this.gridGcl,
+      ]),
+      this.gridNote,
       el(d, 'div', { class: 'row' }, [this.note]),
       this.problem,
       el(d, 'div', { class: 'row settings-actions' }, [this.saveButton, this.revertButton, this.ownButton]),
@@ -246,6 +301,9 @@ export class AlignmentPanel {
           + 'the stronger), drawn as its cells are' }, [this.sheets, ' IPL sheets']),
         el(d, 'label', { class: 'check', title: 'Draw each volume laid flat as its Flatten says, the draft included '
           + '(Off: as it is); the server lays it flat, nothing is built again' }, [this.preview, ' Flatten (preview)']),
+        el(d, 'label', { class: 'check', title: 'The grid’s control points on the volume in the boxes, while Flatten '
+          + '(preview) lays it flat: the INL’s orange, the GCL’s blue. Click one to choose it; drag it up or down' },
+        [this.handles, ' Grid handles']),
       ]),
       this.canvas,
       this.viewNote,
@@ -278,18 +336,25 @@ export class AlignmentPanel {
     for (const [source, way] of [...this.flattens]) {
       if (way === this.savedFlatten(source)) this.flattens.delete(source);
     }
+    for (const [source, grids] of [...this.gridDrafts]) {
+      if (sameGrids(grids, this.savedGrids(source))) this.gridDrafts.delete(source);
+    }
     for (const v of list) {
       this.view?.setPlacement(v.name, this.draft(v.name));
       this.view?.setFlatten?.(v.name, this.flattenDraft(v.name));
+      this._pushGrid(v.name);
     }
     if (chosen) this.choose(chosen);
     else this._draw();
   }
 
-  /** Show `source` in the boxes. */
+  /** Show `source` in the boxes, its grid's handles on the view. */
   choose(source) {
     this.source = source;
     if (this.picker && this.picker.value !== source) this.picker.value = source;
+    if (this.point && this.point.source !== source) this.point = null;
+    this.view?.setEditing?.(source);
+    this.view?.choose?.(this.point);
     this._draw();
   }
 
@@ -313,7 +378,11 @@ export class AlignmentPanel {
         + (moved ? `. Draft, not saved: ${p ? placementText(p) : 'its own frame'}` : '')
         + (way !== savedWay ? `. Flatten draft, not saved: ${this._flattenWords(this.source, way)}` : '')
       : 'No volume to place.';
+    if (this.source && !sameGrids(this.gridsDraft(this.source), this.savedGrids(this.source))) {
+      this.savedLine.textContent += `. Grid draft, not saved: ${gridText(this.gridDraft(this.source))}`;
+    }
     this._drawFlatten(way);
+    this._drawGrid();
     this.saveButton.disabled = !this.source || !changed || this.saving;
     this.revertButton.disabled = !changed;
     this.ownButton.disabled = !this.source || !p;
@@ -347,7 +416,8 @@ export class AlignmentPanel {
       const changed = this._changed(v.name);
       const way = this.flattenDraft(v.name);
       const savedWay = this.savedFlatten(v.name);
-      const flat = (w) => (v.has_boundary ? ` · Flatten ${this._flattenWords(v.name, w)}` : '');
+      const flat = (w, grids) => (v.has_boundary ? ` · Flatten ${this._flattenWords(v.name, w)}`
+        + (w && grids[w] ? ` · grid ${gridText(grids[w])}` : '') : '');
       const color = this.view?.colorOf(v.name);
       const row = el(d, 'tr', {
         class: [v.name === this.source ? 'selected' : '', changed ? 'settings-changed' : ''].filter(Boolean).join(' ') || null,
@@ -356,8 +426,9 @@ export class AlignmentPanel {
       }, [
         el(d, 'td', {}, [color ? el(d, 'span', { class: 'align-swatch', style: `background:${color}` }) : null,
           v.display_name || v.name]),
-        el(d, 'td', { text: `${saved ? placementText(saved) : 'its own frame'}${flat(savedWay)}` }),
-        el(d, 'td', { text: changed ? `${draft ? placementText(draft) : 'its own frame'}${flat(way)}` : '—' }),
+        el(d, 'td', { text: `${saved ? placementText(saved) : 'its own frame'}${flat(savedWay, this.savedGrids(v.name))}` }),
+        el(d, 'td', { text: changed ? `${draft ? placementText(draft) : 'its own frame'}${flat(way, this.gridsDraft(v.name))}`
+          : '—' }),
       ]);
       return row;
     }));
@@ -398,6 +469,10 @@ export class AlignmentPanel {
     if (clean === this.savedFlatten(this.source)) this.flattens.delete(this.source);
     else this.flattens.set(this.source, clean);
     this.view?.setFlatten?.(this.source, clean);
+    // Each way has its own grid: the one for the new way is drawn.
+    this.point = null;
+    this.view?.choose?.(null);
+    this._pushGrid(this.source);
     this._draw();
   }
 
@@ -405,7 +480,9 @@ export class AlignmentPanel {
   revert() {
     if (!this.source) return;
     this.flattens.delete(this.source);
+    this.gridDrafts.delete(this.source);
     this.view?.setFlatten?.(this.source, this.savedFlatten(this.source));
+    this._pushGrid(this.source);
     this._apply(this.saved(this.source));
   }
 
@@ -425,6 +502,11 @@ export class AlignmentPanel {
     const changes = { placement: keptPlacement(draft) ?? null };
     // A volume without markers takes no Flatten; null for one that has them is Off.
     if (this._volume(source)?.has_boundary) changes.flatten = this.flattenDraft(source);
+    // Its grids, only when the draft changed them (null when none is left).
+    if (this._volume(source)?.has_boundary && !sameGrids(this.gridsDraft(source), this.savedGrids(source))) {
+      const grids = this.gridsDraft(source);
+      changes.flatten_grid = Object.keys(grids).length ? grids : null;
+    }
     this.saving = true;
     this.saveButton.disabled = true;
     this.status.textContent = `Saving ${name}…`;
@@ -432,12 +514,14 @@ export class AlignmentPanel {
       const answer = await this.api.changeVolumeSettings(source, changes);
       this.drafts.delete(source);
       this.flattens.delete(source);
+      this.gridDrafts.delete(source);
       await this.onSaved?.(source, answer);
       const now = answer?.values?.placement;
       const way = cleanFlatten(answer?.values?.flatten);
+      const grid = way ? readGrids(answer?.values?.flatten_grid)[way] : null;
       this.status.textContent = (answer?.changes || []).length
         ? `${name} is placed for everyone: ${now ? placementText(normalizePlacement(now)) : 'its own frame'}; `
-          + `Flatten IPL ${this._flattenWords(source, way)}.`
+          + `Flatten IPL ${this._flattenWords(source, way)}${grid ? `, grid ${gridText(grid)}` : ''}.`
         : `${name}: nothing changed.`;
     } catch (error) {
       this.status.textContent = `Not saved: ${error?.detail || error?.message || error}`;
@@ -455,11 +539,15 @@ export class AlignmentPanel {
       this.view = this.makeView(this.canvas, {
         onChange: (states) => { this.states = states; this._draw(); },
         hasBoundary: (source) => !!this._volume(source)?.has_boundary,
+        onPick: (point) => { this.point = point; this._drawGrid(); },
+        onGridDrag: (source, grid, done) => this._setGrid(source, grid, { drawn: true, quiet: !done }),
       });
       for (const v of this._list()) {
         this.view?.setPlacement(v.name, this.draft(v.name));
         this.view?.setFlatten?.(v.name, this.flattenDraft(v.name));
+        this._pushGrid(v.name);
       }
+      this.view?.setEditing?.(this.source);
       this.view?.open();
       this.view?.show(this.cells);
     }
@@ -514,6 +602,147 @@ export class AlignmentPanel {
           onclick: () => this.remove(c.source, c.id) }),
       ]);
     }));
+  }
+
+  // -- the grid (stage 3) ----------------------------------------------------------------------
+
+  /** Where `source`'s IPL lies laid flat `way` (its markers' X/Y and the flat sheets' Z), asked once. */
+  async _frameOf(source, way) {
+    const key = `${source}:${way}`;
+    if (!this.frames.has(key)) {
+      this.frames.set(key, this.api.flattenFrame(source, way).then((frame) => {
+        this.frames.set(key, frame);
+        return frame;
+      }, (error) => {
+        this.frames.delete(key);
+        this.status.textContent = `${this._name(source)}: ${error?.detail || error?.message || error}`;
+        return null;
+      }));
+    }
+    return this.frames.get(key);
+  }
+
+  /** The flat GCL sheet's Z for `source` laid flat `way`, once its frame is known, else null. */
+  _gclZ(source, way) {
+    const frame = this.frames.get(`${source}:${way}`);
+    return frame && !(frame instanceof Promise) && Number.isFinite(frame.gcl_z_um) ? frame.gcl_z_um : null;
+  }
+
+  /** `source`'s draft grid for its draft way handed to the view, with its sheets' Z once known. */
+  _pushGrid(source) {
+    if (!this.view?.setGrid) return;
+    const way = this.flattenDraft(source);
+    const grid = way && this._volume(source)?.has_boundary ? this.gridDraft(source, way) : null;
+    if (!grid) {
+      this.view.setGrid(source, null);
+      return;
+    }
+    const gclZ = this._gclZ(source, way);
+    this.view.setGrid(source, grid, gclZ);
+    if (gclZ == null) {
+      this._frameOf(source, way).then((frame) => {
+        if (frame && this.flattenDraft(source) === way) this.view?.setGrid(source, this.gridDraft(source, way), frame.gcl_z_um);
+      });
+    }
+  }
+
+  /**
+   * `grid` becomes `source`'s draft grid for its draft way (null takes it away).  `drawn`: the view
+   * already shows it (a drag); `quiet`: a drag under way, so only the grid's row is drawn again.
+   */
+  _setGrid(source, grid, { drawn = false, quiet = false } = {}) {
+    const way = this.flattenDraft(source);
+    if (!source || !way) return;
+    const grids = withGrid(this.gridsDraft(source), way, grid);
+    if (sameGrids(grids, this.savedGrids(source))) this.gridDrafts.delete(source);
+    else this.gridDrafts.set(source, grids ?? {});
+    if (!grid) this.point = null;
+    if (!drawn) this._pushGrid(source);
+    if (quiet) this._drawGrid();
+    else this._draw();
+  }
+
+  /** The Grid choice: `"8x8"` makes (or reshapes) the chosen volume's grid, '' takes it away. */
+  async _resize(value) {
+    const source = this.source;
+    const way = source ? this.flattenDraft(source) : null;
+    if (!source || !way) return;
+    if (!value) {
+      this._setGrid(source, null);
+      return;
+    }
+    const [nx, ny] = value.split('x').map(Number);
+    const current = this.gridDraft(source, way);
+    let grid = current ? resampleGrid(current, nx, ny) : null;
+    if (!current) {
+      const frame = await this._frameOf(source, way);
+      if (!frame || this.source !== source || this.flattenDraft(source) !== way) return;
+      grid = blankGrid(nx, ny, frame.x_um, frame.y_um);
+    }
+    if (!grid) return;
+    // A grid is seen on the flattened view, its handles on it.
+    if (this.preview && !this.preview.checked) {
+      this.preview.checked = true;
+      this.view?.setPreview(true);
+    }
+    this._setGrid(source, grid);
+  }
+
+  /** An offset typed for the chosen point's INL or GCL (`layer`), held short of closing the gap. */
+  async _typedOffset(layer, text) {
+    const source = this.source;
+    const way = source ? this.flattenDraft(source) : null;
+    const point = this.point;
+    const grid = way ? this.gridDraft(source, way) : null;
+    if (!grid || !point || point.source !== source) return;
+    const value = Number(text);
+    if (text === '' || !Number.isFinite(value)) {
+      this._drawGrid();
+      return;
+    }
+    const next = withOffset(grid, point.i, point.j, layer, value);
+    const frame = await this._frameOf(source, way);
+    const closed = frame ? closedGap(next, frame.gcl_z_um) : null;
+    if (closed) {
+      this.problem.textContent = `Not drawn: at point ${closed.i + 1}, ${closed.j + 1} the sheets would be `
+        + `${Math.round(closed.fraction * 100)}% as far apart as flat; keep them at least 10% apart, on the side they are.`;
+      this.problem.hidden = false;
+      this._drawGrid();
+      return;
+    }
+    this._setGrid(source, next);
+  }
+
+  /** The Grid row as the chosen volume's draft grid and the chosen point say. */
+  _drawGrid() {
+    if (!this.gridSize) return;
+    const d = this.doc;
+    const source = this.source;
+    const volume = source ? this._volume(source) : null;
+    const way = source ? this.flattenDraft(source) : null;
+    const grid = way && volume?.has_boundary ? this.gridDraft(source, way) : null;
+    const usable = !!volume?.has_boundary && !!way && !this.saving;
+    const sizes = GRID_SIZES.map((n) => [`${n}x${n}`, `${n} × ${n}`]);
+    const current = grid ? `${grid.nx}x${grid.ny}` : '';
+    if (grid && !sizes.some(([v]) => v === current)) sizes.push([current, gridText(grid)]);
+    this.gridSize.replaceChildren(el(d, 'option', { value: '', text: 'None' }),
+      ...sizes.map(([value, text]) => el(d, 'option', { value, text })));
+    this.gridSize.value = current;
+    this.gridSize.disabled = !usable;
+    const point = grid && this.point?.source === source && this.point.i < grid.nx && this.point.j < grid.ny
+      ? this.point : null;
+    this.gridPoint.textContent = point ? `Point ${point.i + 1}, ${point.j + 1}` : grid ? 'No point chosen' : '';
+    this.gridInl.value = point ? String(grid.inl_um[point.j][point.i]) : '';
+    this.gridGcl.value = point ? String(grid.gcl_um[point.j][point.i]) : '';
+    this.gridInl.disabled = !point || !usable;
+    this.gridGcl.disabled = !point || !usable;
+    this.gridNote.textContent = !volume ? ''
+      : !volume.has_boundary ? 'No IPL boundary markers: no sheets to put a grid on.'
+        : !way ? 'Set Flatten IPL to Tilt or Warp to put a grid on its sheets.'
+          : grid ? `A grid for ${way}: click a handle on the view (Flatten (preview) on) to choose a point, and drag it `
+            + 'up or down along the volume’s Z, or type its offsets. The INL’s handles are orange, the GCL’s blue.'
+            : 'A grid of control points on its two flat sheets moves the cells up or down where the markers lay '
+              + 'them wrong. Choose a size to make one.';
   }
 
   dispose() {

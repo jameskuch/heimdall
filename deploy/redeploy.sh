@@ -4,6 +4,7 @@
 #   ./deploy/redeploy.sh                     # test, sync, install, restart, verify
 #   ./deploy/redeploy.sh --skip-tests        # when you have just run them
 #   ./deploy/redeploy.sh --full              # the full bootstrap.sh even if only code changed
+#   ./deploy/redeploy.sh --over-newer        # deploy though the server runs a newer release (a rollback)
 #   ./deploy/redeploy.sh --no-restore        # leave the server's neuron table empty
 #   ./deploy/redeploy.sh --restore-jobs 8    # re-load that many cells at a time (default 4)
 #   ./deploy/redeploy.sh ubuntu@1.2.3.4 ~/.ssh/key
@@ -39,6 +40,7 @@ SKIP_TESTS=0
 RESTORE=1
 RESTORE_JOBS=4
 FULL=0
+OVER_NEWER=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -49,6 +51,7 @@ while [[ $# -gt 0 ]]; do
             [[ $RESTORE_JOBS =~ ^[1-9][0-9]*$ ]] || { echo "--restore-jobs needs a count" >&2; exit 2; }
             shift ;;
         --full) FULL=1 ;;
+        --over-newer) OVER_NEWER=1 ;;
         --warm) echo "--warm was removed: it built the default cylinder through GET /mesh, which the viewer no longer asks for (it renders through mesh jobs, with the settings it was given), so nothing it built was ever used." >&2; exit 2 ;;
         -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
         *@*) HOST=$1 ;;
@@ -130,6 +133,14 @@ else
 fi
 
 BEFORE=$("${SSH[@]}" "curl -fsS --max-time 10 $APP_URL/api/build" 2>/dev/null || echo '{}')
+
+# Never put an older release over a newer one: the tests above take minutes, and
+# another session's release can ship meanwhile (2026-12-16: 2.131.1 went over
+# 2.132.0). Production can be ahead of origin/main, so a fetch does not show it.
+if [[ $OVER_NEWER -eq 0 ]]; then
+    LOCAL_VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$REPO_ROOT/pyproject.toml" | head -1)
+    python3 "$REPO_ROOT/deploy/release_guard.py" "$BEFORE" "$LOCAL_VERSION" || exit $?
+fi
 lap snapshot
 
 # --- 3. sync -----------------------------------------------------------------

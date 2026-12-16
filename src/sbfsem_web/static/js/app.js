@@ -56,6 +56,7 @@ import { ConflictPanel } from './conflictpanel.js';
 
 import { Renderer3D } from './render3d.js';
 import { AlignView } from './alignview.js';
+import { gridInForce, gridToken } from './flatgrid.js';
 import { RenderErrorMap } from './rendererror.js';
 import { lookFinish, surfaceParts } from './errorlook.js';
 import { CompareView } from './compare.js';
@@ -397,9 +398,19 @@ function flatFor(record) {
   return iplFlat && !!record && volumeHasBoundary(record.source) ? flattenWayOf(record.source) : false;
 }
 
+/**
+ * The token of the grid `source`'s site admin put on its flattened IPL for the way it is laid
+ * flat (flatgrid.js), '' for none: a flattened request names it, so a saved grid's surfaces are
+ * asked for again and not taken from this page's cache.
+ */
+function gridTokenOf(source) {
+  return gridToken(gridInForce(state.volumes.find((v) => v.name === source), flattenWayOf(source)));
+}
+
 /** What a request for a layer of `source` adds in the flattened view (`flatQuery`; {} otherwise). */
 function flatParams(source) {
-  return flatQuery(currentIplMethod(), iplFlat && volumeHasBoundary(source) ? flattenWayOf(source) : false);
+  const way = iplFlat && volumeHasBoundary(source) ? flattenWayOf(source) : false;
+  return flatQuery(currentIplMethod(), way, way ? gridTokenOf(source) : '');
 }
 
 /** Whether `source` is shown flattened: what was set by hand on it in this browser, else its default. */
@@ -1070,12 +1081,13 @@ async function boot() {
       refreshVolumeNotes();
       if (source === state.source && keys.includes('flip_z')) applyVolumeDisplay(source, ['flip_z']);
       if (keys.includes('placement')) applyPlacements();
-      if (keys.includes('flatten')) await volumeFlattenChanged(source);
+      // A grid saved on its flattened IPL (the volume-alignment plan's stage 3) moves the same.
+      if (keys.includes('flatten') || keys.includes('flatten_grid')) await volumeFlattenChanged(source);
     },
     // Volume alignment's bare-bones view (2.113.0): a 3D view of its own, many volumes' cells,
     // laid flat (2.124.0) by the page's IPL depth method where a volume warps.
-    makeAlignView: (container, { onChange, hasBoundary }) => new AlignView(container, {
-      api, onChange, hasBoundary, iplMethod: () => currentIplMethod(),
+    makeAlignView: (container, { onChange, hasBoundary, onPick, onGridDrag }) => new AlignView(container, {
+      api, onChange, hasBoundary, onPick, onGridDrag, iplMethod: () => currentIplMethod(),
     }),
     iplThickness: (source, { ask = true } = {}) => (ask || iplThickness.has(source) ? askIplThickness(source) : null),
     // The account the server stamped the page with (no longer shown in a title bar).
@@ -3741,6 +3753,13 @@ function flatLines({ short = false } = {}) {
     } else {
       lines.push(t == null ? `${name}: …` : `${name}: INL at Z = 0, GCL at Z = ${t.toFixed(2)} µm.`);
     }
+    // The grid its site admin put on the flat sheets (the volume-alignment plan's stage 3).
+    const grid = gridInForce(state.volumes.find((v) => v.name === source), way);
+    if (grid) {
+      lines.push(short ? `${name}: a ${grid.nx} × ${grid.ny} grid moves cells up or down (the drawing only).`
+        : `${name}: a ${grid.nx} × ${grid.ny} grid its site admin set moves the sheets, and the cells between `
+          + 'them, up or down where the markers lay them wrong; the drawing only, IPL depth is measured as before.');
+    }
   }
   return lines;
 }
@@ -3921,7 +3940,8 @@ async function drawToScene(record, {
     // option), and so is one drawn on the flattened IPL, the view's.
     const depthMethod = currentIplMethod();
     const flat = flatFor(record);
-    let cacheKey = meshCacheKey(record, effectiveSignature(withIplMethod(opts, depthMethod, flat)));
+    const grid = flat ? gridTokenOf(record.source) : '';
+    let cacheKey = meshCacheKey(record, effectiveSignature(withIplMethod(opts, depthMethod, flat, grid)));
     let mesh = meshCache.get(cacheKey);
     if (!mesh && !verbatim && CURVE_METHODS.has(opts.method)) {
       // Held to the server's estimate before anything is built: a Voxel size too
@@ -3930,7 +3950,7 @@ async function drawToScene(record, {
       if (await fitPixelFor(record, opts, current)) {
         if (!current()) return null;
         opts = normalizeRender(state.neurons.get(record.key).render);
-        cacheKey = meshCacheKey(record, effectiveSignature(withIplMethod(opts, depthMethod, flat)));
+        cacheKey = meshCacheKey(record, effectiveSignature(withIplMethod(opts, depthMethod, flat, grid)));
         mesh = meshCache.get(cacheKey);
       }
       if (!current()) return null;
@@ -3938,7 +3958,7 @@ async function drawToScene(record, {
     if (mesh) return { mesh, options: opts, fetched: false };
     waiting ??= showWaitingPoints(record, current, framing);
     progress?.stage('queued on the server');
-    mesh = await api.mesh(record.source, record.id, withIplMethod(opts, depthMethod, flat), {
+    mesh = await api.mesh(record.source, record.id, withIplMethod(opts, depthMethod, flat, grid), {
       alive: current,
       onSubmitted: askExtras,
       onStatus: progress ? (job) => progress.job(job) : undefined,
@@ -4031,6 +4051,7 @@ async function drawToScene(record, {
     record.flatThickness = mesh.ipl_flatten_um ?? null;
     record.flatBy = mesh.ipl_flatten_by ?? (record.flatThickness != null ? 'warp' : null);
     record.flatTilt = mesh.ipl_flatten_tilt_deg ?? null;
+    record.flatGrid = mesh.ipl_flatten_grid ?? null;
     if (record.flatThickness != null) flatThicknessOf.set(flatKey(record.source, record.flatBy), record.flatThickness);
     // Whichever draw puts the surface on screen ends the waiting points, the
     // one that made them or not: a draw that hit this tab's cache has none of
@@ -4067,7 +4088,9 @@ async function drawToScene(record, {
     // The error map (2.82.0): a cell that shows one paints this surface from its map, or measures it.
     if (mesh.n_faces && current()) {
       const blocked = errorMapBlocked(record, options);
-      errorMap?.surfaceDrawn(record, mesh, withIplMethod(options, currentIplMethod(), flatFor(record)), {
+      const flat = flatFor(record);
+      errorMap?.surfaceDrawn(record, mesh, withIplMethod(options, currentIplMethod(), flat,
+        flat ? gridTokenOf(record.source) : ''), {
         measurable: !blocked, reason: blocked,
       });
     }

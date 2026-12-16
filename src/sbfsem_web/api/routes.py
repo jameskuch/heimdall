@@ -114,6 +114,10 @@ log = logging.getLogger(__name__)
 IplMethod = Literal["column", "normal"]
 #: How a flattened view lays a volume's IPL flat (2.124.0): the volume's own way, or one named.
 IplFlattenBy = Literal["volume", "warp", "tilt"]
+#: Which grid moves a flattened view's Z (the volume-alignment plan's stage 3): the volume's
+#: (``volume``, or the page's token for it, ``g`` and eight hex digits), or ``none``.  The
+#: render schema's ``ipl_grid`` (``server_extra``).
+IPL_GRID_PATTERN = "^(volume|none|g[0-9a-f]{8})$"
 
 
 def _require_volume(request: Request, source: str) -> None:
@@ -514,13 +518,15 @@ def volume_facts(request: Request, source: str):
 def boundary_mesh(request: Request, source: str, layer: str,
                   decimate: int = Query(2, ge=1, le=20),
                   ipl_flatten: bool = False, ipl_method: IplMethod = "column",
-                  ipl_flatten_by: IplFlattenBy = "volume"):
+                  ipl_flatten_by: IplFlattenBy = "volume",
+                  ipl_grid: str = Query("volume", pattern=IPL_GRID_PATTERN)):
     """The fitted INL or GCL surface, for context under or over a render;
-    ``ipl_flatten`` lays it flat as the cells are drawn then (by ``ipl_flatten_by``)."""
+    ``ipl_flatten`` lays it flat as the cells are drawn then (by ``ipl_flatten_by``, moved
+    by the volume's grid unless ``ipl_grid`` is ``none``)."""
     try:
         return service(request).boundary_mesh(_source(source), layer, decimate=decimate,
                                               ipl_flatten=ipl_flatten, ipl_method=ipl_method,
-                                              ipl_flatten_by=ipl_flatten_by)
+                                              ipl_flatten_by=ipl_flatten_by, ipl_grid=ipl_grid)
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -542,15 +548,33 @@ def ipl_thickness(request: Request, source: str,
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/volumes/{source}/flatten-frame")
+def flatten_frame(request: Request, source: str,
+                  by: str = Query("volume", pattern="^(volume|warp|tilt)$")):
+    """Where the volume's IPL lies laid flat ``by`` a way (its own: ``volume``): the X and
+    Y its boundary markers span in that frame, whole µm outward, the flat sheets' Z (the
+    INL at 0, the GCL at ``gcl_z_um``) and, under tilt, the angle.  Settings → Volume
+    alignment spreads a new grid's lattice over it.  400 for a volume with no boundary
+    markers."""
+    svc = service(request)
+    src = _source(source)
+    try:
+        return svc.flatten_frame(src, svc.flatten_way(src, by))
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.get("/volumes/{source}/vessels/mesh", response_model=MeshDTO)
 def vessel_mesh(request: Request, source: str,
                 ipl_flatten: bool = False, ipl_method: IplMethod = "column",
-                ipl_flatten_by: IplFlattenBy = "volume"):
+                ipl_flatten_by: IplFlattenBy = "volume",
+                ipl_grid: str = Query("volume", pattern=IPL_GRID_PATTERN)):
     """Every blood vessel in the volume, as one mesh; ``ipl_flatten`` laid flat on
     the IPL, as the cells are drawn then."""
     try:
         return service(request).vessel_mesh(_source(source), ipl_flatten=ipl_flatten,
-                                            ipl_method=ipl_method, ipl_flatten_by=ipl_flatten_by)
+                                            ipl_method=ipl_method, ipl_flatten_by=ipl_flatten_by,
+                                            ipl_grid=ipl_grid)
     except ODataError as exc:
         raise HTTPException(status_code=502, detail=f"Viking query failed: {exc}") from exc
     except (ValueError, FileNotFoundError) as exc:
@@ -929,14 +953,15 @@ def neurons_freshness(request: Request, body: FreshnessBatchBody):
 @router.get("/neurons/{source}/{neuron_id}/skeleton", response_model=SkeletonDTO)
 def neuron_skeleton(request: Request, source: str, neuron_id: int,
                     ipl_flatten: bool = False, ipl_method: IplMethod = "column",
-                    ipl_flatten_by: IplFlattenBy = "volume"):
+                    ipl_flatten_by: IplFlattenBy = "volume",
+                    ipl_grid: str = Query("volume", pattern=IPL_GRID_PATTERN)):
     """The cell's segments as polylines; ``ipl_flatten`` laid flat on the IPL."""
     svc = service(request)
     src = _source(source)
     _neuron_or_404(svc, neuron_id, src)
     try:
         return svc.skeleton(neuron_id, src, ipl_flatten=ipl_flatten, ipl_method=ipl_method,
-                            ipl_flatten_by=ipl_flatten_by)
+                            ipl_flatten_by=ipl_flatten_by, ipl_grid=ipl_grid)
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1030,6 +1055,7 @@ def mesh_params(
     ipl_method: str = Query("column", pattern="^(normal|column)$"),
     ipl_flatten: bool = False,
     ipl_flatten_by: str = Query("volume", pattern="^(volume|warp|tilt)$"),
+    ipl_grid: str = Query("volume", pattern=IPL_GRID_PATTERN),
 ) -> dict:
     """Every render option, shared verbatim by the mesh and mesh-job routes."""
     return {
@@ -1055,6 +1081,7 @@ def mesh_params(
         "ipl_method": ipl_method,
         "ipl_flatten": ipl_flatten,
         "ipl_flatten_by": ipl_flatten_by,
+        "ipl_grid": ipl_grid,
         "pathway": pathway,
         "post_order": post_order,
         "voxel_detail": voxel_detail,
@@ -1130,7 +1157,10 @@ def start_mesh_job(request: Request, source: str, neuron_id: int,
     svc = service(request)
     src = _source(source)
     neuron = _neuron_or_404(svc, neuron_id, src)
-    key = (src, int(neuron_id), neuron.load_serial, tuple(sorted(params.items())))
+    # A flattened surface also names how its volume is laid flat now (its way and grid,
+    # which a site admin may save while the job is kept).
+    flat = svc.flatten_token(src) if params.get("ipl_flatten") else ""
+    key = (src, int(neuron_id), neuron.load_serial, tuple(sorted(params.items())), flat)
     try:
         weight = svc.estimate_peak_mb(
             neuron_id, src, method=params["method"],
@@ -1185,7 +1215,7 @@ def start_grid_job(request: Request, source: str, neuron_id: int,
 
 #: The mesh route's options that cut or color a built mesh: nothing an estimate weighs.
 _VIEW_OPTIONS = ("clip_z", "clip_ipl", "keep_above", "color_by_strata", "ipl_method", "ipl_flatten",
-                 "ipl_flatten_by")
+                 "ipl_flatten_by", "ipl_grid")
 
 
 @router.get("/neurons/{source}/{neuron_id}/render-estimate")
@@ -1523,6 +1553,7 @@ class AttachedRenderBody(MeshOptionsBody):
     #: how it is laid flat the volume's.
     ipl_flatten: bool = False
     ipl_flatten_by: str = Field(default="volume", pattern="^(volume|warp|tilt)$")
+    ipl_grid: str = Field(default="volume", pattern=IPL_GRID_PATTERN)
 
 
 @router.put("/neurons/{source}/{neuron_id}/render-prefs")
@@ -1535,6 +1566,7 @@ def put_render_prefs(request: Request, source: str, neuron_id: CellId,
     render.pop("ipl_method", None)
     render.pop("ipl_flatten", None)
     render.pop("ipl_flatten_by", None)
+    render.pop("ipl_grid", None)
     try:
         _cell_renders(request).set(_source(source), neuron_id, render)
     except QuotaError as exc:
@@ -1884,7 +1916,8 @@ def synapse_mesh(request: Request, source: str, neuron_id: int, synapse_type: st
                  radius_um: float = Query(0.5, gt=0),
                  shape: str = Query("circle", pattern="^(circle|oval)$"),
                  ipl_flatten: bool = False, ipl_method: IplMethod = "column",
-                 ipl_flatten_by: IplFlattenBy = "volume"):
+                 ipl_flatten_by: IplFlattenBy = "volume",
+                 ipl_grid: str = Query("volume", pattern=IPL_GRID_PATTERN)):
     svc = service(request)
     src = _source(source)
     _neuron_or_404(svc, neuron_id, src)
@@ -1892,6 +1925,7 @@ def synapse_mesh(request: Request, source: str, neuron_id: int, synapse_type: st
         return svc.synapse_mesh(
             neuron_id, src, synapse_type, radius_um=radius_um, shape=shape,
             ipl_flatten=ipl_flatten, ipl_method=ipl_method, ipl_flatten_by=ipl_flatten_by,
+            ipl_grid=ipl_grid,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -3552,22 +3586,26 @@ def _export_clip(
                                 description="How: the volume's own way (Settings → Volume alignment; "
                                             "warp where none is set), warp, or tilt (the volume turned, "
                                             "rigid, so its IPL's fitted plane is level, the INL's at 0)"),
+    ipl_grid: str = Query("volume", pattern=IPL_GRID_PATTERN,
+                          description="The grid a site admin put on the flattened IPL's sheets (Settings → "
+                                      "Volume alignment): volume (or the page's token for it) moves the "
+                                      "flattened Z by the volume's grid for its own way; none leaves it off"),
 ) -> dict:
     """The viewer's clip and flattening, so an export of a clipped or flattened
     render is the surface on screen.
 
-    A fifth declaration of six schema fields, beside the four the schema lists:
+    A fifth declaration of seven schema fields, beside the four the schema lists:
     ``render_schema`` marks ``clip_ipl``, ``keep_above``, ``clip_z``,
-    ``ipl_method``, ``ipl_flatten`` and ``ipl_flatten_by`` as the mesh route's
-    (``wire=('mesh',)``), and the export routes take the same six here, with
+    ``ipl_method``, ``ipl_flatten``, ``ipl_flatten_by`` and ``ipl_grid`` as the mesh
+    route's (``wire=('mesh',)``), and the export routes take the same seven here, with
     ``_geometry_options`` carrying only the geometry.  The export link the browser
     builds (``exportQuery``) adds ``clip_ipl``, ``keep_above``, ``ipl_method``,
-    ``ipl_flatten`` and ``ipl_flatten_by`` by hand.
+    ``ipl_flatten``, ``ipl_flatten_by`` and ``ipl_grid`` by hand.
     ``tests/unit/test_web.py`` holds this to the mesh route's type, default and
     bounds, and ``tests/js/test_exports.mjs`` holds the link's names to the schema's.
     """
     return {"clip_z": clip_z, "clip_ipl": clip_ipl, "keep_above": keep_above, "ipl_method": ipl_method,
-            "ipl_flatten": ipl_flatten, "ipl_flatten_by": ipl_flatten_by}
+            "ipl_flatten": ipl_flatten, "ipl_flatten_by": ipl_flatten_by, "ipl_grid": ipl_grid}
 
 
 def _flatten_notes(mesh, source) -> dict | None:

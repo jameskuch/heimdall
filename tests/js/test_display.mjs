@@ -293,6 +293,9 @@ test('Flatten IPL: the sheets shown are fetched again flattened, the hidden ones
   assert.equal(D.flatTag({ ipl_flatten: true, ipl_method: 'column' }), 'flat:warp:column');
   // 2.124.0: a tilted sheet is another sheet than a warped one.
   assert.equal(D.flatTag({ ipl_flatten: true, ipl_flatten_by: 'tilt' }), 'flat:tilt:');
+  // Stage 3 of the volume-alignment plan: a sheet moved by another grid is another sheet.
+  assert.equal(D.flatTag({ ipl_flatten: true, ipl_flatten_by: 'tilt', ipl_grid: 'g0a1b2c3d' }), 'flat:tilt::g0a1b2c3d');
+  assert.notEqual(D.flatTag({ ipl_flatten: true, ipl_grid: 'none' }), D.flatTag({ ipl_flatten: true }));
   assert.notEqual(D.flatTag({ ipl_flatten: true, ipl_flatten_by: 'tilt' }),
     D.flatTag({ ipl_flatten: true, ipl_flatten_by: 'warp' }));
 });

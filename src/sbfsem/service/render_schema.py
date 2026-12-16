@@ -144,6 +144,9 @@ class Field:
     #: The server validates this enum with a ``^(a|b)$`` pattern over ``choices``.
     server_enum: bool = False
     choices: tuple[tuple[Any, str], ...] = ()
+    #: Further alternatives the server's pattern takes beside ``choices``, as regular
+    #: expressions (``ipl_grid``'s token: ``g`` and eight hex digits).
+    server_extra: tuple[str, ...] = ()
     #: ``strip`` (the render panel's row), ``more`` (its More menu) or ``None``.
     slot: str | None = None
     show: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
@@ -204,7 +207,7 @@ class Field:
     def server_pattern(self) -> str | None:
         if not self.server_enum:
             return None
-        return "^(" + "|".join(str(value) for value, _ in self.choices) + ")$"
+        return "^(" + "|".join([*(str(value) for value, _ in self.choices), *self.server_extra]) + ")$"
 
     def to_js(self) -> dict[str, Any]:
         """The browser's copy: camelCase keys, whole floats as integers."""
@@ -410,7 +413,7 @@ _HELP: dict[str, str] = {
         "Cuts every mesh at a stratification depth (0 = INL border, 1 = GCL border), keeping the side above or below: for isolating ON from OFF arbors. The depth is measured as the Settings tab says: along the layers' normals (the default), or straight along Z as MATLAB did. It lives with the render settings because the cut is applied on the server when the mesh is built; applied by Apply to selected / all. Above keeps the depths from the cut to the GCL (1), below those from the INL (0) to the cut. Needs the volume to have IPL boundary markers."
     ),
     "ipl_flatten": (
-        "Draws every cell with its volume's IPL laid flat, each volume the way a site admin set it in Settings → Volume alignment (warp where none is set). Warp: each point's Z becomes its IPL depth, measured as the Settings tab says, times the volume's median IPL thickness along the layers' normals (Inferior Monkey 27.7 µm, RC2 42.1 µm), so the INL is at Z = 0 and the GCL at that thickness in every volume, and X/Y:Z stays 1:1; a cell's own IPL may be thinner or thicker there, so cells stretch, and a point with no depth (beyond the boundary markers' fits) is left out. Tilt: the whole volume is turned, rigid, so the plane fitted through its INL and GCL markers is level, the INL's plane at Z = 0 (Inferior Monkey is tilted 12.8°): cells keep their shape, and the boundaries keep what bends they have. The boundary sheets, vessels and synapses follow. Annotation rings, markers, arrows and section slices are drawn in section coordinates, so they are hidden while the view is flattened. Kept per volume, as Flip Z is: a volume starts flattened where its admin chose a way, and this browser keeps what you set on each volume. Needs IPL boundary markers: Cped, RPC1 and RPC2 have none."
+        "Draws every cell with its volume's IPL laid flat, each volume the way a site admin set it in Settings → Volume alignment (warp where none is set). Warp: each point's Z becomes its IPL depth, measured as the Settings tab says, times the volume's median IPL thickness along the layers' normals (Inferior Monkey 27.7 µm, RC2 42.1 µm), so the INL is at Z = 0 and the GCL at that thickness in every volume, and X/Y:Z stays 1:1; a cell's own IPL may be thinner or thicker there, so cells stretch, and a point with no depth (beyond the boundary markers' fits) is left out. Tilt: the whole volume is turned, rigid, so the plane fitted through its INL and GCL markers is level, the INL's plane at Z = 0 (Inferior Monkey is tilted 12.8°): cells keep their shape, and the boundaries keep what bends they have. Where its admin also put a grid on the flat sheets (Volume alignment's Grid), the volume's cells are moved up or down by it, stretched between the sheets: the drawing only, IPL depth is measured from the markers as before. The boundary sheets, vessels and synapses follow. Annotation rings, markers, arrows and section slices are drawn in section coordinates, so they are hidden while the view is flattened. Kept per volume, as Flip Z is: a volume starts flattened where its admin chose a way, and this browser keeps what you set on each volume. Needs IPL boundary markers: Cped, RPC1 and RPC2 have none."
     ),
 }
 
@@ -1024,6 +1027,18 @@ FIELDS: tuple[Field, ...] = (
         server_enum=True, scope="view", wire=_VIEW, ui=False, in_render=False,
         ui_reason="each volume's, set by a site admin in Settings → Volume alignment and sent by "
                   "the page with Flatten IPL; the admin's preview names one",
+    ),
+    # The volume-alignment plan's stage 3: the grid a site admin put on the flattened IPL's
+    # sheets moves Z after the flattening, while the volume is flattened its own way.  The page
+    # names the grid it has (a token, ``flatgrid.js`` ``gridToken``), so a changed grid's
+    # surfaces are asked for again; Settings → Volume alignment asks for none and draws its draft.
+    Field(
+        "ipl_grid", "enum", "Flatten grid", "volume",
+        choices=(("volume", "the volume's grid for the way it is laid flat"), ("none", "no grid")),
+        server_enum=True, server_extra=(r"g[0-9a-f]{8}",), scope="view", wire=_VIEW, ui=False,
+        in_render=False,
+        ui_reason="each volume's, set by a site admin in Settings → Volume alignment; the page "
+                  "names the grid it holds, and the admin's view asks for none to draw a draft",
     ),
 )
 

@@ -21,12 +21,13 @@ section correction and the live registration a load gets when it names none,
 a note, (2.89.0) the volume's placement in the world frame where volumes
 meet (:mod:`sbfsem.core.placement`: translation, rotation and scale, identity by
 default), (2.117.0) where the volume sits in the retina
-(:mod:`sbfsem.core.retina`), and (2.124.0) how its IPL is laid flat (``flatten``: tilt or
-warp).  None of them changes the geometry built from a given setting (the correction and
-the registration a cell was loaded with are in its copy tag and the mesh key already; a
-placement is drawn, never built; a flattening is applied to the built surface on its way
-out, never kept in the mesh cache), so no
-``GEOMETRY_VERSION`` bump is needed.  A change
+(:mod:`sbfsem.core.retina`), (2.124.0) how its IPL is laid flat (``flatten``: tilt or
+warp), and (the volume-alignment plan's stage 3) the grid that finishes that
+flattening by hand (``flatten_grid``, :mod:`sbfsem.core.flatgrid`).  None of them
+changes the geometry built from a given setting (the correction and the registration a
+cell was loaded with are in its copy tag and the mesh key already; a placement is drawn,
+never built; a flattening and its grid are applied to the built surface on its way out,
+never kept in the mesh cache), so no ``GEOMETRY_VERSION`` bump is needed.  A change
 reaches the web app and the API's defaults; the library's volume table and its
 MATLAB-faithful defaults are not touched (CLAUDE.md ground rule 1).
 """
@@ -46,6 +47,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from sbfsem.core.flatgrid import GRID_MAX, GRID_MIN, OFFSET_MAX_UM, FlatGridError, clean_grids
 from sbfsem.core.placement import PlacementError, clean_placement
 from sbfsem.core.retina import EYES, QUADRANTS, RetinaError, clean_retina
 
@@ -249,6 +251,16 @@ PARAMETERS: tuple[VolumeParameter, ...] = (
                     "and cells stretch). Null: warp, off until the person turns it on, as before. Set by "
                     "a site admin only, in Settings → Volume alignment; a volume without IPL boundary "
                     "markers takes none", "server", "editable", choices=("tilt", "warp"), api=_VOLUMES),
+    VolumeParameter("flatten_grid", "Flatten grid", "grid",
+                    "Control points that finish the flattening by hand where the markers are sparse or "
+                    f"wrong: per way of flattening (tilt, warp), an nx × ny lattice ({GRID_MIN} to "
+                    f"{GRID_MAX} each way) over x_um and y_um in the flattened frame, each point with an "
+                    f"offset in µm (±{OFFSET_MAX_UM:g}) on the INL sheet (inl_um) and on the GCL sheet "
+                    "(gcl_um), ny rows of nx. A flattened point's Z moves by the offsets, bilinear between "
+                    "the points: stretched between the two sheets, shifted beyond them. Drawn only while "
+                    "the volume is flattened the way its Flatten IPL names; the drawing only: IPL depth "
+                    "and every statistic stay on the markers. Null: none. Set by a site admin only, in "
+                    "Settings → Volume alignment", "server", "editable", unit="µm", api=_VOLUMES),
     VolumeParameter("invert", "Light background", "boolean",
                     "The Display panel's Light background; each browser keeps its own today",
                     "browser", "candidate"),
@@ -267,7 +279,7 @@ EDITABLE: tuple[str, ...] = tuple(p.key for p in PARAMETERS if p.status == "edit
 #: where a volume is drawn for everyone.  A volume's Reviewers keep the rest of
 #: :data:`EDITABLE`.  These are also the only keys kept for a volume from outside
 #: Viking (a webKnossos volume), whose other defaults are fixed.
-ADMIN_KEYS: tuple[str, ...] = ("placement", "flatten")
+ADMIN_KEYS: tuple[str, ...] = ("placement", "flatten", "flatten_grid")
 
 #: How a volume's IPL may be laid flat (``flatten``): :data:`sbfsem.analysis.boundary.FLATTEN_BY`.
 FLATTEN_CHOICES: tuple[str, ...] = ("tilt", "warp")
@@ -327,6 +339,14 @@ def clean_value(key: str, value: Any, *, has_transforms: bool = True, has_bounda
             raise VolumeSettingsError(
                 "This volume has no IPL boundary markers, so there is no IPL to lay flat")
         return value
+    if key == "flatten_grid":
+        if not has_boundary:
+            raise VolumeSettingsError(
+                "This volume has no IPL boundary markers, so there is no flattened IPL to put a grid on")
+        try:
+            return clean_grids(value)
+        except FlatGridError as exc:
+            raise VolumeSettingsError(f"flatten_grid: {exc}") from exc
     if key == "placement":
         try:
             return clean_placement(value)

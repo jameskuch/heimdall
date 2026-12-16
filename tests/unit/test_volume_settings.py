@@ -30,7 +30,7 @@ from sbfsem_web.auth import UserStore
 from sbfsem_web.viking import VIKING_COOKIE
 
 BUILTIN = {"flip_z": False, "default_correction": "neighbor", "default_registration": True, "note": "",
-           "placement": None, "retina": None, "flatten": None}
+           "placement": None, "retina": None, "flatten": None, "flatten_grid": None}
 
 
 # --- the store ---------------------------------------------------------------
@@ -136,7 +136,7 @@ def test_a_placement_is_kept_whole_with_its_matrix_and_the_identity_is_no_change
 
 def test_the_parameter_list_names_every_editable_key_and_each_status():
     assert set(EDITABLE) == {"flip_z", "default_correction", "default_registration", "note", "placement",
-                             "retina", "flatten"}
+                             "retina", "flatten", "flatten_grid"}
     assert {p.status for p in PARAMETERS} == {"editable", "read-only", "candidate"}
     keys = [p.key for p in PARAMETERS]
     assert len(keys) == len(set(keys))
@@ -171,7 +171,8 @@ def test_the_service_s_defaults_follow_the_changes_and_the_library_s_do_not(tmp_
                         volume_settings=store)
     assert svc.builtin_volume_settings("RC2") == {"flip_z": True, "default_correction": "neighbor",
                                                   "default_registration": True, "note": "",
-                                                  "placement": None, "retina": None, "flatten": None}
+                                                  "placement": None, "retina": None, "flatten": None,
+                                                  "flatten_grid": None}
     store.change("RC2", {"flip_z": False, "default_correction": "off", "note": "hi"},
                  builtin=svc.builtin_volume_settings("RC2"), user="a")
     store.change("RPC1", {"default_registration": False},

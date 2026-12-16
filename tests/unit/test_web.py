@@ -584,7 +584,7 @@ def test_the_export_routes_declare_the_views_clip_as_the_mesh_route_does(client)
         return {p["name"]: p["schema"] for p in paths[path]["get"]["parameters"]}
 
     mesh = declared("/api/neurons/{source}/{neuron_id}/mesh")
-    clip_keys = {"clip_ipl", "keep_above", "clip_z", "ipl_method", "ipl_flatten", "ipl_flatten_by"}
+    clip_keys = {"clip_ipl", "keep_above", "clip_z", "ipl_method", "ipl_flatten", "ipl_flatten_by", "ipl_grid"}
     view_keys = {f.key for f in schema.FIELDS if f.scope == "view"}
     assert clip_keys <= view_keys, "the clip is still a view field of the schema"
     assert clip_keys <= set(mesh), "and the mesh route still takes all three"

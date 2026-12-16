@@ -26,7 +26,7 @@ const {
   machineText, activeBuildLines, serverSummary, sparkPoints,
   STALE_RELOAD_KEY, fromBrowserCache, staleStart,
   IPL_METHOD_KEY, IPL_METHOD_CHOICES, IPL_METHOD_DEFAULT, IPL_METHOD_HELP, iplMethod, setIplMethod,
-  VOLUME_COLUMNS, volumeRows, organizationCell, damagedCell, iplCell, VOLUME_EDITS, settingText, changedTitle, historyRows,
+  VOLUME_COLUMNS, volumeRows, organizationCell, damagedCell, iplCell, VOLUME_EDITS, settingText, settingLabel, changedTitle, historyRows,
   RETINA_QUADRANTS, RETINA_HINTS, retinaText, retinaValue, retinaCell,
   NO_FIT_NOW, RATIO_HELP, SCOPES, whoText, agoText, clockText, activityPeople, activityBuilds, activityRequests,
   agentText, activityVisitors,
@@ -733,6 +733,30 @@ test('the Flatten column says how a site admin set a volume to be laid flat (2.1
   const [mine] = volumeRows([{ ...marked, flatten: 'tilt' }], { settings });
   assert.equal(mine.cells[col].edit, undefined, 'no control for Flatten');
   assert.match(mine.cells[col].class, /settings-changed/);
+});
+
+test('the Flatten column names the grid for the way a volume is laid flat (volume alignment stage 3)', () => {
+  const col = VOLUME_COLUMNS.findIndex(([n]) => n === 'Flatten');
+  const marked = { ...VOLUMES[0], has_boundary: true, ipl_tilt_deg: 12.82 };
+  const grid = (nx, ny) => ({ nx, ny, x_um: [0, 100], y_um: [0, 100],
+    inl_um: Array.from({ length: ny }, () => Array(nx).fill(0)),
+    gcl_um: Array.from({ length: ny }, () => Array(nx).fill(0)) });
+  const grids = { tilt: grid(8, 8), warp: grid(4, 6) };
+  const rows = volumeRows([{ ...marked, flatten: 'tilt', flatten_grid: grids },
+    { ...marked, flatten: 'warp', flatten_grid: grids }, { ...marked, flatten: 'warp', flatten_grid: { tilt: grid(8, 8) } },
+    { ...marked, flatten: null, flatten_grid: grids }]);
+  assert.deepEqual(rows.map((r) => r.cells[col].text), ['Tilt 12.82° · grid 8 × 8', 'Warp · grid 4 × 6', 'Warp', '—'],
+    'only the grid for the way it is laid flat is drawn');
+  assert.match(rows[0].cells[col].title, /a 8 × 8 grid on its sheets moves cells up or down/);
+  assert.equal(settingText('flatten_grid', grids), 'tilt 8 × 8, warp 4 × 6');
+  assert.equal(settingText('flatten_grid', null), '(none)');
+  assert.equal(settingLabel('flatten_grid'), 'Flatten grid');
+  // Only the grid changed: the column is marked all the same, and says who set it.
+  const settings = { volumes: { NeitzInferiorMonkey: { editable: true, values: { flatten: 'tilt', flatten_grid: grids },
+    builtin: { flatten_grid: null }, changed: { flatten_grid: { by: 'jkuchen', at: '2026-12-16T10:00:00Z' } } } } };
+  const [mine] = volumeRows([{ ...marked, flatten: 'tilt', flatten_grid: grids }], { settings });
+  assert.match(mine.cells[col].class, /settings-changed/);
+  assert.match(mine.cells[col].title, /\nGrid: Set by jkuchen on 2026-12-16 10:00 UTC for everyone; built in: \(none\)$/);
 });
 
 test('a changed default is marked with who set it and what is built in', () => {

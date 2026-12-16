@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### A deploy no longer goes over a newer release (2026-12-16)
+
+- **On 2026-12-16 production went from 2.132.0 back to 2.131.1, until the newer release was deployed again.** Two sessions were shipping at once. The second one's tests began before the first's release went live, and when they ended it uploaded its tree, which did not have that release. It had fetched and found `origin/main` unchanged: production was ahead of `main`, as it is between a deploy and its push.
+- `deploy/redeploy.sh` now reads the server's `/api/build` after its tests and right before the upload, and stops when the server runs a newer version than the tree it is about to ship (`deploy/release_guard.py`, versions compared as numbers). It says which release is there and to fetch, rebase and test again. `--over-newer` deploys anyway, for a deliberate rollback. A server that is down or has no version is no reason to stop. It cannot tell two different trees with the same version apart, so a release number is still one session's alone.
+- `tests/unit/test_deploy_files.py` checks the comparison, the unreadable replies, and that the script asks after its tests and before the sync.
+
 ### The public copy's macOS check runs once a day (2026-12-16)
 
 - **Two of the public copy's CI runs failed with nothing wrong in the code: #128 (2.88.0) and #138 (2.96.0), on 2026-12-15.** Both came in an evening of releases a few minutes apart, with 3 to 5 runs at once. GitHub never gave their macOS job a machine ("The job was not acquired by Runner of type hosted even after multiple attempts", with its notice that macOS arm64 runners are short of capacity), and after 15 minutes the job was cancelled and the run counted as failed. Every Ubuntu job in both runs passed, and so did 64 of the 66 runs from #97 to #162. `.github/workflows/ci.yml` now runs Ubuntu with Python 3.11 to 3.13, and the job without a display, on every push and pull request, as before. The macOS job (Apple Silicon, Python 3.13) runs once a day at 11:23 UTC on the last commit, and whenever **Run workflow** starts the workflow by hand. It is still the only run on Apple Silicon: the deploy gate's Python is x86_64, and production's is Ubuntu's Python 3.12.
@@ -79,6 +85,34 @@
 - **The project has a public home, <https://github.com/jameskuch/wired-em>, under the name Wired** ("visual tools for connectomics"). Each release is published there from the private repository by `tools/publish_public.py`. It leaves out the development notes, the AI-session files, colleagues' account names on the site and a paper we may not redistribute (`.public-exclude`), and replaces the server's address (`.public-scrub`). It refuses to publish when anything private or shaped like a credential is left, when a file is over 50 MB, or when a link points at a file it left out. Only committed work is published. The site, the library (`sbfsem`), its commands and the domain keep their names for now.
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
+
+## 2.133.0 — 2026-12-16
+
+### A grid on the flattened IPL, set by a site admin in Volume alignment, to finish the flattening where the markers lay it wrong
+
+Stage 3 of the volume-alignment plan (`docs/context/volume-alignment-plan-2026-12-16.md`), on the user's decisions of 2026-12-16 (site admins only; everyone else uses it as set; the drawing only).
+
+- **The grid.** A lattice of control points over the volume's boundary markers, in the frame the volume is laid flat in: 4 × 4 to 20 × 20 in the utility (2 to 20 each way through the API). Each point moves the INL sheet and the GCL sheet up or down along the flattened Z by its own offset, in µm, to 0.01 µm, within ±100.
+  - Between the lattice's points the offsets are interpolated bilinearly. Outside the lattice they are held at its edge.
+  - A point between the sheets moves by the INL's offset plus the share of the difference that its depth gives: `z' = z + d_inl + (d_gcl − d_inl)·(z − z_inl)/(z_gcl − z_inl)`. So a cell stretches between the sheets, and a point beyond the INL or the GCL moves with that sheet alone. X and Y are kept.
+  - A grid that would bring the sheets within 10% of their flat distance anywhere, or turn them over, is refused, and the message names the point.
+  - The math is written twice, `sbfsem/core/flatgrid.py` and `static/js/flatgrid.js`, held to the same numbers by `tests/fixtures/flatgrid_cases.json` (both sheets' ways, tilt's GCL below the INL included).
+- **Kept per way of flattening.** A volume has one grid for Tilt and one for Warp. Each is drawn only while the volume is laid flat that way, and only while it is flattened: turned off, the volume shows its own Z.
+- **The drawing only.** IPL depth, every statistic, the stratification and the files that are not flattened read the markers as before. No surface is built again, and no geometry version changes.
+- **In Volume alignment** (a site admin's), a *Grid* row under *Flatten IPL*: a size (*None*, 4 × 4 to 20 × 20) makes a grid over the volume's markers, or resamples the one there. *Grid handles* over the view draws its points on both sheets (the INL's orange, the GCL's blue), with the lattice in the volume's color, and frames them.
+  - A click chooses a point (white). A drag moves it up or down along the volume's own Z, as the view shows that axis, and the volume's cells and sheets move with it at once, drawn in the page; the view does not turn under the drag. The point's *INL µm* and *GCL µm* can also be typed.
+  - It is part of the volume's draft. The table and the saved line say so, *Revert* takes it away, and *Save for everyone* keeps it.
+- **For everyone else.** The 3D render's cells, IPL sheets, skeletons, synapses and flattened exports of the volume are drawn with its grid, fetched again when it changes, and the Flatten IPL note names it. The Volumes card's *Flatten* column adds *· grid 8 × 8*, and its history lists *Flatten grid*.
+- **API.**
+  - The volume setting `flatten_grid` (`{"tilt": grid, "warp": grid}` or null) is a site admin's alone, like `placement` and `flatten`. A grid is `{nx, ny, x_um, y_um, inl_um, gcl_um}`, the offsets `ny` rows of `nx`. It is refused (400) on a volume with no boundary markers. `/api/volumes` gives it.
+  - Every flattening route takes `ipl_grid`: `volume` (the default, the volume's grid), `none`, or the page's token for a grid (`g` and 8 hex digits, read as `volume`), which keeps a changed grid's surfaces apart in the page's cache and the server's jobs.
+  - The mesh reply adds `ipl_flatten_grid` (`"8 × 8"`, null without one); `tests/fixtures/mesh_binary.json` regenerated.
+  - New: `GET /api/volumes/{source}/flatten-frame?by=warp|tilt|volume` gives the X and Y its markers span laid flat that way and the flat sheets' Z, which a new grid is spread over.
+- Checks:
+  - `tests/unit/test_flatgrid.py` (23): the math, the refusals and the fixture.
+  - `tests/unit/test_flatten_grid.py`: the setting's round trip and rights; a saved grid reaching the mesh, the sheets, the skeleton and an export; `ipl_grid=none`; the token; a warp's stretch; an all-zero grid as none.
+  - Node tests: `test_flatgrid.mjs` (20) against the same fixture; the request's token; the sheets' keys; the Volumes column.
+  - Browser: `tools/check_app.py --only alignmentgrid` (22 of 22): a grid made over the markers, a handle dragged with a real mouse, the cell and sheet moving along Z only, typed offsets, a closing one refused, Revert, Save for everyone, the 3D render's cell moved by the saved grid and back when it is cleared, and everything put back. `--only alignment` (33 of 33) as before.
 
 ## 2.132.0 — 2026-12-16
 
