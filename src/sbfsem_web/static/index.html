@@ -44,11 +44,14 @@
 <main class="layout">
   <!-- With the cell list hidden, a strip down the window's left edge brings it back
        (2.90.0, the user's design: ◀ on the list, ▶ on the edge).  Over the view (Overlay,
-       2.106.0), the strip is a rail: ▶ at its top, then a chip per loaded cell (celllist.js). -->
+       2.106.0), the strip is a rail: ▶ at its top, then a chip per loaded cell (celllist.js),
+       with ▴ and ▾ while some are out of sight (2.165.0). -->
   <div id="cells-edge" class="cells-edge">
     <button id="cells-show" class="cells-show" type="button" aria-controls="sidebar" aria-expanded="true"
             title="Expand cells panel" aria-label="Expand cells panel"><span aria-hidden="true">&#9654;&#xFE0E;</span></button>
+    <button id="cells-up" class="cells-more" type="button" hidden></button>
     <ul id="cells-rail" class="cells-rail" aria-label="Loaded cells" hidden></ul>
+    <button id="cells-down" class="cells-more" type="button" hidden></button>
   </div>
   <aside id="sidebar" class="sidebar" aria-label="Neurons">
     <!-- The volume, loading and the cell list scroll together. -->

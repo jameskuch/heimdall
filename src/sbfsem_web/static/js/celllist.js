@@ -77,6 +77,31 @@ export function railChips(records, { selected = null, colorOf = (r) => r.color, 
 }
 
 /**
+ * How many of the rail's chips are out of sight above and below its window (2.165.0): an iPad
+ * in landscape shows 32 chips and hides its scroll bar, so 145 cells read as 32.  `boxes` are
+ * the chips' `{ top, bottom }` and `view` the rail's, in the same frame; a chip counts as
+ * shown when at least half of it is.
+ */
+export function railHidden(boxes, view) {
+  let above = 0;
+  let below = 0;
+  for (const { top, bottom } of boxes ?? []) {
+    const middle = (top + bottom) / 2;
+    if (middle < view.top) above += 1;
+    else if (middle > view.bottom) below += 1;
+  }
+  return { above, below };
+}
+
+/** What a rail's more-button says: "▴ 3" or "▾ 113", and its hover. */
+export function moreText(n, up) {
+  return {
+    text: `${up ? '▴' : '▾'} ${n}`,
+    title: `${n} more ${n === 1 ? 'cell' : 'cells'} ${up ? 'above' : 'below'}: show ${n === 1 ? 'it' : 'them'}`,
+  };
+}
+
+/**
  * The page's side of it.  `doc`: the document, with #sidebar, #cells-hide, #cells-show,
  * #cells-pin, #cells-edge, #cells-rail and `.content`.  `tier`: the size tier now.
  * `eyeIcon(open)`: the list's eye (an element).  `onChip(key)`, `onEye(key)` and
@@ -104,6 +129,9 @@ export class CellList {
     this.pinButton = $('cells-pin');
     this.edge = $('cells-edge');
     this.rail = $('cells-rail');
+    // ▴ and ▾ above and below the chips, while some are out of sight (2.165.0).
+    this.moreUp = $('cells-up');
+    this.moreDown = $('cells-down');
     this.content = doc.querySelector('.content');
     this.choice = chosenMode(store);
     this.mode = modeFor(this.choice, tier, phone);
@@ -134,6 +162,21 @@ export class CellList {
     this.edge?.addEventListener('click', (event) => {
       if (event.target === this.edge || event.target === this.rail) this.open();
     });
+    // A page of chips at a time, less one so the last chip seen stays in sight.
+    const page = (sign) => {
+      const rail = this.rail;
+      if (!rail) return;
+      const step = Math.max(40, (rail.clientHeight || 0) - 24);
+      // At once, not smooth: a smooth scroll stalls in a tab the browser keeps in the background.
+      rail.scrollTop = (rail.scrollTop || 0) + sign * step;
+      this._updateMore();
+    };
+    this.moreUp?.addEventListener('click', (event) => { event.stopPropagation(); page(-1); });
+    this.moreDown?.addEventListener('click', (event) => { event.stopPropagation(); page(1); });
+    this.rail?.addEventListener('scroll', () => this._updateMore(), { passive: true });
+    if (typeof globalThis.ResizeObserver === 'function' && this.rail) {
+      new globalThis.ResizeObserver(() => this._updateMore()).observe(this.rail);
+    }
     // Over the content, a press anywhere in it folds the list: the view, a tab, a toolbar.
     // Captured, so a press the content's own handlers stop still folds it; it is not stopped
     // here, so the press does what it does as well.
@@ -249,6 +292,30 @@ export class CellList {
       return li;
     });
     this.rail.replaceChildren(...items);
+    this._updateMore();
+  }
+
+  /** Show ▴ and ▾ with how many chips each way are out of sight; none when all are shown. */
+  _updateMore() {
+    const set = (button, n, up) => {
+      if (!button) return;
+      button.hidden = !n;
+      if (!n) return;
+      const { text, title } = moreText(n, up);
+      button.textContent = text;
+      button.title = title;
+      button.setAttribute('aria-label', title);
+    };
+    const rail = this.rail;
+    let hidden = { above: 0, below: 0 };
+    if (this.mode === 'overlay' && rail && !rail.hidden && typeof rail.getBoundingClientRect === 'function') {
+      const view = rail.getBoundingClientRect();
+      if (view.height > 0) {
+        hidden = railHidden([...rail.children].map((chip) => chip.getBoundingClientRect()), view);
+      }
+    }
+    set(this.moreUp, hidden.above, true);
+    set(this.moreDown, hidden.below, false);
   }
 
   _apply() {
@@ -273,6 +340,7 @@ export class CellList {
     }
     if (this.rail) this.rail.hidden = !overlay;
     if (overlay && this._railStale) this._drawRail();
+    else this._updateMore();
     this.onChange(this.mode, this.folded);
   }
 }

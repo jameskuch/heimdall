@@ -6226,8 +6226,9 @@ def visualizations(c: Chrome, r: Report, ctx):
             and "Save this cell's look as…" in items, items[:16])
     js(c, """[...document.querySelectorAll('#ctx-menu button')].find((b) => b.textContent.trim() === 'Emphasis · Skeleton').click()""")
     c.settle(1)
-    offer = js(c, "document.querySelector('.vis-offer')?.textContent")
-    r.check('choosing one from it offers to apply it to all cells', offer == 'Apply "Emphasis · Skeleton" to all 2 cells', offer)
+    offer = js(c, "[...document.querySelectorAll('.vis-offer button')].map((b) => b.textContent)")
+    r.check('choosing one from it offers to apply it to all cells, whole or its appearance only (2.165.0)',
+            offer == ['Apply "Emphasis · Skeleton" to all 2 cells', 'Appearance only'], offer)
     c.wait_for("/is drawn as/.test(document.getElementById('status').textContent)", 120)
     js(c, "document.getElementById('viewport').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))")
     c.settle(1)
@@ -6243,6 +6244,49 @@ def visualizations(c: Chrome, r: Report, ctx):
     allof = c.wait_for("/2 cells are drawn as/.test(document.getElementById('status').textContent)", 180)
     rings = js(c, "[...window.sbfsem.state.neurons.values()].map((r) => [r.display.showDiscs, r.display.discOpacity, r.opacity])")
     r.check('its button applies the look to every cell', allof and rings == [[True, 1, 0.12], [True, 1, 0.12]], rings)
+    # Appearance only (2.165.0): the first cell (the small one) in Closed curve, then Crystal's look (Hybrid) chosen
+    # on the second and given to both as appearance only: each keeps its render (the second its Voxel remesh, method
+    # `cylinder`), the second going back to its own.
+    rclick = """(() => { const head = [...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s)
+        .querySelector('.neuron-head'); const b = head.getBoundingClientRect();
+        head.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 60, clientY: b.top + 8 }));
+        [...document.querySelectorAll('#ctx-menu button')].find((x) => x.textContent.trim().replace(/^✓ /, '') === %s).click();
+        %s })()"""
+    js(c, rclick % (json.dumps(first), json.dumps('James · Closed curve in clay, skeleton and rings'), ''))
+    c.wait_for("/is drawn as/.test(document.getElementById('status').textContent)", 180)
+    js(c, "document.getElementById('viewport').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))")
+    c.settle(1)
+    before = js(c, "[...window.sbfsem.state.neurons.values()].map((r) => [r.id, r.render.method])")
+    # Which cells ask for a surface from here on.
+    js(c, """(() => { const api = window.sbfsem.api; window.__asked = [];
+        if (!api.__askSpy) { const mesh = api.mesh; api.__askSpy = true;
+          api.mesh = (source, id, ...rest) => { window.__asked.push(id); return mesh(source, id, ...rest); }; } })()""")
+    js(c, rclick % (json.dumps(second), json.dumps('Crystal · Skeleton and rings, no surface'),
+                    "setTimeout(() => [...document.querySelectorAll('.vis-offer button')]"
+                    ".find((b) => b.textContent === 'Appearance only').click(), 50);"))
+    kept = c.wait_for("/each in its own render/.test(document.getElementById('status').textContent)", 180)
+    after = js(c, """[...window.sbfsem.state.neurons.values()].map((r) => [r.id, r.render.method, r.display.showSurface,
+        r.display.discColor, r.opacity])""")
+    r.check('Appearance only gives every cell the look\'s appearance and leaves each its own render',
+            kept and [a[:2] for a in after or []] == before
+            and all(a[2:] == [False, '#edec4f', 0.92] for a in after or [])
+            and sorted(m for _, m in before or []) == ['closedcurve', 'cylinder'], [before, after])
+    asked = js(c, 'window.__asked') or []
+    r.check('... and builds no surface for the cell whose render it was not chosen on',
+            int(ctx.cell) not in asked, asked)
+    # The open cell's "Apply this cell's visualization to: all cells" keeps each render too, and with no
+    # render changed it builds nothing again (2.165.0; it rebuilt every cell before).
+    js(c, "window.__asked = []")
+    js(c, """(() => { const li = [...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s);
+        if (!li.classList.contains('expanded')) li.querySelector('.neuron-head').click(); })()""" % json.dumps(first))
+    c.settle(2)
+    js(c, """[...document.querySelectorAll('.neuron-item.expanded .panel-actions-row button')]
+        .find((b) => b.textContent === 'all cells').click()""")
+    copied = c.wait_for("/^Applied c/.test(document.getElementById('status').textContent)", 120)
+    methods = js(c, "[...window.sbfsem.state.neurons.values()].map((r) => [r.id, r.render.method])")
+    asked = js(c, 'window.__asked') or []
+    r.check("the cell panel's Apply to all cells copies the appearance, each keeping its render, and builds nothing",
+            copied and methods == before and asked == [], [methods, asked])
     # Save, the manager's file and delete.
     js(c, """(() => { window.prompt = () => 'Check look'; window.confirm = () => true;
         const s = document.querySelector('.neuron-item.expanded .vis-select');

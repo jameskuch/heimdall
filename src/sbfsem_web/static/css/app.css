@@ -278,6 +278,7 @@ fieldset.groupbox legend {
 .vis-offer {
   position: fixed; z-index: 60; padding: 4px; border-radius: 6px;
   background: var(--panel); border: 1px solid var(--line); box-shadow: 0 6px 18px rgb(0 0 0 / 0.3);
+  display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(100vw - 16px);
 }
 .vis-offer button { font-size: 12px; padding: 3px 10px; }
 .vis-manager {
@@ -1509,6 +1510,19 @@ body.cells-overlay .cells-show {
   display: flex; flex-direction: column; gap: 2px;
 }
 .cells-rail[hidden] { display: none; }
+/* Touch: the rail scrolls up and down and keeps the scroll to itself (2.165.0). */
+.cells-rail { touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.sidebar-top { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+/* ▴ and ▾ with how many chips are out of sight each way; a press shows the next page. */
+.cells-more {
+  flex: none; width: 100%; margin: 0; padding: 5px 0; border: none; border-radius: 0;
+  background: var(--panel); color: var(--accent); font-size: 11px; line-height: 1;
+  font-variant-numeric: tabular-nums; cursor: pointer;
+}
+#cells-up { border-bottom: 1px solid var(--line); }
+#cells-down { border-top: 1px solid var(--line); }
+.cells-more:hover { background: var(--hover); }
+.cells-more[hidden] { display: none; }
 .rail-chip {
   display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: 5px;
   border-left: 2px solid transparent; cursor: default;

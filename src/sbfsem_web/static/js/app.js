@@ -6087,7 +6087,7 @@ const serverCopy = new ServerCopy({
 function visualizationContext() {
   return {
     apply: (record, vis) => applyVisualization(record, vis),
-    applyAll: (vis) => applyVisualizationToAll(vis),
+    applyAll: (vis, options) => applyVisualizationToAll(vis, options),
     records: () => [...state.neurons.values()],
     status: (text) => { statusEl.textContent = text; statusEl.className = 'status'; },
     flare: (text) => flareStatus(text),
@@ -6156,19 +6156,53 @@ function renderMenuContext() {
   };
 }
 
-/** Set a cell's look from a visualization (visualizations.js), keeping its color and Z range. */
-function setLook(record, vis) {
+/**
+ * Set a cell's look from a visualization (visualizations.js), keeping its color and Z range.
+ * `appearanceOnly` (2.165.0) leaves its render (technique and options) as it is, or sets it to
+ * `render` when given: what is shown, colors, finish and opacity are the look's.  Returns the
+ * cell and whether its surface has to be built again (its render changed as the build reads it).
+ */
+function setLook(record, vis, { appearanceOnly = false, render: own = null } = {}) {
   const live = state.neurons.get(record.key) ?? record;
   const look = visualizationLook(vis, live, { hasBoundary: volumeHasBoundary });
   setDisplay(live.key, look.display);
-  // The render as given, even where the build would read it the same: the cell then shows the
-  // visualization by name.  Hybrid is the cell's own: one surface, a vessel's discs as tubes.
-  const render = keptHybrid(look.render, live.summary);
-  if (!setRenderOptions(live.key, render)) live.render = normalizeRender(render);
+  let build = false;
+  if (!appearanceOnly) {
+    // The render as given, even where the build would read it the same: the cell then shows the
+    // visualization by name.  Hybrid is the cell's own: one surface, a vessel's discs as tubes.
+    const render = keptHybrid(look.render, live.summary);
+    build = setRenderOptions(live.key, render);
+    if (!build) live.render = normalizeRender(render);
+  } else if (own) {
+    build = setRenderOptions(live.key, own);
+  }
   live.opacity = look.opacity;
   renderer.setStyle(live.key, { opacity: look.opacity });
-  return live;
+  return { live, build };
 }
+
+/**
+ * Draw a cell's new appearance without building its surface again: its finish, its opacity
+ * and the layers drawn over it (annotations, skeleton, synapses), from what is cached.
+ */
+async function redrawAppearance(record) {
+  const d = normalizeDisplay(record.display);
+  renderer.setCellMaterial(record.key, resolveMaterialName(d.material));
+  renderer.setStyle(record.key, { opacity: record.opacity });
+  await refreshExtrasFor(record);
+}
+
+/** Draw a cell after its look changed: built again only when its render changed. */
+async function drawLook(live, build) {
+  if (build || !renderer.meshes.has(live.key)) await rebuildOne(live);
+  else await redrawAppearance(live);
+}
+
+/**
+ * The render the cell a look was last chosen for had before it (key and render): the
+ * offer's Appearance only puts it back, so that cell keeps its render as the rest do.
+ */
+let lookBefore = null;
 
 /**
  * A visualization's view settings (Golgi's light background and 2D), set by ticking
@@ -6207,32 +6241,48 @@ function applyLookPlacement(vis, sources) {
 /** Give one cell a visualization's look, and draw it so. */
 async function applyVisualization(record, vis) {
   dismissApplyAll();
-  const live = setLook(record, vis);
+  const before = (state.neurons.get(record.key) ?? record).render;
+  const { live, build } = setLook(record, vis);
+  lookBefore = { key: live.key, render: before };
   applyScene(vis);
   const placed = applyLookPlacement(vis, [live.source]);
   renderNeuronList();
   persist();
   statusEl.textContent = `Drawing c${live.id} as "${vis.name}"…`;
   statusEl.className = 'status';
-  await rebuildOne(live);
+  await drawLook(live, build);
   statusEl.textContent = `c${live.id} is drawn as "${vis.name}"${placed}${vis.retired ? `: ${vis.retired}` : ''}`;
 }
 
-/** Give every loaded cell a visualization's look (the right-click menu's follow-up). */
-async function applyVisualizationToAll(vis) {
+/**
+ * Give every loaded cell a visualization's look (the right-click menu's follow-up).  With
+ * `appearanceOnly` (2.165.0) every cell keeps its own render, the one the look was just
+ * chosen for going back to the render it had: only what is shown, colors, finish and
+ * opacity change, and no surface is built again.
+ */
+async function applyVisualizationToAll(vis, { appearanceOnly = false } = {}) {
   const records = [...state.neurons.values()];
-  for (const record of records) setLook(record, vis);
+  const back = appearanceOnly ? lookBefore : null;
+  lookBefore = null;
+  const build = new Set();
+  for (const record of records) {
+    const own = back?.key === record.key ? back.render : null;
+    if (setLook(record, vis, { appearanceOnly, render: own }).build) build.add(record.key);
+  }
   applyScene(vis);
   const placed = applyLookPlacement(vis, records.map((r) => r.source));
   renderNeuronList();
   persist();
-  statusEl.textContent = `Drawing ${records.length} cells as "${vis.name}"…`;
+  const what = appearanceOnly ? `"${vis.name}"'s appearance` : `"${vis.name}"`;
+  statusEl.textContent = `Drawing ${records.length} cells with ${what}…`;
   statusEl.className = 'status';
   for (const record of records) {
     const live = state.neurons.get(record.key);
-    if (live) await rebuildOne(live);
+    if (live) await drawLook(live, build.has(live.key));
   }
-  statusEl.textContent = `${records.length} cells are drawn as "${vis.name}"${placed}${vis.retired ? `: ${vis.retired}` : ''}`;
+  statusEl.textContent = appearanceOnly
+    ? `${records.length} cells are drawn with ${what}, each in its own render${placed}`
+    : `${records.length} cells are drawn as "${vis.name}"${placed}${vis.retired ? `: ${vis.retired}` : ''}`;
 }
 
 /** Copy one cell's display and color settings onto the given cells. */
@@ -6265,6 +6315,9 @@ async function copyCellTo(source, targets, { hue = undefined } = {}) {
     return;
   }
   const from = normalizeDisplay(source.display);
+  // Each target keeps its own render (technique and options): only those whose IPL-depth
+  // coloring changed are built again, the rest redrawn from what they have (2.165.0).
+  const build = new Set();
   let annotationColor = {};
   if (typeof hue === 'number') annotationColor = { discHue: hue };
   else if (hue === null && from.discHue !== null) annotationColor = { discHue: null, discColor: discColorOf(source, from) };
@@ -6275,21 +6328,23 @@ async function copyCellTo(source, targets, { hue = undefined } = {}) {
     // Depth shading is a mesh property, so it travels with the display
     // settings rather than being left behind -- except into a volume with no
     // IPL boundary markers, where it cannot be built.
-    setRenderOptions(target.key, {
+    if (setRenderOptions(target.key, {
       ...target.render,
       color_by_strata: !!source.render.color_by_strata && volumeHasBoundary(target.source),
-    });
+    })) build.add(target.key);
     target.opacity = source.opacity;
     renderer.setStyle(target.key, { opacity: source.opacity });
   }
   renderNeuronList();
   persist();
   statusEl.textContent = `Applying c${source.id}'s settings to ${others.length} cell(s)…`;
-  const run = others.length > 1
-    ? loadStrip().begin(others.length, { verb: 'Rebuilding', first: 'asking the server', waiting: waitingTasks(others) })
+  const rebuilt = others.filter((t) => build.has(t.key) || !renderer.meshes.has(t.key));
+  await Promise.all(others.filter((t) => !rebuilt.includes(t)).map((t) => redrawAppearance(t)));
+  const run = rebuilt.length > 1
+    ? loadStrip().begin(rebuilt.length, { verb: 'Rebuilding', first: 'asking the server', waiting: waitingTasks(rebuilt) })
     : null;
   try {
-    for (const target of others) {
+    for (const target of rebuilt) {
       if (!run) {
         await rebuildOne(target);
         continue;
@@ -9638,7 +9693,8 @@ function cellPanel(record) {
   toSelected.textContent = others > 0 ? `${others} selected` : 'selected';
   toSelected.disabled = others <= 0;
   toSelected.title = others > 0
-    ? `Copy c${record.id}'s settings to the other selected cells`
+    ? `Copy c${record.id}'s appearance to the other selected cells: what is shown, colors, finish and opacity; `
+      + 'each keeps its own render technique and options'
     : 'Tick other cells first';
   // How the annotations' color goes with the look (2.103.0): each cell's own surface hue
   // turned, or this cell's annotation color on every cell.
@@ -9650,7 +9706,8 @@ function cellPanel(record) {
   toAll.type = 'button';
   toAll.textContent = 'all cells';
   toAll.disabled = state.neurons.size < 2;
-  toAll.title = `Copy c${record.id}'s settings to every loaded cell`;
+  toAll.title = `Copy c${record.id}'s appearance to every loaded cell: what is shown, colors, finish and opacity; `
+    + 'each keeps its own render technique and options';
   toAll.addEventListener('click', () => copyCellTo(record, [...state.neurons.values()], { hue: hueChoice() }));
 
   actionsRow.append(toSelected, toAll);

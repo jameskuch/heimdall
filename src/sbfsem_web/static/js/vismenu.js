@@ -3,7 +3,7 @@
 // cells", and a small window to delete, share and import them.  The rules are
 // visualizations.js; app.js gives this what it acts through:
 //
-//   ctx = { apply(record, vis), applyAll(vis), records(), status(text), flare(text),
+//   ctx = { apply(record, vis), applyAll(vis, { appearanceOnly }), records(), status(text), flare(text),
 //           hasBoundary(source), fail(error), keep(kind, fn), where() }
 //
 // Since 2.119.0 the saved ones are kept on the server under the person's sign-in, and this
@@ -132,7 +132,8 @@ export function dismissApplyAll() {
 }
 
 /**
- * A button near (`x`, `y`) that applies `vis` to every loaded cell; it goes with any
+ * Buttons near (`x`, `y`) that apply `vis` to every loaded cell, the whole look or its
+ * appearance alone (each cell's render kept, 2.165.0); they go with any
  * click elsewhere, or Esc (asked for: "this disappears if a user clicks anywhere
  * else -- assume they only wanted to apply to the one cell").
  */
@@ -142,16 +143,28 @@ export function offerApplyAll(vis, ctx, { x, y }) {
   const box = document.createElement('div');
   box.className = 'vis-offer';
   box.setAttribute('role', 'dialog');
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'primary';
-  button.textContent = `Apply "${vis.name}" to all ${n} cells`;
-  button.addEventListener('click', async (event) => {
-    event.stopPropagation();
-    dismissApplyAll();
-    await ctx.applyAll(vis);
-  });
-  box.append(button);
+  const choice = (text, title, options) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = text;
+    button.title = title;
+    button.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      dismissApplyAll();
+      await ctx.applyAll(vis, options);
+    });
+    return button;
+  };
+  const whole = choice(`Apply "${vis.name}" to all ${n} cells`,
+    'The whole look: what is shown, colors, finish and opacity, and its render technique and options, '
+    + 'so every cell is built again as the look says', {});
+  whole.className = 'primary';
+  // 2.165.0: the look's appearance alone, each cell's render (technique and options) its own.
+  const looks = choice('Appearance only',
+    'What is shown, colors, finish and opacity only: every cell keeps its own render technique and options '
+    + '(this one goes back to the render it had), so no surface is built again', { appearanceOnly: true });
+  looks.className = 'vis-offer-appearance';
+  box.append(whole, looks);
   document.body.append(box);
   offer = box;
   const rect = box.getBoundingClientRect();

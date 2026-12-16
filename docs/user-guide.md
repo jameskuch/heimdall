@@ -96,7 +96,10 @@ modes:
   that cell's panel open; its eye hides or shows the cell without opening anything; a right
   click gives the cell's menu, as on its row. **▶** at the rail's top, or a click on the rail
   below the chips, opens the list. It starts open on a fresh page, and folded when a session is
-  restored or the window shrinks to Compact, so the cells are in view.
+  restored or the window shrinks to Compact, so the cells are in view. The rail scrolls; while
+  some chips are out of sight, **▾ N** below them and **▴ N** above say how many, and a press
+  shows the next page of them (2.165.0: an iPad in landscape shows 31 chips, and its browser
+  hides the scroll bar).
 
 The **pin** left of ◀ chooses for good: pressed (*Unpin cells panel*), the list is beside the
 view; released (*Pin cells panel*), over it, at every size. *Settings → Your settings → Layout
@@ -2994,9 +2997,14 @@ reads as what the look is.
 **From the render.** The right-click menu of a cell (on the render or its row) has
 the same list under **Visualizations**. Choosing one draws that cell so and, with
 more than one cell loaded, offers **Apply "…" to all N cells** where the menu was;
-any other click (or Esc) takes the offer away, and only the one cell changed.
-**Apply this cell's visualization to** at the foot of the cell panel still copies an
-open cell's look to the selected cells or all of them.
+any other click (or Esc) takes the offer away, and only the one cell changed. Beside
+it, **Appearance only** (2.165.0) gives every cell the look's appearance (what is
+shown, colors, finish and opacity) and leaves each cell's render technique and options
+its own; the cell the look was chosen on goes back to the render it had, and no other
+surface is built again. **Apply this cell's visualization to** at the foot of the cell
+panel copies an open cell's appearance to the selected cells or all of them, each
+keeping its own render (only IPL-depth coloring goes with it, and only the cells it
+changes are built again).
 
 Since 2.119.0 the looks you save are kept on the server under your sign-in, so
 every computer you sign in on has them, and a delete on one reaches the others; the

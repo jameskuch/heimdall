@@ -15,7 +15,7 @@ const jsDir = process.env.SBFSEM_JS_DIR
   || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'sbfsem_web', 'static', 'js');
 const {
   MODE_KEY, SHOWN_KEY, MODES, MODE_LABELS, chosenMode, setChosenMode, modeFor, keptHidden, keepHidden,
-  railChips, CellList,
+  railChips, railHidden, moreText, CellList,
 } = await import(pathToFileURL(path.join(jsDir, 'celllist.js')).href);
 
 const cases = [];
@@ -310,6 +310,39 @@ test('the rail draws its chips while it is shown, and after when it was not', ()
   name.click();
   assert.deepEqual(opened, ['b']);
   assert.equal(list.folded, false);
+});
+
+test('the rail counts the chips out of sight each way: 145 cells on an iPad that shows 31 and a half (2.165.0)', () => {
+  // 21 px a chip (19 and a 2 px gap), a window of 663 px from 87: an iPad in landscape in Chrome.
+  const boxes = Array.from({ length: 145 }, (_, i) => ({ top: 87 + 4 + 21 * i, bottom: 87 + 4 + 21 * i + 19 }));
+  assert.deepEqual(railHidden(boxes, { top: 87, bottom: 750 }), { above: 0, below: 114 });
+  const moved = boxes.map((b) => ({ top: b.top - 21 * 50, bottom: b.bottom - 21 * 50 }));
+  assert.deepEqual(railHidden(moved, { top: 87, bottom: 750 }), { above: 50, below: 64 });
+  // A chip half in sight counts as shown.
+  assert.deepEqual(railHidden([{ top: 740, bottom: 759 }], { top: 87, bottom: 750 }), { above: 0, below: 0 });
+  assert.deepEqual(railHidden([], { top: 0, bottom: 10 }), { above: 0, below: 0 });
+  assert.deepEqual(moreText(113, false), { text: '▾ 113', title: '113 more cells below: show them' });
+  assert.deepEqual(moreText(1, true), { text: '▴ 1', title: '1 more cell above: show it' });
+});
+
+test('the rail\'s ▴ and ▾ stay hidden where nothing is out of sight, and docked', () => {
+  const { doc, els } = fakePage();
+  const up = new FakeElement(doc, 'button', 'cells-up');
+  const down = new FakeElement(doc, 'button', 'cells-down');
+  up.hidden = true;
+  down.hidden = true;
+  const get = doc.getElementById;
+  doc.getElementById = (id) => ({ 'cells-up': up, 'cells-down': down })[id] ?? get(id);
+  const list = new CellList({ doc, store: new FakeStorage(), tier: 'compact' });
+  list.setChips(railChips([{ key: 'a', id: 1, color: '#fff', visible: true }]));
+  assert.equal(els['cells-rail'].children.length, 1);
+  assert.equal(up.hidden, true);
+  assert.equal(down.hidden, true);
+  // Paging with no layout (node) moves the scroll and fails nothing.
+  els['cells-rail'].scrollTop = 0;
+  els['cells-rail'].clientHeight = 200;
+  down.dispatch('click', { stopPropagation() {} });
+  assert.equal(els['cells-rail'].scrollTop, 176);
 });
 
 let failed = 0;
