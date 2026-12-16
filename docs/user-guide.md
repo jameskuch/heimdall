@@ -250,6 +250,16 @@ then says its own annotations, and so its surface, did not change. Click ↻
 to re-fetch that cell, or **Refresh all** to re-fetch every loaded cell —
 edited ones first. A refresh always goes to Viking, never to the cache.
 
+The viewer asks only when cells load, so a tab left open does not hear of
+later edits by itself. **Check Viking**, after the count under the list
+(`9 loaded, none selected · Check Viking`), asks again now (since 2.153.0): the
+same one request per volume, with nothing fetched again or rebuilt. Edited cells
+are marked as above and named on the status line ("2 of 9 cells edited in
+Viking since loaded: c943, c1178 (asked Viking at 11:02 AM); ↻ on a row fetches
+it again", or "None of 9 cells edited in Viking since loaded"); if Viking cannot
+be asked, the line says so in red and the marks stay as they were. Its hover
+says when it last asked.
+
 Since 2.26.0 a load asks Viking first, too. When the server already holds the
 cell (another tab or person loaded it earlier) or its disk cache has it, the
 server asks Viking whether the cell's own annotations changed since (one short

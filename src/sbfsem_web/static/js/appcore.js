@@ -700,3 +700,39 @@ export class StatusHold {
     return missed?.kind === 'busy' ? missed : null;
   }
 }
+
+// -- asking Viking whether the loaded cells changed (2.153.0) ---------------------------
+/**
+ * The status line after a check the person asked for (the cell list's *Check Viking*):
+ * `{ text, error }`.  `asked` is how many cells were asked about; `edited` the IDs of
+ * those Viking now says were edited since they were fetched (`freshness.stale`, own
+ * annotations or children); `unanswered` the IDs with no answer (a volume this account
+ * may not open, or a cell the server no longer holds); `error` the failure of the whole
+ * request, if any; `at` the time shown (as the caller writes it).  The page asks by
+ * itself only when cells load (the freshness audit of 2026-11-20, decision 3): this
+ * check runs only when asked.
+ */
+export function vikingCheckText({ asked = 0, edited = [], unanswered = [], error = null, at = '' }) {
+  if (error) {
+    return { text: `Could not ask Viking whether the cells changed: ${error}. Their marks are as before.`, error: true };
+  }
+  const names = (ids) => {
+    const shown = ids.slice(0, 6).map((id) => `c${id}`).join(', ');
+    return ids.length > 6 ? `${shown} and ${ids.length - 6} more` : shown;
+  };
+  // What was found first: the status line never wraps, and cuts the end.
+  const asked1 = `Asked Viking${at ? ` at ${at}` : ''}`;
+  const asked2 = `asked Viking${at ? ` at ${at}` : ''}`;
+  const answered = asked - unanswered.length;
+  let text = !answered
+    ? `${asked1}: no answer for ${asked === 1 ? 'the cell' : `any of the ${asked} cells`}`
+    : edited.length === 1 && asked === 1
+      ? `c${edited[0]} edited in Viking since loaded (${asked2}); ↻ on its row fetches it again`
+      : edited.length
+        ? `${edited.length} of ${asked} cells edited in Viking since loaded: ${names(edited)} `
+          + `(${asked2}); ↻ on a row fetches it again`
+        : `${asked === 1 ? 'Not' : `None of ${asked} cells`} edited in Viking since loaded (${asked2})`;
+  if (unanswered.length && answered) text += `; no answer for ${names(unanswered)}`;
+  else if (unanswered.length && asked > 1) text += ` (${names(unanswered)})`;
+  return { text, error: !answered };
+}

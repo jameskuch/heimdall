@@ -94,6 +94,17 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.153.0 — 2026-12-16
+
+### Check Viking: whether the loaded cells were edited, asked when you want
+
+The page asks Viking whether its cells changed only when they load, so a tab left open never heard of a later edit (the freshness audit's decision 3; the render audit's §2d). Whether the page should ask by itself while open is still your decision; this adds a check that runs only when pressed.
+
+- **Check Viking**, after the count under the cell list (`9 loaded, none selected · Check Viking`), asks Viking now, in one request per volume, whether any loaded cell was edited since it was fetched. Nothing is fetched again or rebuilt.
+- An edited cell gets the amber dot and its ↻ says what changed, as after a load; the count line says how many. The status line names them first, since it cuts its end: "2 of 9 cells edited in Viking since loaded: c943, c1178 (asked Viking at 11:02 AM); ↻ on a row fetches it again", or "None of 9 cells edited in Viking since loaded". It holds past the busy line's "ready". A cell Viking gave no answer for is named.
+- If Viking cannot be asked, the line says so in red and the marks stay as they were. The button's hover says when it last asked.
+- It sits under the list, not beside ↻: there it would have pushed *Clear all cells* onto a second row at Compact (271 px).
+
 ## 2.152.0 — 2026-12-16
 
 ### Render compare's panes draw the worst spots as numbered pins

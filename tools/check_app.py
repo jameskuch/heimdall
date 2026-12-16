@@ -6828,6 +6828,80 @@ def twotabs(c: Chrome, r: Report, ctx):
     r.check('and deleted there, it leaves the list here and the server', bool(gone) and kept == {}, [js(c, labels), kept])
     js(c, "document.getElementById('other-tab')?.remove()")
 
+
+def vikingcheck(c: Chrome, r: Report, ctx):
+    """Check Viking (2.153.0): the cell list's line under the cells asks Viking, when pressed and
+    only then, whether any loaded cell was edited since it was fetched; one request, nothing
+    fetched again or built; an edited cell is marked and named, a failure leaves the marks."""
+    r.start('vikingcheck: Check Viking asks whether the loaded cells changed, only when pressed')
+    boot(c, ctx.url)
+
+    def beyond(urls):
+        """What a press asked beyond the freshness batch and the cost chip's estimate (a list redraw's)."""
+        return [u for u in urls if not u.endswith('/api/neurons/freshness') and '/render-estimate' not in u]
+
+    r.check('with no cells there is nothing to check', js(c, "document.getElementById('check-viking-wrap').hidden") is True)
+    key = load(c, 943, source='NeitzInferiorMonkey')
+    look = """(() => { const b = document.getElementById('check-viking');
+        const top = (id) => document.getElementById(id).getBoundingClientRect().top;
+        return { shown: !document.getElementById('check-viking-wrap').hidden && b.getClientRects().length > 0,
+                 oneRow: Math.abs(top('clear-all') - top('select-all')) < 2,
+                 line: document.querySelector('.selection-count').innerText,
+                 status: document.getElementById('status').textContent,
+                 error: document.getElementById('status').classList.contains('error'),
+                 stale: document.querySelector('.neuron-item')?.classList.contains('stale'),
+                 title: b.title }; })()"""
+    first = js(c, look)
+    r.check('a loaded cell shows Check Viking after its count, and the buttons above keep one row',
+            bool(first) and first['shown'] and first['oneRow'] and first['line'].endswith('· Check Viking'), first)
+    # Count what pressing it asks of the server: the freshness batch once, no cell or surface again.
+    stub = """window.__asked = []; window.__real = window.__real || window.fetch;
+        window.__answer = %s;
+        window.fetch = (u, o) => { const url = String(u); window.__asked.push(url);
+            if (window.__answer && url.includes('/api/neurons/freshness')) return Promise.resolve(window.__answer(o));
+            return window.__real(u, o); }"""
+    js(c, stub % 'null')
+    js(c, "document.getElementById('check-viking').click()")
+    c.wait_for("/edited in Viking since loaded|no answer|Could not ask/.test(document.getElementById('status').textContent)", 30)
+    c.settle(2)
+    real = js(c, look)
+    asked = js(c, "window.__asked")
+    r.check('pressed, it asks the freshness batch once and fetches no cell or surface again',
+            sum(u.endswith('/api/neurons/freshness') for u in asked) == 1 and not beyond(asked), asked)
+    r.check('a cell just loaded is not edited: the status says so with the time, and holds past "ready"',
+            bool(real) and real['status'].startswith('Not edited in Viking since loaded (asked Viking at ')
+            and not real['error'] and not real['stale'], real)
+    r.check('its hover says what it does and when it last asked',
+            'nothing fetched again or rebuilt' in real['title'] and 'Last asked at' in real['title'], real['title'])
+    # Viking edited the cell since: it is marked and named, and nothing is rebuilt.
+    js(c, stub % """(o) => { const body = JSON.parse(o.body);
+        return new Response(JSON.stringify({ cells: body.cells.map((x) => ({ source: x.source, id: x.id, freshness: {
+            loaded: '2026-12-16T09:00:00Z', live: '2026-12-16T12:05:00Z', stale: true, surface_stale: true,
+            children_stale: false, loaded_count: 189, live_count: 191 } })) }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }); }""")
+    js(c, "document.getElementById('check-viking').click()")
+    c.wait_for("document.getElementById('status').textContent.startsWith('c943 edited')", 30)
+    c.settle(2)
+    edited = js(c, look)
+    r.check('an edit since loading is named on the status line, the row marked and counted',
+            bool(edited) and edited['status'] == 'c943 edited in Viking since loaded (asked Viking at '
+            + edited['status'].split('asked Viking at ')[-1] and edited['stale']
+            and '1 edited in Viking · Check Viking' in edited['line'], edited)
+    r.check('and nothing was fetched again or built', not beyond(js(c, "window.__asked") or []),
+            js(c, "window.__asked"))
+    tip = js(c, f"{row(key, '.refresh')}?.title") or ''
+    r.check("the row's ↻ says what changed", 'was edited in Viking' in tip and '189 annotations loaded, 191 now' in tip, tip)
+    # Viking cannot be asked: the status says so in red, and the mark stays.
+    js(c, stub % """() => new Response(JSON.stringify({ detail: 'Viking query failed: timed out' }),
+        { status: 502, headers: { 'Content-Type': 'application/json' } })""")
+    js(c, "document.getElementById('check-viking').click()")
+    c.wait_for("document.getElementById('status').textContent.startsWith('Could not ask')", 30)
+    down = js(c, look)
+    r.check('a failure says so in red and leaves the mark as it was',
+            bool(down) and down['error'] and 'Viking query failed: timed out' in down['status'] and down['stale'], down)
+    js(c, "window.fetch = window.__real")
+
+
 def hiddensurface(c: Chrome, r: Report, ctx):
     """A surface neither shown nor drawn as a wireframe is not built (the render audit's §2c,
     2.149.0): Apply with key 1 on sets the cell and asks the server nothing; 3 builds it with
@@ -10615,6 +10689,7 @@ SECTIONS = {
     'compareconflicts': compareconflicts,
     'hiddensurface': hiddensurface,
     'outlinechoice': outlinechoice,
+    'vikingcheck': vikingcheck,
     'compare': compare, 'comparekeys': comparekeys, 'comparestate': comparestate, 'comparememory': comparememory,
     'comparenamed': comparenamed,
     'compareoptions': compareoptions,

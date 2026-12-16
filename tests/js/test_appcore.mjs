@@ -21,6 +21,7 @@ const {
   extrasWanted, startExtras, adoptExtras, sharedRequest, sameCamera,
   extrasKey, extrasWeight, keptAnswer, keptRequest, KEPT_EXTRAS_LIMIT,
   WORKSPACE_VERSION, workspaceProblem, workspacePage, workspacePageField, seedsSavedRender, positionField,
+  vikingCheckText,
 } = await load('appcore.js');
 
 const cases = [];
@@ -887,6 +888,31 @@ test('a webKnossos position is the dataset\'s own X, Y, Z as its Position box ta
   assert.deepEqual(f, { name: 'webKnossos', label: 'webKnossos 30388, 19040, 1743', copy: '30388, 19040, 1743',
     placeholder: 'X, Y, Z' });
   assert.ok(!f.label.includes('Viking') && !f.copy.includes('19 '));
+});
+
+test('Check Viking says what it found first, by cell, and what to do about it', () => {
+  assert.deepEqual(vikingCheckText({ asked: 9, at: '11:02 AM' }),
+    { text: 'None of 9 cells edited in Viking since loaded (asked Viking at 11:02 AM)', error: false });
+  assert.equal(vikingCheckText({ asked: 1, at: '11:02 AM' }).text,
+    'Not edited in Viking since loaded (asked Viking at 11:02 AM)');
+  assert.equal(vikingCheckText({ asked: 1, edited: [943] }).text,
+    'c943 edited in Viking since loaded (asked Viking); ↻ on its row fetches it again');
+  const two = vikingCheckText({ asked: 9, edited: [943, 1178], at: '11:02 AM' });
+  assert.equal(two.error, false);
+  assert.equal(two.text,
+    '2 of 9 cells edited in Viking since loaded: c943, c1178 (asked Viking at 11:02 AM); ↻ on a row fetches it again');
+  // A long list is cut, and the rest counted.
+  assert.match(vikingCheckText({ asked: 20, edited: [1, 2, 3, 4, 5, 6, 7, 8] }).text,
+    /^8 of 20 cells edited in Viking since loaded: c1, c2, c3, c4, c5, c6 and 2 more /);
+  // Cells Viking did not answer for.
+  assert.match(vikingCheckText({ asked: 3, unanswered: [74420] }).text, /; no answer for c74420$/);
+  assert.deepEqual(vikingCheckText({ asked: 2, unanswered: [5, 6] }),
+    { text: 'Asked Viking: no answer for any of the 2 cells (c5, c6)', error: true });
+  assert.equal(vikingCheckText({ asked: 1, unanswered: [5] }).text, 'Asked Viking: no answer for the cell');
+  // The request itself failed: the marks stand.
+  const down = vikingCheckText({ asked: 4, error: 'Viking query failed: timed out' });
+  assert.equal(down.error, true);
+  assert.equal(down.text, 'Could not ask Viking whether the cells changed: Viking query failed: timed out. Their marks are as before.');
 });
 
 let failed = 0;

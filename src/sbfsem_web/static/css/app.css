@@ -1352,6 +1352,8 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .list-actions .clear-all { margin-left: auto; color: var(--danger); }
 .list-actions .clear-all:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .selection-count { text-align: center; margin: 4px 0 0; font-size: 12px; line-height: 1.3; }
+.selection-count .linkish { font-size: inherit; padding: 0; }
+#check-viking-wrap[hidden] { display: none; }
 .linkish {
   border: none; background: none; color: var(--accent); cursor: pointer;
   padding: 2px 4px; font-size: 12px; border-radius: 4px;

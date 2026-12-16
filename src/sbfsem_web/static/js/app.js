@@ -26,7 +26,7 @@ import {
   registrationChoiceDiffers, singleFlight, sameOptions, paneCountMessage,
   StatusHold, extrasWanted, startExtras, adoptExtras, sharedRequest, sameCamera,
   extrasWeight, keptRequest, KEPT_EXTRAS_LIMIT, WORKSPACE_VERSION, workspaceProblem,
-  workspacePage, workspacePageField, seedsSavedRender, positionField,
+  workspacePage, workspacePageField, seedsSavedRender, positionField, vikingCheckText,
 } from './appcore.js';
 import { buildRenderForm } from './renderform.js';
 import {
@@ -1789,6 +1789,8 @@ function bindEvents() {
   $('search-add-selected').addEventListener('click', () =>
     addSearchResults(pickedSearchRows()));
   $('refresh-all').addEventListener('click', refreshAllCells);
+  $('check-viking').addEventListener('click', () => { checkViking().catch(fail); });
+  checkVikingTitle();
 
   $('import-file').addEventListener('change', async (e) => {
     const [file] = e.target.files;
@@ -6014,7 +6016,9 @@ function updateSelectionUi() {
       i ? [document.createElement('br'), document.createTextNode(line)]
         : [document.createTextNode(line)])));
   }
-  for (const id of ['select-all', 'select-none', 'refresh-all', 'clear-all']) {
+  // Check Viking follows the line's last row, while there are cells to ask about.
+  $('check-viking-wrap').hidden = total === 0;
+  for (const id of ['select-all', 'select-none', 'refresh-all', 'check-viking', 'clear-all']) {
     const b = $(id);
     if (b) b.disabled = total === 0;
   }
@@ -7101,7 +7105,9 @@ const FRESHNESS_BATCH = 500;
  */
 async function checkFreshness(records) {
   const cells = records.filter(Boolean);
-  if (!cells.length) return;
+  if (!cells.length) return null;
+  // What it found, for Check Viking's status line (the automatic checks ignore it).
+  const found = { asked: cells.length, answered: new Set(), error: null };
   try {
     // The route answers at most FRESHNESS_BATCH cells; a larger session asks in pieces.
     for (let from = 0; from < cells.length; from += FRESHNESS_BATCH) {
@@ -7109,13 +7115,66 @@ async function checkFreshness(records) {
         cells.slice(from, from + FRESHNESS_BATCH).map((r) => ({ source: r.source, id: r.id })));
       for (const answer of answers || []) {
         const record = state.neurons.get(keyOf(answer.source, answer.id));
-        if (record && answer.freshness) record.freshness = answer.freshness;
+        if (record && answer.freshness) {
+          record.freshness = answer.freshness;
+          found.answered.add(record.key);
+        }
       }
     }
     renderNeuronListWhenIdle();
   } catch (error) {
     console.warn('freshness check skipped:', error);
+    found.error = error;
   }
+  return found;
+}
+
+/**
+ * The cell list's Check Viking (2.153.0): whether Viking has edited any loaded cell
+ * since it was fetched, asked now, in one request per volume.  It fetches nothing again
+ * and builds nothing: an edited cell gets its dot, its ↻ says what changed, and the
+ * list's count says how many.  Only when the person asks: the page asks by itself only
+ * when cells load (the freshness audit's decision 3, the user's).
+ */
+async function checkViking() {
+  const records = [...state.neurons.values()];
+  if (!records.length) return;
+  const button = $('check-viking');
+  button.disabled = true;
+  statusEl.textContent = `Asking Viking whether ${records.length === 1 ? 'c' + records[0].id
+    : `the ${records.length} loaded cells`} changed…`;
+  statusEl.className = 'status';
+  try {
+    const found = await checkFreshness(records);
+    const at = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    const still = records.filter((r) => state.neurons.get(r.key) === r);
+    const said = vikingCheckText({
+      asked: still.length,
+      edited: still.filter((r) => found?.answered.has(r.key) && r.freshness?.stale).map((r) => r.id),
+      unanswered: still.filter((r) => !found?.answered.has(r.key)).map((r) => r.id),
+      error: found?.error ? (found.error instanceof ApiError ? found.error.detail : found.error.message) : null,
+      at,
+    });
+    // Its answer is held from the busy tracker's "ready", long enough to read a list of cells.
+    statusEl.textContent = said.text;
+    statusEl.className = said.error ? 'status error' : 'status';
+    holdStatusLine(8000);
+    if (!found?.error) button.dataset.checked = at;
+  } finally {
+    button.disabled = !state.neurons.size;
+    checkVikingTitle();
+  }
+}
+
+/** Check Viking's hover: what it does, and when it last asked. */
+function checkVikingTitle() {
+  const button = $('check-viking');
+  if (!button) return;
+  const last = button.dataset.checked ? ` Last asked at ${button.dataset.checked}.` : '';
+  button.title = 'Ask Viking now whether any loaded cell was edited since it was fetched: one request '
+    + 'per volume, nothing fetched again or rebuilt. An edited cell gets a dot and its ↻ says what '
+    + 'changed; ↻ above the list fetches every cell again. The page asks by itself only when cells '
+    + `load, so a tab left open does not hear of later edits until you ask.${last}`;
 }
 
 /** What changed in Viking, for the refresh button's tooltip. */
