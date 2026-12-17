@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import io
+import math
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -178,7 +179,8 @@ def _row(t, sid) -> pd.Series:
 
 def test_one_row_per_top_level_structure_with_every_column(table):
     assert sorted(table["ID"]) == [1, 2, 3, 4, 5, 6, 7], "a synapse's own annotations are no row"
-    missing = {c.key for c in vq.COLUMNS} - set(table.columns) - {"Edge", "Region"}
+    measured = {c.key for c in vq.MEASURED_COLUMNS}    # added by the service (with_measures)
+    missing = {c.key for c in vq.COLUMNS} - set(table.columns) - {"Edge", "Region"} - measured
     assert missing == set()
 
 
@@ -473,3 +475,125 @@ def test_a_query_that_cannot_run_is_refused(client, body, status, words):
     assert response.status_code == status
     if words:
         assert words in response.json()["detail"]
+
+
+# -- Measure exactly (2.184.0) --------------------------------------------------------------
+
+def _measured_cell():
+    """A soma (4 µm radius, at section 3) and three processes: one ends Terminal (12), one Off
+    Edge (21) and one open (30).  1 µm per pixel and per section."""
+    from sbfsem.core.structure import Neuron
+
+    cell = {1: (0, 0, 3, 4.0), 10: (8, 0, 3, 0.5), 11: (16, 0, 3, 0.5), 12: (24, 0, 3, 0.5),
+            20: (-10, 0, 4, 0.5), 21: (-20, 0, 4, 0.5), 30: (0, -10, 3, 0.5)}
+    nodes = pd.DataFrame([(i, 100, x, y, z, r) for i, (x, y, z, r) in cell.items()],
+                         columns=["ID", "ParentID", "VolumeX", "VolumeY", "Z", "Radius"])
+    nodes["X"], nodes["Y"] = nodes["VolumeX"], nodes["VolumeY"]
+    nodes["Terminal"] = nodes["ID"].isin({12})
+    nodes["OffEdge"] = nodes["ID"].isin({21})
+    nodes["TypeCode"] = 1
+    edges = pd.DataFrame([(100, a, b) for a, b in [(1, 10), (10, 11), (11, 12), (1, 20), (20, 21), (1, 30)]],
+                         columns=["ID", "A", "B"])
+    synapses = pd.DataFrame(columns=["ID", "ParentID", "TypeID", "Tags", "Label"])
+    return Neuron(100, "i", nodes=nodes, edges=edges, synapses=synapses, volume_scale=(1000.0, 1000.0, 1000.0),
+                  viking={"Label": "test"})
+
+
+def test_a_cell_measured_exactly():
+    m = vq.measure_cell(_measured_cell(), FakeBoundaries(), now=NOW)
+    assert set(m) == {c.key for c in vq.MEASURED_COLUMNS}
+    assert (m["Tips"], m["TipsTerminal"], m["TipsOffEdge"], m["TipsOpen"]) == (3, 1, 1, 1)
+    assert m["ExactScore_pct"] == pytest.approx(200 / 3, abs=0.01), "Terminal and Off Edge tips of all tips"
+    assert m["CableLength_um"] == pytest.approx(8 * 3 + math.hypot(10, 1) + 10 + 10, abs=1e-3), "center to center"
+    assert m["SkeletonProblems"] == m["Loops"] + m["Jumps"] + m["Hairpins"] + m["Spikes"]
+    # The soma left out: four annotations at 3 µm (50 %) and two at 4 µm (100 %): the median 50, the
+    # quartiles 50 and 87.5.
+    assert m["ArborDepth_pct"] == pytest.approx(50.0) and m["ArborSpread_pct"] == pytest.approx(37.5)
+    assert m["FieldArea_um2"] == pytest.approx(0.5 * 44 * 10), "the hull of (24,0), (-20,0), (0,-10)"
+    assert m["Measured"] is True and m["MeasuredAt"] == NOW.isoformat(timespec="seconds")
+    no_markers = vq.measure_cell(_measured_cell(), None)
+    assert math.isnan(no_markers["ArborDepth_pct"]) and math.isnan(no_markers["ArborSpread_pct"])
+
+
+def test_measures_are_added_beside_the_quick_ones(table):
+    t = vq.with_measures(table, {2: {"Measured": True, "ExactScore_pct": 80.0, "Tips": 5, "MeasuredAt": "x"}})
+    assert {c.key for c in vq.MEASURED_COLUMNS} <= set(t.columns)
+    assert _row(t, 2)["Measured"] and _row(t, 2)["ExactScore_pct"] == 80.0 and _row(t, 2)["Score"] == _row(table, 2)["Score"]
+    assert not _row(t, 1)["Measured"] and math.isnan(_row(t, 1)["ExactScore_pct"]) and pd.isna(_row(t, 1)["MeasuredAt"])
+    r = vq.run_query([t], {"ranges": {"ExactScore_pct": [50, None]}, "sort": [{"column": "ExactScore_pct", "desc": True}]})
+    assert _ids(r) == [2]
+    summary = vq.label_summary(vq.run_query([t], {}).rows)
+    assert "MeanExactScore_pct" in summary.columns
+
+
+def _measuring(fake, fail=(), settings="defaults"):
+    calls = []
+
+    def measure_one(volume, structure_id):
+        calls.append(structure_id)
+        if structure_id in fail:
+            raise ValueError(f"c{structure_id} would not load")
+        return {"Measured": True, "ExactScore_pct": float(structure_id * 10), "Tips": structure_id,
+                "MeasuredAt": NOW.isoformat()}
+
+    box = {"settings": settings}
+    tables = VolumeTables(lambda source: fake, lambda volume: FakeBoundaries(), measure_one=measure_one,
+                          settings=lambda volume: box["settings"])
+    return tables, calls, box
+
+
+def test_measure_exactly_measures_the_cells_found_once_and_again_when_they_change():
+    fake = FakeViking()
+    tables, calls, box = _measuring(fake, fail={7})
+    query = {"label": {"text": "bc", "mode": "contains"}}
+    found, _ = tables.query(["RC1"], query)
+    assert not found.rows["Measured"].any() and len(tables.to_measure(found.rows)) == 5
+    result, about, run = tables.measure(["RC1"], query)
+    assert sorted(calls) == [1, 2, 3, 6, 7] and (run["asked"], run["measured"]) == (5, 4)
+    assert run["failed"] == [{"Volume": "RC1", "Source": "RC1", "ID": 7, "Why": "c7 would not load"}]
+    assert sorted(result.rows.loc[result.rows["Measured"], "ID"]) == [1, 2, 3, 6]
+    assert _row(result.rows, 3)["ExactScore_pct"] == 30.0
+    # Again: only the one that failed is left.
+    calls.clear()
+    tables.measure(["RC1"], query)
+    assert calls == [7]
+    # Cell 3 is edited in Viking: its measurement no longer holds, and is made again.
+    fake.loc[3] = {**fake.loc[3], "n": 4}
+    fake.shapes[(3, 1)] = 4
+    fake.fresh[3] = (NOW, 4)
+    fake.print["locations"] += 1
+    found, _ = tables.query(["RC1"], query)
+    assert not _row(found.rows, 3)["Measured"] and _row(found.rows, 1)["Measured"]
+    calls.clear()
+    tables.measure(["RC1"], query)
+    assert sorted(calls) == [3, 7]
+    # The volume's registration or correction changes: nothing measured holds.
+    box["settings"] = "other"
+    found, _ = tables.query(["RC1"], query)
+    assert not found.rows["Measured"].any()
+
+
+def test_measure_exactly_takes_the_first_cells_in_the_query_s_order_up_to_the_cap(monkeypatch):
+    monkeypatch.setattr(vq, "MEASURE_MAX", 2)
+    tables, calls, _ = _measuring(FakeViking())
+    query = {"sort": [{"column": "Annotations", "desc": True}]}
+    found, _ = tables.query(["RC1"], query)
+    _, _, run = tables.measure(["RC1"], query)
+    assert sorted(calls) == sorted(found.rows["ID"].head(2).tolist()) and run["left"] == len(found.rows) - 2
+    assert vq.measure_estimate(10, (1.0, 4.0), 2) == (5.0, 20.0)
+    assert tables.seconds_per_cell() == vq.MEASURE_SECONDS, "fewer than ten timed: the library's"
+
+
+def test_a_measure_job_answers_with_the_measured_columns(client, monkeypatch):
+    svc = client.app.state.service
+    tables, _, _ = _measuring(FakeViking())
+    monkeypatch.setattr(svc, "volume_tables", tables)
+    _, before = _done(client, client.post("/api/volume-query-job", json={"sources": ["RC1"]}))
+    assert before["measure"]["to_measure"] == 6 and before["measure"]["cap"] == vq.MEASURE_MAX
+    assert before["measure"]["measured"] == 0 and before["measure_run"] is None
+    assert before["measure"]["estimate_s"] == [3, 12]
+    _, after = _done(client, client.post("/api/volume-query-job", json={"sources": ["RC1"], "measure": True}))
+    assert after["measure_run"]["measured"] == 6 and after["measure"]["to_measure"] == 0
+    rows = [dict(zip(after["keys"], r, strict=True)) for r in after["rows"]]
+    assert all(r["Measured"] for r in rows) and {r["ExactScore_pct"] for r in rows} == {10.0 * r["ID"] for r in rows}
+    assert "Exact score" in after["exact_score_text"]

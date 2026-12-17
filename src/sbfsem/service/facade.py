@@ -6766,16 +6766,42 @@ class SbfsemService:
     def volume_tables(self):
         """Each volume's Volume Query table (:mod:`sbfsem.service.volume_query`)."""
         from .volume_query import VolumeTables
-        return VolumeTables(self.client, self.boundaries)
+        return VolumeTables(self.client, self.boundaries, measure_one=self._volume_measure_one,
+                            settings=lambda volume: (self.default_correction(volume),
+                                                     self.default_registration(volume)))
+
+    def _volume_measure_one(self, volume, structure_id: int) -> dict[str, Any]:
+        """One cell measured exactly for Volume Query (2.184.0): drawn as the volume's defaults
+        draw it, as a mosaic's cells are (:meth:`_drawn_unshared`), and measured with the
+        volume's IPL boundaries when it has markers."""
+        from ..analysis.volume_query import measure_cell
+        client = self.client(volume)
+        neuron = self._drawn_unshared(volume, client, structure_id, self.default_correction(volume),
+                                      self.default_registration(volume))
+        boundaries = None
+        if volume.info.has_boundary:
+            try:
+                boundaries = self.boundaries(volume)
+            except (ValueError, OSError, ODataError) as exc:
+                log.info("Volume Query: %s boundaries not read (%s)", volume.source, exc)
+        return measure_cell(neuron, boundaries)
 
     def volume_query(self, sources: Sequence, query: Mapping[str, Any], *, columns: Sequence[str] | None = None,
-                     rebuild: bool = False):
+                     rebuild: bool = False, measure: bool = False):
         """The cells of ``sources`` that ``query`` finds (:func:`sbfsem.analysis.volume_query.run_query`),
-        each volume's table built from Viking's whole-volume groupings or kept."""
+        each volume's table built from Viking's whole-volume groupings or kept.  ``measure``:
+        Measure exactly first, the cells found that are not measured yet (:meth:`VolumeTables.measure`)."""
         from .volume_query import VolumeQueryAnswer
-        result, abouts = self.volume_tables.query(sources, query, rebuild=rebuild)
+        tables = self.volume_tables
+        run = None
+        if measure:
+            result, abouts, run = tables.measure(sources, query, rebuild=rebuild)
+        else:
+            result, abouts = tables.query(sources, query, rebuild=rebuild)
         return VolumeQueryAnswer(result=result, abouts=abouts, query=dict(query),
-                                 columns=list(columns) if columns else None)
+                                 columns=list(columns) if columns else None,
+                                 to_measure=len(tables.to_measure(result.rows)),
+                                 seconds_per_cell=tables.seconds_per_cell(), measure_run=run)
 
     # -- mosaics (2.128.0, the analysis plan's C1) ---------------------------------
     #: The most structures a label search may bring to a mosaic.

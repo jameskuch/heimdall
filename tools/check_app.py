@@ -11685,7 +11685,7 @@ def volumequery(c: Chrome, r: Report, ctx):
     query and a label filter narrow it, the files are offered, and Load on a row (a real click) loads that
     cell of that volume into the 3D render.  The volume's table is built from Viking (30 s to 100 s for
     Inferior from the Mac, 2026-12-17), so the first query waits up to five minutes."""
-    r.start('volumequery: Settings → Volume Query, open, 95 % closed curve, a label, Load')
+    r.start('volumequery: Settings → Volume Query, open, 95 % closed curve, a label, Measure exactly, Load')
     c.emulate('mac', 1440, 900)
     boot(c, ctx.url)
     _dismiss_offer(c)
@@ -11756,6 +11756,44 @@ def volumequery(c: Chrome, r: Report, ctx):
     summary = js(c, "document.querySelector('#settings-query .vq-summary summary').textContent")
     r.check('the averages by label are listed', summary.startswith('Averages by label (') and not summary.endswith('(0)'),
             summary)
+
+    # Measure exactly (2.184.0): three cells of known shape, so the run is seconds, not minutes.
+    js(c, """(() => { const q = document.getElementById('settings-query');
+        const label = q.querySelector('.vq-label'); label.value = ''; label.dispatchEvent(new Event('input'));
+        const ids = q.querySelector('.vq-ids'); ids.value = '943, 1178, 4983'; ids.dispatchEvent(new Event('input')); })()""")
+    three = run(120)
+    note = js(c, """(() => { const q = document.getElementById('settings-query');
+        return { note: q.querySelector('.vq-measure-note').textContent, row: !q.querySelector('.vq-measure').hidden,
+          button: !q.querySelector('.vq-measure-run').hidden }; })()""")
+    fresh = note['note'].startswith('3 cells found not measured yet')
+    r.check('three cells by ID, and Measure exactly offers to measure them (or they are measured on this server)',
+            three['done'] and three['matched'] == 3 and note['row']
+            and (fresh and note['button'] or note['note'].startswith('Every cell found is measured')), note)
+    if fresh:
+        js(c, "document.querySelector('#settings-query .vq-measure-run').scrollIntoView({ block: 'center' })")
+        c.settle(2)
+        at = c.center('#settings-query .vq-measure-run')
+        c.click(at[0], at[1])
+        c.wait_for("document.querySelector('#settings-query .vq-measure-note').textContent.startsWith('Measured')"
+                   " && !document.querySelector('#settings-query .vq-run').disabled", 300)
+    else:   # measured by an earlier run against this server: show the column by hand
+        js(c, """(() => { const box = document.querySelector('#settings-query .vq-columns input[data-column="ExactScore_pct"]');
+            if (!box.checked) box.click(); })()""")
+    measured = js(c, r"""(() => { const q = document.getElementById('settings-query');
+        const heads = [...q.querySelectorAll('.vq-cells thead th')].map((h) => h.dataset.key || '');
+        const rows = [...q.querySelectorAll('.vq-cells tbody tr')];
+        const at = heads.indexOf('ExactScore_pct');
+        return { note: q.querySelector('.vq-measure-note').textContent, heads,
+          button: !q.querySelector('.vq-measure-run').hidden,
+          exact: Object.fromEntries(rows.map((tr) => [tr.dataset.id, at < 0 ? null : tr.children[at].textContent])) }; })()""")
+    exact = measured['exact']
+    known = ctx.source != 'NeitzInferiorMonkey' or exact.get('1178') == '88.3'   # 136 of its 154 tips, 2026-12-17
+    r.check('Measure exactly (a real click): every cell measured, the exact score beside the quick one',
+            'ExactScore_pct' in measured['heads'] and 'Score' in measured['heads'] and len(exact) == 3
+            and all(v not in (None, '') for v in exact.values()) and not measured['button'] and known
+            and (not fresh or measured['note'].startswith('Measured 3 of 3')),
+            measured | {'fresh': fresh})
+
     first = js(c, """(() => { const tr = document.querySelector('#settings-query .vq-cells tbody tr');
         tr.querySelector('.vq-load').dataset.vqcheck = '1'; tr.scrollIntoView({ block: 'center' });
         return { source: tr.dataset.source, id: Number(tr.dataset.id) }; })()""")

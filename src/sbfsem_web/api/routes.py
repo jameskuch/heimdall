@@ -3300,6 +3300,8 @@ class VolumeQueryBody(BaseModel):
     query: dict[str, Any] = Field(default_factory=dict)
     columns: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = Field(default=None, max_length=200)
     rebuild: bool = False
+    #: Measure exactly first (2.184.0): the cells found not measured yet, up to 500, 2 at a time.
+    measure: bool = False
 
 
 @router.get("/volume-query/columns")
@@ -3308,14 +3310,16 @@ def volume_query_columns():
     first), the score's formula and the label and notes matching modes."""
     from sbfsem.analysis import volume_query as vq
     return {"columns": [c.as_dict() for c in vq.COLUMNS], "score_text": vq.SCORE_TEXT,
-            "text_modes": list(vq.TEXT_MODES), "max_rows": vq.MAX_ROWS}
+            "exact_score_text": vq.EXACT_SCORE_TEXT, "text_modes": list(vq.TEXT_MODES), "max_rows": vq.MAX_ROWS,
+            "measure_cap": vq.MEASURE_MAX, "measure_workers": vq.MEASURE_WORKERS}
 
 
 @router.post("/volume-query-job")
 def start_volume_query_job(request: Request, body: VolumeQueryBody):
     """Start a Volume Query over ``sources``: each volume's table (every top-level structure,
     its measures from Viking's whole-volume groupings: 30 s to 100 s for RC1 when it must
-    be built, as Viking is busy, kept while Viking reports nothing changed) and the rows the query finds.  Poll
+    be built, as Viking is busy, kept while Viking reports nothing changed) and the rows the query finds;
+    with ``measure``, Measure exactly first (the cells found not measured yet, up to 500).  Poll
     ``/api/mesh-jobs/{id}``; ``GET /api/volume-query-files/{id}/{name}`` sends ``cells.csv``,
     ``labels.csv`` or ``xlsx``."""
     from sbfsem.analysis import volume_query as vq
@@ -3338,11 +3342,14 @@ def start_volume_query_job(request: Request, body: VolumeQueryBody):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     def run():
-        return svc.volume_query(sources, body.query, columns=body.columns, rebuild=body.rebuild)
+        return svc.volume_query(sources, body.query, columns=body.columns, rebuild=body.rebuild,
+                                measure=body.measure)
 
+    # Measure exactly holds two cells' annotations at a time beside the tables.
     job = request.app.state.mesh_jobs.submit(
-        ("volume-query", ",".join(sources), uuid.uuid4().hex), run, weight_mb=150.0,
-        kind="volume-query", label=f"Volume Query, {', '.join(sources)}", user=_asker(request),
+        ("volume-query", ",".join(sources), uuid.uuid4().hex), run, weight_mb=300.0 if body.measure else 150.0,
+        kind="volume-query", user=_asker(request),
+        label=f"Volume Query{', measuring' if body.measure else ''}, {', '.join(sources)}",
     )
     return {"job_id": job.id, "status": job.status, "kind": job.kind}
 

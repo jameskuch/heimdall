@@ -3944,3 +3944,7 @@ table.metrics.mosaic-summary th, table.metrics.mosaic-summary td.text { font-fam
 .vq-load { font-size: 11px; padding: 0 6px; }
 .vq-summary > summary { cursor: pointer; color: var(--muted); margin: 4px 0; }
 .vq-formula { color: var(--muted); font-size: 11.5px; margin: 0; max-width: 90ch; }
+/* Volume Query's Measure exactly (2.184.0) */
+.vq-measure { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.vq-measure[hidden], .vq-measure-run[hidden] { display: none; }
+.vq-measure-note { color: var(--muted); font-size: 11.5px; max-width: 90ch; }

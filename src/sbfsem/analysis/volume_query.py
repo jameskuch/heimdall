@@ -26,8 +26,9 @@ row per top-level structure.  No cell's annotations are loaded for it.
 **The completeness score** (James's choice, "fast proxy, refine on demand") is five parts of
 :data:`SCORE_PART` points each, :data:`SCORE_TEXT` in words.  The *peers* a cell is compared
 with are the cells of its label that have a soma, when there are at least
-:data:`MIN_PEERS`, else every cell of its volume that has one.  Measuring a row exactly (a
-later stage) replaces it with the share of tips that end Terminal or Off Edge.
+:data:`MIN_PEERS`, else every cell of its volume that has one.  Measure exactly (2.184.0)
+loads the rows left and adds :data:`MEASURED_COLUMNS` beside it, the exact score among them:
+the share of tips that end Terminal or Off Edge (:func:`measure_cell`).
 
 **The averages** (James: "Both"): each row carries its label's mean score and its count of
 annotations as a share of the label's median, and :func:`label_summary` gives the means of the
@@ -55,7 +56,8 @@ from .completeness import MIN_SOMA_UM
 
 __all__ = [
     "COLUMNS", "Column", "DEFAULT_COLUMNS", "QueryError", "QueryResult", "SCORE_TEXT", "Survey",
-    "label_summary", "run_query", "survey_table", "to_csv", "to_xlsx",
+    "MEASURED_COLUMNS", "MEASURE_MAX", "label_summary", "measure_cell", "run_query", "survey_table", "to_csv",
+    "to_xlsx", "with_measures",
 ]
 
 # -- the columns -----------------------------------------------------------------------------
@@ -181,6 +183,41 @@ COLUMNS: tuple[Column, ...] = (
     _C("InputPartners", "Input partners", "int", "Connectivity"),
     _C("OutputPartners", "Output partners", "int", "Connectivity"),
 )
+#: Measure exactly (2.184.0, the stage James chose of four measures, 500 cells a run, 2 at a time,
+#: the exact score beside the quick one): each cell's annotations loaded as the 3D render loads
+#: them (the volume's live registration and section correction) and measured.
+MEASURED_GROUP = "Measured exactly"
+EXACT_SCORE_TEXT = (
+    "Exact score, 0 to 100 %: the share of the cell's tips (annotations linked to only one other, the "
+    "soma's left out) that are marked Terminal or Off Edge. A finished cell scores near 100 %; an open tip "
+    "is a process nobody has ended. Measured by loading the cell, only for the rows Measure exactly reached."
+)
+MEASURED_COLUMNS: tuple[Column, ...] = (
+    _C("Measured", "Measured", "bool", MEASURED_GROUP,
+       help="Measured exactly, from the cell as Viking held it then (measured again once it is edited)"),
+    _C("ExactScore_pct", "Exact score", "num", MEASURED_GROUP, "%",
+       "Tips marked Terminal or Off Edge, as a share of its tips (the formula is under the table)"),
+    _C("CableLength_um", "Cable length", "num", MEASURED_GROUP, "µm",
+       "Its skeleton's length: every link between two annotations, center to center"),
+    _C("Tips", "Tips", "int", MEASURED_GROUP, help="Annotations linked to only one other, the soma's left out"),
+    _C("TipsTerminal", "Tips Terminal", "int", MEASURED_GROUP, help="Tips marked Terminal: a real ending"),
+    _C("TipsOffEdge", "Tips Off Edge", "int", MEASURED_GROUP, help="Tips marked Off Edge: it leaves the volume"),
+    _C("TipsOpen", "Open tips", "int", MEASURED_GROUP, help="Tips marked neither: a process not yet ended"),
+    _C("SkeletonProblems", "Skeleton problems", "int", MEASURED_GROUP,
+       help="Loops, jumps, hairpins and spikes, as the cell panel's Skeleton check finds them"),
+    _C("Loops", "Loops", "int", MEASURED_GROUP, help="Links that close a loop in the skeleton"),
+    _C("Jumps", "Jumps", "int", MEASURED_GROUP, help="Links much longer than the annotations around them"),
+    _C("Hairpins", "Hairpins", "int", MEASURED_GROUP, help="A path that turns back on itself"),
+    _C("Spikes", "Spikes", "int", MEASURED_GROUP, help="One annotation far off its neighbors' line"),
+    _C("ArborDepth_pct", "Arbor IPL depth", "num", MEASURED_GROUP, "%",
+       "The median IPL depth of its annotations, the soma's left out: 0 at the INL border, 100 at the GCL's"),
+    _C("ArborSpread_pct", "Arbor spread", "num", MEASURED_GROUP, "%",
+       "How deep its annotations spread in the IPL: their 25th to 75th percentile"),
+    _C("FieldArea_um2", "Field area", "num", MEASURED_GROUP, "µm²",
+       "Its convex hull seen from above, every annotation (the Branches card's field, no axon left out)"),
+    _C("MeasuredAt", "Measured at", "date", MEASURED_GROUP, "UTC", "When it was measured exactly"),
+)
+COLUMNS = COLUMNS + MEASURED_COLUMNS
 _BY_KEY = {c.key: c for c in COLUMNS}
 DEFAULT_COLUMNS = tuple(c.key for c in COLUMNS if c.shown)
 _NUMERIC = {c.key for c in COLUMNS if c.kind in ("num", "int")}
@@ -648,7 +685,7 @@ def run_query(tables: Sequence[pd.DataFrame], query: Mapping[str, Any]) -> Query
 
 #: The measures :func:`label_summary` averages.
 SUMMARY_MEASURES = ("Score", "Annotations", "Sections", "ClosedCurve_pct", "Pieces", "Soma_um", "Width_um",
-                    "Synapses", "Partners", "DaysSinceEdit")
+                    "Synapses", "Partners", "DaysSinceEdit", "ExactScore_pct", "CableLength_um")
 
 
 def label_summary(rows: pd.DataFrame) -> pd.DataFrame:
@@ -666,8 +703,9 @@ def label_summary(rows: pd.DataFrame) -> pd.DataFrame:
                "WithSoma_pct": round(100.0 * float(group["HasSoma"].mean()), 1),
                "CutOff_pct": round(100.0 * float((group["Edge"] == "cut off").mean()), 1)
                if "Edge" in group else np.nan}
-        for m in SUMMARY_MEASURES:
-            row[f"Mean{m}"] = round(float(pd.to_numeric(group[m], errors="coerce").mean()), 2)
+        for m in SUMMARY_MEASURES:   # a measure exactly only of the rows measured; none, blank
+            row[f"Mean{m}"] = round(float(pd.to_numeric(group[m], errors="coerce").mean()), 2) \
+                if m in group else np.nan
         out.append(row)
     return pd.DataFrame(out, columns=columns).sort_values(["Cells", "Volume", "Label"], ascending=[False, True, True],
                                                           kind="mergesort").reset_index(drop=True)
@@ -692,7 +730,7 @@ def to_xlsx(result: QueryResult, *, columns: Iterable[str] | None = None,
             made: Sequence[tuple[str, str]] = ()) -> bytes:
     """Cells, By label and About sheets."""
     buffer = io.BytesIO()
-    about = pd.DataFrame([*made, ("Found", f"{result.matched} of {result.total}"), ("Score formula", SCORE_TEXT),
+    about = pd.DataFrame([*made, ("Found", f"{result.matched} of {result.total}"), ("Score formula", SCORE_TEXT), ("Exact score formula", EXACT_SCORE_TEXT),
                           *[(c.label, f"{c.help}{f' ({c.unit})' if c.unit else ''}") for c in COLUMNS]],
                          columns=["Item", "Value"])
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
@@ -765,3 +803,83 @@ def check_query(query: Mapping[str, Any]) -> None:
     if margin is not None and (not isinstance(margin, (int, float)) or not math.isfinite(float(margin))
                                or float(margin) < 0):
         raise QueryError("edge_margin_um: a distance of 0 or more")
+
+
+# -- Measure exactly (2.184.0) -----------------------------------------------------------------
+
+#: The most cells one run of Measure exactly measures (James's choice: up to 500).
+MEASURE_MAX = 500
+#: Cells measured at once (James's choice: 2, gentle on Viking).
+MEASURE_WORKERS = 2
+#: Seconds per cell, one at a time, before any run has been timed: loading with live registration
+#: took 0.3 to 1.9 s and the skeleton check up to 2 s (Inferior c4983, c943, c1178, 2026-12-17).
+MEASURE_SECONDS = (1.0, 4.0)
+#: The skeleton check's kinds counted as problems (the Skeleton check's Viking kinds a person fixes).
+PROBLEM_KINDS = {"loop": "Loops", "jump": "Jumps", "hairpin": "Hairpins", "spike": "Spikes"}
+
+
+def measure_cell(neuron, boundaries=None, *, now: datetime | None = None) -> dict[str, Any]:
+    """The :data:`MEASURED_COLUMNS` of one loaded cell.
+
+    Tips from :func:`sbfsem.analysis.completeness.tips`; cable length and the problems from
+    :func:`sbfsem.analysis.skeleton_check.check_skeleton`; the arbor's depth from ``boundaries``
+    (``IPLBoundaries``, None for a volume without markers) at every annotation narrower than 80 %
+    of the soma's radius when it has a soma (the stratification card's rule), read in the frame the
+    cell was loaded in, as that card reads it; the field from
+    :func:`sbfsem.analysis.branches.field_shape`.
+    """
+    from .branches import field_shape
+    from .completeness import tips
+    from .skeleton_check import check_skeleton
+
+    out: dict[str, Any] = {"Measured": True}
+    ends = tips(neuron)
+    terminal, off_edge, open_ = (int(ends.counts.get(k, 0)) for k in ("Terminal", "OffEdge", "open"))
+    out.update(Tips=int(ends.n), TipsTerminal=terminal, TipsOffEdge=off_edge, TipsOpen=open_,
+               ExactScore_pct=round(100.0 * (terminal + off_edge) / ends.n, 2) if ends.n else np.nan)
+    check = check_skeleton(neuron)
+    counts = check.counts()
+    for kind, key in PROBLEM_KINDS.items():
+        out[key] = int(counts.get(kind, 0))
+    out["SkeletonProblems"] = int(sum(out[k] for k in PROBLEM_KINDS.values()))
+    out["CableLength_um"] = round(float(check.summary.get("total_length_um", np.nan)), 3)
+    nodes = neuron.get_cell_nodes()
+    depth = np.array([], dtype=float)
+    if boundaries is not None and len(nodes):
+        radius = nodes["Rum"].to_numpy(dtype=float)
+        widest = float(np.nanmax(radius)) if len(radius) else 0.0
+        keep = radius <= 0.8 * widest if 2.0 * widest >= MIN_SOMA_UM else np.ones(len(radius), dtype=bool)
+        xyz = nodes.loc[keep, ["Xum", "Yum", "Zum"]].to_numpy(dtype=float)
+        if len(xyz):
+            with contextlib.suppress(ValueError, IndexError):   # a fit that cannot be evaluated there
+                depth = np.asarray(boundaries.micron2ipl(xyz), dtype=float) * 100.0
+    depth = depth[np.isfinite(depth)]
+    out["ArborDepth_pct"] = round(float(np.median(depth)), 2) if len(depth) else np.nan
+    out["ArborSpread_pct"] = round(float(np.subtract(*np.percentile(depth, [75, 25]))), 2) if len(depth) else np.nan
+    out["FieldArea_um2"] = round(float(field_shape(neuron)["area_um2"]), 3) if len(nodes) >= 3 else np.nan
+    out["MeasuredAt"] = (now or datetime.now(UTC)).isoformat(timespec="seconds")
+    return out
+
+
+def with_measures(table: pd.DataFrame, measured: Mapping[int, Mapping[str, Any]]) -> pd.DataFrame:
+    """``table`` with every :data:`MEASURED_COLUMNS` column, filled for the IDs in ``measured``
+    (blank, and Measured no, for the rest)."""
+    t = table.copy()
+    ids = t["ID"].astype(int) if "ID" in t else pd.Series([], dtype=int)
+    for column in MEASURED_COLUMNS:
+        if column.kind == "bool":
+            t[column.key] = [bool(measured.get(int(i), {}).get(column.key, False)) for i in ids]
+        elif column.kind in ("text", "date", "cat"):
+            t[column.key] = [measured.get(int(i), {}).get(column.key) for i in ids]
+        else:
+            t[column.key] = pd.to_numeric(pd.Series([measured.get(int(i), {}).get(column.key, np.nan) for i in ids],
+                                                    index=t.index, dtype=object), errors="coerce")
+    return t
+
+
+def measure_estimate(n: int, seconds_per_cell: tuple[float, float] = MEASURE_SECONDS,
+                     workers: int = MEASURE_WORKERS) -> tuple[float, float]:
+    """How long measuring ``n`` cells takes, ``workers`` at a time: low and high, seconds."""
+    w = max(1, int(workers))
+    return (n * seconds_per_cell[0] / w, n * seconds_per_cell[1] / w)
+

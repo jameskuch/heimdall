@@ -26,6 +26,7 @@ export const CHOICES = Object.freeze({
   SomaLayer: ['INL', 'IPL', 'GCL', 'no soma', 'no markers', 'outside markers'],
   HasSoma: [true, false],
   Verified: [true, false],
+  Measured: [true, false],
 });
 
 /** A condition on one measure: between two values, or between two percentiles within its volume. */
@@ -232,6 +233,53 @@ export function builtText(answer) {
     .join('; ');
 }
 
+/** The measured columns shown once a run of Measure exactly has measured something (2.184.0). */
+export const MEASURED_SHOWN = Object.freeze(['ExactScore_pct', 'TipsOpen', 'CableLength_um', 'SkeletonProblems',
+  'ArborDepth_pct', 'FieldArea_um2']);
+
+/** `shown` with MEASURED_SHOWN added after Score, unless one of them is already chosen. */
+export function withMeasuredColumns(shown) {
+  const list = [...(shown || [])];
+  if (MEASURED_SHOWN.some((k) => list.includes(k))) return list;
+  const at = list.indexOf('Score');
+  list.splice(at < 0 ? list.length : at + 1, 0, ...MEASURED_SHOWN);
+  return list;
+}
+
+/** A length of time, in words: seconds, minutes or hours. */
+export function durationText(seconds) {
+  const s = Math.max(0, Number(seconds) || 0);
+  if (s < 90) return `${Math.round(s)} s`;
+  if (s < 5400) return `${Math.round(s / 60)} min`;
+  return `${(s / 3600).toFixed(1)} h`;
+}
+
+/** What Measure exactly would do now, and what its last run did, in words. */
+export function measureText(answer) {
+  const m = answer?.measure;
+  if (!m) return '';
+  const parts = [];
+  const run = answer.measure_run;
+  if (run) {
+    const failed = run.failed || [];
+    parts.push(`Measured ${run.measured.toLocaleString('en-US')} of ${run.asked.toLocaleString('en-US')} in `
+      + `${durationText(run.seconds)}${failed.length ? `; ${failed.length} could not be measured (${failed.slice(0, 3)
+        .map((f) => `c${f.ID}: ${f.Why}`).join('; ')}${failed.length > 3 ? '; …' : ''})` : ''}.`);
+  }
+  const n = m.to_measure;
+  if (!n) {
+    parts.push(m.measured ? 'Every cell found is measured.' : 'No cell found to measure.');
+  } else {
+    const now = Math.min(n, m.cap);
+    const [lo, hi] = m.estimate_s || [0, 0];
+    const time = lo === hi ? durationText(lo) : `${durationText(lo)} to ${durationText(hi)}`;
+    parts.push(`${n.toLocaleString('en-US')} cell${n === 1 ? '' : 's'} found not measured yet. Measure exactly loads `
+      + `${n > m.cap ? `the first ${now.toLocaleString('en-US')} (at most ${m.cap} a run)` : (n === 1 ? 'it' : 'them')}, `
+      + `${m.workers} at a time: about ${time}.`);
+  }
+  return parts.join(' ');
+}
+
 /** The columns a new form shows: the declarations' own choice. */
 export function defaultColumns(columns) {
   return columns.filter((c) => c.shown).map((c) => c.key);
@@ -328,17 +376,23 @@ export class VolumeQueryPanel {
       e('button', { type: 'button', text: 'Cells .csv', onclick: () => this._file('cells.csv') }),
       e('button', { type: 'button', text: 'Averages .csv', onclick: () => this._file('labels.csv') }),
       e('button', { type: 'button', text: '.xlsx', onclick: () => this._file('xlsx') })]);
+    this.measureButton = e('button', { type: 'button', class: 'vq-measure-run', text: 'Measure exactly', hidden: true,
+      title: 'Load the cells found that are not measured yet, measure their tips, cable, skeleton, arbor depth and '
+        + 'field, and add the columns beside the quick ones', onclick: () => this.run({ measure: true }) });
+    this.measureNote = e('span', { class: 'vq-measure-note' });
+    this.measureRow = e('div', { class: 'vq-measure', hidden: true }, [this.measureButton, this.measureNote]);
     this.table = e('div', { class: 'vq-table-wrap' });
     this.summary = e('details', { class: 'vq-summary' });
     this.formula = e('p', { class: 'vq-formula' });
     this.root.append(head, this.presetRow, savedRow, this.fields, this.columnsBox, this.status,
-      e('div', { class: 'vq-result-head' }, [this.found, this.files]), this.built, this.table, this.summary, this.formula);
+      e('div', { class: 'vq-result-head' }, [this.found, this.files]), this.built, this.measureRow, this.table, this.summary,
+      this.formula);
     this._drawVolumes();
     this._drawForm();
     this._drawSaved();
     this.api.volumeQueryColumns?.().then((answer) => {
       this.columns = answer.columns || [];
-      this.scoreText = answer.score_text || '';
+      this.scoreText = [answer.score_text, answer.exact_score_text].filter(Boolean).join(' ');
       this.formula.textContent = this.scoreText;
       if (!this.form.columns) this.form.columns = defaultColumns(this.columns);
       this._drawForm();
@@ -516,17 +570,18 @@ export class VolumeQueryPanel {
         })])));
   }
 
-  /** Run the query the form makes over the volumes chosen. */
-  async run() {
+  /** Run the query the form makes over the volumes chosen; `measure`: Measure exactly first. */
+  async run({ measure = false } = {}) {
     if (this.running) this.running.abort();
     if (!this.form.sources.length) { this.status.textContent = 'Choose a volume first.'; return; }
     const control = new AbortController();
     this.running = control;
     this.runButton.disabled = true;
+    this.measureButton.disabled = true;
     this.stopButton.hidden = false;
-    this.status.textContent = 'Asking…';
+    this.status.textContent = measure ? 'Measuring…' : 'Asking…';
     const body = { sources: [...this.form.sources], query: queryFromForm(this.form, this.columns),
-      columns: this.form.columns || undefined, rebuild: !!this.rebuild.checked };
+      columns: this.form.columns || undefined, rebuild: !!this.rebuild.checked, ...(measure ? { measure: true } : {}) };
     try {
       const { answer, jobId } = await this.api.volumeQuery(body, {
         signal: control.signal, onStatus: (text) => { this.status.textContent = text || 'Working…'; } });
@@ -536,6 +591,12 @@ export class VolumeQueryPanel {
       this.view = { key: null, desc: false };
       this.rebuild.checked = false;
       this.status.textContent = '';
+      if (answer?.measure_run?.measured) {
+        // The measured columns come into view the first time something is measured.
+        this.form.columns = withMeasuredColumns(this.form.columns || defaultColumns(this.columns));
+        this._keep();
+        this._drawColumns();
+      }
       this._drawAnswer();
     } catch (error) {
       if (this.running === control) this.status.textContent = control.signal.aborted ? 'Stopped.' : `The query failed: ${error.message}`;
@@ -543,6 +604,7 @@ export class VolumeQueryPanel {
       if (this.running === control) {
         this.running = null;
         this.runButton.disabled = false;
+        this.measureButton.disabled = false;
         this.stopButton.hidden = true;
         this.onSummary?.(this.summaryText());
       }
@@ -554,6 +616,9 @@ export class VolumeQueryPanel {
     this.found.textContent = foundText(a);
     this.built.textContent = builtText(a);
     this.files.hidden = !a;
+    this.measureRow.hidden = !a?.measure;
+    this.measureButton.hidden = !a?.measure?.to_measure;
+    this.measureNote.textContent = measureText(a);
     this._drawTable();
     this._drawSummary();
   }

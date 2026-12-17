@@ -9,6 +9,7 @@ const jsDir = process.env.SBFSEM_JS_DIR
 const {
   FORM_KEY, SAVED_KEY, PRESETS, CHOICES, emptyForm, applyPreset, parseIds, queryFromForm, filledCount, cleanForm,
   readSaved, saveNamed, deleteNamed, cellText, sortRows, foundText, builtText, defaultColumns,
+  measureText, durationText, withMeasuredColumns, MEASURED_SHOWN,
 } = await import(pathToFileURL(path.join(jsDir, 'volumequery.js')).href);
 
 let failed = 0;
@@ -172,7 +173,33 @@ test('what was found and where the tables came from, in words', () => {
   assert.deepEqual(defaultColumns(COLUMNS), ['ClosedCurve_pct', 'Score', 'Annotations', 'Edge']);
 });
 
+// -- Measure exactly (2.184.0) -----------------------------------------------------------------
+{
+  test('a time in words', () => {
+    assert.equal(durationText(42), '42 s');
+    assert.equal(durationText(600), '10 min');
+    assert.equal(durationText(3 * 3600), '3.0 h');
+  });
+  test('what Measure exactly would do, and what it did', () => {
+    const base = { measure: { to_measure: 203, cap: 500, workers: 2, measured: 0, estimate_s: [102, 406] } };
+    assert.equal(measureText(base), '203 cells found not measured yet. Measure exactly loads them, 2 at a time: about 2 min to 7 min.');
+    const many = { measure: { ...base.measure, to_measure: 7506, estimate_s: [250, 1000] } };
+    assert.match(measureText(many), /the first 500 \(at most 500 a run\)/);
+    const done = { measure: { ...base.measure, to_measure: 0, measured: 203 },
+      measure_run: { asked: 203, measured: 202, seconds: 300, failed: [{ ID: 9, Why: 'not a cell' }], left: 0 } };
+    assert.equal(measureText(done), 'Measured 202 of 203 in 5 min; 1 could not be measured (c9: not a cell). Every cell found is measured.');
+    assert.equal(measureText({}), '');
+  });
+  test('the measured columns come into view once, after Score', () => {
+    assert.deepEqual(withMeasuredColumns(['Volume', 'ID', 'Score', 'Label']),
+      ['Volume', 'ID', 'Score', ...MEASURED_SHOWN, 'Label']);
+    assert.deepEqual(withMeasuredColumns(['ID', 'TipsOpen']), ['ID', 'TipsOpen'], 'a choice already made stays');
+    assert.deepEqual(CHOICES.Measured, [true, false]);
+  });
+}
+
 if (failed) {
   console.log(`\n${failed} failed`);
   process.exit(1);
 }
+

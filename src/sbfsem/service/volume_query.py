@@ -13,6 +13,12 @@ built again whole.  Only one build per volume runs at a time; a second query wai
 The groupings are asked one after another, each split into ID ranges asked side by side: asked
 all at once Viking slowed every one of them (RC1's numeric summary 77 s against 5.7 s alone,
 2026-12-17).
+
+**Measure exactly** (2.184.0): :meth:`VolumeTables.measure` loads the cells a query found, at
+most :data:`~sbfsem.analysis.volume_query.MEASURE_MAX` a run, two at a time, and keeps each
+cell's :func:`~sbfsem.analysis.volume_query.measure_cell` under what it was measured from: its
+freshness (the row's last edit and annotation count) and the volume's registration and correction
+settings.  A measurement whose cell has changed since is not shown, and is measured again.
 """
 
 from __future__ import annotations
@@ -20,7 +26,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -41,6 +49,8 @@ log = logging.getLogger(__name__)
 MAX_AGE_S = 6 * 3600.0
 #: The most changed structures a table is brought up to date for; more, and it is built again.
 UPDATE_MAX = 2000
+#: The most cells' measurements kept (the oldest let go first): a few hundred bytes each.
+MEASURED_KEPT = 50_000
 
 
 def _pid(row: Mapping[str, Any]) -> int | None:
@@ -77,12 +87,22 @@ class VolumeTables:
     ``client(source)`` gives the volume's :class:`ODataClient`; ``boundaries(source)`` its
     fitted IPL boundaries (raising when it has none)."""
 
-    def __init__(self, client: Callable[[Any], ODataClient], boundaries: Callable[[Any], Any]):
+    def __init__(self, client: Callable[[Any], ODataClient], boundaries: Callable[[Any], Any], *,
+                 measure_one: Callable[[Any, int], Mapping[str, Any]] | None = None,
+                 settings: Callable[[Any], Any] = lambda volume: None):
         self._client = client
         self._boundaries = boundaries
         self._kept: dict[str, _Kept] = {}
         self._locks: dict[str, threading.Lock] = {}
         self._guard = threading.Lock()
+        #: ``measure_one(volume, id)``: one cell's measured columns; ``settings(volume)``: what
+        #: else a measurement depends on (the registration and correction it was loaded with).
+        self._measure_one = measure_one
+        self._settings = settings
+        #: ``(source, id) -> (stamp, values)``, oldest first.
+        self._measured: OrderedDict[tuple[str, int], tuple[Any, dict[str, Any]]] = OrderedDict()
+        #: Seconds each measured cell took (one worker's own time), the last 200.
+        self._timings: list[float] = []
 
     def _lock(self, source: str) -> threading.Lock:
         with self._guard:
@@ -220,13 +240,107 @@ class VolumeTables:
 
     def query(self, sources: Iterable[Any], query: Mapping[str, Any], *, rebuild: bool = False
               ) -> tuple[vq.QueryResult, list[dict[str, Any]]]:
-        """Run ``query`` over the tables of ``sources``, building any not kept."""
+        """Run ``query`` over the tables of ``sources``, building any not kept, each row with what
+        Measure exactly measured of it while it still holds."""
         tables, abouts = [], []
         for source in sources:
             table, about = self.table(source, rebuild=rebuild)
-            tables.append(table)
+            tables.append(vq.with_measures(table, self._valid(about["source"], table)))
             abouts.append(about)
         return vq.run_query(tables, query), abouts
+
+    # -- Measure exactly --------------------------------------------------------------------
+
+    def _stamp(self, source: str, row: Mapping[str, Any]) -> Any:
+        """What a cell's measurement is good for: its last edit and annotation count, and the
+        volume's registration and correction settings."""
+        return (str(row.get("LastEdit")), int(row.get("Annotations") or 0), repr(self._settings(Volumes.from_str(source))))
+
+    def _valid(self, source: str, table: pd.DataFrame) -> dict[int, dict[str, Any]]:
+        with self._guard:
+            held = {i: v for (s, i), v in self._measured.items() if s == source}
+        if not held:
+            return {}
+        settings = repr(self._settings(Volumes.from_str(source)))
+        out = {}
+        for row in table[table["ID"].isin(list(held))][["ID", "LastEdit", "Annotations"]].to_dict(orient="records"):
+            stamp, values = held[int(row["ID"])]
+            if stamp == (str(row.get("LastEdit")), int(row.get("Annotations") or 0), settings):
+                out[int(row["ID"])] = values
+        return out
+
+    def seconds_per_cell(self) -> tuple[float, float]:
+        """Low and high seconds one cell takes, from the runs timed here, else the library's."""
+        with self._guard:
+            times = list(self._timings)
+        if len(times) < 10:
+            return vq.MEASURE_SECONDS
+        mean = sum(times) / len(times)
+        return (round(0.75 * mean, 2), round(1.5 * mean, 2))
+
+    def to_measure(self, rows: pd.DataFrame) -> pd.DataFrame:
+        """The rows Measure exactly would measure, in their order: cells not measured yet."""
+        if rows.empty or "Measured" not in rows:
+            return rows.iloc[0:0]
+        return rows[(rows["TypeID"] == 1) & ~rows["Measured"].astype(bool)]
+
+    def measure(self, sources: Iterable[Any], query: Mapping[str, Any], *, rebuild: bool = False
+                ) -> tuple[vq.QueryResult, list[dict[str, Any]], dict[str, Any]]:
+        """Measure exactly: the cells ``query`` finds that are not measured yet, the first
+        :data:`~sbfsem.analysis.volume_query.MEASURE_MAX` in the query's order, two at a time;
+        then the query again with them.  Reports ``measuring cells`` to :mod:`sbfsem.progress` and
+        stops between cells when asked.  Returns the result, the tables' abouts and what the run
+        did: ``asked``, ``measured``, ``failed`` (Volume, ID, Why), ``left`` (found but over the
+        cap) and ``seconds``."""
+        if self._measure_one is None:
+            raise ValueError("Measure exactly is not available here")
+        sources = list(sources)
+        result, _ = self.query(sources, query, rebuild=rebuild)
+        todo = self.to_measure(result.rows)
+        left = max(0, len(todo) - vq.MEASURE_MAX)
+        todo = todo.head(vq.MEASURE_MAX)
+        jobs = [(str(r["Source"]), int(r["ID"]), str(r["Volume"]), self._stamp(str(r["Source"]), r))
+                for r in todo.to_dict(orient="records")]
+        failed: list[dict[str, Any]] = []
+        measured = 0
+        start = time.time()
+
+        def one(job):
+            source, structure_id = job[0], job[1]
+            t0 = time.time()
+            values = dict(self._measure_one(Volumes.from_str(source), structure_id))
+            return values, time.time() - t0
+
+        progress.report("measuring cells", 0, len(jobs))
+        with ThreadPoolExecutor(max_workers=vq.MEASURE_WORKERS) as pool:
+            futures = {pool.submit(one, job): job for job in jobs}
+            for done, future in enumerate(as_completed(futures), start=1):
+                source, structure_id, volume_name, stamp = futures[future]
+                try:
+                    values, seconds = future.result()
+                except (ODataError, ValueError, KeyError, OSError) as exc:
+                    failed.append({"Volume": volume_name, "Source": source, "ID": structure_id,
+                                   "Why": str(exc) or type(exc).__name__})
+                else:
+                    measured += 1
+                    with self._guard:
+                        self._measured[(source, structure_id)] = (stamp, values)
+                        self._measured.move_to_end((source, structure_id))
+                        while len(self._measured) > MEASURED_KEPT:
+                            self._measured.popitem(last=False)
+                        self._timings = (self._timings + [seconds])[-200:]
+                progress.report("measuring cells", done, len(jobs))
+                if progress.stop_requested():
+                    for f in futures:
+                        f.cancel()
+                    progress.check_stop()
+        seconds = time.time() - start
+        log.info("Volume Query: measured %d of %d cells in %.1f s, %d failed", measured, len(jobs), seconds,
+                 len(failed))
+        result, abouts = self.query(sources, query)
+        run = {"asked": len(jobs), "measured": measured, "failed": failed, "left": int(left),
+               "seconds": round(seconds, 1)}
+        return result, abouts, run
 
 
 #: The most rows a poll's answer carries for the panel to draw (the files carry every row found).
@@ -241,6 +355,12 @@ class VolumeQueryAnswer:
     abouts: list[dict[str, Any]]
     query: Mapping[str, Any]
     columns: list[str] | None = None
+    #: The cells Measure exactly would measure now (found, not measured, cells only), and the
+    #: seconds one cell takes, low and high.
+    to_measure: int = 0
+    seconds_per_cell: tuple[float, float] = vq.MEASURE_SECONDS
+    #: What a run of Measure exactly did (:meth:`VolumeTables.measure`), when this answer is one.
+    measure_run: dict[str, Any] | None = None
 
     def meta(self) -> dict[str, Any]:
         keys = [c.key for c in vq.COLUMNS if c.key in self.result.rows.columns or not len(self.result.rows)]
@@ -251,6 +371,12 @@ class VolumeQueryAnswer:
             "summary": self.result.summary.astype(object).where(self.result.summary.notna(), None)
             .to_dict(orient="records"),
             "per_volume": self.result.per_volume, "volumes": self.abouts, "score_text": vq.SCORE_TEXT,
+            "exact_score_text": vq.EXACT_SCORE_TEXT,
+            "measure": {"to_measure": int(self.to_measure), "cap": vq.MEASURE_MAX, "workers": vq.MEASURE_WORKERS,
+                        "measured": int(self.result.rows["Measured"].sum()) if "Measured" in self.result.rows else 0,
+                        "estimate_s": [round(x) for x in vq.measure_estimate(
+                            min(self.to_measure, vq.MEASURE_MAX), self.seconds_per_cell)]},
+            "measure_run": self.measure_run,
         }
 
     def file(self, name: str) -> tuple[bytes, str, str]:

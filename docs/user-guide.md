@@ -6564,6 +6564,37 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   busy. After that each query asks Viking whether anything changed (about a second) and, when it
   did, asks again only for the cells that changed (about 14 s for RC1).
 
+  **Measure exactly** (since 2.184.0). The quick measures above say how much was drawn, not
+  whether it was finished. Under the count of what was found, **Measure exactly** loads the cells
+  found that are not measured yet (cells only), as the 3D render loads them (the volume's live
+  registration and section correction), and adds a group of columns, **Measured exactly**:
+
+  | Column | What it is |
+  |---|---|
+  | Exact score | the share of its tips marked Terminal or Off Edge (a tip is an annotation linked to only one other; the soma's are left out). A finished cell scores near 100 %. It sits beside the quick score, which stays for the cells not measured |
+  | Tips, Tips Terminal, Tips Off Edge, Open tips | how its processes end; an open tip is one nobody has ended |
+  | Cable length | its skeleton's length, every link center to center, µm |
+  | Skeleton problems, Loops, Jumps, Hairpins, Spikes | what the cell panel's Skeleton check would list to fix in Viking |
+  | Arbor IPL depth, Arbor spread | the median IPL depth of its annotations, the soma's left out, and their 25th to 75th percentile (volumes with IPL markers only) |
+  | Field area | its convex hull seen from above, µm² |
+  | Measured, Measured at | whether and when it was measured |
+
+  - Before it starts, the line beside the button says how many cells it would load and about how
+    long it takes. It loads **at most 500 a run**, the first in the table's order, **two at a time**
+    (James's choices of 2026-12-17, gentle on Viking): measured on Inferior, a cell took 0.3 s to
+    1.9 s to load and up to 2 s to check, so 200 cells take about 2 to 7 minutes. Once the server
+    has timed ten cells, the estimate is its own. **Stop** stops it between cells; what was
+    measured is kept.
+  - A measurement is kept on the server for everyone (until it restarts) while the cell is unchanged: a cell edited in
+    Viking since, or a change of the volume's registration or correction settings, shows blank
+    again and is measured again by the next run. Run it again to measure the cells left over the
+    500.
+  - The first run that measures something shows the Exact score, Open tips, Cable length,
+    Skeleton problems, Arbor IPL depth and Field area columns; *Columns* has the rest. Any of them
+    can be a condition, a sort or a percentile like the quick measures, and *Where and what* has
+    **Measured** yes or no. A condition on a measured column finds only measured cells.
+  - Cells that could not be measured are named, with the reason, on the line beside the button.
+
 - **This server** (at the top right) is asked again every 5 s while the tab is shown and
   this section open, and not while it is folded, another tab is chosen or the browser tab
   is hidden; its first line says when it last answered and how long it took. To an admin (the server lists them in

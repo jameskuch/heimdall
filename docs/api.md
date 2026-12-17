@@ -963,12 +963,24 @@ column, mode or pattern that does not exist is a 400 before any job; a webKnosso
 volume is a 400; a volume the signed-in Viking user may not open is a 403. `columns`
 picks the columns of `cells.csv` and the xlsx's Cells sheet (all when left out; the
 volume and the ID always). `rebuild` builds the tables again whatever Viking says.
+`"measure": true` (2.184.0) is Measure exactly first: the cells the query finds that are not
+measured yet (Viking type Cell), the first 500 in the query's order, loaded two at a time as the
+volume's defaults draw them (`SbfsemService._drawn_unshared`) and measured
+(`volume_query.measure_cell`: tips by how they end, the exact score, cable length, the skeleton
+check's loops, jumps, hairpins and spikes, the arbor's IPL depth and spread, the field's area).
+Each is kept on the server while the cell's last edit and annotation count and the volume's
+registration and correction settings hold; every query adds the measured columns of the cells
+measured (blank for the rest).
 
 A job: poll `/api/mesh-jobs/{job_id}`; its `result` once done is `{"matched",
 "total", "shown", "keys", "rows", "summary", "per_volume", "volumes",
-"score_text"}`: the first 5,000 rows found as arrays in `keys` order, the averages
-per label, each volume's count, and how each volume's table was had (`how`:
-`built`, `updated` or `kept`, when, and in how many seconds). The files, for ten
+"score_text", "exact_score_text", "measure", "measure_run"}`: the first 5,000 rows found as
+arrays in `keys` order, the averages per label, each volume's count, and how each volume's
+table was had (`how`: `built`, `updated` or `kept`, when, and in how many seconds).
+`measure` is `{"to_measure", "cap", "workers", "measured", "estimate_s"}`: the cells found
+not measured yet, the most a run measures, how many at a time, the rows measured, and a run's
+low and high seconds. `measure_run`, after `"measure": true`, is `{"asked", "measured",
+"failed", "left", "seconds"}`, each failure `{Volume, Source, ID, Why}`. The files, for ten
 minutes: `cells.csv` (every row found), `labels.csv` (the averages per label) and
 `xlsx` (Cells, By label, About).
 
