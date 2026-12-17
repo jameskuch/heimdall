@@ -1,6 +1,6 @@
-"""Scripted browser check of the render options panel (2.56.0): open beside the cell list
-as Display & context opens, one of the two at a time (2.61.0; docked under the list from
-2.56.0 to 2.60.0), put away, and popped out into a window of its own, which a reload
+"""Scripted browser check of the render options panel (2.56.0): open over the cell list
+as Display & context opens, one of the two at a time (2.187.0, sidepanels.js; beside the
+list over the view from 2.61.0, docked under it from 2.56.0 to 2.60.0), put away, and popped out into a window of its own, which a reload
 leaves where it is and takes back (2.69.0).
 
     .venv/bin/python tools/check_renderdock.py                        # the dev server on :8765
@@ -134,7 +134,7 @@ OPEN = ['▾', 'true', True]
 
 
 def beside(c: Chrome, r: Report, ctx) -> None:
-    r.start('beside the cell list, one panel at a time')
+    r.start('over the cell list, one panel at a time')
     first = js(c, TOGGLES)
     r.check('a first visit has the options put away, Render options with Display & context\'s ▸',
             not first['render'] and first['renderButton'] == SHUT and first['displayButton'] == SHUT, first)
@@ -146,17 +146,17 @@ def beside(c: Chrome, r: Report, ctx) -> None:
     x, y, *_ = c.center('#toggle-render')
     c.click(x, y)
     c.settle(1)
+    # Since 2.187.0 in the left column, over the cell list down to its bar (sidepanels.js);
+    # from 2.61.0 they rose from the toolbar just right of the list.
     place = js(c, """(() => { const box = document.getElementById('panel-render').getBoundingClientRect();
         const list = document.querySelector('.sidebar').getBoundingClientRect();
-        const bar = document.getElementById('toggle-render').closest('.viewport-tools').getBoundingClientRect();
-        const view = document.getElementById('viewport').getBoundingClientRect();
-        return { left: box.left, listRight: list.right, bottom: box.bottom, bar: bar.top, top: box.top,
-                 viewTop: view.top, height: box.height,
-                 inList: !!document.getElementById('panel-render').closest('.sidebar') }; })()""")
-    r.check('Render options opens them just right of the cell list, rising from the toolbar',
-            not place['inList'] and 0 <= place['left'] - place['listRight'] <= 8
+        const bar = document.getElementById('side-bar').getBoundingClientRect();
+        return { left: box.left, listLeft: list.left, listTop: list.top, bottom: box.bottom, bar: bar.top,
+                 top: box.top, height: box.height,
+                 home: !!document.getElementById('panel-render').closest('#side-panels') }; })()""")
+    r.check('Render options opens them over the cell list, from its top down to the bar',
+            place['home'] and abs(place['left'] - place['listLeft']) <= 1 and abs(place['top'] - place['listTop']) <= 1
             and abs(place['bottom'] - place['bar']) <= 2 and place['height'] > 160, place)
-    r.check('no higher than the top of the view', place['top'] >= place['viewTop'] - 1, place)
     state = js(c, TOGGLES)
     r.check('Render options shows ▾ and is lit while they are open', state['renderButton'] == OPEN, state)
     title = js(c, "document.getElementById('rp-title').textContent")
@@ -342,9 +342,9 @@ def popped(c: Chrome, r: Report, ctx) -> None:
         win.detach()
     time.sleep(0.6)
     state = js(c, TOGGLES)
-    r.check('⇤ puts it back beside the cell list, closes the window and puts Display & context away',
+    r.check('⇤ puts it back over the cell list, closes the window and puts Display & context away',
             state['render'] and not state['display'] and state['renderButton'] == OPEN and not state['window']
-            and js(c, "document.getElementById('panel-render').parentElement.classList.contains('tool-panels')"),
+            and js(c, "document.getElementById('panel-render').parentElement.id === 'sp-render'"),
             state)
     # Render options brings them back from the window too.
     x, y, *_ = c.center('#rp-pop')
@@ -503,7 +503,7 @@ def reloaded(c: Chrome, r: Report, ctx) -> None:
             return
         time.sleep(1.5)
         state = js(b, TOGGLES)
-        r.check('pop-ups blocked: no window, and the options open beside the cell list',
+        r.check('pop-ups blocked: no window, and the options open over the cell list',
                 not _windows(b) and state['render'] and state['renderButton'] == OPEN
                 and js(b, "document.getElementById('panel-render').ownerDocument === document"), state)
         note = js(b, "document.querySelector('.status').textContent")

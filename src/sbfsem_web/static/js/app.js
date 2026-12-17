@@ -39,6 +39,7 @@ import {
   setSpeedTable, speedKindOf, speedKindLabel, commonSpeedKind, speedTierMatch, speedTierForCell,
 } from './renderpanel.js';
 import { RenderDock, markToggle, markWindowButton } from './renderdock.js';
+import { SidePanels } from './sidepanels.js';
 import {
   TECH_KNOBS, loadTechDefaults, storeTechDefaults, techKey, techniqueDefaults,
   curvePixelFor, CURVE_METHODS, curvePixelSeed, estimateBuildSeconds,
@@ -165,6 +166,8 @@ import {
 // elements moved there: an id not in the page is looked for in that window.
 // Declared here, before anything can look an id up.
 let renderDock = null;
+// Display & context and the render options in the left column: the bar, over the list or docked (sidepanels.js).
+let sidePanels = null;
 /** What the render options' window coming back has to say once the page has started. */
 let dockNote = '';
 // Panels moved into windows of their own (popout.js): their ids are looked for there last.
@@ -311,6 +314,7 @@ const layoutTier = watchTier({
     if (!tierReady) return;
     retierDrawers(tier);
     cellsPanel?.setTier(tier);
+    sidePanels?.setTier(tier);
     showTier();
     tabStrip?.fit();
   },
@@ -2024,17 +2028,11 @@ function bindEvents() {
     renderer.setOrthographic(e.target.checked);
     persist();
   });
-  // Display & context rises from the toolbar, and so do the render options (their
-  // toggle is renderdock.js's): one at a time, each closing the other.
+  // Display & context opens from the toolbar as from the left column's bar, and so do the
+  // render options (their toggle is renderdock.js's): over the cell list, one at a time
+  // (sidepanels.js).
   $('toggle-display').addEventListener('click', () => togglePanel('toggle-display', 'panel-display'));
   $('pop-display').addEventListener('click', () => popDisplay());
-  // Neither climbs past the view's top: a toolbar wrapped into rows in a small window
-  // leaves the view less than the 72 % of the window they may take, and they covered
-  // the tabs (app.css .tool-panels, --panel-room).
-  const viewport = $('viewport');
-  const footer = viewport.parentElement.querySelector('.view-footer');
-  new ResizeObserver(() => footer.style.setProperty('--panel-room', `${Math.floor(viewport.clientHeight)}px`))
-    .observe(viewport);
 
   for (const button of document.querySelectorAll('[data-viewpoint]')) {
     button.addEventListener('click', () => lookAt(button.dataset.viewpoint));
@@ -2071,6 +2069,7 @@ function bindEvents() {
   initPickReadout();
   bindOverlayWindows();
   initCellList();
+  initSidePanels();
   initCellPick();
   initFullscreen();
   initToolRows();
@@ -3096,14 +3095,20 @@ function buildRenderPanel() {
   $('rp-stop')?.addEventListener('click', () => stopEverything());
   renderDock = new RenderDock({
     panel: $('panel-render'),
-    home: document.querySelector('#view-render .tool-panels'),
+    home: $('sp-render'),
     toggle: $('toggle-render'),
     windowButton: $('pop-render'),
     popButton: $('rp-pop'),
     closeButton: $('rp-close'),
-    // One panel over the view at a time: the render options put Display & context away.
-    onShow: () => setPanelOpen('toggle-display', 'panel-display', false),
-    onChange: () => { if (renderForm) updatePanelHeader(); },
+    // One panel over the cell list at a time: the render options put Display & context away
+    // (docked beside the list, both show).
+    // A window closed by the person: put away over the list, back in the column when docked.
+    reopen: () => !!sidePanels?.docked,
+    onShow: () => { if (!sidePanels?.docked) setPanelOpen('toggle-display', 'panel-display', false); },
+    onChange: () => {
+      if (renderForm) updatePanelHeader();
+      sidePanels?.sync();
+    },
     onBlocked: (why) => {
       if (why === 'restore') {
         // Nobody clicked: the window the options were left in is not opened by script
@@ -3114,7 +3119,7 @@ function buildRenderPanel() {
         return;
       }
       statusEl.textContent = 'The browser would not open a window: allow pop-ups for this site, '
-        + 'or open the render options beside the cell list';
+        + 'or open the render options in the left column';
       statusEl.className = 'status error';
     },
   });
@@ -6909,6 +6914,7 @@ function initCellList() {
     onChange: () => {
       tabStrip?.fit();
       settings?.drawCellList();
+      sidePanels?.place();
     },
   });
   phone.addEventListener('change', (event) => cellsPanel.setPhone(event.matches));
@@ -10823,7 +10829,8 @@ function setPanelOpen(buttonId, panelId, open) {
   }
   const panel = $(panelId);
   if (panel.hidden === !open) return;
-  if (open) renderDock?.hide();
+  // Over the cell list, one at a time; docked beside it, both (sidepanels.js).
+  if (open && !sidePanels?.docked) renderDock?.hide();
   panel.hidden = !open;
   markToggle($(buttonId), open);
   if (open && panelId === 'panel-display') {
@@ -10831,6 +10838,55 @@ function setPanelOpen(buttonId, panelId, open) {
     display.readCamera();
     display.readLimits();
   }
+  sidePanels?.sync();
+}
+
+/**
+ * Display & context and the render options in the left column (2.187.0, the user's design):
+ * the bar at the foot of the cell list, a half's name opening its panel over the list (one
+ * at a time, folded by a press off it), its ⧉ a window of its own, ⇥ docking both in a
+ * column beside the list (see-through over the render at Compact).  The toolbar's buttons
+ * open them in the same places.
+ */
+function initSidePanels() {
+  const displayPanel = () => document.getElementById('panel-display');
+  sidePanels = new SidePanels({
+    tier: layoutTier.tier,
+    root: $('side-panels'),
+    slots: { display: $('sp-display'), render: $('sp-render') },
+    divider: $('sp-divider'),
+    bar: $('side-bar'),
+    halves: { display: $('bar-display'), render: $('bar-render') },
+    pops: { display: $('bar-pop-display'), render: $('bar-pop-render') },
+    dockButton: $('side-dock'),
+    layout: document.querySelector('.layout'),
+    sidebar: $('sidebar'),
+    content: document.querySelector('.layout > .content'),
+    views: document.querySelector('.layout > .content > .views'),
+    viewport: $('viewport'),
+    panels: {
+      display: {
+        shown: () => !!displayPanel() && !displayPanel().hidden,
+        out: () => !!panelWindows?.isOut('display'),
+        open: () => setPanelOpen('toggle-display', 'panel-display', true),
+        close: () => setPanelOpen('toggle-display', 'panel-display', false),
+        pop: () => popDisplay(),
+      },
+      render: {
+        shown: () => !!renderDock?.shown,
+        out: () => !!renderDock?.popped,
+        open: () => renderDock.dock(),
+        close: () => renderDock.hide(),
+        pop: () => renderDock.popOut(),
+      },
+    },
+  });
+  // Over the list they start folded, whatever a page before left open there; docked, both show.
+  // The render options' window refused as the page loaded (`dockNote`) leaves them open over the
+  // list instead, as before, kept as in their window for the next page.
+  if (sidePanels.docked) sidePanels.setDocked(true);
+  else if (!dockNote) sidePanels.collapse();
+  sidePanels.sync();
 }
 
 // -- the 3D render's own panels in windows of their own (2.110.0) ----------------
@@ -10860,14 +10916,16 @@ function popDisplay(restoring = false) {
     onChange: (out) => {
       markWindowButton($('pop-display'), out, DISPLAY_WINDOW);
       panel.hidden = true;
+      sidePanels?.sync();
       if (out) {
         markToggle($('toggle-display'), false);
         display.readCamera();
         display.readLimits();
         return;
       }
-      // Back as it was: open over the view if it was, the render options then put away.
-      if (wasOpen) setPanelOpen('toggle-display', 'panel-display', true);
+      // Back as it was: open over the cell list if it was, the render options then put away;
+      // docked, back in the column.
+      if (wasOpen || sidePanels?.docked) setPanelOpen('toggle-display', 'panel-display', true);
     },
   });
 }

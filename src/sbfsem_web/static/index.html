@@ -223,9 +223,270 @@
          aria-label="Ask Viking whether any loaded cell was edited">Check Viking</button></span></p>
     </section>
     </div>
+    <!-- Display & context | Render settings (2.187.0, the user's design; sidepanels.js): a
+         half's name opens its panel over the cell list, one at a time, folded again by a press
+         off it; its ⧉ opens a window of its own; ⇥ docks both in a column beside the list. -->
+    <div id="side-bar" class="side-bar" role="toolbar" aria-label="Display and render settings">
+      <span class="side-half"><button id="bar-display" class="side-open" type="button" aria-expanded="false"
+              aria-controls="panel-display"><span class="caret">&#9656;</span> Display &amp; context</button><button
+              id="bar-pop-display" class="side-pop" type="button">&#10697;</button></span>
+      <span class="side-half"><button id="bar-render" class="side-open" type="button" aria-expanded="false"
+              aria-controls="panel-render"><span class="caret">&#9656;</span> Render settings</button><button
+              id="bar-pop-render" class="side-pop" type="button">&#10697;</button></span>
+      <button id="side-dock" class="side-dock" type="button" aria-pressed="false">&#8677;</button>
+    </div>
   </aside>
   <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical"
        aria-label="Resize the cell panel" title="Drag to widen the cell panel; double-click to reset"></div>
+  <!-- The two panels' home in the page (sidepanels.js): over the cell list, one at a time, or
+       docked in a column of their own beside it, Display & context above, the render options
+       below, a divider between them that drags.  Their windows take them out and give them back. -->
+  <div id="side-panels" class="side-panels" hidden>
+    <div id="sp-display" class="sp-slot" hidden>
+      <!-- The MATLAB Plot tab's job: how the scene is DRAWN, plus the
+           volume context RenderApp could show. Nothing here refetches a
+           cell, so every control is instant. -->
+      <div id="panel-display" class="tool-panel" hidden>
+        <div class="panel-group">
+          <h4>Display</h4>
+          <label class="check" data-help="A light background, for figures (MATLAB RenderApp called it Invert)."><input type="checkbox" id="opt-invert"> Light background</label>
+          <label class="check" data-help="Mirror the scene through the XY plane, as MATLAB's ZDir reverse: the cells are drawn upside down where they are, about the level of the pivot point (or of the middle of the view), and the camera keeps its direction. Kept per volume: each volume starts from its own default (on for RC2, whose GCL lies above its INL), and once you set it on a volume this browser keeps that for it. The Volume menu says which volume's applies."><input type="checkbox" id="opt-flipz"> Flip Z</label>
+          <label class="check" data-help="Look straight down Z, orthographic: what you measure on screen is what the section plane holds. The box unticks itself when you orbit away or switch to perspective."><input type="checkbox" id="opt-2d"> 2D</label>
+          <label class="check"
+                 data-help="Draws each dropdown's option list inside the page instead of in a separate browser window. Turn it on if dropdown lists draw blank, in the wrong place or ignore clicks (seen in a Windows virtual machine); turn it off to get the browser's own list back. Chrome and Edge only; touch screens always use the system list."><input type="checkbox" id="opt-page-selects"> In-page dropdowns</label>
+        </div>
+
+        <div class="panel-group">
+          <h4>Materials</h4>
+          <label class="field">Material <select id="mat-select"></select></label>
+          <p id="mat-desc" class="panel-note"></p>
+          <div class="row editor-row">
+            <span class="muted">Apply to</span>
+            <button id="mat-apply-selected" type="button">enabled</button>
+            <button id="mat-apply-all" type="button">all cells</button>
+          </div>
+          <details id="mat-editor" class="editor">
+            <summary data-help-delay="2000" data-help-side="right"
+                     data-help="Choosing a material gives it to the enabled cells, or to every cell when none is enabled; a cell's own Surface section can override it. Changes made here preview on the enabled cells as you drag. The library is shared: a material saved here is on every user's menu.">Edit materials…</summary>
+            <div id="mat-fields" class="editor-fields"></div>
+            <label class="field">Name <input id="mat-name" type="text" maxlength="63" placeholder="Name to save as"></label>
+            <label class="field">Notes <input id="mat-desc-input" type="text" maxlength="200" placeholder="What it is for"></label>
+            <div class="row editor-row">
+              <button id="mat-save" type="button" class="primary" data-help="Save to the shared library under the name above.">Save to library</button>
+              <button id="mat-delete" type="button" title="Remove this custom material from the shared library">Delete</button>
+            </div>
+            <p id="mat-status" class="panel-note"></p>
+          </details>
+        </div>
+
+        <div class="panel-group">
+          <h4>Colormap</h4>
+          <label class="field">Map <select id="opt-colormap"></select></label>
+          <label class="field" data-help="Number of discrete color bands; banding is what makes a depth gradient read as strata. The colorbar shows the same bands.">Levels
+            <input id="opt-levels" type="number" min="2" max="256" step="1" value="256">
+          </label>
+          <label class="check"><input type="checkbox" id="opt-cmap-invert"> Invert map</label>
+          <label class="check"><input type="checkbox" id="opt-colorbar"> Show colorbar</label>
+          <details id="grad-editor" class="editor">
+            <summary data-help-delay="2000" data-help-side="right"
+                     data-help="The colormap applies to cells rendered with Color by IPL depth (a checkbox in each cell's Surface section). Every vertex of such a cell is shaded by where it sits in the inner plexiform layer: 0 % at the INL border, 100 % at the GCL border, read through this map. Cells without that checkbox keep their flat color, and a volume with no IPL boundary markers cannot use it at all (the checkbox says so).
+
+Map picks the gradient; Levels is how many steps it is cut into (256 is smooth, 8 gives bands); Invert map swaps its ends; Show colorbar draws the scale beside the render. Changing any of these recolors the cells already on screen at once: nothing is rebuilt.
+
+Edit gradients… makes new maps from color stops. A gradient saved there goes into the shared library and appears, starred, on every user's Map menu.
+
+Opening the editor changes nothing on screen; each edit previews on the depth-colored cells as you make it.">Edit gradients…</summary>
+            <label class="field">Start from <select id="grad-select"></select></label>
+            <div id="grad-preview" class="grad-preview" data-help="The gradient as it will color a cell, INL to GCL."></div>
+            <div id="grad-stops" class="editor-fields"></div>
+            <div class="row editor-row">
+              <button id="grad-add" type="button" data-help="Add a stop halfway between the last two.">Add stop</button>
+              <button id="grad-reverse" type="button">Reverse</button>
+              <button id="grad-even" type="button" data-help="Space the stops evenly.">Space evenly</button>
+            </div>
+            <label class="field">Name <input id="grad-name" type="text" maxlength="63" placeholder="Name to save as"></label>
+            <div class="row editor-row">
+              <button id="grad-save" type="button" class="primary" data-help="Save to the shared library and select it.">Save to library</button>
+              <button id="grad-delete" type="button" title="Remove this custom gradient from the shared library">Delete</button>
+            </div>
+            <p id="grad-status" class="panel-note"></p>
+          </details>
+        </div>
+
+        <div class="panel-group">
+          <h4>Scale bar</h4>
+          <label class="check"><input type="checkbox" id="opt-scalebar"> Show scale bar</label>
+          <label class="field" data-help="Blank follows the zoom and rounds to a legible length.">Length µm
+            <input id="opt-scalebar-um" type="number" min="0.1" step="1" placeholder="auto">
+          </label>
+        </div>
+
+        <div class="panel-group">
+          <h4>Context</h4>
+          <label class="check" data-help="The fitted INL/IPL boundary surface."><input type="checkbox" id="ctx-inl"> INL boundary</label>
+          <label class="check" data-help="The fitted IPL/GCL boundary surface."><input type="checkbox" id="ctx-gcl"> GCL boundary</label>
+          <label class="check" data-help="Every traced blood vessel in this volume."><input type="checkbox" id="ctx-vessels"> Blood vessels</label>
+          <label class="check" id="ctx-flatten-field"><input type="checkbox" id="ctx-flatten"> Flatten IPL 1:1</label>
+          <p id="ctx-flatten-note" class="panel-note flatten-note" hidden></p>
+          <label class="field">Opacity
+            <input id="ctx-opacity" type="range" min="0.05" max="1" step="0.05" value="0.45">
+          </label>
+          <label class="check" data-help="A magenta ring where each cell crosses a damaged section of its volume: one the volume's slice-to-volume registration was built without (Viking's list, from its section-correction service). Viking's section correction gives each damaged section its own shift, fitted against the sections either side, and corrects no other section from it, so what an annotation there shows is less sure. A solid ring is an annotation on a damaged section; a dashed ring is a link that skips over one, where no annotation is (InferiorMonkey's 916 to 935 hold none). Each cell's Registration section lists the ones it crosses, or says that none are listed for its volume. In Render compare's panes too; not on the flattened IPL. For this page only: off whenever the page loads, and not saved with the session."><input type="checkbox" id="ctx-damaged" autocomplete="off"> Mark damaged sections</label>
+        </div>
+
+        <div class="panel-group" id="vol-group" hidden>
+          <h4 data-help="Each cell sits in its own volume's frame, in microns. Place a volume (move it, and turn and scale it about an anchor) to put cells from different volumes side by side or on top of one another, or a scaled one beside its homolog in another species. Your placement of a volume is kept in this browser, in every tab, and in Render compare too; placing a volume is for the site's admins, who also set where everyone starts, in Settings → Volume alignment. For display only: nothing is built again, and picks, Viking coordinates and every measurement stay in each volume's own frame.">Volumes</h4>
+          <div id="vol-offsets"></div>
+          <p class="panel-note" id="vol-right" hidden></p>
+          <div class="vol-actions">
+            <button type="button" id="vol-arrange" data-help="Line the loaded volumes up along X, centered on the first in Y and Z, with a gap between them; the first volume stays put.">Side by side</button>
+            <button type="button" id="vol-align" data-help="Move every other volume so the soma of its enabled cell lands on the soma of the first enabled cell.">Align enabled somas</button>
+            <button type="button" id="vol-reset" data-help="Put every volume in view back to its own placement: its own frame, unless one was set for everyone.">Reset</button>
+          </div>
+        </div>
+
+        <div class="panel-group">
+          <h4>Viewpoint</h4>
+          <label class="field" data-help="Degrees from the −Y axis, as MATLAB's view(az, el). Blank keeps the current azimuth.">Az
+            <input id="cam-az" type="number" step="1">
+          </label>
+          <label class="field" data-help="Degrees above the XY plane. Blank keeps the current elevation.">El
+            <input id="cam-el" type="number" step="1">
+          </label>
+          <label class="field" data-help="Camera distance from the orbit target, in microns. Blank keeps the current distance.">Dist
+            <input id="cam-dist" type="number" step="1">
+          </label>
+          <div class="panel-row">
+            <button id="cam-read" type="button">Read view</button>
+            <button id="cam-apply" type="button" class="primary">Set view</button>
+          </div>
+        </div>
+
+        <div class="panel-group">
+          <h4>Axis limits (µm)</h4>
+          <div class="lim-grid">
+            <span>X</span><input id="lim-x0" type="number" step="1"><input id="lim-x1" type="number" step="1">
+            <span>Y</span><input id="lim-y0" type="number" step="1"><input id="lim-y1" type="number" step="1">
+            <span>Z</span><input id="lim-z0" type="number" step="1"><input id="lim-z1" type="number" step="1">
+          </div>
+          <label class="check" data-help="Keep the view where it is when a cell is loaded or built, instead of framing it: a first load frames the scene, and so does a cell landing in a view that shows no cell. For this page only: Hold is off whenever the page loads, and a saved session or workspace does not turn it on. The crop itself stays until Clear either way."><input type="checkbox" id="lim-hold"> Hold</label>
+          <div class="panel-row">
+            <button id="lim-read" type="button">Read</button>
+            <button id="lim-apply" type="button" class="primary" data-help="Clip the scene to the box. A blank limit is the scene's own extent on that side.">Crop</button>
+            <button id="lim-reset" type="button">Clear</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="sp-divider" class="sp-divider" role="separator" aria-orientation="horizontal" tabindex="0"
+         aria-valuemin="12" aria-valuemax="88" aria-label="Share of the column between Display &amp; context and Render settings"
+         title="Drag to give one panel more room; double-click to share evenly" hidden></div>
+    <div id="sp-render" class="sp-slot" hidden>
+      <!-- Everything that changes how a cell is BUILT: the render options, here
+           beside the cell list or in a window of their own (⧉; renderdock.js).  The
+           controls are built at boot from the render schema by renderform.js
+           (render-schema.js, generated from src/sbfsem/service/render_schema.py),
+           into the step their PANEL_LAYOUT names, each shown from its level up
+           (renderpanel.js); their ids are the ones they have always had. -->
+      <section id="panel-render" class="render-panel" aria-label="Render options" hidden>
+        <header class="rp-head">
+          <h2 id="rp-title" class="rp-title">Render · next load</h2>
+          <span id="rp-custom" class="custom-mark" hidden>&#9670;</span>
+          <span class="rp-head-actions">
+            <!-- Stop (2.169.0): the render queue's Stop, here too, so it is at hand in the
+                 options' own window; shown while anything builds or waits. -->
+            <button id="rp-stop" class="rp-stop" type="button" hidden
+                    title="Stop every build and error map under way or waiting, here and on the server. Cells already drawn stay; a cell whose new surface was building keeps its settings and no surface">Stop</button>
+            <button id="rp-pop" class="icon-btn" type="button"
+                    title="Open the render options in a window of their own" aria-label="Open in a window of its own">&#10697;</button>
+            <button id="rp-close" class="icon-btn" type="button"
+                    title="Hide the render options (Render options in the toolbar brings them back)" aria-label="Hide the render options">&#10005;</button>
+          </span>
+        </header>
+        <div id="rp-levels" class="rp-levels" role="radiogroup" aria-label="How many options to show">
+          <button type="button" role="radio" data-level-pick="0"
+                  data-help="The technique and the one or two settings that decide its detail and fit. Every cell renders well without touching anything else.">Simple</button><button
+                  type="button" role="radio" data-level-pick="1"
+                  data-help="Adds what joins and moves: Join gaps and Follow links, Smooth discs and outlines, Smooth surface, Decimate and Face caps, Clip IPL.">Standard</button><button
+                  type="button" role="radio" data-level-pick="2"
+                  data-help="Adds every technique's own tuning: the junction fillet, curve links, Bridge skips, Exact tubes, Tube depth, the post-processing order. Settings the technique ignores show here too, grayed, with the reason in their help.">Advanced</button><button
+                  type="button" role="radio" data-level-pick="3"
+                  data-help="Adds Finish, MeshLab's remeshing of the finished surface under any technique, and its parameters.">Expert</button>
+        </div>
+        <div id="rp-body" class="rp-body" data-help-side="right">
+          <section class="rp-step" data-step="annotations">
+            <h3>Annotations</h3>
+            <p id="rp-annotations" class="rp-note"></p>
+            <div id="rp-outlines" class="rp-outlines" role="radiogroup" aria-label="How the traced outlines are drawn" hidden>
+              <span class="rp-outlines-label">Traced outlines</span><span class="rp-outlines-pick"><button
+                type="button" role="radio" data-outlines="outlines">As outlines</button><button
+                type="button" role="radio" data-outlines="discs">As discs</button></span>
+            </div>
+            <p id="rp-annotations-warn" class="rp-note rp-warn" hidden></p>
+          </section>
+          <section class="rp-step" data-step="technique">
+            <h3>Technique</h3>
+            <label class="field rp-technique" data-help-movie="technique"
+                   data-help="The way the surface is made, six techniques by family: smooth (Voxel remesh, the default: one smooth surface for any cell), held to the annotations (Screened Poisson, the closest fit; Closed curve; Hybrid, discs and traced outlines as one surface), or MATLAB's own (Original, Tube). Picking one here sets the panel to that technique at its best (your saved defaults for it, else the recommended values); Apply builds it. It sets what the Method and Pathway controls used to.">
+              <select id="rp-technique"></select>
+            </label>
+            <div class="rp-fields" data-mount="technique"></div>
+          </section>
+          <section class="rp-step" data-step="detail"><h3>Detail and fit</h3><div class="rp-fields" data-mount="detail"></div></section>
+          <section class="rp-step" data-step="connection"><h3>Connection</h3><div class="rp-fields" data-mount="connection"></div></section>
+          <section class="rp-step" data-step="triangles"><h3>Triangles and finishing</h3><div class="rp-fields" data-mount="triangles"></div></section>
+          <section class="rp-step" data-step="view"><h3>View</h3><div class="rp-fields" data-mount="view"></div></section>
+          <p id="rp-more" class="rp-more muted" hidden></p>
+        </div>
+        <footer class="rp-foot">
+          <div id="rp-conflicts" class="rp-conflicts"></div>
+          <div class="rp-row">
+            <span id="cost-chip" class="cost-chip" hidden></span>
+            <span id="render-scope" class="scope-inline"></span>
+          </div>
+          <div class="rp-row">
+            <button id="apply-selected" class="primary" type="button">Apply to enabled</button>
+            <button id="apply-all" type="button">Apply to all</button>
+            <span class="menu">
+              <button id="defaults-menu-btn" type="button" aria-haspopup="true" aria-expanded="false"
+                      aria-controls="defaults-menu">More &#9662;</button>
+              <div id="defaults-menu" class="menu-pop" hidden>
+                <div id="speed-tiers" class="menu-group" role="group" aria-label="Render speed"></div>
+                <hr>
+                <button id="defaults-selected"
+                        data-help="Reset the enabled cells to THIS technique's default parameters — your saved defaults for it if you have any, the recommended values otherwise. The technique itself is kept; only its knobs reset. Per-cell display choices (color, opacity, depth coloring, wireframe, skeleton, synapses) are left alone.">Defaults to enabled</button>
+                <button id="defaults-all"
+                        data-help="Reset every loaded cell to THIS technique's default parameters — your saved defaults for it if you have any, the recommended values otherwise. The technique itself is kept; only its knobs reset. Per-cell display choices (color, opacity, depth coloring, wireframe, skeleton, synapses) are left alone.">Defaults to all</button>
+                <hr>
+                <button id="save-tech-defaults"
+                        data-help="Remember the current parameters as YOUR defaults for this technique, in this browser. From then on, picking the technique in the toolbar or pressing a Defaults button applies these values instead of the recommended ones. Each technique remembers its own set.">Save technique defaults</button>
+                <button id="forget-tech-defaults"
+                        data-help="Discard your saved defaults for this technique and put its controls back to the recommended values.">Forget saved defaults</button>
+                <hr>
+                <button id="set-startup-render"
+                        data-help="Make the CURRENT technique and parameters what this browser starts with — and what newly loaded cells get — instead of the app default (Voxel remesh). Stored in this browser; a render attached to a specific cell still wins.">Set as startup default</button>
+                <button id="clear-startup-render"
+                        data-help="Forget the startup default and go back to the app default (Voxel remesh).">Clear startup default</button>
+                <hr>
+                <button id="attach-render"
+                        data-help="Save each ENABLED cell's current render settings to that cell on the server. From then on, loading the cell — in any browser, by anyone — starts it with these settings. Re-attach any time to update them.">Attach render to enabled cell(s)</button>
+                <button id="detach-render"
+                        data-help="Remove the render settings attached to the enabled cell(s) on the server; future loads go back to the defaults.">Remove attached render</button>
+                <hr>
+                <button id="rebuild"
+                        data-help="Re-fetch every loaded cell from the server under its own per-cell settings. Unlike Apply to all, this changes no settings — use it to refresh geometry after a server update while keeping each cell's rendering.">Rebuild all</button>
+              </div>
+            </span>
+          </div>
+          <div class="rp-row">
+            <button id="rp-remember" type="button">Remember</button>
+            <button id="rp-reset" type="button">Reset to default</button>
+            <button id="rp-accurate" type="button" hidden>Most accurate</button>
+          </div>
+        </footer>
+      </section>
+    </div>
+  </div>
 
   <section class="content">
     <nav class="tabs" role="tablist">
@@ -353,252 +614,9 @@
             <kbd>1</kbd>&ndash;<kbd>5</kbd> show</span>
           </div>
         </div>
-        <!-- The panels rise from the toolbar as vertical columns, each only
-             as wide as its controls need, just right of the cell list, one at a
-             time (2.61.0: opening one closes the other). They float over the
-             viewport rather than sitting in the column flow: pushed in-flow they
-             squeezed the render into a strip, which is the opposite of what a
-             side panel is for. -->
+        <!-- Display & context and the render options lived here, rising from the toolbar over
+             the view, from 2.61.0 to 2.187.0; they are in the left column now (#side-panels). -->
         <div class="view-footer">
-        <div class="tool-panels">
-        <!-- Everything that changes how a cell is BUILT: the render options, here
-             beside the cell list or in a window of their own (⧉; renderdock.js).  The
-             controls are built at boot from the render schema by renderform.js
-             (render-schema.js, generated from src/sbfsem/service/render_schema.py),
-             into the step their PANEL_LAYOUT names, each shown from its level up
-             (renderpanel.js); their ids are the ones they have always had. -->
-        <section id="panel-render" class="render-panel" aria-label="Render options" hidden>
-          <header class="rp-head">
-            <h2 id="rp-title" class="rp-title">Render · next load</h2>
-            <span id="rp-custom" class="custom-mark" hidden>&#9670;</span>
-            <span class="rp-head-actions">
-              <!-- Stop (2.169.0): the render queue's Stop, here too, so it is at hand in the
-                   options' own window; shown while anything builds or waits. -->
-              <button id="rp-stop" class="rp-stop" type="button" hidden
-                      title="Stop every build and error map under way or waiting, here and on the server. Cells already drawn stay; a cell whose new surface was building keeps its settings and no surface">Stop</button>
-              <button id="rp-pop" class="icon-btn" type="button"
-                      title="Open the render options in a window of their own" aria-label="Open in a window of its own">&#10697;</button>
-              <button id="rp-close" class="icon-btn" type="button"
-                      title="Hide the render options (Render options in the toolbar brings them back)" aria-label="Hide the render options">&#10005;</button>
-            </span>
-          </header>
-          <div id="rp-levels" class="rp-levels" role="radiogroup" aria-label="How many options to show">
-            <button type="button" role="radio" data-level-pick="0"
-                    data-help="The technique and the one or two settings that decide its detail and fit. Every cell renders well without touching anything else.">Simple</button><button
-                    type="button" role="radio" data-level-pick="1"
-                    data-help="Adds what joins and moves: Join gaps and Follow links, Smooth discs and outlines, Smooth surface, Decimate and Face caps, Clip IPL.">Standard</button><button
-                    type="button" role="radio" data-level-pick="2"
-                    data-help="Adds every technique's own tuning: the junction fillet, curve links, Bridge skips, Exact tubes, Tube depth, the post-processing order. Settings the technique ignores show here too, grayed, with the reason in their help.">Advanced</button><button
-                    type="button" role="radio" data-level-pick="3"
-                    data-help="Adds Finish, MeshLab's remeshing of the finished surface under any technique, and its parameters.">Expert</button>
-          </div>
-          <div id="rp-body" class="rp-body" data-help-side="right">
-            <section class="rp-step" data-step="annotations">
-              <h3>Annotations</h3>
-              <p id="rp-annotations" class="rp-note"></p>
-              <div id="rp-outlines" class="rp-outlines" role="radiogroup" aria-label="How the traced outlines are drawn" hidden>
-                <span class="rp-outlines-label">Traced outlines</span><span class="rp-outlines-pick"><button
-                  type="button" role="radio" data-outlines="outlines">As outlines</button><button
-                  type="button" role="radio" data-outlines="discs">As discs</button></span>
-              </div>
-              <p id="rp-annotations-warn" class="rp-note rp-warn" hidden></p>
-            </section>
-            <section class="rp-step" data-step="technique">
-              <h3>Technique</h3>
-              <label class="field rp-technique" data-help-movie="technique"
-                     data-help="The way the surface is made, six techniques by family: smooth (Voxel remesh, the default: one smooth surface for any cell), held to the annotations (Screened Poisson, the closest fit; Closed curve; Hybrid, discs and traced outlines as one surface), or MATLAB's own (Original, Tube). Picking one here sets the panel to that technique at its best (your saved defaults for it, else the recommended values); Apply builds it. It sets what the Method and Pathway controls used to.">
-                <select id="rp-technique"></select>
-              </label>
-              <div class="rp-fields" data-mount="technique"></div>
-            </section>
-            <section class="rp-step" data-step="detail"><h3>Detail and fit</h3><div class="rp-fields" data-mount="detail"></div></section>
-            <section class="rp-step" data-step="connection"><h3>Connection</h3><div class="rp-fields" data-mount="connection"></div></section>
-            <section class="rp-step" data-step="triangles"><h3>Triangles and finishing</h3><div class="rp-fields" data-mount="triangles"></div></section>
-            <section class="rp-step" data-step="view"><h3>View</h3><div class="rp-fields" data-mount="view"></div></section>
-            <p id="rp-more" class="rp-more muted" hidden></p>
-          </div>
-          <footer class="rp-foot">
-            <div id="rp-conflicts" class="rp-conflicts"></div>
-            <div class="rp-row">
-              <span id="cost-chip" class="cost-chip" hidden></span>
-              <span id="render-scope" class="scope-inline"></span>
-            </div>
-            <div class="rp-row">
-              <button id="apply-selected" class="primary" type="button">Apply to enabled</button>
-              <button id="apply-all" type="button">Apply to all</button>
-              <span class="menu">
-                <button id="defaults-menu-btn" type="button" aria-haspopup="true" aria-expanded="false"
-                        aria-controls="defaults-menu">More &#9662;</button>
-                <div id="defaults-menu" class="menu-pop" hidden>
-                  <div id="speed-tiers" class="menu-group" role="group" aria-label="Render speed"></div>
-                  <hr>
-                  <button id="defaults-selected"
-                          data-help="Reset the enabled cells to THIS technique's default parameters — your saved defaults for it if you have any, the recommended values otherwise. The technique itself is kept; only its knobs reset. Per-cell display choices (color, opacity, depth coloring, wireframe, skeleton, synapses) are left alone.">Defaults to enabled</button>
-                  <button id="defaults-all"
-                          data-help="Reset every loaded cell to THIS technique's default parameters — your saved defaults for it if you have any, the recommended values otherwise. The technique itself is kept; only its knobs reset. Per-cell display choices (color, opacity, depth coloring, wireframe, skeleton, synapses) are left alone.">Defaults to all</button>
-                  <hr>
-                  <button id="save-tech-defaults"
-                          data-help="Remember the current parameters as YOUR defaults for this technique, in this browser. From then on, picking the technique in the toolbar or pressing a Defaults button applies these values instead of the recommended ones. Each technique remembers its own set.">Save technique defaults</button>
-                  <button id="forget-tech-defaults"
-                          data-help="Discard your saved defaults for this technique and put its controls back to the recommended values.">Forget saved defaults</button>
-                  <hr>
-                  <button id="set-startup-render"
-                          data-help="Make the CURRENT technique and parameters what this browser starts with — and what newly loaded cells get — instead of the app default (Voxel remesh). Stored in this browser; a render attached to a specific cell still wins.">Set as startup default</button>
-                  <button id="clear-startup-render"
-                          data-help="Forget the startup default and go back to the app default (Voxel remesh).">Clear startup default</button>
-                  <hr>
-                  <button id="attach-render"
-                          data-help="Save each ENABLED cell's current render settings to that cell on the server. From then on, loading the cell — in any browser, by anyone — starts it with these settings. Re-attach any time to update them.">Attach render to enabled cell(s)</button>
-                  <button id="detach-render"
-                          data-help="Remove the render settings attached to the enabled cell(s) on the server; future loads go back to the defaults.">Remove attached render</button>
-                  <hr>
-                  <button id="rebuild"
-                          data-help="Re-fetch every loaded cell from the server under its own per-cell settings. Unlike Apply to all, this changes no settings — use it to refresh geometry after a server update while keeping each cell's rendering.">Rebuild all</button>
-                </div>
-              </span>
-            </div>
-            <div class="rp-row">
-              <button id="rp-remember" type="button">Remember</button>
-              <button id="rp-reset" type="button">Reset to default</button>
-              <button id="rp-accurate" type="button" hidden>Most accurate</button>
-            </div>
-          </footer>
-        </section>
-        <!-- The MATLAB Plot tab's job: how the scene is DRAWN, plus the
-             volume context RenderApp could show. Nothing here refetches a
-             cell, so every control is instant. -->
-        <div id="panel-display" class="tool-panel" hidden>
-          <div class="panel-group">
-            <h4>Display</h4>
-            <label class="check" data-help="A light background, for figures (MATLAB RenderApp called it Invert)."><input type="checkbox" id="opt-invert"> Light background</label>
-            <label class="check" data-help="Mirror the scene through the XY plane, as MATLAB's ZDir reverse: the cells are drawn upside down where they are, about the level of the pivot point (or of the middle of the view), and the camera keeps its direction. Kept per volume: each volume starts from its own default (on for RC2, whose GCL lies above its INL), and once you set it on a volume this browser keeps that for it. The Volume menu says which volume's applies."><input type="checkbox" id="opt-flipz"> Flip Z</label>
-            <label class="check" data-help="Look straight down Z, orthographic: what you measure on screen is what the section plane holds. The box unticks itself when you orbit away or switch to perspective."><input type="checkbox" id="opt-2d"> 2D</label>
-            <label class="check"
-                   data-help="Draws each dropdown's option list inside the page instead of in a separate browser window. Turn it on if dropdown lists draw blank, in the wrong place or ignore clicks (seen in a Windows virtual machine); turn it off to get the browser's own list back. Chrome and Edge only; touch screens always use the system list."><input type="checkbox" id="opt-page-selects"> In-page dropdowns</label>
-          </div>
-
-          <div class="panel-group">
-            <h4>Materials</h4>
-            <label class="field">Material <select id="mat-select"></select></label>
-            <p id="mat-desc" class="panel-note"></p>
-            <div class="row editor-row">
-              <span class="muted">Apply to</span>
-              <button id="mat-apply-selected" type="button">enabled</button>
-              <button id="mat-apply-all" type="button">all cells</button>
-            </div>
-            <details id="mat-editor" class="editor">
-              <summary data-help-delay="2000" data-help-side="right"
-                       data-help="Choosing a material gives it to the enabled cells, or to every cell when none is enabled; a cell's own Surface section can override it. Changes made here preview on the enabled cells as you drag. The library is shared: a material saved here is on every user's menu.">Edit materials…</summary>
-              <div id="mat-fields" class="editor-fields"></div>
-              <label class="field">Name <input id="mat-name" type="text" maxlength="63" placeholder="Name to save as"></label>
-              <label class="field">Notes <input id="mat-desc-input" type="text" maxlength="200" placeholder="What it is for"></label>
-              <div class="row editor-row">
-                <button id="mat-save" type="button" class="primary" data-help="Save to the shared library under the name above.">Save to library</button>
-                <button id="mat-delete" type="button" title="Remove this custom material from the shared library">Delete</button>
-              </div>
-              <p id="mat-status" class="panel-note"></p>
-            </details>
-          </div>
-
-          <div class="panel-group">
-            <h4>Colormap</h4>
-            <label class="field">Map <select id="opt-colormap"></select></label>
-            <label class="field" data-help="Number of discrete color bands; banding is what makes a depth gradient read as strata. The colorbar shows the same bands.">Levels
-              <input id="opt-levels" type="number" min="2" max="256" step="1" value="256">
-            </label>
-            <label class="check"><input type="checkbox" id="opt-cmap-invert"> Invert map</label>
-            <label class="check"><input type="checkbox" id="opt-colorbar"> Show colorbar</label>
-            <details id="grad-editor" class="editor">
-              <summary data-help-delay="2000" data-help-side="right"
-                       data-help="The colormap applies to cells rendered with Color by IPL depth (a checkbox in each cell's Surface section). Every vertex of such a cell is shaded by where it sits in the inner plexiform layer: 0 % at the INL border, 100 % at the GCL border, read through this map. Cells without that checkbox keep their flat color, and a volume with no IPL boundary markers cannot use it at all (the checkbox says so).
-
-Map picks the gradient; Levels is how many steps it is cut into (256 is smooth, 8 gives bands); Invert map swaps its ends; Show colorbar draws the scale beside the render. Changing any of these recolors the cells already on screen at once: nothing is rebuilt.
-
-Edit gradients… makes new maps from color stops. A gradient saved there goes into the shared library and appears, starred, on every user's Map menu.
-
-Opening the editor changes nothing on screen; each edit previews on the depth-colored cells as you make it.">Edit gradients…</summary>
-              <label class="field">Start from <select id="grad-select"></select></label>
-              <div id="grad-preview" class="grad-preview" data-help="The gradient as it will color a cell, INL to GCL."></div>
-              <div id="grad-stops" class="editor-fields"></div>
-              <div class="row editor-row">
-                <button id="grad-add" type="button" data-help="Add a stop halfway between the last two.">Add stop</button>
-                <button id="grad-reverse" type="button">Reverse</button>
-                <button id="grad-even" type="button" data-help="Space the stops evenly.">Space evenly</button>
-              </div>
-              <label class="field">Name <input id="grad-name" type="text" maxlength="63" placeholder="Name to save as"></label>
-              <div class="row editor-row">
-                <button id="grad-save" type="button" class="primary" data-help="Save to the shared library and select it.">Save to library</button>
-                <button id="grad-delete" type="button" title="Remove this custom gradient from the shared library">Delete</button>
-              </div>
-              <p id="grad-status" class="panel-note"></p>
-            </details>
-          </div>
-
-          <div class="panel-group">
-            <h4>Scale bar</h4>
-            <label class="check"><input type="checkbox" id="opt-scalebar"> Show scale bar</label>
-            <label class="field" data-help="Blank follows the zoom and rounds to a legible length.">Length µm
-              <input id="opt-scalebar-um" type="number" min="0.1" step="1" placeholder="auto">
-            </label>
-          </div>
-
-          <div class="panel-group">
-            <h4>Context</h4>
-            <label class="check" data-help="The fitted INL/IPL boundary surface."><input type="checkbox" id="ctx-inl"> INL boundary</label>
-            <label class="check" data-help="The fitted IPL/GCL boundary surface."><input type="checkbox" id="ctx-gcl"> GCL boundary</label>
-            <label class="check" data-help="Every traced blood vessel in this volume."><input type="checkbox" id="ctx-vessels"> Blood vessels</label>
-            <label class="check" id="ctx-flatten-field"><input type="checkbox" id="ctx-flatten"> Flatten IPL 1:1</label>
-            <p id="ctx-flatten-note" class="panel-note flatten-note" hidden></p>
-            <label class="field">Opacity
-              <input id="ctx-opacity" type="range" min="0.05" max="1" step="0.05" value="0.45">
-            </label>
-            <label class="check" data-help="A magenta ring where each cell crosses a damaged section of its volume: one the volume's slice-to-volume registration was built without (Viking's list, from its section-correction service). Viking's section correction gives each damaged section its own shift, fitted against the sections either side, and corrects no other section from it, so what an annotation there shows is less sure. A solid ring is an annotation on a damaged section; a dashed ring is a link that skips over one, where no annotation is (InferiorMonkey's 916 to 935 hold none). Each cell's Registration section lists the ones it crosses, or says that none are listed for its volume. In Render compare's panes too; not on the flattened IPL. For this page only: off whenever the page loads, and not saved with the session."><input type="checkbox" id="ctx-damaged" autocomplete="off"> Mark damaged sections</label>
-          </div>
-
-          <div class="panel-group" id="vol-group" hidden>
-            <h4 data-help="Each cell sits in its own volume's frame, in microns. Place a volume (move it, and turn and scale it about an anchor) to put cells from different volumes side by side or on top of one another, or a scaled one beside its homolog in another species. Your placement of a volume is kept in this browser, in every tab, and in Render compare too; placing a volume is for the site's admins, who also set where everyone starts, in Settings → Volume alignment. For display only: nothing is built again, and picks, Viking coordinates and every measurement stay in each volume's own frame.">Volumes</h4>
-            <div id="vol-offsets"></div>
-            <p class="panel-note" id="vol-right" hidden></p>
-            <div class="vol-actions">
-              <button type="button" id="vol-arrange" data-help="Line the loaded volumes up along X, centered on the first in Y and Z, with a gap between them; the first volume stays put.">Side by side</button>
-              <button type="button" id="vol-align" data-help="Move every other volume so the soma of its enabled cell lands on the soma of the first enabled cell.">Align enabled somas</button>
-              <button type="button" id="vol-reset" data-help="Put every volume in view back to its own placement: its own frame, unless one was set for everyone.">Reset</button>
-            </div>
-          </div>
-
-          <div class="panel-group">
-            <h4>Viewpoint</h4>
-            <label class="field" data-help="Degrees from the −Y axis, as MATLAB's view(az, el). Blank keeps the current azimuth.">Az
-              <input id="cam-az" type="number" step="1">
-            </label>
-            <label class="field" data-help="Degrees above the XY plane. Blank keeps the current elevation.">El
-              <input id="cam-el" type="number" step="1">
-            </label>
-            <label class="field" data-help="Camera distance from the orbit target, in microns. Blank keeps the current distance.">Dist
-              <input id="cam-dist" type="number" step="1">
-            </label>
-            <div class="panel-row">
-              <button id="cam-read" type="button">Read view</button>
-              <button id="cam-apply" type="button" class="primary">Set view</button>
-            </div>
-          </div>
-
-          <div class="panel-group">
-            <h4>Axis limits (µm)</h4>
-            <div class="lim-grid">
-              <span>X</span><input id="lim-x0" type="number" step="1"><input id="lim-x1" type="number" step="1">
-              <span>Y</span><input id="lim-y0" type="number" step="1"><input id="lim-y1" type="number" step="1">
-              <span>Z</span><input id="lim-z0" type="number" step="1"><input id="lim-z1" type="number" step="1">
-            </div>
-            <label class="check" data-help="Keep the view where it is when a cell is loaded or built, instead of framing it: a first load frames the scene, and so does a cell landing in a view that shows no cell. For this page only: Hold is off whenever the page loads, and a saved session or workspace does not turn it on. The crop itself stays until Clear either way."><input type="checkbox" id="lim-hold"> Hold</label>
-            <div class="panel-row">
-              <button id="lim-read" type="button">Read</button>
-              <button id="lim-apply" type="button" class="primary" data-help="Clip the scene to the box. A blank limit is the scene's own extent on that side.">Crop</button>
-              <button id="lim-reset" type="button">Clear</button>
-            </div>
-          </div>
-        </div>
-        </div>
 
         <div id="render-tools" class="viewport-tools">
           <!-- Display & context, and since 2.110.0 its ⧉: a window of its own (popout.js). -->

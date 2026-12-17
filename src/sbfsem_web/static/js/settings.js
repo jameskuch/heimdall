@@ -112,7 +112,8 @@ export const STORAGE_GROUPS = [
     // panel-windows-out (this tab's session): the panels in windows of their own, for its next page (2.109.0).
     // settings-layout: the Settings tab's sections, their heights and the columns' widths (settingslayout.js).
     // cell-pick: the cell list's quick picks open or folded, and Shown or Selected (cellpick.js, 2.166.0).
-    keys: ['sbfsem:sidebar-width', 'sbfsem:fullscreen-sidebar', 'sbfsem:render-panel', 'sbfsem:layout-tier',
+    // side-panels: Display & context and Render settings docked beside the list, and their split (sidepanels.js, 2.187.0).
+    keys: ['sbfsem:sidebar-width', 'sbfsem:fullscreen-sidebar', 'sbfsem:render-panel', 'sbfsem:side-panels', 'sbfsem:layout-tier',
       'sbfsem:cell-list', 'sbfsem:cell-list-mode', 'sbfsem:panel-windows-out',
       'sbfsem:render-window', 'sbfsem:render-window-alive', 'sbfsem:render-window-here',
       'sbfsem:render-dock-height', 'sbfsem:render-level', 'sbfsem:settings-layout', 'sbfsem:cell-pick'],

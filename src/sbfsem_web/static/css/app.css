@@ -1604,6 +1604,100 @@ body.cells-overlay .sidebar-resizer {
 }
 body.cells-overlay.cells-hidden .layout { grid-template-columns: var(--cells-rail-w) 1fr; }
 
+/* -- Display & context and Render settings in the left column (2.187.0; sidepanels.js) -----
+   The bar at the foot of the cell list, split in half, each half a name and its ⧉, ⇥ docking
+   both.  Over: the open panel covers the list down to the bar (placed by sidepanels.js
+   `overBox`), one at a time.  Docked: a column of its own after the list's handle, both
+   panels stacked, each scrolling, the divider between them dragging their share
+   (--sp-split).  See-through: docked at Compact, the column floats over the render at 15 %
+   and is opaque under the pointer, while a field or a list in it has the focus, or while
+   the divider is dragged (.held). */
+:root { --side-bar-h: 28px; --dock-w: 310px; }
+.side-bar {
+  flex: none; display: flex; align-items: stretch; height: var(--side-bar-h);
+  border-top: 1px solid var(--line); background: var(--panel);
+}
+.side-half { flex: 1 1 0; min-width: 0; display: flex; border-right: 1px solid var(--line); }
+.side-bar button {
+  margin: 0; border: none; border-radius: 0; background: transparent; color: var(--muted);
+  font-size: 11px; line-height: 1; padding: 0 4px; cursor: pointer;
+}
+.side-bar button:hover { background: var(--hover); color: var(--accent); }
+.side-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.side-open {
+  flex: 1 1 auto; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.side-open.open { color: var(--accent); background: var(--hover); }
+.side-open .caret { display: inline-block; width: 0.8em; }
+.side-pop { flex: none; font-size: 12px !important; padding: 0 5px !important; }
+/* Outlined while its panel is in a window of its own, as the toolbar's ⧉ (2.161.0). */
+.side-pop.open { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.side-open.out { font-style: italic; }
+.side-dock { flex: none; width: 22px; font-size: 13px !important; padding: 0 !important; }
+.side-dock[aria-pressed="true"] { color: var(--accent); }
+
+.layout { position: relative; }
+.side-panels {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: var(--panel); --sp-split: 50%;
+}
+.side-panels[hidden] { display: none; }
+.sp-slot { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.sp-slot[hidden] { display: none; }
+/* Each panel fills its slot and scrolls on its own: Display & context as a whole, the
+   render options between their header and their foot (.rp-body). */
+.sp-slot > .tool-panel, .sp-slot > .render-panel {
+  flex: 1 1 auto; width: auto; max-height: none; min-height: 0;
+  border: none; box-shadow: none; background: var(--panel);
+}
+.sp-slot > .tool-panel { overflow-y: auto; overscroll-behavior: contain; }
+.sp-slot > .tool-panel[hidden], .sp-slot > .render-panel[hidden] { display: none; }
+
+/* Over the cell list (or, with the list hidden, where it would be). */
+body.panels-over .side-panels {
+  position: absolute; z-index: 32;
+  border-right: 1px solid var(--line); box-shadow: 4px 0 18px rgb(0 0 0 / 0.22);
+}
+
+/* Docked: a column of the grid, after the list's handle. */
+body.panels-docked .layout { grid-template-columns: var(--sidebar-w, 300px) 6px var(--dock-w) 1fr; }
+body.panels-docked.cells-hidden .layout { grid-template-columns: var(--cells-edge-w) var(--dock-w) 1fr; }
+body.panels-docked.cells-overlay .layout,
+body.panels-docked.cells-overlay.cells-hidden .layout { grid-template-columns: var(--cells-rail-w) var(--dock-w) 1fr; }
+body.panels-docked.cells-overlay .side-panels { grid-column: 2; grid-row: 1; }
+body.panels-docked.cells-overlay .content { grid-column: 3; }
+body.panels-docked .side-panels { border-right: 1px solid var(--line); }
+.side-panels.both > #sp-display { flex: 0 0 var(--sp-split); }
+.side-panels.both > #sp-render { flex: 1 1 0; }
+.side-panels:not(.both) > .sp-slot { flex: 1 1 auto; }
+.sp-divider {
+  flex: none; height: 7px; cursor: row-resize; position: relative;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg, var(--panel));
+  touch-action: none;
+}
+.sp-divider[hidden] { display: none; }
+.sp-divider::after {
+  content: ""; position: absolute; left: 50%; top: 2px; width: 28px; height: 1px; margin-left: -14px;
+  box-shadow: 0 0 0 1px var(--muted); opacity: 0.6;
+}
+.sp-divider:hover, .sp-divider.dragging, .sp-divider:focus-visible {
+  background: color-mix(in srgb, var(--accent) 35%, transparent); outline: none;
+}
+
+/* See-through (docked at Compact): over the render, not beside it. */
+body.panels-see-through .side-panels {
+  position: absolute; z-index: 25; width: var(--dock-w);
+  border-right: 1px solid var(--line); box-shadow: 4px 0 18px rgb(0 0 0 / 0.22);
+  opacity: 0.15; transition: opacity 120ms ease-out;
+}
+body.panels-see-through .side-panels:is(:hover, .held,
+  :has(:is(select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"])):focus)) {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.panels-see-through .side-panels { transition: none; }
+}
+
 /* -- the Load row: one line, ▸ for Find and Files (2.106.0) -------------------- */
 .load-row { align-items: center; margin-bottom: 0; }
 .load-more {
@@ -1629,11 +1723,15 @@ body.cells-overlay.cells-hidden .layout { grid-template-columns: var(--cells-rai
      and the two children fill the two columns. */
   .layout { grid-template-columns: 220px 1fr; }
   .sidebar-resizer { display: none; }
+  /* Docked (a tier chosen by hand, Regular or Spacious): the column after the 220 px list. */
+  body.panels-docked .layout { grid-template-columns: 220px var(--dock-w) 1fr; }
 }
 @media (max-width: 480px) {
   .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   /* Without the cell list, the edge strip and the content share the one row. */
   body.cells-hidden .layout { grid-template-rows: 1fr; }
+  /* Docked by a tier chosen by hand: the column above the view with the list. */
+  body.panels-docked .layout { grid-template-columns: 1fr; }
   /* Over the view, the list keeps the whole height and leaves a margin of the view showing. */
   body.cells-overlay .sidebar { max-height: none; border-bottom: none; }
   .sidebar {
@@ -2069,31 +2167,11 @@ table.files-table tr.empty:hover { background: none; }
 /* The toolbar stays a fixed row of view actions; everything that changes how
    a cell is built or drawn lives in a panel above it, so adding a render knob
    never rearranges the buttons the hand already knows. */
-/* Vertical columns above the toolbar: each is only as wide as its controls
-   need and grows upward, so an open panel costs a strip of the viewport's
-   width instead of a band across its height. Two open sit side by side. */
+/* Display & context and the render options lived over the viewport, rising from the
+   toolbar, from 2.61.0 to 2.187.0; they are in the left column now (#side-panels, above).
+   The frame of Display & context: */
 .view-footer { position: relative; flex: none; }
-.tool-panels {
-  /* Anchored to the top edge of the toolbar and growing upward, over the
-     viewport: the render keeps its size whether a panel is open or not. */
-  position: absolute; bottom: 100%; left: 0; right: 0; z-index: 5;
-  display: flex; align-items: flex-end;
-  max-height: min(72vh, var(--panel-room, 72vh));
-  pointer-events: none;
-}
-/* The frame of a panel over the viewport: Display & context's, and the render
-   options' while they are open beside the cell list (2.61.0).  No taller than the
-   view above the toolbar (--panel-room, app.js), which a toolbar wrapped into rows
-   in a small window leaves less than 72 % of the window. */
-.tool-panel, .tool-panels > .render-panel {
-  flex: none;
-  max-height: min(72vh, var(--panel-room, 72vh));
-  pointer-events: auto;
-  background: var(--panel);
-  border-top: 1px solid var(--line);
-  border-right: 1px solid var(--line);
-  box-shadow: 0 -6px 18px rgb(0 0 0 / 0.28);
-}
+.tool-panel { background: var(--panel); }
 .tool-panel {
   display: flex; flex-direction: column; gap: 9px;
   width: 236px;
@@ -2101,8 +2179,6 @@ table.files-table tr.empty:hover { background: none; }
   overflow-y: auto;
 }
 .tool-panel[hidden] { display: none; }
-/* The render options' header, levels and foot stay; their steps scroll between. */
-.tool-panels > .render-panel { width: 300px; }
 /* In a column the fields read as label-then-control rows. */
 .tool-panel .field {
   margin: 0; font-size: 12px; gap: 6px; flex-wrap: nowrap;
@@ -3622,7 +3698,7 @@ select[aria-expanded="true"] { border-color: var(--accent); }
    naming whose settings these are, four levels that each only add rows, the steps
    in the order a surface is made, and the actions at the foot.  Docked under the
    cell list from 2.56.0 to 2.60.0; they open over the view now, as Display & context
-   does (the frame and the place are .tool-panels', above). */
+   does (in the left column since 2.187.0: #side-panels). */
 .render-panel {
   display: flex; flex-direction: column; min-width: 0; min-height: 0;
   background: var(--panel); font-size: 12px;

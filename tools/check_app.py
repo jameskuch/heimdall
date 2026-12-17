@@ -5773,10 +5773,11 @@ def panels(c: Chrome, r: Report, ctx):
     c.emulate('mac', 1440, 900)
     boot(c, ctx.url)
     _dismiss_offer(c)
+    # Seven since 2.154.0 took GraphApp's drawer away.
     count = js(c, """(() => { const all = [...document.querySelectorAll('.view .drawer[data-drawer]')];
         return { drawers: all.length,
                  popping: all.filter((d) => d.querySelector(':scope > .drawer-bar > .drawer-pop')).length }; })()""")
-    r.check('every drawer of the page has a ⧉', count['drawers'] >= 8 and count['popping'] == count['drawers'], count)
+    r.check('every drawer of the page has a ⧉', count['drawers'] >= 7 and count['popping'] == count['drawers'], count)
 
     # The Stratification statistics: out, its button by the status line, ↩ on its tab, and $() finding it.
     js(c, "document.querySelector('[data-view=strata]').click()")
@@ -5946,7 +5947,7 @@ def panelcards(c: Chrome, r: Report, ctx):
     r.check('⧉ pressed again brings its window to the front and gives it the focus, and stays outlined',
             again['fronted'] == 2 and again['windows'] and again['lit'], again)
     js(c, f"{disp}.document.querySelector('.panel-window-back').click()")
-    home = c.wait_for("!!document.querySelector('#view-render .tool-panels > #panel-display')", 10)
+    home = c.wait_for("!!document.querySelector('#sp-display > #panel-display')", 10)
     r.check('↩ Back to the page in its window puts it back in its place, closed as it was, and ⧉ is plain again',
             bool(home) and js(c, "document.getElementById('panel-display').hidden")
             and js(c, "!document.getElementById('pop-display').classList.contains('open')"
@@ -5955,7 +5956,7 @@ def panelcards(c: Chrome, r: Report, ctx):
     real_click(c, "document.getElementById('pop-display')")
     c.wait_for(f"!document.getElementById('panel-display') && !!{disp}.document.getElementById('panel-display')", 15)
     js(c, f"{disp}.close()")
-    shut = c.wait_for("!!document.querySelector('#view-render .tool-panels > #panel-display')"
+    shut = c.wait_for("!!document.querySelector('#sp-display > #panel-display')"
                       " && !document.getElementById('pop-display').classList.contains('open')", 10)
     r.check('closing its window puts it back too, and ⧉ is plain again', bool(shut))
 
@@ -11812,6 +11813,213 @@ def volumequery(c: Chrome, r: Report, ctx):
             loaded and shown is True, [first, loaded, shown, under, at])
 
 
+# -- Display & context and Render settings in the left column (2.187.0) -------------------
+
+#: Where each part of the left column's panels is, and what shows.
+SIDE = """(() => { const b = (el) => { if (!el || !el.getClientRects().length) return null;
+    const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+      width: r.width, height: r.height }; };
+  const g = (id) => document.getElementById(id);
+  const vp = g('viewport'), canvas = window.sbfsem.renderer.webgl.domElement;
+  return { body: ['panels-over', 'panels-docked', 'panels-see-through'].filter((c) => document.body.classList.contains(c)),
+    display: !!g('panel-display') && !g('panel-display').hidden && !!g('panel-display').closest('#side-panels'),
+    render: !!g('panel-render') && !g('panel-render').hidden && !!g('panel-render').closest('#side-panels'),
+    root: b(g('side-panels')), sidebar: b(g('sidebar')), bar: b(g('side-bar')),
+    halves: [b(g('bar-display').parentElement), b(g('bar-render').parentElement)],
+    slots: [b(g('sp-display')), b(g('sp-render'))], divider: b(g('sp-divider')),
+    viewport: b(vp), canvas: [canvas.clientWidth, canvas.clientHeight], cube: b(document.querySelector('.viewcube')),
+    expanded: [g('bar-display').getAttribute('aria-expanded'), g('bar-render').getAttribute('aria-expanded')],
+    popped: [g('bar-pop-display').classList.contains('open'), g('bar-pop-render').classList.contains('open')],
+    opacity: Number(getComputedStyle(g('side-panels')).opacity),
+    kept: localStorage.getItem('sbfsem:side-panels') }; })()"""
+
+
+def _side_shot(c: Chrome, ctx, name: str) -> None:
+    if not ctx.shots:
+        return
+    folder = Path(ctx.shots)
+    folder.mkdir(parents=True, exist_ok=True)
+    c.settle(3)
+    (folder / f'{name}.png').write_bytes(c.shot())
+
+
+def sidepanels(c: Chrome, r: Report, ctx):
+    """Display & context and Render settings in the left column (2.187.0, the user's design): a bar at the
+    foot of the cell list split in half, a half opening its panel over the list one at a time, folded by a
+    press off it; ⧉ in the bar a window of its own; ⇥ docking both beside the list with a divider that
+    drags; docked at Compact, see-through over the render, opaque under the pointer."""
+    r.start('sidepanels: the bar in the left column, one panel over the list, click-off, the dock, see-through')
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    load(c, ctx.cell)
+    for scheme in ('light', 'dark'):
+        c.scheme(scheme)
+        c.settle(3)
+        _side_shot(c, ctx, f'{scheme}-1-bar-collapsed')
+        if scheme == 'dark':
+            real_click(c, "document.getElementById('bar-display')")
+            _side_shot(c, ctx, f'{scheme}-2-display-over-list')
+            real_click(c, "document.getElementById('bar-render')")
+            _side_shot(c, ctx, f'{scheme}-3-render-over-list')
+            real_click(c, "document.getElementById('bar-render')")
+    c.scheme('light')
+    c.settle(2)
+    s = js(c, SIDE)
+    halves = s['halves']
+    r.check('the bar sits at the foot of the cell list, split in two equal halves, nothing open',
+            s['bar'] and abs(s['bar']['bottom'] - s['sidebar']['bottom']) <= 2 and halves[0] and halves[1]
+            and abs(halves[0]['width'] - halves[1]['width']) <= 2 and halves[0]['right'] <= halves[1]['left'] + 1
+            and not s['display'] and not s['render'] and s['root'] is None and s['body'] == [], s)
+    r.check('its halves say Display & context and Render settings, whole',
+            js(c, "[document.getElementById('bar-display').textContent.trim(), "
+                  "document.getElementById('bar-render').textContent.trim()]") == ['▸ Display & context', '▸ Render settings']
+            and js(c, "['bar-display', 'bar-render'].every((id) => { const b = document.getElementById(id); "
+                      "return b.scrollWidth <= b.clientWidth; })"))
+
+    real_click(c, "document.getElementById('bar-display')")
+    s = js(c, SIDE)
+    r.check('Display & context opens over the cell list, from its top down to the bar, the render untouched',
+            s['display'] and not s['render'] and s['body'] == ['panels-over'] and s['root']
+            and abs(s['root']['left'] - s['sidebar']['left']) <= 1 and abs(s['root']['top'] - s['sidebar']['top']) <= 1
+            and abs(s['root']['bottom'] - s['bar']['top']) <= 1 and s['root']['width'] >= s['sidebar']['width'] - 1
+            and s['expanded'] == ['true', 'false'], s)
+    real_click(c, "document.getElementById('bar-render')")
+    s = js(c, SIDE)
+    r.check('Render settings opening folds Display & context: one at a time', s['render'] and not s['display']
+            and s['expanded'] == ['false', 'true'], s)
+    # A press in a panel, or in a list drawn in the body for it (the in-page dropdown), leaves it open.
+    real_click(c, "document.getElementById('rp-title')")
+    js(c, """(() => { const p = document.createElement('div'); p.className = 'sel-pop'; p.id = '__sp_pop';
+        Object.assign(p.style, { position: 'fixed', left: '700px', top: '300px', width: '120px', height: '80px',
+          zIndex: 9999, background: '#888' }); document.body.append(p); })()""")
+    real_click(c, "document.getElementById('__sp_pop')")
+    js(c, "document.getElementById('__sp_pop').remove()")
+    r.check('a press in the panel, or in a dropdown list it drew in the body, leaves it open', js(c, SIDE)['render'])
+    vp = js(c, SIDE)['viewport']
+    c.click(vp['left'] + vp['width'] * 0.7, vp['top'] + vp['height'] * 0.5)
+    s = js(c, SIDE)
+    r.check('a press off it (in the render) folds it', not s['render'] and not s['display'] and s['root'] is None, s)
+    # The toolbar's buttons open the panels in the same place.
+    real_click(c, "document.getElementById('toggle-render')")
+    s = js(c, SIDE)
+    r.check("the toolbar's Render options opens them over the cell list too",
+            s['render'] and s['root'] and abs(s['root']['left'] - s['sidebar']['left']) <= 1, s)
+    real_click(c, "document.getElementById('toggle-display')")
+    r.check("… and the toolbar's Display & context swaps them", js(c, SIDE)['display'] and not js(c, SIDE)['render'])
+    c.click(vp['left'] + vp['width'] * 0.7, vp['top'] + vp['height'] * 0.5)
+
+    # Docked: both, beside the list, the render narrower, the divider dragging.
+    before = js(c, SIDE)
+    real_click(c, "document.getElementById('side-dock')")
+    c.settle(4)
+    s = js(c, SIDE)
+    r.check('⇥ docks both in a column of their own just right of the list, stacked, the divider between',
+            s['display'] and s['render'] and s['body'] == ['panels-docked'] and s['root']
+            and 0 <= s['root']['left'] - s['sidebar']['right'] <= 8 and s['divider']
+            and s['slots'][0]['bottom'] <= s['divider']['top'] + 1 and s['slots'][1]['top'] >= s['divider']['bottom'] - 1
+            and json.loads(s['kept'] or '{}').get('docked') is True, s)
+    r.check('the render gives the column its room: the view, its canvas and the view cube within it',
+            s['viewport']['left'] >= s['root']['right'] - 1
+            and s['viewport']['width'] < before['viewport']['width'] - 200
+            and abs(s['canvas'][0] - s['viewport']['width']) <= 2
+            and (s['cube'] is None or s['cube']['right'] <= s['viewport']['right'] + 1), [before['viewport'], s])
+    c.click(s['viewport']['left'] + s['viewport']['width'] * 0.5, s['viewport']['top'] + s['viewport']['height'] * 0.5)
+    r.check('docked, a press off them folds nothing', js(c, SIDE)['display'] and js(c, SIDE)['render'])
+    d = s['divider']
+    x, y = d['left'] + d['width'] / 2, d['top'] + d['height'] / 2
+    upper = s['slots'][0]['height']
+    c.press(x, y)
+    for step in range(1, 7):
+        c.move(x, y + 20 * step, buttons=1)
+    c.release(x, y + 120)
+    c.settle(3)
+    s = js(c, SIDE)
+    r.check('a real drag of the divider gives Display & context 120 px more, and the share is kept',
+            abs(s['slots'][0]['height'] - upper - 120) <= 8
+            and abs(json.loads(s['kept'])['split'] - (s['slots'][0]['height'] + s['divider']['height'] / 2) / s['root']['height']) < 0.05,
+            [upper, s['slots'][0], s['kept']])
+    scrolled = js(c, """(() => { const a = document.getElementById('panel-display'), b = document.getElementById('rp-body');
+        b.scrollTop = 0; a.scrollTop = 120; return [a.scrollTop, b.scrollTop, a.scrollHeight > a.clientHeight]; })()""")
+    r.check('each scrolls on its own: Display & context scrolled, the render options not', scrolled[0] > 0
+            and scrolled[1] == 0 and scrolled[2], scrolled)
+    _side_shot(c, ctx, 'light-4-docked')
+    c.scheme('dark')
+    _side_shot(c, ctx, 'dark-4-docked')
+    c.scheme('light')
+    real_click(c, "document.getElementById('bar-display')")
+    s = js(c, SIDE)
+    r.check('docked, a half hides its panel and the other takes the column', not s['display'] and s['render']
+            and s['divider'] is None and abs(s['slots'][1]['height'] - s['root']['height']) <= 2, s)
+    real_click(c, "document.getElementById('bar-display')")
+
+    # ⧉ in the bar: Display & context in a window of its own, outlined; the column keeps the render options.
+    disp = PANEL_WIN % 'display'
+    real_click(c, "document.getElementById('bar-pop-display')")
+    out = c.wait_for("!document.getElementById('opt-invert') && document.getElementById('bar-pop-display').classList.contains('open')"
+                     " && document.getElementById('pop-display').classList.contains('open')", 15)
+    s = js(c, SIDE)
+    r.check("⧉ in the bar moves Display & context into its window, both ⧉ outlined; the column keeps Render settings",
+            bool(out) and not s['display'] and s['render'] and s['popped'] == [True, False] and s['divider'] is None, s)
+    js(c, f"{disp}.close()")
+    back = c.wait_for("!!document.querySelector('#sp-display > #panel-display:not([hidden])')", 10)
+    r.check('its window closed, docked, it comes back into the column', bool(back) and js(c, SIDE)['popped'] == [False, False])
+
+    real_click(c, "document.getElementById('side-dock')")
+    c.settle(3)
+    s = js(c, SIDE)
+    r.check('⇤ undocks: both fold, the render has its width back', not s['display'] and not s['render']
+            and s['body'] == [] and abs(s['viewport']['width'] - before['viewport']['width']) <= 2, s)
+
+    # Small screens: docked at Compact, the column floats over the render, nearly transparent until pointed at.
+    c.emulate('mac', 1190, 620)
+    c.scheme('light')
+    c.settle(4)
+    r.check('1190 x 620 is the Compact tier', js(c, "document.documentElement.dataset.density") == 'compact')
+    js(c, "window.sbfsem && document.querySelector('#cells-show') && document.body.classList.contains('cells-hidden')"
+          " && document.getElementById('cells-show').click()")
+    c.settle(2)
+    plain = js(c, SIDE)
+    real_click(c, "document.getElementById('side-dock')")
+    c.move(1180, 600)
+    time.sleep(0.4)
+    s = js(c, SIDE)
+    r.check('docked at Compact: see-through over the render, which keeps its width, its toolbar left clear',
+            s['body'] == ['panels-see-through'] and s['display'] and s['render']
+            and abs(s['viewport']['width'] - plain['viewport']['width']) <= 2
+            and s['root'] and s['root']['left'] >= s['viewport']['left'] - 1 and 0.1 <= s['opacity'] <= 0.2
+            and s['root']['bottom'] <= s['viewport']['bottom'] + 1, s)
+    _side_shot(c, ctx, 'light-5-see-through')
+    root = s['root']
+    c.move(root['left'] + root['width'] / 2, root['top'] + 40)
+    fades = []
+    for _ in range(8):
+        time.sleep(0.04)
+        fades.append(round(js(c, SIDE)['opacity'], 2))
+    time.sleep(0.2)
+    hovered = js(c, SIDE)['opacity']
+    r.check('under the pointer it turns opaque fast (about 120 ms)', hovered == 1 and fades[0] < 1
+            and any(f >= 0.99 for f in fades[:6]), fades)
+    _side_shot(c, ctx, 'light-6-see-through-hovered')
+    c.move(1180, 600)
+    time.sleep(0.4)
+    r.check('… and fades again once the pointer leaves', js(c, SIDE)['opacity'] <= 0.2)
+    c.scheme('dark')
+    _side_shot(c, ctx, 'dark-5-see-through')
+    c.move(root['left'] + root['width'] / 2, root['top'] + 40)
+    time.sleep(0.4)
+    _side_shot(c, ctx, 'dark-6-see-through-hovered')
+    c.scheme('light')
+    js(c, "document.getElementById('lim-x0').focus()")
+    c.move(1180, 600)
+    time.sleep(0.4)
+    r.check('a field in it with the focus keeps it opaque after the pointer leaves', js(c, SIDE)['opacity'] == 1)
+    js(c, "document.activeElement.blur()")
+    real_click(c, "document.getElementById('side-dock')")
+    c.emulate('mac', 1440, 900)
+    js(c, "localStorage.removeItem('sbfsem:side-panels')")
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -11891,6 +12099,7 @@ SECTIONS = {
     'skeletonview': skeletonview,
     'copykeys': copykeys,
     'volumequery': volumequery,
+    'sidepanels': sidepanels,
 }
 
 
@@ -11925,7 +12134,7 @@ def main() -> int:
     parser.add_argument('--diff-techs', default='voxel2,original',
                         help='comparelayerdiff: the two layers\' techniques (one twice: the second tuned)')
     parser.add_argument('--only', help='comma list of: ' + ', '.join(SECTIONS))
-    parser.add_argument('--shots', help='annodepth, sectionstrip, difffaint, errordisplay, rendererror, legendstages, placement, skeletoncheck and comparesave: write their pictures (and comparesave its file) into this folder')
+    parser.add_argument('--shots', help='sidepanels, annodepth, sectionstrip, difffaint, errordisplay, rendererror, legendstages, placement, skeletoncheck and comparesave: write their pictures (and comparesave its file) into this folder')
     parser.add_argument('--launch-real-viking', action='store_true',
                         help="viking: hand the launch tab's viking:// and viking-test:// links to the operating "
                              "system, which starts Viking and Viking Test where they are installed (on a Mac with "

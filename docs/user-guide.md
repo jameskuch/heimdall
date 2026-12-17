@@ -53,7 +53,8 @@ Since 2.110.0 the **Analyses cards** and the 3D render's own panels move out too
   tab is shown, as the window is on screen. Only the cards in windows are filled then; the
   rest are filled when the Analyses tab is shown. With no cell loaded, or a card that needs
   more (Loaded cells needs two), the window says why and waits.
-- **Display & context**: ⧉ beside its button in the toolbar. While it is out, that ⧉ stays
+- **Display & context**: ⧉ beside its button in the toolbar, or beside its name on the bar at
+  the foot of the cell list (since 2.187.0). While it is out, that ⧉ stays
   outlined, as the render options' does, and a click on it or on Display & context brings the
   window to the front and gives it the focus. It has no button on the status line (since
   2.161.0). **↩ Back to the page** in the window, or closing the window, puts it back closed,
@@ -478,9 +479,44 @@ curve, each with its own default).
 
 **Volume** sits at the top of the left column, above the Load row. The left
 column is otherwise entirely about cells: loading them and the settings of each
-one. The **render options** open just right of it, over the view, from the
-toolbar (since 2.61.0; docked under the cell list from 2.56.0 to 2.60.0; see
-*The render options*, below).
+one. At its foot is the **Display & context | Render settings bar** (since
+2.187.0; see *Display & context and Render settings in the left column*, below):
+the two panels open over the cell list, or docked in a column of their own beside
+it. From 2.61.0 they rose from the 3D view's toolbar over the view, and the render
+options were docked under the cell list from 2.56.0 to 2.60.0.
+
+#### Display & context and Render settings in the left column
+
+The bar at the foot of the cell list is split in half: **Display & context** on the
+left, **Render settings** (the render options) on the right, each with its **⧉**, and
+**⇥** at its end.
+
+- **A half's name** opens its panel over the cell list, from the top of the column down
+  to the bar; its **▸** turns **▾**. **One is open at a time**: the other half folds the
+  one open and opens its own. A second click on the same half folds it.
+- **A click anywhere off the open panel folds it** (in the render, the tabs, the
+  toolbar). A click in the panel itself, on the bar, or in something the panel opened
+  (an in-page dropdown list, the hover help, a dialog or a menu) leaves it open.
+- **⧉** opens the panel in a window of its own, exactly as the toolbar's ⧉ does (see
+  *The render options* and *Panels in windows of their own*): it stays outlined while the
+  panel is out, a click on it or on the half's name brings the window to the front, and
+  a reload brings the window back.
+- **⇥ Dock** puts both panels in a **column of their own just right of the cell list**,
+  Display & context above, Render settings below, each scrolling on its own. The
+  **divider** between them drags to give one more room (double-click: half each; with
+  the keyboard, ↑ and ↓); the share is kept in this browser. Docked, a click elsewhere
+  folds nothing, a half's name shows or hides its panel in the column, and the render is
+  narrower by the column. **⇤** undocks, and both fold. Whether they are docked is kept
+  in this browser.
+- **On a small screen** (the Compact size tier: narrower than 1280 or shorter than
+  760 CSS px, or Compact chosen in Settings → Your settings → Layout) the docked column
+  does not narrow the render: it floats over the render's left edge, under the tab row
+  and above the toolbar, **nearly transparent (15 %)** so the cells show through it.
+  With the pointer over it, it turns opaque in about 120 ms, and fades again when the
+  pointer leaves, except while a field or a dropdown in it has the focus or the divider
+  is being dragged.
+- The toolbar's **▸ Display & context** and **▸ Render options** still open the same
+  panels, in the same place: over the cell list, or in the docked column.
 
 The bottom of the 3D view is a **toolbar of view actions** — Axes,
 View cube, Pivot, Orthographic, Undo/Redo, Reset view, the named viewpoints, Snapshot
@@ -494,15 +530,16 @@ Orthographic view back at the scale it was saved at (since 2.32.1: a Restore cam
 back zoomed in by however much the cells' extent outgrew the empty scene's, 8.9x for
 c943 beside c21768). At its left edge:
 
-- **▸ Render options** opens the render options just right of the cell list,
-  rising from the toolbar as Display & context does; its **▸** turns **▾** while
-  they are open, and a second click puts them away. **⧉** beside it opens them in a
-  window of their own instead (or brings that window to the front, lit while it is
-  open). **Render options and Display & context are open one at a time**: opening
-  either puts the other away. With the options in their window, Render options
-  brings them back into the page, and Display & context opens beside the window as
-  usual. (Before 2.61.0 the button read **Options** and the options were docked
-  under the cell list.)
+- **▸ Render options** opens the render options in the left column (over the cell
+  list, or in the docked column: *Display & context and Render settings in the left
+  column*, above), as **▸ Display & context** does Display & context; its **▸** turns
+  **▾** while they are open, and a second click puts them away. **⧉** beside it opens
+  them in a window of their own instead (or brings that window to the front, lit while
+  it is open). Over the cell list, **Render options and Display & context are open one
+  at a time**: opening either puts the other away. With the options in their window,
+  Render options brings them back into the page. (Before 2.61.0 the button read
+  **Options** and the options were docked under the cell list; from 2.61.0 to 2.187.0
+  both panels rose from the toolbar over the view.)
 
   The **technique picker** beside it is the shortcut for the one setting reached
   for constantly, grouped by family: *smooth* (Voxel remesh), *held to the
@@ -535,15 +572,15 @@ c943 beside c21768). At its left edge:
 
 Everything that changes how a cell is **built** is in the render options
 (2.56.0, layout A of the render audit). **▸ Render options** in the 3D view's
-toolbar opens them just right of the cell list, rising from the toolbar over the
-view as Display & context does, and only one of the two is open at a time (2.61.0;
-they were docked at the bottom of the left column, under the cell list, from 2.56.0
-to 2.60.0). They are as tall as their options, up to the top of the view, and the
-steps scroll between the header and the foot. **⧉** in the toolbar or in their
+toolbar, or **Render settings** on the bar at the foot of the cell list, opens them in
+the left column: over the cell list, one of the two at a time with Display & context,
+or in the docked column beside it (since 2.187.0; from 2.61.0 they rose from the
+toolbar over the view, and from 2.56.0 to 2.60.0 they were docked under the cell list).
+They are as tall as the column, and the steps scroll between the header and the foot. **⧉** in the toolbar or in their
 header opens them in a window of their own, which you can put beside the render or
 on another screen. While they are there the toolbar's ⧉ stays outlined, and a click
 on it brings the window to the front and gives it the focus. **⇤** in that window, or
-Render options in the toolbar, brings them back beside the cell list. Closing the window puts them away. The page and the
+Render options in the toolbar, brings them back into the left column. Closing the window puts them away (docked, back into the column). The page and the
 window share one set of controls: a setting typed in the window is the page's, Apply
 in the window rebuilds in the page, and the hover help with its movies shows in the
 window too. **✕** puts them away; Render options brings them back. Whether they are

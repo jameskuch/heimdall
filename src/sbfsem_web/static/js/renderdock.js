@@ -4,9 +4,10 @@
 // go with it and nothing has to be kept in step between two copies.  app.js finds the
 // moved elements through `doc()`.
 //
-// In the page they open as Display & context does (2.61.0, the user's request), from
-// the 3D view's toolbar over the view, just right of the cell list, and only one of
-// the two is open at a time (app.js, `onShow` and `hide`).  The toolbar's Render
+// In the page they open as Display & context does, in the left column since 2.187.0
+// (sidepanels.js: over the cell list, one of the two at a time, or docked beside it,
+// both); from 2.61.0 they rose from the 3D view's toolbar over the view, just right of
+// the cell list (app.js, `onShow` and `hide`).  The toolbar's Render
 // options is Display & context's button, its ▸ turning ▾ while they are open there;
 // ⧉ beside it opens their window, or brings it to the front.  They were docked under
 // the cell list from 2.56.0 to 2.60.0, with a bar to share the column.
@@ -160,8 +161,9 @@ export class RenderDock {
    * `onChange(dock)` after every move, `onBlocked(why)` when the browser refuses the
    * window: 'click' for ⧉, 'restore' for one the page reopened as it loaded.
    */
-  constructor({ panel, home, toggle, windowButton, popButton, closeButton, onShow, onChange, onBlocked }) {
+  constructor({ panel, home, toggle, windowButton, popButton, closeButton, onShow, onChange, onBlocked, reopen }) {
     Object.assign(this, { panel, home, toggle, windowButton, popButton, closeButton });
+    this.reopen = reopen ?? (() => false);
     this.onShow = onShow ?? (() => {});
     this.onChange = onChange ?? (() => {});
     this.onBlocked = onBlocked ?? (() => {});
@@ -373,8 +375,9 @@ export class RenderDock {
    */
   windowClosed() {
     this.leaveWindow();
-    this.state = 'closed';
-    write(DOCK_KEY, 'closed');
+    // Docked beside the cell list (sidepanels.js, 2.187.0), they come back into the column.
+    this.state = this.reopen() ? 'open' : 'closed';
+    write(DOCK_KEY, this.state);
     this.apply();
   }
 
@@ -405,15 +408,15 @@ export class RenderDock {
       || (this.popped && this.panel.ownerDocument === document);
     markToggle(this.toggle, this.shown);
     this.toggle.title = this.shown ? 'Hide the render options'
-      : (this.popped ? 'Bring the render options back from their window, beside the cell list'
-        : 'Show the render options beside the cell list');
+      : (this.popped ? 'Bring the render options back from their window, into the left column'
+        : 'Show the render options in the left column, over the cell list or docked beside it');
     // ⧉ is lit while the window is open.
     markWindowButton(this.windowButton, this.popped, {
       open: IN_WINDOW, front: 'The render options are in their own window: bring it to the front',
     });
     this.popButton.textContent = this.popped ? '⇤' : '⧉';
     this.popButton.title = this.popped
-      ? 'Put the render options back in the page, beside the cell list' : IN_WINDOW;
+      ? 'Put the render options back in the page, in the left column' : IN_WINDOW;
     this.popButton.setAttribute('aria-label', this.popButton.title);
     this.closeButton.title = this.popped
       ? 'Close the window and hide the render options (Render options in the toolbar brings them back)'
