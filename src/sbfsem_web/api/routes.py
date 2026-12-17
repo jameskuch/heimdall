@@ -3321,7 +3321,8 @@ def start_volume_query_job(request: Request, body: VolumeQueryBody):
     be built, as Viking is busy, kept while Viking reports nothing changed) and the rows the query finds;
     with ``measure``, Measure exactly first (the cells found not measured yet, up to 500).  Poll
     ``/api/mesh-jobs/{id}``; ``GET /api/volume-query-files/{id}/{name}`` sends ``cells.csv``,
-    ``labels.csv`` or ``xlsx``."""
+    ``labels.csv``, ``xlsx``, ``json`` or ``ids.txt``.  A query with ``near`` (Advanced Find's
+    Near cell, 2.190.0) searches the reference cell's volume only."""
     from sbfsem.analysis import volume_query as vq
     svc = service(request)
     sources = []
@@ -3334,6 +3335,13 @@ def start_volume_query_job(request: Request, body: VolumeQueryBody):
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if src not in sources:
             sources.append(src)
+    near = body.query.get("near") if isinstance(body.query, dict) else None
+    if isinstance(near, dict) and near.get("source"):
+        # Advanced Find's Near cell searches the reference cell's volume only (an ID is numbered
+        # per volume): that volume must be one the account may open, as every source must.
+        src = _source(str(near["source"]))
+        _require_volume(request, src)
+        sources = [src]
     try:
         vq.check_query(body.query)
         for key in body.columns or []:
@@ -3349,7 +3357,7 @@ def start_volume_query_job(request: Request, body: VolumeQueryBody):
     job = request.app.state.mesh_jobs.submit(
         ("volume-query", ",".join(sources), uuid.uuid4().hex), run, weight_mb=300.0 if body.measure else 150.0,
         kind="volume-query", user=_asker(request),
-        label=f"Volume Query{', measuring' if body.measure else ''}, {', '.join(sources)}",
+        label=f"Advanced Find{', measuring' if body.measure else ''}, {', '.join(sources)}",
     )
     return {"job_id": job.id, "status": job.status, "kind": job.kind}
 
@@ -3357,7 +3365,8 @@ def start_volume_query_job(request: Request, body: VolumeQueryBody):
 @router.get("/volume-query-files/{job_id}/{name}")
 def volume_query_file(request: Request, job_id: str, name: str):
     """A file of a finished Volume Query: ``cells.csv`` (every row found, the volume beside
-    each ID), ``labels.csv`` (the averages per label) or ``xlsx`` (both and About)."""
+    each ID), ``labels.csv`` (the averages per label), ``xlsx`` (both and About), ``json`` (the
+    rows, the averages and what the query was) or ``ids.txt`` (the IDs found, under their volume)."""
     job = request.app.state.mesh_jobs.get(job_id)
     if job is None or job.kind != "volume-query":
         raise HTTPException(status_code=404, detail="No such query (it may have expired, or the server "

@@ -23,6 +23,7 @@ settings.  A measurement whose cell has changed since is not shown, and is measu
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -89,7 +90,10 @@ class VolumeTables:
 
     def __init__(self, client: Callable[[Any], ODataClient], boundaries: Callable[[Any], Any], *,
                  measure_one: Callable[[Any, int], Mapping[str, Any]] | None = None,
-                 settings: Callable[[Any], Any] = lambda volume: None):
+                 settings: Callable[[Any], Any] = lambda volume: None,
+                 place_somata: Callable[[Any, pd.DataFrame, tuple[float, float, float]],
+                                        tuple[pd.DataFrame, str]] | None = None,
+                 field_of: Callable[[Any, int], Any] | None = None):
         self._client = client
         self._boundaries = boundaries
         self._kept: dict[str, _Kept] = {}
@@ -103,6 +107,13 @@ class VolumeTables:
         self._measured: OrderedDict[tuple[str, int], tuple[Any, dict[str, Any]]] = OrderedDict()
         #: Seconds each measured cell took (one worker's own time), the last 200.
         self._timings: list[float] = []
+        #: Near cell: ``place_somata(volume, somata, scale_nm)`` gives ``(ID, X_um, Y_um, Z_um)`` and the
+        #: frame in words; ``field_of(volume, id)`` the reference cell's field corners (µm, X/Y) or None.
+        self._place_somata = place_somata or _stored_somata
+        self._field_of = field_of
+        #: ``source -> (built_at, settings, somata, frame)``; ``(source, id) -> (stamp, field)``.
+        self._somata: dict[str, tuple[float, str, pd.DataFrame, str]] = {}
+        self._fields: OrderedDict[tuple[str, int], tuple[Any, Any]] = OrderedDict()
 
     def _lock(self, source: str) -> threading.Lock:
         with self._guard:
@@ -242,12 +253,76 @@ class VolumeTables:
               ) -> tuple[vq.QueryResult, list[dict[str, Any]]]:
         """Run ``query`` over the tables of ``sources``, building any not kept, each row with what
         Measure exactly measured of it while it still holds."""
+        near = query.get("near") or None
+        if near:
+            # The reference cell's volume is the one searched: an ID is numbered per volume.
+            sources = [near["source"]]
         tables, abouts = [], []
         for source in sources:
             table, about = self.table(source, rebuild=rebuild)
-            tables.append(vq.with_measures(table, self._valid(about["source"], table)))
+            table = vq.with_measures(table, self._valid(about["source"], table))
+            if near:
+                ref = self.near_ref(about["source"], int(near["id"]), table, near)
+                table = vq.with_near(table, ref, in_3d=near.get("in") == "3d")
+                about = {**about, "near": {"id": ref.id, "frame": ref.frame,
+                                           "has_soma": bool((ref.somata["ID"] == ref.id).any()),
+                                           "has_field": ref.field_xy is not None,
+                                           "no_soma": int((~table["ID"].isin(ref.somata["ID"]) & (table["TypeID"] == 1)
+                                                           & (table["ID"] != ref.id)).sum())}}
+            tables.append(table)
             abouts.append(about)
+        if near:   # the volume as the tables name it ("inferior" is Inferior's key)
+            query = {**query, "near": {**near, "source": abouts[0]["source"]}}
         return vq.run_query(tables, query), abouts
+
+    # -- Near cell ---------------------------------------------------------------------------
+
+    def somata(self, source: str) -> tuple[pd.DataFrame, str]:
+        """``(ID, X_um, Y_um, Z_um)`` of every soma of a kept table, placed as the 3D render
+        draws the volume, and the frame in words; kept with the table and its settings."""
+        kept = self._kept[source]
+        volume = self.volume(source)
+        settings = repr(self._settings(volume))
+        held = self._somata.get(source)
+        if held and held[0] == kept.built_at and held[1] == settings:
+            return held[2], held[3]
+        progress.report(f"{volume.info.display_name}: placing the somata")
+        sx, sy, sz = kept.survey.scale_nm
+        placed, frame = self._place_somata(volume, vq.somata_of(kept.survey), (float(sx), float(sy), float(sz)))
+        self._somata[source] = (kept.built_at, settings, placed, frame)
+        return placed, frame
+
+    def near_ref(self, source: str, ref_id: int, table: pd.DataFrame, near: Mapping[str, Any]) -> vq.NearRef:
+        """What a Near cell query places its volume's cells against: the somata, the reference
+        cell's field when the query asks for it, and the volume's links between cells."""
+        rows = table[table["ID"].astype(int) == ref_id]
+        volume = self.volume(source)
+        if rows.empty:
+            raise vq.QueryError(f"c{ref_id} is not a structure of {volume.info.display_name}")
+        somata, frame = self.somata(source)
+        has_soma = bool((somata["ID"] == ref_id).any())
+        if near.get("soma", True) and near.get("within_um") is not None and not has_soma:
+            raise vq.QueryError(f"c{ref_id} of {volume.info.display_name} has no soma (no annotation "
+                                f"{MIN_SOMA_UM:g} µm across): search inside its field instead")
+        field = None
+        if near.get("field") and self._field_of is not None:
+            stamp = (str(rows["LastEdit"].iat[0]), int(rows["Annotations"].iat[0]), repr(self._settings(volume)))
+            with self._guard:
+                held = self._fields.get((source, ref_id))
+            if held and held[0] == stamp:
+                field = held[1]
+            else:
+                progress.report(f"loading c{ref_id} for its field")
+                field = self._field_of(volume, ref_id)
+                with self._guard:
+                    self._fields[(source, ref_id)] = (stamp, field)
+                    while len(self._fields) > 200:
+                        self._fields.popitem(last=False)
+            if field is None:
+                raise vq.QueryError(f"c{ref_id} of {volume.info.display_name} has fewer than three annotations: "
+                                    "it has no field to search inside")
+        return vq.NearRef(source=source, id=ref_id, somata=somata, field_xy=field,
+                          partners=self._kept[source].survey.partners, frame=frame)
 
     # -- Measure exactly --------------------------------------------------------------------
 
@@ -343,6 +418,15 @@ class VolumeTables:
         return result, abouts, run
 
 
+def _stored_somata(volume, somata: pd.DataFrame, scale_nm) -> tuple[pd.DataFrame, str]:
+    """The somata at Viking's stored positions (``VolumeX``/``VolumeY``): a volume read without its
+    section transforms."""
+    sx, sy, sz = (float(v) / 1000.0 for v in scale_nm)
+    out = pd.DataFrame({"ID": somata["ID"].astype(int), "X_um": somata["VolumeX"] * sx,
+                        "Y_um": somata["VolumeY"] * sy, "Z_um": somata["Z"] * sz})
+    return out, "at Viking's stored positions"
+
+
 #: The most rows a poll's answer carries for the panel to draw (the files carry every row found).
 SHOWN_ROWS = 5000
 
@@ -380,11 +464,18 @@ class VolumeQueryAnswer:
         }
 
     def file(self, name: str) -> tuple[bytes, str, str]:
-        """``(bytes, media type, file name)`` of ``cells.csv``, ``labels.csv`` or ``xlsx``."""
-        stem = "volume-query-" + "-".join(a["source"] for a in self.abouts)
+        """``(bytes, media type, file name)`` of ``cells.csv``, ``labels.csv``, ``xlsx``, ``json`` or
+        ``ids.txt``."""
+        stem = "advanced-find-" + "-".join(a["source"] for a in self.abouts)
+        near = [a for a in self.abouts if a.get("near")]
+        if near:
+            stem += f"-near-c{near[0]['near']['id']}"
         made = [("Volumes", ", ".join(a["volume"] for a in self.abouts)),
                 ("Query", repr(dict(self.query))),
-                *[(f"{a['volume']} table", f"built {a['built']} UTC from Viking") for a in self.abouts]]
+                *[(f"{a['volume']} table", f"built {a['built']} UTC from Viking") for a in self.abouts],
+                *[("Near cell", f"c{a['near']['id']} of {a['volume']}; somata placed {a['near']['frame']}; "
+                   f"{a['near']['no_soma']} cells of the volume have no soma and are not placed")
+                  for a in near]]
         if name == "cells.csv":
             return vq.to_csv(self.result.rows, self.columns).encode("utf-8"), "text/csv", f"{stem}-cells.csv"
         if name == "labels.csv":
@@ -392,4 +483,20 @@ class VolumeQueryAnswer:
         if name == "xlsx":
             return (vq.to_xlsx(self.result, columns=self.columns, made=made),
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", f"{stem}.xlsx")
-        raise ValueError(f"No file {name!r}: cells.csv, labels.csv or xlsx")
+        if name == "json":
+            keys = self.columns or [c.key for c in vq.COLUMNS if c.key in self.result.rows.columns]
+            rows = vq.rows_json(self.result.rows, keys)
+            ordered = list(vq._ordered(self.result.rows, keys).columns)
+            body = {"query": dict(self.query), "found": self.result.matched, "of": self.result.total,
+                    "volumes": self.abouts, "columns": ordered,
+                    "cells": [dict(zip(ordered, r, strict=True)) for r in rows],
+                    "by_label": self.result.summary.astype(object).where(self.result.summary.notna(), None)
+                    .to_dict(orient="records")}
+            return (json.dumps(body, indent=1, default=str).encode("utf-8"), "application/json", f"{stem}.json")
+        if name == "ids.txt":
+            lines = []
+            for volume, group in self.result.rows.groupby("Volume", sort=False):
+                lines.append(f"# {volume}")   # an ID always travels with its volume
+                lines.extend(str(int(i)) for i in group["ID"])
+            return ("\n".join(lines) + "\n").encode("utf-8"), "text/plain", f"{stem}-ids.txt"
+        raise ValueError(f"No file {name!r}: cells.csv, labels.csv, xlsx, json or ids.txt")

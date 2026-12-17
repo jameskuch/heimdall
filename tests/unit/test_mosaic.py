@@ -208,3 +208,11 @@ def test_the_map_and_profile_draw():
     m = M.mosaic(_cells(_hexagonal(30.0, 6)), window="somata", samples=10)
     assert figure_bytes(M.map_plot(m), "svg").startswith(b"<?xml")
     assert figure_bytes(M.drp_plot(m), "png", dpi=50)[:4] == b"\x89PNG"
+
+
+def test_three_or_four_cells_each_a_corner_of_the_somata_hull_are_all_in_its_window():
+    """Advanced Find's Send to Mosaic (2.190.0) sends as few as three cells: every soma is then a
+    corner of the hull, the window is the hull itself, and a soma on its edge counts as in."""
+    for points in ([[0, 0], [40, 0], [10, 30]], [[0, 0], [40, 0], [40, 40], [0, 40]]):
+        m = M.mosaic(_cells(points), window="somata", samples=20)
+        assert m.summary["cells"] == len(points) and m.summary["left_out"] == 0

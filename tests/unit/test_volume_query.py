@@ -179,7 +179,7 @@ def _row(t, sid) -> pd.Series:
 
 def test_one_row_per_top_level_structure_with_every_column(table):
     assert sorted(table["ID"]) == [1, 2, 3, 4, 5, 6, 7], "a synapse's own annotations are no row"
-    measured = {c.key for c in vq.MEASURED_COLUMNS}    # added by the service (with_measures)
+    measured = {c.key for c in vq.MEASURED_COLUMNS + vq.NEAR_COLUMNS}    # added by the service (with_measures, with_near)
     missing = {c.key for c in vq.COLUMNS} - set(table.columns) - {"Edge", "Region"} - measured
     assert missing == set()
 
@@ -456,7 +456,7 @@ def test_a_query_job_answers_rows_averages_and_files(client, monkeypatch):
     _, open_ = _done(client, client.post("/api/volume-query-job", json={"sources": ["RC1"]}))
     assert open_["matched"] == 6 and open_["volumes"][0]["how"] == "kept"
     csv = client.get(f"/api/volume-query-files/{job_id}/cells.csv")
-    assert csv.status_code == 200 and 'filename="volume-query-RC1-cells.csv"' in csv.headers["content-disposition"]
+    assert csv.status_code == 200 and 'filename="advanced-find-RC1-cells.csv"' in csv.headers["content-disposition"]
     assert csv.text.splitlines()[0].startswith("Volume,Source,ID,")
     assert client.get(f"/api/volume-query-files/{job_id}/labels.csv").text.startswith("Volume,Label,Cells")
     assert client.get(f"/api/volume-query-files/{job_id}/xlsx").status_code == 200
@@ -597,3 +597,157 @@ def test_a_measure_job_answers_with_the_measured_columns(client, monkeypatch):
     rows = [dict(zip(after["keys"], r, strict=True)) for r in after["rows"]]
     assert all(r["Measured"] for r in rows) and {r["ExactScore_pct"] for r in rows} == {10.0 * r["ID"] for r in rows}
     assert "Exact score" in after["exact_score_text"]
+
+
+# -- Near cell (Advanced Find, 2.190.0) ------------------------------------------------------
+# The small volume's somata (µm, stored positions): c1 at (10.88, 10.88) on section 20 (1.4 µm),
+# c6 at (2.6112, 17.8432) on 50 (3.5 µm), c7 at (13.056, 13.056) on 80 (5.6 µm); c2, c3 and c4 have none.
+
+def test_a_point_s_distance_to_a_convex_field_negative_inside():
+    square = np.array([[0, 0], [10, 0], [10, 10], [0, 10]], dtype=float)
+    pts = np.array([[5, 5], [12, 5], [5, -3], [13, 14], [np.nan, 1]])
+    for hull in (square, square[::-1]):   # either way round
+        gap = vq.field_gap(pts, hull)
+        assert gap[:4] == pytest.approx([-5.0, 2.0, 3.0, 5.0]) and math.isnan(gap[4])
+    assert np.isnan(vq.field_gap(pts, square[:2])).all(), "no field under three corners"
+
+
+def test_synapses_with_the_reference_cell_by_direction_without_glial_contacts():
+    links = vq.synapses_with(FakeViking().partners, 1)
+    assert links[3] == {"WithRef": 2, "FromRef": 2, "ToRef": 0, "GapWithRef": 0}
+    assert links[6] == {"WithRef": 1, "FromRef": 0, "ToRef": 0, "GapWithRef": 1}
+    assert 7 not in links, "a glial contact is no synapse (2.163.0)"
+    back = vq.synapses_with(FakeViking().partners, 3)
+    assert back[1] == {"WithRef": 2, "FromRef": 0, "ToRef": 2, "GapWithRef": 0}
+
+
+def _near_ref(field=None, ref=1):
+    survey = _survey()
+    somata = vq.somata_of(survey)
+    sx, sy, sz = (v / 1000.0 for v in SCALE)
+    placed = pd.DataFrame({"ID": somata["ID"], "X_um": somata["VolumeX"] * sx, "Y_um": somata["VolumeY"] * sy,
+                           "Z_um": somata["Z"] * sz})
+    return vq.NearRef(source="RC1", id=ref, somata=placed, field_xy=field, partners=survey.partners)
+
+
+def test_somata_are_each_cell_s_widest_annotation_5_um_across():
+    somata = vq.somata_of(_survey())
+    assert sorted(somata["ID"]) == [1, 6, 7]
+    assert somata.set_index("ID").loc[1, "Z"] == 20, "the widest of c1's two"
+
+
+def test_near_columns_soma_to_soma_across_the_retina_and_in_3d(table):
+    t = vq.with_near(table, _near_ref())
+    r7, r6 = _row(t, 7), _row(t, 6)
+    assert r7["DistanceXY_um"] == pytest.approx(math.hypot(2.176, 2.176), abs=1e-3)
+    assert r7["Distance3D_um"] == pytest.approx(math.sqrt(2 * 2.176 ** 2 + 4.2 ** 2), abs=1e-3)
+    assert r7["Distance_um"] == r7["DistanceXY_um"] and (r7["NearRank"], r6["NearRank"]) == (1, 2)
+    assert r6["DistanceXY_um"] == pytest.approx(math.hypot(8.2688, 6.9632), abs=1e-3)
+    assert r7["DepthFromRef_pct"] == pytest.approx(210.0) and r6["DepthFromRef_pct"] == pytest.approx(105.0)
+    assert math.isnan(_row(t, 2)["Distance_um"]) and math.isnan(_row(t, 2)["NearRank"]), "no soma, no distance"
+    assert math.isnan(_row(t, 1)["NearRank"]), "the reference is not ranked against itself"
+    assert _row(t, 3)["FromRef"] == 2 and _row(t, 6)["GapWithRef"] == 1
+    assert _row(t, 7)["InField"] is None and math.isnan(r7["FieldGap_um"]), "no field asked: blank, not no"
+    t3 = vq.with_near(table, _near_ref(), in_3d=True)
+    assert _row(t3, 7)["Distance_um"] == _row(t3, 7)["Distance3D_um"]
+    with pytest.raises(vq.QueryError, match="not a structure"):
+        vq.with_near(table, _near_ref(ref=99))
+
+
+def test_near_columns_inside_the_reference_cell_s_field(table):
+    field = np.array([[9.0, 9.0], [14.0, 9.0], [14.0, 14.0], [9.0, 14.0]])   # around c1's and c7's somata
+    t = vq.with_near(table, _near_ref(field))
+    assert _row(t, 7)["InField"] is True and _row(t, 7)["FieldGap_um"] == pytest.approx(-0.944, abs=1e-3)
+    assert _row(t, 6)["InField"] is False and _row(t, 6)["FieldGap_um"] > 0
+    assert _row(t, 2)["InField"] is None, "no soma: not placed"
+
+
+def _order(result) -> list[int]:
+    return [int(i) for i in result.rows["ID"]]
+
+
+def test_a_near_query_searches_the_reference_cell_s_volume_nearest_first(table):
+    field = np.array([[9.0, 9.0], [14.0, 9.0], [14.0, 14.0], [9.0, 14.0]])
+    t = vq.with_near(table, _near_ref(field))
+    other = table.assign(Volume="RC2", Source="RC2")
+    every = vq.run_query([t, other], {"near": {"source": "RC1", "id": 1}})
+    assert _order(every) == [7, 6, 2, 3, 4] and every.total == 5, "RC1 only, the reference left out, nearest first"
+    within = vq.run_query([t], {"near": {"source": "RC1", "id": 1, "within_um": 5}})
+    assert _order(within) == [7]
+    inside = vq.run_query([t], {"near": {"source": "RC1", "id": 1, "soma": False, "field": True}})
+    assert _order(inside) == [7]
+    grown = vq.run_query([t], {"near": {"source": "RC1", "id": 1, "soma": False, "field": True, "field_margin_um": 9}})
+    assert _order(grown) == [7, 6]
+    both = vq.run_query([t], {"near": {"source": "RC1", "id": 1, "within_um": 12, "field": True},
+                              "ranges": {"WithRef": [1, None]}})
+    assert _order(both) == [], "c6 is near but outside the field; c7 has no synapse with c1"
+    by_score = vq.run_query([t], {"near": {"source": "RC1", "id": 1}, "sort": [{"column": "Annotations", "desc": True}]})
+    assert _order(by_score)[0] == 7
+    plain = vq.run_query([table], {"ranges": {"Distance_um": [None, 10]}})
+    assert plain.matched == 0, "no reference: no distance"
+
+
+@pytest.mark.parametrize(("near", "words"), [
+    ("c1", "an object"),
+    ({"id": 1}, "volume"),
+    ({"source": "RC1", "id": "x"}, "Structure ID"),
+    ({"source": "RC1", "id": 1, "in": "z"}, "xy"),
+    ({"source": "RC1", "id": 1, "within_um": -1}, "0 or more"),
+    ({"source": "RC1", "id": 1, "within_um": "far"}, "number"),
+    ({"source": "RC1", "id": 1, "near": 2}, "unknown"),
+])
+def test_a_near_that_cannot_run_is_refused(near, words):
+    with pytest.raises(vq.QueryError, match=words):
+        vq.check_query({"near": near})
+
+
+def _near_tables(fake, field=None):
+    asked = []
+
+    def field_of(volume, structure_id):
+        asked.append(structure_id)
+        return field
+
+    tables = VolumeTables(lambda source: fake, lambda volume: FakeBoundaries(), field_of=field_of)
+    return tables, asked
+
+
+def test_the_service_places_the_somata_and_keeps_the_reference_cell_s_field():
+    fake = FakeViking()
+    field = np.array([[9.0, 9.0], [14.0, 9.0], [14.0, 14.0], [9.0, 14.0]])
+    tables, asked = _near_tables(fake, field)
+    near = {"source": "RC1", "id": 1, "within_um": 5, "field": True}
+    result, abouts = tables.query(["RC1", "RC2"], {"near": near})
+    assert _ids(result) == [7] and [a["source"] for a in abouts] == ["RC1"], "the reference's volume only"
+    assert abouts[0]["near"] == {"id": 1, "frame": "at Viking's stored positions", "has_soma": True, "has_field": True,
+                                 "no_soma": 3}
+    tables.query(["RC1"], {"near": near})
+    assert asked == [1], "the field kept while the cell is unchanged"
+    fake.fresh[1] = (NOW, 101)
+    fake.print["locations"] += 1
+    tables.query(["RC1"], {"near": near})
+    assert asked == [1, 1], "and loaded again once it changes"
+    with pytest.raises(vq.QueryError, match="has no soma"):
+        tables.query(["RC1"], {"near": {"source": "RC1", "id": 2, "within_um": 5}})
+    no_field, _ = _near_tables(fake, None)
+    with pytest.raises(vq.QueryError, match="no field"):
+        no_field.query(["RC1"], {"near": {"source": "RC1", "id": 3, "soma": False, "field": True}})
+
+
+def test_a_near_job_answers_and_offers_json_and_ids(client, monkeypatch):
+    svc = client.app.state.service
+    tables, _ = _near_tables(FakeViking())
+    monkeypatch.setattr(svc, "volume_tables", tables)
+    job_id, result = _done(client, client.post("/api/volume-query-job", json={
+        "sources": ["RC2"], "query": {"near": {"source": "RC1", "id": 1, "within_um": 12}}}))
+    rows = [dict(zip(result["keys"], r, strict=True)) for r in result["rows"]]
+    assert [(r["ID"], r["NearRank"]) for r in rows] == [(7, 1), (6, 2)] and result["volumes"][0]["near"]["id"] == 1
+    got = client.get(f"/api/volume-query-files/{job_id}/json")
+    assert got.status_code == 200 and 'advanced-find-RC1-near-c1.json' in got.headers["content-disposition"]
+    body = got.json()
+    assert [c["ID"] for c in body["cells"]] == [7, 6] and body["cells"][0]["Volume"] == "RC1"
+    ids = client.get(f"/api/volume-query-files/{job_id}/ids.txt").text
+    assert ids == "# RC1\n7\n6\n", "each ID under its volume"
+    xlsx = client.get(f"/api/volume-query-files/{job_id}/xlsx")
+    about = pd.read_excel(io.BytesIO(xlsx.content), sheet_name="About")
+    assert about["Value"].astype(str).str.contains("c1 of RC1").any()

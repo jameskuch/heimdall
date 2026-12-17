@@ -25,11 +25,11 @@ function memory(initial = {}) {
 
 test('settings: the defaults, a saved choice kept, anything else refused', () => {
   assert.deepEqual(M.readMosaicSettings(memory()), {
-    from: 'loaded', window: 'somata', corners: '', binUm: '', bins: '', samples: 1000, labels: {},
+    from: 'loaded', window: 'somata', corners: '', binUm: '', bins: '', samples: 1000, labels: {}, sent: {},
   });
   const store = memory();
   const chosen = { from: 'label', window: 'polygon', corners: '0,0\n1,0\n1,1', binUm: '4', bins: '12',
-    samples: 100, labels: { RC1: { label: 'GAC Aii', exact: true } } };
+    samples: 100, labels: { RC1: { label: 'GAC Aii', exact: true } }, sent: {} };
   assert.equal(M.writeMosaicSettings(store, chosen), true);
   assert.deepEqual(M.readMosaicSettings(store), chosen);
   const odd = memory({ [M.SETTINGS_KEY]: JSON.stringify({ from: 'all', window: 'circle', samples: 1e6,
@@ -100,6 +100,23 @@ test('progress, numbers and the answer in words', () => {
   ]);
   assert.match(M.summaryText({ summary: { ...report.summary, nnri_p: 0.4 } }, 'RC1'), /38 cells loaded in RC1.*not more regular/);
   assert.deepEqual(M.FILES.map(([name]) => name), ['cells.csv', 'profile.csv', 'xlsx', 'map.svg', 'profile.svg']);
+});
+
+test('Advanced Find\'s Send to Mosaic: the cells kept per volume, and the card set to them', () => {
+  const store = memory();
+  const kept = M.sendToMosaic(store, 'Inferior', [5, 6, 6, 7, -1, 2.5], 'near c1178');
+  assert.equal(kept.from, 'sent');
+  const read = M.readMosaicSettings(store);
+  assert.deepEqual(read.sent, { Inferior: { ids: [5, 6, 7], note: 'near c1178' } });
+  assert.equal(read.from, 'sent');
+  M.sendToMosaic(store, 'RC1', Array.from({ length: 600 }, (_, i) => i + 1));
+  const both = M.readMosaicSettings(store);
+  assert.equal(both.sent.RC1.ids.length, M.MAX_SENT);
+  assert.deepEqual(both.sent.Inferior.ids, [5, 6, 7], 'another volume\'s list stays');
+  assert.deepEqual(M.mosaicBody(both, { source: 'RC1', ids: both.sent.RC1.ids.slice(0, 3) }).cells, [1, 2, 3]);
+  assert.throws(() => M.mosaicBody(both, { source: 'RC1', ids: [1] }), /1 cell sent/);
+  const odd = memory({ [M.SETTINGS_KEY]: JSON.stringify({ sent: { RC1: { ids: ['x', 0] }, RC2: 'y' } }) });
+  assert.deepEqual(M.readMosaicSettings(odd).sent, {});
 });
 
 let failed = 0;

@@ -1,13 +1,15 @@
-// Settings → Volume Query (2.183.0, James's request of 2026-12-17): the cells of one or more
-// Viking volumes found by how they were annotated (the share of closed curves, say 95 % or more),
-// how complete they look, how active they are, where they lie, how large they are and what they
-// connect to.  Every field is optional: with none filled in a query lists every cell of the
-// volumes chosen with every measure.  The server builds each volume's table from Viking's
-// whole-volume groupings and keeps it while Viking says nothing changed
+// Advanced Find (2.190.0; Settings → Volume Query 2.183.0 until then, James's request of 2026-12-17):
+// the cells of one or more Viking volumes found by how they were annotated (the share of closed curves,
+// say 95 % or more), how complete they look, how active they are, where they lie, how large they are,
+// what they connect to, and how near they lie to a cell you name (Near a cell: soma to soma, across
+// the retina or in 3-D, and inside its field).  Every field is optional: with none filled in a search
+// lists every cell of the volumes chosen with every measure.  The server builds each volume's table
+// from Viking's whole-volume groupings and keeps it while Viking says nothing changed
 // (sbfsem/analysis/volume_query.py, POST /api/volume-query-job).
 //
-// This module's pure half (the form, the query it makes, the quick queries, the saved queries,
-// the cells' text and sorting) runs under node; VolumeQueryPanel draws it in the Settings tab.
+// This module's pure half (the form, the query it makes, the quick searches, the saved searches,
+// the cells' text and sorting, what to load or send) runs under node; VolumeQueryPanel draws it as
+// the Advanced Find tab: the search on the left, what it found on the right.
 
 /** Where this browser keeps the form as it was last left, and the named queries. */
 export const FORM_KEY = 'sbfsem:volume-query';
@@ -32,10 +34,15 @@ export const CHOICES = Object.freeze({
 /** A condition on one measure: between two values, or between two percentiles within its volume. */
 export const CONDITION_WAYS = Object.freeze({ range: 'between', percentile: 'percentile within its volume' });
 
+/** Near a cell, empty: no reference cell. */
+export function emptyNear() {
+  return { source: '', id: '', soma: true, within_um: '', in: 'xy', field: false, field_margin_um: '' };
+}
+
 /** The form a new query starts from. */
 export function emptyForm(sources = []) {
   return {
-    sources: [...sources], types: 'cells', ids: '',
+    sources: [...sources], types: 'cells', ids: '', near: emptyNear(),
     label: { mode: 'contains', text: '', negate: false },
     notes: { mode: 'contains', text: '', negate: false },
     annotator: '', conditions: [], choices: {}, edge_margin_um: 2,
@@ -85,7 +92,7 @@ export const PRESETS = Object.freeze([
 export function applyPreset(form, preset) {
   const fresh = emptyForm(form.sources);
   return { ...fresh, types: form.types, columns: form.columns, edge_margin_um: form.edge_margin_um,
-    ...JSON.parse(JSON.stringify(preset.set)) };
+    near: { ...emptyNear(), ...(form.near || {}) }, ...JSON.parse(JSON.stringify(preset.set)) };
 }
 
 const number = (v) => {
@@ -98,6 +105,19 @@ const number = (v) => {
 export function parseIds(text) {
   return [...new Set(String(text || '').split(/[\s,;]+/).map((t) => Number(t.replace(/^c/i, '')))
     .filter((x) => Number.isInteger(x) && x > 0))];
+}
+
+/** The Near a cell part of the form as the server takes it (`near`), or null when it names no cell. */
+export function nearFromForm(form) {
+  const n = form?.near || {};
+  const id = parseIds(n.id)[0];
+  if (!id || !String(n.source || '').trim()) return null;
+  const out = { source: String(n.source), id, in: n.in === '3d' ? '3d' : 'xy', soma: n.soma !== false, field: !!n.field };
+  const within = number(n.within_um);
+  if (out.soma && within != null) out.within_um = Math.max(0, within);
+  const margin = number(n.field_margin_um);
+  if (out.field && margin != null) out.field_margin_um = margin;
+  return out;
 }
 
 /**
@@ -132,14 +152,18 @@ export function queryFromForm(form, columns = []) {
   }
   const margin = number(form.edge_margin_um);
   if (margin != null && margin !== 2) q.edge_margin_um = Math.max(0, margin);
+  const near = nearFromForm(form);
+  if (near) q.near = near;
   if (form.sort?.length) q.sort = form.sort.map((s) => ({ column: s.column, desc: !!s.desc }));
+  // Near a cell: nearest first, unless the person chose another order than the default.
+  if (near && (!form.sort?.length || form.sort[0].column === 'Score')) q.sort = [{ column: 'Distance_um', desc: false }];
   return q;
 }
 
 /** How many fields the form fills in: 0 is an open query. */
 export function filledCount(form, columns = []) {
   const q = queryFromForm(form, columns);
-  return ['ids', 'label', 'notes', 'annotator'].filter((k) => k in q).length
+  return ['ids', 'label', 'notes', 'annotator', 'near'].filter((k) => k in q).length
     + Object.keys(q.ranges || {}).length + Object.keys(q.percentiles || {}).length
     + Object.keys(q.choices || {}).length + (q.types ? 1 : 0);
 }
@@ -154,6 +178,7 @@ export function cleanForm(raw, sources = []) {
   out.choices = raw.choices && typeof raw.choices === 'object' ? raw.choices : {};
   out.label = { ...base.label, ...(raw.label || {}) };
   out.notes = { ...base.notes, ...(raw.notes || {}) };
+  out.near = { ...emptyNear(), ...(raw.near && typeof raw.near === 'object' ? raw.near : {}) };
   out.sort = Array.isArray(raw.sort) && raw.sort.length ? raw.sort : base.sort;
   out.columns = Array.isArray(raw.columns) ? raw.columns : null;
   return out;
@@ -285,6 +310,81 @@ export function defaultColumns(columns) {
   return columns.filter((c) => c.shown).map((c) => c.key);
 }
 
+/** The Near cell columns shown once a search names a reference cell. */
+export const NEAR_SHOWN = Object.freeze(['Distance_um', 'InField', 'DepthFromRef_pct', 'WithRef']);
+
+/** `shown` with NEAR_SHOWN put after Label (after ID when it has none), unless one is already chosen. */
+export function withNearColumns(shown) {
+  const list = [...(shown || [])];
+  if (NEAR_SHOWN.some((k) => list.includes(k))) return list;
+  const at = list.indexOf('Label') >= 0 ? list.indexOf('Label') : list.indexOf('ID');
+  list.splice(at < 0 ? list.length : at + 1, 0, ...NEAR_SHOWN);
+  return list;
+}
+
+/** What a Near a cell search placed and left out, in words. */
+export function nearText(answer) {
+  const v = (answer?.volumes || []).find((x) => x.near);
+  if (!v) return '';
+  const n = v.near;
+  const left = n.no_soma ? ` ${n.no_soma.toLocaleString('en-US')} cells of ${v.volume} have no soma (no annotation `
+    + '5 µm across) and cannot be placed by it yet.' : '';
+  return `Placed against c${n.id} of ${v.volume}${n.has_soma ? '' : ', which has no soma'}; somata placed ${n.frame}.${left}`;
+}
+
+/** The rows of `answer` (arrays in its `keys` order) as `{ source, id, volume }`, in order. */
+export function rowCells(answer, rows = answer?.rows || []) {
+  const at = Object.fromEntries((answer?.keys || []).map((k, i) => [k, i]));
+  return rows.map((r) => ({ source: r[at.Source], id: Number(r[at.ID]), volume: r[at.Volume] }));
+}
+
+/** The `n` rows nearest the reference cell (by Distance), nearest first; none without a distance. */
+export function nearestRows(answer, n) {
+  if (!answer?.keys?.includes('Distance_um')) return [];
+  const at = answer.keys.indexOf('Distance_um');
+  const placed = answer.rows.filter((r) => Number.isFinite(r[at]));
+  return sortRows(placed, answer.keys, 'Distance_um', false).slice(0, Math.max(0, Math.floor(n) || 0));
+}
+
+/** Adding to the 3D render: past ADD_CONFIRM cells it asks first, past ADD_MAX it refuses. */
+export const ADD_CONFIRM = 25;
+export const ADD_MAX = 200;
+
+/**
+ * What Send to Mosaic sends: `cells` (`{ source, id }`) of one volume, at most `max`.  Returns
+ * `{ source, ids }`, or `{ error }` saying why not.
+ */
+export function mosaicPick(cells, max = 500) {
+  const volumes = [...new Set(cells.map((c) => c.source))];
+  if (!cells.length) return { error: 'Nothing to send: run a search first.' };
+  if (volumes.length > 1) return { error: 'A mosaic is of one volume: tick the rows of one volume, or search one.' };
+  const ids = [...new Set(cells.map((c) => c.id))];
+  if (ids.length < 3) return { error: 'A mosaic needs at least three cells.' };
+  if (ids.length > max) return { error: `A mosaic takes at most ${max} cells; ${ids.length} here. Tick the rows to send.` };
+  return { source: volumes[0], ids };
+}
+
+/** The files a finished search offers: [name, label, help]. */
+export const FILES = Object.freeze([
+  ['cells.csv', 'Cells .csv', 'Every row found, every column you show, the volume beside each ID'],
+  ['xlsx', 'Excel .xlsx', 'Cells, By label and About sheets: the query, where the numbers come from, every column'],
+  ['labels.csv', 'Averages by label .csv', 'The averages by label'],
+  ['json', 'JSON', 'The rows, the averages and the query, for a script'],
+  ['ids.txt', 'IDs .txt', 'The IDs found, one a line, under their volume\'s name'],
+]);
+
+/** A group of the form's one-line summary: how many of its fields are set ('' for none). */
+export function groupCount(form, group, columns = []) {
+  const q = queryFromForm(form, columns);
+  const n = {
+    near: q.near ? 1 : 0,
+    who: ['ids', 'label', 'notes', 'annotator'].filter((k) => k in q).length,
+    measures: Object.keys(q.ranges || {}).length + Object.keys(q.percentiles || {}).length,
+    where: Object.keys(q.choices || {}).length + ('edge_margin_um' in q ? 1 : 0),
+  }[group] || 0;
+  return n ? `${n} set` : '';
+}
+
 // -- the panel ------------------------------------------------------------------------------------
 
 function el(doc, tag, props = {}, children = []) {
@@ -303,18 +403,23 @@ function el(doc, tag, props = {}, children = []) {
 }
 
 /**
- * The Volume Query section.  `api`: api.js's.  `volumes()`: the page's volume list
- * (`/api/volumes`); only Viking's are offered.  `load(source, id)`: show the cell in the 3D
- * render.  `storage`: where the form and the named queries are kept (localStorage).
- * `onSummary(text)`: the section's folded line.
+ * The Advanced Find tab.  `api`: api.js's.  `volumes()`: the page's volume list (`/api/volumes`);
+ * only Viking's are offered.  `load(cells)`: add `[{ source, id }]` to the 3D render.
+ * `focused()`: the 3D render's focused cell `{ source, id }` or null (Near a cell's "Focused cell").
+ * `sendToMosaic(source, ids, note)`: hand cells to the Analyses tab's Mosaic card.  `storage`: where
+ * the form and the named searches are kept (localStorage).  `onSummary(text)`: a line for the tab.
  */
 export class VolumeQueryPanel {
-  constructor({ api, volumes = () => [], load = null, storage = null, onSummary = null, doc = globalThis.document }) {
+  constructor({ api, volumes = () => [], load = null, focused = () => null, sendToMosaic = null, storage = null,
+    onSummary = null, confirm = (text) => globalThis.confirm?.(text) ?? true, doc = globalThis.document }) {
     this.api = api;
     this.volumes = volumes;
     this.load = load;
+    this.focused = focused;
+    this.sendToMosaic = sendToMosaic;
     this.storage = storage;
     this.onSummary = onSummary;
+    this.confirm = confirm;
     this.doc = doc;
     this.columns = [];
     this.scoreText = '';
@@ -323,6 +428,7 @@ export class VolumeQueryPanel {
     this.jobId = null;
     this.running = null;
     this.view = { key: null, desc: false };
+    this.picked = new Set();
   }
 
   _el(tag, props, children) { return el(this.doc, tag, props, children); }
@@ -335,61 +441,100 @@ export class VolumeQueryPanel {
     return (this.volumes() || []).filter((v) => (v.kind ?? 'viking') === 'viking' && v.is_odata !== false);
   }
 
+  /** A fold of the form: a title, what of it is set, and its body. */
+  _group(key, title, body, { open = false, help = '' } = {}) {
+    const count = this._el('span', { class: 'af-count' });
+    const box = this._el('details', { class: `af-group af-${key}`, 'data-group': key, open: open || null }, [
+      this._el('summary', { title: help || null }, [this._el('span', { class: 'af-title', text: title }), count]), ...[].concat(body)]);
+    this.counts[key] = count;
+    return box;
+  }
+
   build() {
     const e = this._el.bind(this);
-    this.root = e('div', { class: 'vq', 'data-testid': 'volume-query' });
+    this.counts = {};
+    this.root = e('div', { class: 'vq af', 'data-testid': 'volume-query' });
+
+    // The left: what to search for.
+    this.startSelect = e('select', { class: 'af-start', 'aria-label': 'Start from a quick or saved search',
+      onchange: () => this._startFrom() });
+    this.saveButton = e('button', { type: 'button', class: 'af-save', text: 'Save as…', title: 'Keep this search under a name, in this browser',
+      onclick: () => this._saveAs() });
+    this.deleteButton = e('button', { type: 'button', class: 'af-delete', text: 'Delete', title: 'Forget the saved search chosen',
+      onclick: () => this._deleteSaved() });
+    this.clearButton = e('button', { type: 'button', class: 'vq-clear', text: 'Clear',
+      title: 'Every field emptied: an open search lists every cell of the volumes chosen',
+      onclick: () => { this.form = { ...emptyForm(this.form.sources), columns: this.form.columns }; this._drawForm(); this._changed(); } });
+    const startRow = e('div', { class: 'af-startrow' }, [this.startSelect, this.saveButton, this.deleteButton, this.clearButton]);
+
     this.volumeRow = e('div', { class: 'vq-volumes', role: 'group', 'aria-label': 'Volumes to search' });
     this.typeSelect = e('select', { class: 'vq-types', 'aria-label': 'Which structures',
       onchange: () => { this.form.types = this.typeSelect.value; this._changed(); } }, [
       e('option', { value: 'cells', text: 'Cells only' }), e('option', { value: 'all', text: 'Every type' })]);
-    this.runButton = e('button', { type: 'button', class: 'vq-run primary', text: 'Run query',
-      onclick: () => this.run() });
+    this.volumeNote = e('p', { class: 'af-note af-volume-note', hidden: true });
+    const volumes = e('div', { class: 'af-group af-volumes-group' }, [
+      e('div', { class: 'af-title', text: 'Search' }), this.volumeRow, e('div', { class: 'af-line' }, [this.typeSelect]),
+      this.volumeNote]);
+
+    this.nearBox = e('div', { class: 'af-near-body' });
+    this.fields = e('div', { class: 'vq-fields' });
+
+    this.runButton = e('button', { type: 'button', class: 'vq-run primary', text: 'Search', onclick: () => this.run() });
     this.stopButton = e('button', { type: 'button', class: 'vq-stop', text: 'Stop', hidden: true,
       onclick: () => this.running?.abort() });
-    this.clearButton = e('button', { type: 'button', class: 'vq-clear', text: 'Clear',
-      title: 'Every field emptied: an open query lists every cell of the volumes chosen',
-      onclick: () => { this.form = { ...emptyForm(this.form.sources), columns: this.form.columns }; this._drawForm(); this._changed(); } });
     this.rebuild = e('input', { type: 'checkbox', class: 'vq-rebuild' });
-    this.status = e('div', { class: 'vq-status', role: 'status' });
     this.filled = e('span', { class: 'vq-filled' });
-    const head = e('div', { class: 'vq-head' }, [
-      e('span', { class: 'vq-legend', text: 'Search' }), this.volumeRow, this.typeSelect, this.runButton,
-      this.stopButton, this.clearButton,
+    const runRow = e('div', { class: 'af-runrow' }, [this.runButton, this.stopButton,
       e('label', { class: 'vq-rebuild-label', title: 'Ask Viking for everything again, though it reports nothing changed' },
         [this.rebuild, ' Build again']), this.filled]);
-    this.presetRow = e('div', { class: 'vq-presets', role: 'group', 'aria-label': 'Quick queries' },
-      [e('span', { class: 'vq-legend', text: 'Quick' }), ...PRESETS.map((p) => e('button', {
-        type: 'button', class: 'vq-preset', 'data-preset': p.id, text: p.name, title: p.help,
-        onclick: () => { this.form = applyPreset(this.form, p); this._drawForm(); this._changed(); this.run(); },
-      }))]);
-    this.savedSelect = e('select', { class: 'vq-saved', 'aria-label': 'Saved queries',
-      onchange: () => this._openSaved() });
-    const savedRow = e('div', { class: 'vq-saved-row' }, [
-      e('span', { class: 'vq-legend', text: 'Saved' }), this.savedSelect,
-      e('button', { type: 'button', text: 'Save as…', onclick: () => this._saveAs() }),
-      e('button', { type: 'button', text: 'Delete', onclick: () => this._deleteSaved() })]);
-    this.fields = e('div', { class: 'vq-fields' });
-    this.columnsBox = e('details', { class: 'vq-columns' });
+
+    this.formPane = e('div', { class: 'af-form' }, [startRow, volumes,
+      this._group('near', 'Near a cell', this.nearBox, { open: !!nearFromForm(this.form),
+        help: 'Cells whose soma lies near a cell you name, or inside its field' }),
+      this.fields, runRow]);
+
+    // The right: what was found.
+    this.status = e('div', { class: 'vq-status', role: 'status' });
     this.found = e('div', { class: 'vq-found', role: 'status' });
+    this.nearNote = e('div', { class: 'af-near-note' });
     this.built = e('div', { class: 'vq-built' });
-    this.files = e('div', { class: 'vq-files', hidden: true }, [
-      e('button', { type: 'button', text: 'Cells .csv', onclick: () => this._file('cells.csv') }),
-      e('button', { type: 'button', text: 'Averages .csv', onclick: () => this._file('labels.csv') }),
-      e('button', { type: 'button', text: '.xlsx', onclick: () => this._file('xlsx') })]);
+    this.pickedText = e('span', { class: 'af-picked' });
+    this.addButton = e('button', { type: 'button', class: 'af-add primary', text: 'Add to 3D render',
+      title: 'Load the rows ticked, or every row shown when none is, into the 3D render', onclick: () => this._addPicked() });
+    this.nearestCount = e('input', { type: 'number', min: '1', max: String(ADD_MAX), step: '1', class: 'af-nearest-n',
+      'aria-label': 'How many of the nearest', value: '5' });
+    this.nearestButton = e('button', { type: 'button', class: 'af-nearest', text: 'Load nearest',
+      title: 'Load the cells whose somata are nearest the reference cell\'s into the 3D render', onclick: () => this._loadNearest() });
+    this.nearestGroup = e('span', { class: 'af-nearest-group', hidden: true }, [this.nearestButton, this.nearestCount]);
+    this.mosaicButton = e('button', { type: 'button', class: 'af-mosaic', text: 'Send to Mosaic',
+      title: 'Measure how these cells tile the retina: the rows ticked, or every row shown, on the Analyses tab\'s Mosaic card',
+      onclick: () => this._sendMosaic() });
+    this.downloadMenu = e('details', { class: 'af-menu af-download' }, [e('summary', { text: 'Download ▾' }),
+      e('div', { class: 'af-menu-list', role: 'menu' }, FILES.map(([name, label, help]) => e('button', {
+        type: 'button', role: 'menuitem', 'data-file': name, text: label, title: help,
+        onclick: () => { this.downloadMenu.open = false; this._file(name); } })))]);
+    this.columnsBox = e('details', { class: 'vq-columns af-menu' });
+    this.actions = e('div', { class: 'af-actions', hidden: true }, [this.addButton, this.nearestGroup, this.mosaicButton,
+      this.downloadMenu, this.columnsBox, this.pickedText]);
+    this.files = this.actions;   // what earlier checks looked for: shown once there is an answer
     this.measureButton = e('button', { type: 'button', class: 'vq-measure-run', text: 'Measure exactly', hidden: true,
       title: 'Load the cells found that are not measured yet, measure their tips, cable, skeleton, arbor depth and '
         + 'field, and add the columns beside the quick ones', onclick: () => this.run({ measure: true }) });
     this.measureNote = e('span', { class: 'vq-measure-note' });
     this.measureRow = e('div', { class: 'vq-measure', hidden: true }, [this.measureButton, this.measureNote]);
+    this.empty = e('p', { class: 'af-empty', text: 'Choose a volume and what to look for on the left, or start from a quick '
+      + 'search, then Search. Every field is optional: an open search lists every cell.' });
     this.table = e('div', { class: 'vq-table-wrap' });
     this.summary = e('details', { class: 'vq-summary' });
     this.formula = e('p', { class: 'vq-formula' });
-    this.root.append(head, this.presetRow, savedRow, this.fields, this.columnsBox, this.status,
-      e('div', { class: 'vq-result-head' }, [this.found, this.files]), this.built, this.measureRow, this.table, this.summary,
-      this.formula);
+    this.resultsPane = e('div', { class: 'af-results' }, [this.status, this.found, this.nearNote, this.built, this.actions,
+      this.measureRow, this.empty, this.table, this.summary,
+      e('details', { class: 'af-formula' }, [e('summary', { text: 'How the scores are worked out' }), this.formula])]);
+
+    this.root.append(this.formPane, this.resultsPane);
     this._drawVolumes();
     this._drawForm();
-    this._drawSaved();
+    this._drawStart();
     this.api.volumeQueryColumns?.().then((answer) => {
       this.columns = answer.columns || [];
       this.scoreText = [answer.score_text, answer.exact_score_text].filter(Boolean).join(' ');
@@ -401,7 +546,7 @@ export class VolumeQueryPanel {
   }
 
   /** The page's volume list changed. */
-  refresh() { if (this.root) this._drawVolumes(); }
+  refresh() { if (this.root) { this._drawVolumes(); this._drawNear(); } }
 
   summaryText() {
     const n = this.form.sources.length;
@@ -411,7 +556,13 @@ export class VolumeQueryPanel {
   _changed() {
     this._keep();
     this.filled.textContent = this.columns.length
-      ? (filledCount(this.form, this.columns) ? `${filledCount(this.form, this.columns)} field(s) set` : 'open query') : '';
+      ? (filledCount(this.form, this.columns) ? `${filledCount(this.form, this.columns)} field(s) set` : 'open search') : '';
+    for (const [key, node] of Object.entries(this.counts || {})) node.textContent = groupCount(this.form, key, this.columns);
+    const near = nearFromForm(this.form);
+    const name = near && this._vikingVolumes().find((v) => v.name === near.source)?.display_name;
+    this.volumeNote.hidden = !near;
+    this.volumeNote.textContent = near ? `Near a cell searches ${name || near.source} only: an ID is numbered per volume.` : '';
+    this.volumeRow.classList.toggle('af-dimmed', !!near);
     this.onSummary?.(this.summaryText());
   }
 
@@ -431,33 +582,102 @@ export class VolumeQueryPanel {
     this.typeSelect.value = this.form.types === 'all' ? 'all' : 'cells';
   }
 
-  _drawSaved() {
-    const saved = readSaved(this.storage);
-    this.savedSelect.replaceChildren(this._el('option', { value: '', text: saved.length ? 'Open a saved query…' : 'None saved' }),
-      ...saved.map((q) => this._el('option', { value: q.name, text: q.name })));
+  _drawNear() {
+    const e = this._el.bind(this);
+    const near = this.form.near;
+    const vols = this._vikingVolumes();
+    if (!near.source && vols.length) near.source = this.form.sources[0] || vols[0].name;
+    const volume = e('select', { class: 'af-near-volume', 'aria-label': 'The reference cell\'s volume',
+      onchange: () => { near.source = volume.value; this._changed(); } },
+    vols.map((v) => e('option', { value: v.name, text: v.display_name })));
+    volume.value = near.source;
+    const id = e('input', { type: 'text', class: 'af-near-id', 'aria-label': 'The reference cell\'s ID', placeholder: 'c1178',
+      value: near.id, size: 8, oninput: () => { near.id = id.value; this._changed(); },
+      onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
+    const useFocused = e('button', { type: 'button', class: 'af-near-focused', text: 'Focused cell',
+      title: 'The cell focused in the 3D render', onclick: () => {
+        const cell = this.focused?.();
+        if (!cell) { this.status.textContent = 'No cell is focused in the 3D render.'; return; }
+        near.source = cell.source;
+        near.id = String(cell.id);
+        this._drawNear();
+        this._changed();
+      } });
+    const somaBox = e('input', { type: 'checkbox', class: 'af-near-soma' });
+    somaBox.checked = near.soma !== false;
+    somaBox.addEventListener('change', () => { near.soma = somaBox.checked; this._changed(); });
+    const within = e('input', { type: 'number', min: '0', step: 'any', class: 'af-near-within', 'aria-label': 'Within µm',
+      placeholder: 'any', value: near.within_um, oninput: () => { near.within_um = within.value; this._changed(); },
+      onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
+    const way = e('select', { class: 'af-near-in', 'aria-label': 'Measured',
+      title: 'Across the retina: X and Y only, as seen from above. In 3-D: the sections\' depth too',
+      onchange: () => { near.in = way.value; this._changed(); } },
+    [e('option', { value: 'xy', text: 'across the retina' }), e('option', { value: '3d', text: 'in 3-D' })]);
+    way.value = near.in === '3d' ? '3d' : 'xy';
+    const fieldBox = e('input', { type: 'checkbox', class: 'af-near-field' });
+    fieldBox.checked = !!near.field;
+    fieldBox.addEventListener('change', () => { near.field = fieldBox.checked; this._changed(); });
+    const margin = e('input', { type: 'number', step: 'any', class: 'af-near-margin', 'aria-label': 'Field margin µm',
+      placeholder: '0', value: near.field_margin_um, oninput: () => { near.field_margin_um = margin.value; this._changed(); } });
+    const clear = e('button', { type: 'button', class: 'af-near-clear', text: '✕', title: 'No reference cell',
+      onclick: () => { this.form.near = { ...emptyNear(), source: near.source }; this._drawNear(); this._changed(); } });
+    this.nearBox.replaceChildren(
+      e('div', { class: 'af-line' }, [e('span', { class: 'vq-name', text: 'Cell' }), volume, id, useFocused, clear]),
+      e('label', { class: 'af-line', title: 'Its soma within this distance of the reference cell\'s soma (blank: any distance; '
+        + 'the Distance column is filled either way)' },
+      [somaBox, ' Soma within ', within, ' µm ', way]),
+      e('label', { class: 'af-line', title: 'Its soma inside the reference cell\'s field, the convex hull of its annotations seen '
+        + 'from above, or within this many µm outside it' },
+      [fieldBox, ' Soma inside its field, or within ', margin, ' µm']),
+      e('p', { class: 'af-note', text: 'A cell is placed by its soma, its widest annotation 5 µm across or more: one '
+        + 'without a soma in the volume is left out. Every result shows its distance, its depth against the '
+        + 'reference cell\'s, and their synapses.' }));
   }
 
-  _openSaved() {
-    const hit = readSaved(this.storage).find((q) => q.name === this.savedSelect.value);
-    if (!hit) return;
-    this.form = cleanForm(hit.form);
-    this._drawVolumes();
-    this._drawForm();
-    this._changed();
+  _drawStart() {
+    const saved = readSaved(this.storage);
+    const e = this._el.bind(this);
+    this.startSelect.replaceChildren(e('option', { value: '', text: 'Start from…' }),
+      e('optgroup', { label: 'Quick searches' }, PRESETS.map((p) => e('option', { value: `preset:${p.id}`, text: p.name, title: p.help }))),
+      e('optgroup', { label: saved.length ? 'Saved' : 'Saved (none yet)' }, saved.map((q) => e('option', { value: `saved:${q.name}`, text: q.name }))));
+    this.deleteButton.disabled = !saved.length;
+  }
+
+  _startFrom() {
+    const value = this.startSelect.value;
+    if (value.startsWith('preset:')) {
+      const preset = PRESETS.find((p) => p.id === value.slice(7));
+      if (preset) {
+        this.form = applyPreset(this.form, preset);
+        this._drawForm();
+        this._changed();
+        this.run();
+      }
+      this.startSelect.value = '';
+    } else if (value.startsWith('saved:')) {
+      const hit = readSaved(this.storage).find((q) => q.name === value.slice(6));
+      if (!hit) return;
+      this.form = cleanForm(hit.form);
+      this._drawVolumes();
+      this._drawForm();
+      this._changed();
+    }
   }
 
   _saveAs() {
-    const name = globalThis.prompt?.('Save this query as:', this.savedSelect.value || '');
+    const now = this.startSelect.value.startsWith('saved:') ? this.startSelect.value.slice(6) : '';
+    const name = globalThis.prompt?.('Save this search as:', now);
     if (!name) return;
     saveNamed(this.storage, name, this.form);
-    this._drawSaved();
-    this.savedSelect.value = name.trim();
+    this._drawStart();
+    this.startSelect.value = `saved:${name.trim()}`;
   }
 
   _deleteSaved() {
-    if (!this.savedSelect.value) return;
-    deleteNamed(this.storage, this.savedSelect.value);
-    this._drawSaved();
+    const value = this.startSelect.value;
+    if (!value.startsWith('saved:')) { this.status.textContent = 'Choose a saved search under Start from… first.'; return; }
+    deleteNamed(this.storage, value.slice(6));
+    this._drawStart();
   }
 
   _numericColumns() { return this.columns.filter((c) => ['num', 'int', 'date'].includes(c.kind)); }
@@ -488,10 +708,13 @@ export class VolumeQueryPanel {
         onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
       return e('div', { class: 'vq-field' }, [e('span', { class: 'vq-name', text: title }), input]);
     };
-    const identity = e('fieldset', { class: 'vq-group' }, [e('legend', { text: 'Who' }),
+    const was = Object.fromEntries([...this.fields.querySelectorAll('details[data-group]')].map((d) => [d.dataset.group, d.open]));
+    const q = queryFromForm(this.form, this.columns);
+    const identity = this._group('who', 'Name and label', [
       text('label', 'Label'), text('notes', 'Notes'),
       plain('annotator', 'Annotator', 'a name', 'Anyone who last wrote one of its annotations, or made it'),
-      plain('ids', 'IDs', '123, c456', 'Only these Structure IDs, in each volume chosen')]);
+      plain('ids', 'IDs', '123, c456', 'Only these Structure IDs, in each volume chosen')],
+    { open: was.who ?? ['ids', 'label', 'notes', 'annotator'].some((k) => k in q) });
 
     const numeric = this._numericColumns();
     const conditions = e('div', { class: 'vq-conditions' });
@@ -499,22 +722,21 @@ export class VolumeQueryPanel {
       conditions.replaceChildren(...this.form.conditions.map((c, i) => {
         const col = e('select', { 'aria-label': 'Measure', class: 'vq-cond-column',
           onchange: () => { c.column = col.value; c.min = null; c.max = null; drawConditions(); this._changed(); } },
-        numeric.map((m) => e('option', { value: m.key, text: `${m.label}${m.unit ? ` (${m.unit})` : ''}` })));
+        [...new Set(numeric.map((m) => m.group))].map((g) => e('optgroup', { label: g }, numeric.filter((m) => m.group === g)
+          .map((m) => e('option', { value: m.key, text: `${m.label}${m.unit ? ` (${m.unit})` : ''}` })))));
         col.value = c.column;
         const kind = numeric.find((m) => m.key === c.column)?.kind;
         const way = e('select', { 'aria-label': 'How', class: 'vq-cond-way', disabled: kind === 'date',
           onchange: () => { c.way = way.value; this._changed(); } },
         Object.entries(CONDITION_WAYS).map(([w, words]) => e('option', { value: w, text: words })));
         way.value = kind === 'date' ? 'range' : (c.way || 'range');
-        const bound = (which) => {
-          const input = e('input', { type: kind === 'date' ? 'date' : 'number', step: 'any', class: `vq-cond-${which}`,
-            'aria-label': which === 'min' ? 'At least' : 'At most', placeholder: which === 'min' ? 'min' : 'max',
-            value: c[which] ?? '', oninput: () => { c[which] = input.value === '' ? null : input.value; this._changed(); },
-            onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
-          return input;
-        };
-        return e('div', { class: 'vq-condition', 'data-column': c.column }, [col, way, bound('min'), e('span', { text: 'to' }),
-          bound('max'), e('button', { type: 'button', class: 'vq-remove', text: '✕', title: 'Remove this condition',
+        const bound = (which) => e('input', { type: kind === 'date' ? 'date' : 'number', step: 'any', class: `vq-cond-${which}`,
+          'aria-label': which === 'min' ? 'At least' : 'At most', placeholder: which === 'min' ? 'min' : 'max',
+          value: c[which] ?? '', oninput: (ev) => { c[which] = ev.target.value === '' ? null : ev.target.value; this._changed(); },
+          onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
+        return e('div', { class: 'vq-condition', 'data-column': c.column }, [col, way,
+          e('span', { class: 'vq-bounds' }, [bound('min'), e('span', { text: 'to' }), bound('max')]),
+          e('button', { type: 'button', class: 'vq-remove', text: '✕', title: 'Remove this condition',
             onclick: () => { this.form.conditions.splice(i, 1); drawConditions(); this._changed(); } })]);
       }));
     };
@@ -523,13 +745,14 @@ export class VolumeQueryPanel {
       title: 'A measure between two values, or two percentiles within its volume',
       onclick: () => { this.form.conditions.push({ column: 'ClosedCurve_pct', way: 'range', min: null, max: null });
         drawConditions(); this._changed(); } });
-    const measures = e('fieldset', { class: 'vq-group' }, [e('legend', { text: 'Measures' }), conditions, add]);
+    const measures = this._group('measures', 'Measures', [conditions, add],
+      { open: was.measures ?? this.form.conditions.length > 0, help: 'A measure between two values, or two percentiles within its volume' });
 
     const chips = Object.entries(CHOICES).map(([key, values]) => {
       const label = this.columns.find((c) => c.key === key)?.label ?? key;
       const chosen = new Set(this.form.choices[key] || []);
       return e('div', { class: 'vq-field', 'data-choice': key }, [e('span', { class: 'vq-name', text: label }),
-        ...values.map((v) => {
+        e('span', { class: 'vq-chips' }, values.map((v) => {
           const box = e('input', { type: 'checkbox', 'data-value': String(v) });
           box.checked = chosen.has(v);
           box.addEventListener('change', () => {
@@ -538,14 +761,16 @@ export class VolumeQueryPanel {
             this._changed();
           });
           return e('label', { class: 'vq-chip' }, [box, ` ${typeof v === 'boolean' ? (v ? 'yes' : 'no') : v}`]);
-        })]);
+        }))]);
     });
     const margin = e('input', { type: 'number', min: '0', step: 'any', class: 'vq-margin', 'aria-label': 'Edge margin, µm',
       value: this.form.edge_margin_um, oninput: () => { this.form.edge_margin_um = margin.value; this._changed(); } });
-    const where = e('fieldset', { class: 'vq-group' }, [e('legend', { text: 'Where and what' }), ...chips,
+    const where = this._group('where', 'Where and what', [...chips,
       e('div', { class: 'vq-field', title: 'A box this near the volume\'s edge counts as cut off' },
-        [e('span', { class: 'vq-name', text: 'Edge margin' }), margin, ' µm'])]);
+        [e('span', { class: 'vq-name', text: 'Edge margin' }), margin, ' µm'])],
+    { open: was.where ?? Object.keys(q.choices || {}).length > 0 });
     this.fields.replaceChildren(identity, measures, where);
+    this._drawNear();
     this._drawColumns();
     this._changed();
   }
@@ -554,33 +779,40 @@ export class VolumeQueryPanel {
     const e = this._el.bind(this);
     const shown = new Set(this.form.columns || defaultColumns(this.columns));
     const groups = [...new Set(this.columns.map((c) => c.group))];
-    this.columnsBox.replaceChildren(e('summary', { text: `Columns (${shown.size} of ${this.columns.length})` }),
-      ...groups.map((g) => e('fieldset', { class: 'vq-colgroup' }, [e('legend', { text: g }),
+    const head = () => `Columns (${shown.size}) ▾`;
+    this.columnsBox.replaceChildren(e('summary', { text: head() }), e('div', { class: 'af-menu-list af-columns-list' },
+      groups.map((g) => e('fieldset', { class: 'vq-colgroup' }, [e('legend', { text: g }),
         ...this.columns.filter((c) => c.group === g).map((c) => {
           const box = e('input', { type: 'checkbox', 'data-column': c.key });
           box.checked = shown.has(c.key);
           box.addEventListener('change', () => {
             if (box.checked) shown.add(c.key); else shown.delete(c.key);
             this.form.columns = this.columns.map((x) => x.key).filter((k) => shown.has(k));
-            this.columnsBox.querySelector('summary').textContent = `Columns (${shown.size} of ${this.columns.length})`;
+            this.columnsBox.querySelector('summary').textContent = head();
             this._keep();
             this._drawTable();
           });
           return e('label', { class: 'vq-chip', title: c.help }, [box, ` ${c.label}`]);
-        })])));
+        })]))));
   }
 
-  /** Run the query the form makes over the volumes chosen; `measure`: Measure exactly first. */
+  /** Run the search the form makes over the volumes chosen; `measure`: Measure exactly first. */
   async run({ measure = false } = {}) {
     if (this.running) this.running.abort();
-    if (!this.form.sources.length) { this.status.textContent = 'Choose a volume first.'; return; }
+    const near = nearFromForm(this.form);
+    if (!this.form.sources.length && !near) { this.status.textContent = 'Choose a volume first.'; return; }
+    if (String(this.form.near?.id || '').trim() && !near) {
+      this.status.textContent = 'Near a cell: type the reference cell\'s ID, or clear it with ✕.';
+      return;
+    }
     const control = new AbortController();
     this.running = control;
     this.runButton.disabled = true;
     this.measureButton.disabled = true;
     this.stopButton.hidden = false;
     this.status.textContent = measure ? 'Measuring…' : 'Asking…';
-    const body = { sources: [...this.form.sources], query: queryFromForm(this.form, this.columns),
+    const sources = near ? [near.source] : [...this.form.sources];
+    const body = { sources, query: queryFromForm(this.form, this.columns),
       columns: this.form.columns || undefined, rebuild: !!this.rebuild.checked, ...(measure ? { measure: true } : {}) };
     try {
       const { answer, jobId } = await this.api.volumeQuery(body, {
@@ -589,6 +821,7 @@ export class VolumeQueryPanel {
       this.answer = answer;
       this.jobId = jobId;
       this.view = { key: null, desc: false };
+      this.picked = new Set();
       this.rebuild.checked = false;
       this.status.textContent = '';
       if (answer?.measure_run?.measured) {
@@ -597,9 +830,14 @@ export class VolumeQueryPanel {
         this._keep();
         this._drawColumns();
       }
+      if (near) {
+        this.form.columns = withNearColumns(this.form.columns || defaultColumns(this.columns));
+        this._keep();
+        this._drawColumns();
+      }
       this._drawAnswer();
     } catch (error) {
-      if (this.running === control) this.status.textContent = control.signal.aborted ? 'Stopped.' : `The query failed: ${error.message}`;
+      if (this.running === control) this.status.textContent = control.signal.aborted ? 'Stopped.' : `The search failed: ${error.message}`;
     } finally {
       if (this.running === control) {
         this.running = null;
@@ -614,13 +852,33 @@ export class VolumeQueryPanel {
   _drawAnswer() {
     const a = this.answer;
     this.found.textContent = foundText(a);
+    this.nearNote.textContent = nearText(a);
     this.built.textContent = builtText(a);
-    this.files.hidden = !a;
+    this.actions.hidden = !a;
+    this.empty.hidden = !!a;
+    this.nearestGroup.hidden = !a?.keys?.includes('Distance_um') || !(a.volumes || []).some((v) => v.near);
     this.measureRow.hidden = !a?.measure;
     this.measureButton.hidden = !a?.measure?.to_measure;
     this.measureNote.textContent = measureText(a);
     this._drawTable();
     this._drawSummary();
+  }
+
+  _rowsShown() {
+    const a = this.answer;
+    if (!a) return [];
+    return this.view.key ? sortRows(a.rows, a.keys, this.view.key, this.view.desc) : a.rows;
+  }
+
+  _drawPicked() {
+    const n = this.picked.size;
+    this.pickedText.textContent = n ? `${n} ticked` : '';
+    this.addButton.textContent = n ? `Add ${n} to 3D render` : 'Add all to 3D render';
+    const all = this.table.querySelector('.af-pick-all');
+    if (all) {
+      all.checked = n > 0 && n === (this.answer?.rows.length || 0);
+      all.indeterminate = n > 0 && !all.checked;
+    }
   }
 
   _drawTable() {
@@ -630,8 +888,15 @@ export class VolumeQueryPanel {
     const byKey = Object.fromEntries(this.columns.map((c) => [c.key, c]));
     const keys = (this.form.columns || defaultColumns(this.columns)).filter((k) => a.keys.includes(k));
     const at = Object.fromEntries(a.keys.map((k, i) => [k, i]));
-    const rows = this.view.key ? sortRows(a.rows, a.keys, this.view.key, this.view.desc) : a.rows;
-    const head = e('tr', {}, [e('th', { text: '' }), ...keys.map((k) => {
+    const rows = this._rowsShown();
+    const keyOf = (r) => `${r[at.Source]}:${r[at.ID]}`;
+    const pickAll = e('input', { type: 'checkbox', class: 'af-pick-all', 'aria-label': 'Tick every row',
+      onchange: () => {
+        this.picked = pickAll.checked ? new Set(a.rows.map(keyOf)) : new Set();
+        for (const box of this.table.querySelectorAll('.af-pick')) box.checked = pickAll.checked;
+        this._drawPicked();
+      } });
+    const head = e('tr', {}, [e('th', { class: 'af-pick-cell' }, [pickAll]), e('th', { text: '' }), ...keys.map((k) => {
       const c = byKey[k] || { label: k };
       const arrow = this.view.key === k ? (this.view.desc ? ' ▾' : ' ▴') : '';
       return e('th', { 'data-key': k, title: `${c.help || ''}${c.unit ? ` (${c.unit})` : ''}. Click to sort`,
@@ -641,25 +906,66 @@ export class VolumeQueryPanel {
     const body = rows.map((r) => {
       const source = r[at.Source];
       const id = r[at.ID];
-      return e('tr', { 'data-source': source, 'data-id': id }, [e('td', {}, [e('button', { type: 'button', class: 'vq-load',
-        text: 'Load', title: `Load c${id} of ${r[at.Volume]} into the 3D render`,
-        onclick: () => this.load?.(source, id) })]),
-      ...keys.map((k) => {
-        const c = byKey[k] || {};
-        const value = r[at[k]];
-        const full = c.kind === 'text' ? String(value ?? '') : '';
-        return e('td', { class: ['num', 'int'].includes(c.kind) ? 'num' : '', title: full.length > 40 ? full : null,
-          text: full.length > 80 ? `${full.slice(0, 80)}…` : cellText(value, c) });
-      })]);
+      const key = keyOf(r);
+      const pick = e('input', { type: 'checkbox', class: 'af-pick', 'aria-label': `Tick c${id}`,
+        onchange: () => { if (pick.checked) this.picked.add(key); else this.picked.delete(key); this._drawPicked(); } });
+      pick.checked = this.picked.has(key);
+      return e('tr', { 'data-source': source, 'data-id': id }, [e('td', { class: 'af-pick-cell' }, [pick]),
+        e('td', {}, [e('button', { type: 'button', class: 'vq-load', text: '+',
+          title: `Add c${id} of ${r[at.Volume]} to the 3D render`, 'aria-label': `Add c${id} to the 3D render`,
+          onclick: () => this.load?.([{ source, id: Number(id) }]) })]),
+        ...keys.map((k) => {
+          const c = byKey[k] || {};
+          const value = r[at[k]];
+          const full = c.kind === 'text' ? String(value ?? '') : '';
+          return e('td', { class: ['num', 'int'].includes(c.kind) ? 'num' : '', title: full.length > 40 ? full : null,
+            text: full.length > 80 ? `${full.slice(0, 80)}…` : cellText(value, c) });
+        })]);
     });
     this.table.replaceChildren(e('table', { class: 'vq-table vq-cells' }, [e('thead', {}, [head]), e('tbody', {}, body)]));
+    this._drawPicked();
+  }
+
+  /** The cells the actions take: the rows ticked, else every row shown, in the table's order. */
+  _cellsChosen() {
+    const a = this.answer;
+    if (!a) return [];
+    const cells = rowCells(a, this._rowsShown());
+    return this.picked.size ? cells.filter((c) => this.picked.has(`${c.source}:${c.id}`)) : cells;
+  }
+
+  _addCells(cells, what) {
+    if (!cells.length) { this.status.textContent = 'Nothing to add.'; return; }
+    if (cells.length > ADD_MAX) {
+      this.status.textContent = `${cells.length} cells is more than the 3D render takes at once (${ADD_MAX}): tick the rows to add.`;
+      return;
+    }
+    if (cells.length > ADD_CONFIRM && !this.confirm(`Add ${cells.length} cells (${what}) to the 3D render? Each is loaded and drawn.`)) return;
+    this.status.textContent = `Adding ${cells.length} cell${cells.length === 1 ? '' : 's'} to the 3D render…`;
+    this.load?.(cells.map(({ source, id }) => ({ source, id })));
+  }
+
+  _addPicked() { this._addCells(this._cellsChosen(), this.picked.size ? 'the rows ticked' : 'every row shown'); }
+
+  _loadNearest() {
+    const n = Math.min(ADD_MAX, Math.max(1, Math.floor(Number(this.nearestCount.value)) || 5));
+    this._addCells(rowCells(this.answer, nearestRows(this.answer, n)), `the ${n} nearest`);
+  }
+
+  _sendMosaic() {
+    const pick = mosaicPick(this._cellsChosen());
+    if (pick.error) { this.status.textContent = pick.error; return; }
+    const near = (this.answer?.volumes || []).find((v) => v.near);
+    const note = near ? `near c${near.near.id}` : `${pick.ids.length} found`;
+    this.status.textContent = '';
+    this.sendToMosaic?.(pick.source, pick.ids, note);
   }
 
   _sortBy(key) {
     const a = this.answer;
     if (!a) return;
     const desc = this.view.key === key ? !this.view.desc : ['num', 'int', 'date'].includes(
-      this.columns.find((c) => c.key === key)?.kind);
+      this.columns.find((c) => c.key === key)?.kind) && !['Distance_um', 'DistanceXY_um', 'Distance3D_um', 'NearRank', 'FieldGap_um'].includes(key);
     if (a.shown < a.matched) {
       // Not every row is here: the server sorts them all.
       this.form.sort = [{ column: key, desc }];
@@ -689,7 +995,7 @@ export class VolumeQueryPanel {
     try {
       await this.api.volumeQueryFile(this.jobId, name);
     } catch (error) {
-      this.status.textContent = `${error.message}. Run the query again for its files.`;
+      this.status.textContent = `${error.message}. Search again for its files.`;
     }
   }
 }

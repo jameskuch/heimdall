@@ -499,6 +499,8 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
       <button class="tab" data-view="strata" role="tab" aria-selected="false">Stratification</button>
       <button class="tab" data-view="table" role="tab" aria-selected="false">Annotations</button>
       <button class="tab" data-view="stats" role="tab" aria-selected="false">Analyses</button>
+      <button class="tab" data-view="advfind" role="tab" aria-selected="false"
+              data-help="Find cells across whole volumes by how they were annotated, how complete they look, where they lie, how large they are, what they connect to, and how near they lie to a cell you name; then add them to the 3D render, download them or send them to the Mosaic card.">Advanced Find</button>
       <button class="tab tab-end" data-view="settings" role="tab" aria-selected="false"
               title="Debug tools: what this page and the server have loaded, clearing caches, restarting the server">Settings</button>
     </nav>
@@ -975,6 +977,11 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           </div>
         </div>
         <div id="analysis-cards" class="cards"></div>
+      </div>
+
+      <div class="view" id="view-advfind">
+        <!-- Advanced Find (2.190.0): built by volumequery.js. -->
+        <div id="advanced-find" class="advanced-find"></div>
       </div>
 
       <div class="view" id="view-settings">

@@ -335,7 +335,9 @@ def mosaic(cells: list[MosaicCell], *, window: str = "somata", corners=None,
 
     import shapely
 
-    inside = shapely.contains_xy(win, somata[:, 0], somata[:, 1]) if len(somata) else np.zeros(0, bool)
+    # On the window's edge counts as in: with every soma a corner of the hull (three or four cells)
+    # the window is the hull itself, and contains_xy would leave them all out.
+    inside = shapely.intersects_xy(win, somata[:, 0], somata[:, 1]) if len(somata) else np.zeros(0, bool)
     for c, keep in zip(placed, inside, strict=True):
         if not keep:
             left_out.append({"Volume": c.volume, "CellID": c.id, "Label": c.label,

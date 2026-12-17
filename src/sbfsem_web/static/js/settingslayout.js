@@ -22,7 +22,7 @@ export const HEIGHT = Object.freeze({ min: 80, max: 4000 });
 
 /** Every section, in the order they are made. */
 export const SECTIONS = Object.freeze(['you', 'browser', 'server', 'activity', 'volumes', 'alignment', 'speeds',
-  'correction-log', 'query']);
+  'correction-log']);
 
 /**
  * The layout the tab starts with: as it was before it could be arranged (2.99.1).  A site admin's
@@ -32,10 +32,10 @@ export const SECTIONS = Object.freeze(['you', 'browser', 'server', 'activity', '
  */
 export function defaultLayout(admin = false) {
   return admin
-    ? { left: ['you', 'browser', 'volumes', 'alignment', 'speeds', 'correction-log', 'query'], right: ['server', 'activity'],
+    ? { left: ['you', 'browser', 'volumes', 'alignment', 'speeds', 'correction-log'], right: ['server', 'activity'],
       wide: [], split: SPLIT.default, heights: {} }
     : { left: ['you', 'browser'], right: ['server', 'activity'],
-      wide: ['volumes', 'alignment', 'speeds', 'correction-log', 'query'], split: SPLIT.default, heights: {} };
+      wide: ['volumes', 'alignment', 'speeds', 'correction-log'], split: SPLIT.default, heights: {} };
 }
 
 const clampSplit = (v) => {

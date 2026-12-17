@@ -44,7 +44,6 @@ import { TIERS, TIER_LABELS, sizeText, tierText } from './layout.js';
 import { MODE_LABELS as CELL_LIST_LABELS } from './celllist.js';
 import { normalizePlacement, placementText } from './placement.js';
 import { AlignmentPanel, gridText } from './alignpanel.js';
-import { VolumeQueryPanel } from './volumequery.js';
 import { readGrids } from './flatgrid.js';
 
 /**
@@ -129,8 +128,8 @@ export const STORAGE_GROUPS = [
     keys: ['sbfsem.visualizations.v1', 'sbfsem:server-copy:looks'],
   },
   {
-    id: 'volume-query', label: 'Volume Query',
-    help: 'Settings → Volume Query: the form as you last left it, and the queries you saved by name',
+    id: 'volume-query', label: 'Advanced Find',
+    help: 'The Advanced Find tab: the search as you last left it, and the searches you saved by name',
     keys: ['sbfsem:volume-query', 'sbfsem:volume-queries'],
   },
   {
@@ -1467,8 +1466,6 @@ export const SCOPES = Object.freeze({
     + 'volumes you may open. Its ratio is yours, kept in this browser' },
   speeds: { text: 'everyone', help: 'The same for everyone: Fast, Recommended and Best in the render options’ '
     + 'More menus, for each kind of cell, as the app ships them or as a site admin set them' },
-  query: { text: 'your queries', help: 'Every cell of the Viking volumes you may open, measured from what Viking '
-    + 'holds. Your form and saved queries are kept in this browser' },
   activity: { text: 'everyone · admin', help: 'Every person’s requests and builds on this server since it last '
     + 'started, held in its memory only; only a site admin sees this' },
 });
@@ -1847,7 +1844,6 @@ export class SettingsPanel {
   async show() {
     if (!this.built) this._build();
     this.shown = true;
-    this.volumeQuery?.refresh();
     if (this.drawers?.alignment && !this.drawers.alignment.section.hidden) {
       this.alignment?.opened(this.drawers.alignment.isOpen);
     }
@@ -1971,14 +1967,7 @@ export class SettingsPanel {
       parent: left });
     this._section('correction-log', 'Correction log', this._buildLog(),
       { open: 'spacious', className: 'settings-log-section', id: 'correction-log', parent: left });
-    // Volume Query (2.183.0): every cell of the volumes chosen, found by any of its measures.
-    this.volumeQuery = new VolumeQueryPanel({
-      api: this.api, volumes: () => this.volumes() || [], storage: this.storage,
-      load: (source, id) => (this.annotations?.open || this.annotations?.load)?.(source, id),
-      onSummary: (text) => this.drawers?.query?.summary(text),
-    });
-    this._section('query', 'Volume Query', this.volumeQuery.build(),
-      { open: 'false', className: 'settings-query', id: 'settings-query', parent: left });
+    // Volume Query (2.183.0) moved to its own tab, Advanced Find, in 2.190.0 (volumequery.js).
     // An admin's: hidden until the server says this is one (_drawAccount).
     const activity = this._section('activity', 'Activity', this._buildActivity(),
       { open: 'true', className: 'settings-activity', id: 'settings-activity', parent: side });
@@ -2274,7 +2263,6 @@ export class SettingsPanel {
     d.you.summary([who && `${who}${this.me?.admin ? ' (admin)' : ''}`, restoreWords(this.restoreMode),
       this.expert ? 'unbuildable cells left unbuilt' : '', tier && `layout ${tier}`].filter(Boolean).join(' · '));
     if (this.alignment) d.alignment?.summary(this.alignment.summary());
-    if (this.volumeQuery) d.query?.summary(this.volumeQuery.summaryText());
     if (this.rows) {
       const total = this.rows.reduce((sum, row) => sum + row.bytes, 0);
       const check = buildCheck(this.assets, this.server);

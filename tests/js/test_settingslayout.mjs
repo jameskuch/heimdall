@@ -32,7 +32,7 @@ test('the defaults place every section once, an admin\'s with everything but the
   }
   assert.deepEqual(defaultLayout(true).right, ['server', 'activity']);
   assert.deepEqual(defaultLayout(true).wide, []);
-  assert.deepEqual(defaultLayout(false).wide, ['volumes', 'alignment', 'speeds', 'correction-log', 'query']);
+  assert.deepEqual(defaultLayout(false).wide, ['volumes', 'alignment', 'speeds', 'correction-log']);
 });
 
 test('a kept layout is cleaned: unknown and repeated names dropped, missing ones where the default has them', () => {

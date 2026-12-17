@@ -30,6 +30,13 @@ with are the cells of its label that have a soma, when there are at least
 loads the rows left and adds :data:`MEASURED_COLUMNS` beside it, the exact score among them:
 the share of tips that end Terminal or Off Edge (:func:`measure_cell`).
 
+**Near cell** (Advanced Find, 2.190.0): :func:`with_near` places each cell of one volume against a
+reference cell of it, by soma to soma (across the retina or in 3-D) and by its soma inside the
+reference cell's field, with the synapses between them and the somata's depths.  The somata are
+read in the frame the 3D render draws them (the service maps them through the volume's current
+section transforms): Nasal Monkey's stored positions put soma-to-soma distances off by a median
+58 µm, 2026-12-17.
+
 **The averages** (James: "Both"): each row carries its label's mean score and its count of
 annotations as a share of the label's median, and :func:`label_summary` gives the means of the
 measures per label over the rows a query found.
@@ -56,8 +63,8 @@ from .completeness import MIN_SOMA_UM
 
 __all__ = [
     "COLUMNS", "Column", "DEFAULT_COLUMNS", "QueryError", "QueryResult", "SCORE_TEXT", "Survey",
-    "MEASURED_COLUMNS", "MEASURE_MAX", "label_summary", "measure_cell", "run_query", "survey_table", "to_csv",
-    "to_xlsx", "with_measures",
+    "MEASURED_COLUMNS", "MEASURE_MAX", "NEAR_COLUMNS", "NearRef", "label_summary", "somata_of", "measure_cell", "run_query", "survey_table", "to_csv",
+    "to_xlsx", "with_measures", "with_near",
 ]
 
 # -- the columns -----------------------------------------------------------------------------
@@ -217,7 +224,33 @@ MEASURED_COLUMNS: tuple[Column, ...] = (
        "Its convex hull seen from above, every annotation (the Branches card's field, no axon left out)"),
     _C("MeasuredAt", "Measured at", "date", MEASURED_GROUP, "UTC", "When it was measured exactly"),
 )
-COLUMNS = COLUMNS + MEASURED_COLUMNS
+#: Near cell (Advanced Find, 2.190.0, James's approval of 2026-12-17): each cell placed against one
+#: reference cell of its volume, by its soma, in the frame the 3D render draws them (:func:`with_near`).
+NEAR_GROUP = "Near cell"
+NEAR_COLUMNS: tuple[Column, ...] = (
+    _C("Distance_um", "Distance", "num", NEAR_GROUP, "µm",
+       "Its soma to the reference cell's soma, across the retina (X/Y) or in 3-D, as the query asked"),
+    _C("DistanceXY_um", "Distance across the retina", "num", NEAR_GROUP, "µm",
+       "Its soma to the reference cell's soma in X/Y, the sections' depth left out"),
+    _C("Distance3D_um", "Distance in 3-D", "num", NEAR_GROUP, "µm",
+       "Its soma to the reference cell's soma in X, Y and Z (sections × their thickness)"),
+    _C("NearRank", "Nearest", "int", NEAR_GROUP,
+       help="1 for the cell whose soma is nearest the reference cell's, by Distance, among the volume's cells"),
+    _C("InField", "In its field", "bool", NEAR_GROUP,
+       help="Its soma lies inside the reference cell's field: the convex hull of its annotations seen from above "
+       "(blank unless the search asks for the field)"),
+    _C("FieldGap_um", "From its field", "num", NEAR_GROUP, "µm",
+       "Its soma's distance to the edge of the reference cell's field, negative inside"),
+    _C("DepthFromRef_pct", "Depth from it", "num", NEAR_GROUP, "%",
+       "Its soma's IPL depth minus the reference cell's: positive is nearer the GCL"),
+    _C("WithRef", "Synapses with it", "int", NEAR_GROUP,
+       help="Synapses and gap junctions linked between it and the reference cell, either way"),
+    _C("FromRef", "From it", "int", NEAR_GROUP, help="The reference cell's outputs onto it"),
+    _C("ToRef", "To it", "int", NEAR_GROUP, help="Its outputs onto the reference cell"),
+    _C("GapWithRef", "Gap junctions with it", "int", NEAR_GROUP, help="Gap junctions linking the two"),
+)
+NEAR_KEYS = tuple(c.key for c in NEAR_COLUMNS)
+COLUMNS = COLUMNS + MEASURED_COLUMNS + NEAR_COLUMNS
 _BY_KEY = {c.key: c for c in COLUMNS}
 DEFAULT_COLUMNS = tuple(c.key for c in COLUMNS if c.shown)
 _NUMERIC = {c.key for c in COLUMNS if c.kind in ("num", "int")}
@@ -614,7 +647,15 @@ def run_query(tables: Sequence[pd.DataFrame], query: Mapping[str, Any]) -> Query
         percentiles  {column: [min, max]}   0-100, within its volume among the types chosen
         choices      {column: [value, ...]} for Volume, Type, Edge, Region, SomaLayer, HasSoma, Verified
         edge_margin_um  number              default 2
-        sort         [{column, desc}]       default Score, then Annotations, highest first
+        near         {source, id, within_um, in, soma, field, field_margin_um}: the cells of the
+                                            reference cell's volume placed against it (the tables
+                                            must carry :func:`with_near`'s columns); ``soma``: its
+                                            soma within ``within_um`` of the reference's, ``in`` xy
+                                            (across the retina, the default) or 3d; ``field``: its
+                                            soma inside the reference's field, or within
+                                            ``field_margin_um`` of it
+        sort         [{column, desc}]       default Score, then Annotations, highest first; with
+                                            near, Distance, nearest first
         limit        rows returned          default and most MAX_ROWS
     """
     margin = float(query.get("edge_margin_um", 2.0) or 0.0)
@@ -622,12 +663,23 @@ def run_query(tables: Sequence[pd.DataFrame], query: Mapping[str, Any]) -> Query
         raise QueryError("edge_margin_um: a distance of 0 or more")
     frames = [place(t, margin) for t in tables if t is not None and not t.empty]
     t = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["ID"])
+    for c in NEAR_COLUMNS:   # a table searched with no reference: its Near cell columns blank
+        if c.key not in t:
+            t[c.key] = None if c.kind == "bool" else np.nan
     types = query.get("types", [int(VikingStructureTypes.Cell)])
     if types:
         t = t[t["TypeID"].isin([int(x) for x in types])]
     total = len(t)
     per_volume_total = t.groupby("Volume").size().to_dict() if total else {}
+    near = query.get("near") or None
+    if near:
+        source, ref = str(near["source"]), int(near["id"])
+        t = t[(t["Source"] == source) & (t["ID"] != ref)]
+        total = len(t)
+        per_volume_total = t.groupby("Volume").size().to_dict() if total else {}
     mask = pd.Series(True, index=t.index)
+    if near:
+        mask &= _near_mask(t, near)
     if query.get("ids"):
         mask &= t["ID"].isin([int(x) for x in query["ids"]])
     mask &= _text_mask(t["Label"], query.get("label"), "Label")
@@ -668,7 +720,8 @@ def run_query(tables: Sequence[pd.DataFrame], query: Mapping[str, Any]) -> Query
             wanted = [bool(v) if column.kind == "bool" else str(v) for v in values]
             mask &= t[key].isin(wanted)
     found = t[mask]
-    sort = query.get("sort") or [{"column": "Score", "desc": True}, {"column": "Annotations", "desc": True}]
+    sort = query.get("sort") or ([{"column": "Distance_um", "desc": False}] if near else
+                                 [{"column": "Score", "desc": True}, {"column": "Annotations", "desc": True}])
     by, ascending = [], []
     for s in sort:
         _check_column(str(s.get("column")))
@@ -761,7 +814,8 @@ def rows_json(rows: pd.DataFrame, columns: Iterable[str] | None = None) -> list[
 
 #: The keys a query may have.
 QUERY_KEYS = frozenset({"types", "ids", "label", "notes", "annotator", "ranges", "percentiles", "choices",
-                        "edge_margin_um", "sort", "limit"})
+                        "edge_margin_um", "near", "sort", "limit"})
+NEAR_KEYS_ALLOWED = frozenset({"source", "id", "within_um", "in", "soma", "field", "field_margin_um"})
 
 
 def check_query(query: Mapping[str, Any]) -> None:
@@ -803,6 +857,42 @@ def check_query(query: Mapping[str, Any]) -> None:
     if margin is not None and (not isinstance(margin, (int, float)) or not math.isfinite(float(margin))
                                or float(margin) < 0):
         raise QueryError("edge_margin_um: a distance of 0 or more")
+    if query.get("near") is not None:
+        check_near(query["near"])
+
+
+def check_near(near: Any) -> None:
+    """Raise :class:`QueryError` for a ``near`` a query may not have."""
+    if not isinstance(near, Mapping):
+        raise QueryError("near: an object {source, id, within_um, in, soma, field, field_margin_um}")
+    unknown = set(near) - NEAR_KEYS_ALLOWED
+    if unknown:
+        raise QueryError(f"near: unknown field(s) {', '.join(sorted(unknown))}")
+    if not str(near.get("source") or "").strip():
+        raise QueryError("near: the reference cell's volume (an ID is numbered per volume)")
+    try:
+        if int(near.get("id") or 0) <= 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise QueryError("near: the reference cell's Structure ID, a whole number") from None
+    if near.get("in", "xy") not in ("xy", "3d"):
+        raise QueryError("near: in is xy (across the retina) or 3d")
+    for key in ("within_um", "field_margin_um"):
+        v = near.get(key)
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v))):
+            raise QueryError(f"near: {key} is a number of µm")
+    if near.get("within_um") is not None and float(near["within_um"]) < 0:
+        raise QueryError("near: within_um is 0 or more")
+
+
+def _near_mask(t: pd.DataFrame, near: Mapping[str, Any]) -> pd.Series:
+    mask = pd.Series(True, index=t.index)
+    if near.get("soma", True) and near.get("within_um") is not None:
+        mask &= pd.to_numeric(t["Distance_um"], errors="coerce") <= float(near["within_um"])
+    if near.get("field"):
+        gap = pd.to_numeric(t["FieldGap_um"], errors="coerce")
+        mask &= gap <= float(near.get("field_margin_um") or 0.0)
+    return mask
 
 
 # -- Measure exactly (2.184.0) -----------------------------------------------------------------
@@ -883,3 +973,143 @@ def measure_estimate(n: int, seconds_per_cell: tuple[float, float] = MEASURE_SEC
     w = max(1, int(workers))
     return (n * seconds_per_cell[0] / w, n * seconds_per_cell[1] / w)
 
+
+
+# -- Near cell (Advanced Find, 2.190.0) -----------------------------------------------------------
+
+
+def somata_of(survey: Survey) -> pd.DataFrame:
+    """Each structure's soma as :func:`survey_table` finds it (its widest annotation, at least
+    :data:`~sbfsem.analysis.completeness.MIN_SOMA_UM` across): ``ID``, the section's ``X``/``Y``
+    (pixels, the frame the section transforms map), the stored ``VolumeX``/``VolumeY`` (pixels),
+    ``Z`` (section) and ``Radius`` (pixels)."""
+    sx = float(survey.scale_nm[0]) / 1000.0
+    soma: dict[int, dict[str, Any]] = {}
+    for r in survey.wide:
+        pid = _int(r.get("ParentID"))
+        if pid is None or r.get("Radius") is None:
+            continue
+        if pid not in soma or float(r["Radius"]) > float(soma[pid]["Radius"]):
+            soma[pid] = r
+    rows = [{"ID": pid, "X": r.get("X"), "Y": r.get("Y"), "VolumeX": r.get("VolumeX"), "VolumeY": r.get("VolumeY"),
+             "Z": r.get("Z"), "Radius": float(r["Radius"])}
+            for pid, r in soma.items() if 2.0 * float(r["Radius"]) * sx >= MIN_SOMA_UM]
+    frame = pd.DataFrame(rows, columns=["ID", "X", "Y", "VolumeX", "VolumeY", "Z", "Radius"])
+    for key in ("X", "Y", "VolumeX", "VolumeY", "Z"):
+        frame[key] = pd.to_numeric(frame[key], errors="coerce")
+    return frame
+
+
+@dataclass
+class NearRef:
+    """What :func:`with_near` places the cells of one volume against.
+
+    ``somata``: ``ID``, ``X_um``, ``Y_um``, ``Z_um`` for every soma of the volume, in one frame;
+    ``field_xy``: the reference cell's field (the convex hull of its annotations in X/Y, µm, in
+    the same frame), or None; ``partners``: the volume's ``survey_partners`` rows."""
+
+    source: str
+    id: int
+    somata: pd.DataFrame
+    field_xy: np.ndarray | None = None
+    partners: Sequence[Mapping[str, Any]] = ()
+    #: The frame the positions are in, in words (the answer says it).
+    frame: str = ""
+
+
+def field_gap(points: np.ndarray, hull: np.ndarray) -> np.ndarray:
+    """Each point's distance to the edge of the convex polygon ``hull`` (its corners in order,
+    either way round), negative inside; NaN for a point with NaN or a hull of under 3 corners."""
+    pts = np.asarray(points, dtype=float).reshape(-1, 2)
+    poly = np.asarray(hull, dtype=float).reshape(-1, 2)
+    out = np.full(len(pts), np.nan)
+    if len(poly) < 3 or not len(pts):
+        return out
+    a = poly
+    b = np.roll(poly, -1, axis=0)
+    ab = b - a                                                  # edges (m, 2)
+    ap = pts[:, None, :] - a[None, :, :]                        # (n, m, 2)
+    length2 = np.maximum((ab ** 2).sum(axis=1), 1e-24)
+    t = np.clip((ap * ab[None]).sum(axis=2) / length2[None], 0.0, 1.0)
+    nearest = a[None] + t[..., None] * ab[None]
+    dist = np.sqrt(((pts[:, None, :] - nearest) ** 2).sum(axis=2)).min(axis=1)
+    cross = ab[None, :, 0] * ap[..., 1] - ab[None, :, 1] * ap[..., 0]   # (n, m)
+    area2 = float(np.sum(a[:, 0] * b[:, 1] - b[:, 0] * a[:, 1]))
+    sign = 1.0 if area2 >= 0 else -1.0                          # counterclockwise: inside is left of every edge
+    inside = np.all(sign * cross >= -1e-9, axis=1)
+    ok = np.isfinite(pts).all(axis=1)
+    out[ok] = np.where(inside[ok], -dist[ok], dist[ok])
+    return out
+
+
+def synapses_with(partners: Iterable[Mapping[str, Any]], ref: int) -> dict[int, dict[str, int]]:
+    """Per cell, the links between it and the cell ``ref``: ``FromRef`` (``ref``'s outputs onto
+    it), ``ToRef`` (its outputs onto ``ref``), ``GapWithRef`` and ``WithRef`` (every one, other
+    kinds of link included).  A glial contact is no synapse (2.163.0) and is left out."""
+    out: dict[int, dict[str, int]] = defaultdict(lambda: {"WithRef": 0, "FromRef": 0, "ToRef": 0, "GapWithRef": 0})
+    for r in partners:
+        a, b = _int(r.get("SourceParent")), _int(r.get("TargetParent"))
+        if a is None or b is None or a == b or ref not in (a, b):
+            continue
+        st, tt = side_of_type(r.get("SourceType")), side_of_type(r.get("TargetType"))
+        if "glial" in (st, tt):
+            continue
+        n = _int(r.get("n")) or 0
+        other = b if a == ref else a
+        row = out[other]
+        row["WithRef"] += n
+        if "gap" in (st, tt):
+            row["GapWithRef"] += n
+        elif a == ref and st == "output":
+            row["FromRef"] += n
+        elif b == ref and st == "output":
+            row["ToRef"] += n
+    return dict(out)
+
+
+def with_near(table: pd.DataFrame, ref: NearRef, *, in_3d: bool = False) -> pd.DataFrame:
+    """``table`` (one volume's) with every :data:`NEAR_COLUMNS` column filled against ``ref``.
+
+    Raises :class:`QueryError` when ``ref`` is not a structure of the table.  A cell without a
+    soma has no distance, no field gap and no rank; its synapses with the reference are counted.
+    """
+    t = table.copy()
+    ids = t["ID"].astype(int).to_numpy()
+    if ref.id not in set(ids.tolist()):
+        raise QueryError(f"c{ref.id} is not a structure of {ref.source}")
+    somata = ref.somata.set_index(ref.somata["ID"].astype(int))
+    xyz = np.full((len(ids), 3), np.nan)
+    have = np.isin(ids, somata.index.to_numpy())
+    if have.any():
+        xyz[have] = somata.loc[ids[have], ["X_um", "Y_um", "Z_um"]].to_numpy(dtype=float)
+    me = somata.loc[ref.id, ["X_um", "Y_um", "Z_um"]].to_numpy(dtype=float) if ref.id in somata.index \
+        else np.full(3, np.nan)
+    d = xyz - me
+    t["DistanceXY_um"] = np.round(np.hypot(d[:, 0], d[:, 1]), 3)
+    t["Distance3D_um"] = np.round(np.sqrt((d ** 2).sum(axis=1)), 3)
+    t["Distance_um"] = t["Distance3D_um"] if in_3d else t["DistanceXY_um"]
+    others = t["ID"].astype(int) != ref.id
+    rank = t["Distance_um"].where(others).rank(method="min")
+    t["NearRank"] = rank
+    if ref.field_xy is not None and len(ref.field_xy) >= 3:
+        gap = field_gap(xyz[:, :2], ref.field_xy)
+        t["FieldGap_um"] = np.round(gap, 3)
+        t["InField"] = [bool(g <= 0) if np.isfinite(g) else None for g in gap]
+    else:   # not asked: blank, not "no"
+        t["FieldGap_um"] = np.nan
+        t["InField"] = None
+    depth = pd.to_numeric(t["SomaIPLDepth_pct"], errors="coerce") if "SomaIPLDepth_pct" in t else pd.Series(np.nan, index=t.index)
+    mine = depth[t["ID"].astype(int) == ref.id]
+    t["DepthFromRef_pct"] = (depth - float(mine.iat[0])).round(2) if len(mine) and np.isfinite(mine.iat[0]) else np.nan
+    links = synapses_with(ref.partners, ref.id)
+    for key in ("WithRef", "FromRef", "ToRef", "GapWithRef"):
+        t[key] = [links.get(int(i), {}).get(key, 0) for i in ids]
+    return t
+
+
+def without_near(table: pd.DataFrame) -> pd.DataFrame:
+    """``table`` with the :data:`NEAR_COLUMNS` columns, blank: a volume searched with no reference."""
+    t = table.copy()
+    for c in NEAR_COLUMNS:
+        t[c.key] = None if c.kind == "bool" else np.nan
+    return t

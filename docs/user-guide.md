@@ -6141,7 +6141,9 @@ only (*exactly* leaves out a label that only contains it: "GAC Aii" without
 "GAC Aii?"). The search starts from the selected cell's own label and runs when
 you press **Run**; the server loads the cells for the mosaic alone, without
 adding them to the page, a few seconds a cell the first time and at once after.
-The loaded cells run at once when three or more are loaded. **Stop** stops a run.
+The loaded cells run at once when three or more are loaded. **Sent from Advanced Find**
+(since 2.190.0) is the cells [Advanced Find](#advanced-find)'s **Send to Mosaic** sent, kept per
+volume in this browser and run at once when they come. **Stop** stops a run.
 Every cell is drawn as the volume's defaults draw it (live registration and
 section correction), so the somata share one frame.
 
@@ -6241,6 +6243,147 @@ The thresholds are kept in this browser; **Check** (or Enter) runs again, and
 selects it in the 3D view (a synapse's is ringed where it is) and flies there.
 *Synapse check .csv* has every row, with positions in µm.
 
+## Advanced Find
+
+**Advanced Find** (since 2.190.0; Settings → Volume Query from 2.183.0) finds cells in one or more Viking volumes by how they were
+annotated, how complete they look, how active they are, where they lie, how large they are and
+what they connect to: every cell that is 95 % or more closed curves, say, or the cells that
+were started and then left. **Every field is optional**: with none filled in (**Clear**), a
+query lists every cell of the volumes chosen with every measure, so you can sort and filter the
+table, or take the whole of it as a file.
+The tab has two sides: **what to look for** on the left, in folds that say how many of their
+fields are set, and **what was found** on the right. In a narrow window the search sits above
+what it found.
+
+- *Start from…*: a quick search or one you saved; **Save as…**, **Delete** and **Clear** beside it.
+- *Search*: tick the volumes (webKnossos volumes are not offered: their cells have no Viking
+  annotations), **Cells only** or **Every type** (glia, vessels and the rest too), and **Search**
+  at the foot of the left side (or Enter in a box). **Stop** stops it. **Build again** asks Viking
+  for everything though it reports nothing changed.
+- *Near a cell* (since 2.190.0): a reference cell, by its volume and ID (or **Focused cell**, the
+  cell focused in the 3D render; **✕** takes it away). A search that names one looks only in that
+  cell's volume, since an ID is numbered per volume, and lists the nearest first.
+  - **Soma within … µm**, **across the retina** (X and Y, as seen from above) or **in 3-D** (the
+    sections' depth too): its soma that near the reference cell's soma. Blank: any distance, the
+    Distance column filled either way.
+  - **Soma inside its field, or within … µm**: its soma inside the reference cell's field (the
+    convex hull of its annotations seen from above), or that far outside it; a negative margin
+    asks for that far inside. Either, both or neither may be ticked; ticked, both must hold.
+  - A cell is placed by its **soma**: its widest annotation, when 5 µm across or more. A cell
+    without one (most of a volume: 6,244 of Inferior's 7,505 cells on 2026-12-17) has no distance
+    and is left out of a distance or a field; the line under the count says how many. Closest
+    approach, the distance between any two annotations, is to come.
+  - The somata are placed **as the 3D render draws them**: through the volume's current section
+    registration where its default is live (Nasal Monkey's stored positions are a median 58 µm
+    off it), at Viking's stored positions otherwise; the section correction, which Viking answers
+    one cell at a time, is not applied. The reference cell's field is drawn the same way.
+  - Its columns (group *Near cell*): **Distance** (as the search measures it), **Distance across
+    the retina**, **Distance in 3-D**, **Nearest** (1 for the nearest), **In its field** and **From
+    its field** (negative inside; blank unless the field was asked for), **Depth from it** (its
+    soma's IPL depth minus the reference cell's), and the **Synapses with it**, **From it** (the
+    reference cell's outputs onto it), **To it** and **Gap junctions with it** (a glial contact is no
+    synapse). Any of them can be a condition, so *Synapses with it* at least 1 finds its partners
+    near it.
+- *Quick* (under *Start from…*): ready-made searches, each run at once and left in the form to change: **≥ 95 %
+  closed curve**, **Looks finished** (a soma, one piece, score 80 or more), **Started, then
+  left** (score under 40, at least 20 annotations, no edit for a year), **Barely started**,
+  **Edited this month**, **Cut off at the edge**, **Whole, in the center**, **Large** and
+  **Small** (the widest and narrowest tenth of the volume's cells), **Soma in the INL**, **in
+  the GCL**, **in the IPL**, **Unlabeled, with a soma**, **Large, no synapses** and **Synapses,
+  no partners**.
+- *Saved*: **Save as…** keeps the whole form under a name in this browser
+  (`sbfsem:volume-queries`; the form as you last left it is `sbfsem:volume-query`), and
+  *Start from…* opens one again.
+- *Name and label*: **Label** contains, is exactly, contains any of a comma-separated list, matches a
+  regular expression, has any label or has none, each with **not**; spacing and case are
+  ignored but for a pattern. **Notes** likewise. **Annotator**: anyone who last wrote one of its
+  annotations, or made it. **IDs**: only these (in each volume chosen).
+- *Measures*: **+ Condition** adds a measure between two values (either may be left blank), or
+  between two **percentiles within its volume** (the top tenth by width is 90 to blank). Any
+  number or date column can be a condition.
+- *Where and what*: **Edge** (whole or cut off), **Region** (center, middle or periphery of the
+  volume), **Soma layer** (INL, IPL, GCL, or why there is none), **Soma** and **Verified**, and
+  the **Edge margin** that decides *cut off* (2 µm).
+- *Columns ▾* (over the table): which measures the table shows, by group; the files have every one.
+- The table shows the first 5,000 rows found; **Found N of M** counts them all, per volume.
+  Click a heading to sort (all the rows are sorted again on the server when not all are shown).
+- **Add to 3D render**: **+** on a row loads that cell of that volume. Tick rows (the box in the
+  heading ticks them all) and **Add N to 3D render** loads them; with none ticked it loads every row
+  shown. It asks first past 25 cells and takes at most 200 at once. **Load nearest N** (after a
+  Near a cell search) loads the N whose somata are nearest.
+- **Send to Mosaic**: the rows ticked (or every row shown), three or more of one volume and at most
+  500, become the cells of the Analyses tab's [Mosaic](#mosaic) card, under *Sent from Advanced
+  Find*; the tab opens on the card for a cell of that volume (one loaded, else the first sent,
+  loaded now).
+- **Download ▾**: **Cells .csv**, **Excel .xlsx** (Cells, By label and About sheets; About says
+  what was asked and, for Near a cell, where the somata were placed), **Averages by label .csv**,
+  **JSON** (the rows, the averages and the query) and **IDs .txt** (the IDs found, one a line,
+  under their volume's name). Each carries every row found, the volume beside every ID.
+- **Averages by label** lists, for the rows found, each label's count of
+  cells, the share with a soma and cut off, and the mean score, annotations, sections, closed
+  curve share, pieces, widest annotation, width, synapses, partners and days since an edit.
+
+**What each row measures**, from Viking's whole-volume groupings, with no cell loaded:
+
+| Group | Columns |
+|---|---|
+| Identity | volume, ID, label, type, notes, Verified |
+| Shape | annotations; discs, closed curves (Viking's CURVEPOLYGON), polygons, other shapes; closed curve %, outline % (closed curves and polygons), disc % |
+| Completeness | score; sections, first and last; pieces (annotations − links: fewer when the skeleton has loops); Terminal and Off Edge marks; soma (an annotation 5 µm across or more); the label's cell count and mean score; annotations as a share of the label's median |
+| Activity | created and its creator; last edit (the newest of its row, its annotations and its child structures, UTC) and days since; annotators, the top one and the list (Viking keeps each annotation's last writer only) |
+| Where | edge and region; the box's gap to the volume's edge in X/Y and in Z; center offset (0 at the center, 1 at the edge, by the soma or else the box's center); the soma's layer, IPL depth and position; the box |
+| Size | widest annotation (the soma's diameter when it has one), width, depth, box area, the radii summed |
+| Connectivity | synapses, inputs, outputs, gap junctions, glial contacts (no synapse), other child structures; partners, input partners, output partners |
+
+**The score** (0 to 100) is five parts of 20: a soma; one linked piece (20 ÷ pieces); and the
+cell's annotations, sections and end marks (Terminal or Off Edge), each against the upper
+quartile of its *peers*, at most the full part. Its peers are the cells of its label with a soma
+when there are three or more (spacing and case ignored), else every cell of its volume with a
+soma; *Compared with* says which. The formula is under the table, in *How the scores are worked out*. A label's median
+cell may itself be half done, so the upper quartile earns the full part.
+
+**Where the numbers come from, and their limits.** Positions in the table (the box, the edge
+gaps, Soma X, Y and Z) are Viking's stored ones (as Settings → Volume alignment's Bounds; *Near a
+cell* places the somata again, above), good to within the live registration's change; the
+volume's extent is a box around all its annotations, so a cell near a corner the imaging did
+not reach is not called cut off unless marked Off Edge. The soma's layer is measured in the
+IPL boundary markers' own frame, and only in the volumes that have markers (Inferior, Nasal,
+Temporal, RC1 and RC2; the others say *no markers*). The first query of a volume builds its
+table from Viking: 30 s to 100 s for RC1 or Inferior from a Mac on 2026-12-17, as Viking was
+busy. After that each query asks Viking whether anything changed (about a second) and, when it
+did, asks again only for the cells that changed (about 14 s for RC1).
+
+**Measure exactly** (since 2.184.0). The quick measures above say how much was drawn, not
+whether it was finished. Under the count of what was found, **Measure exactly** loads the cells
+found that are not measured yet (cells only), as the 3D render loads them (the volume's live
+registration and section correction), and adds a group of columns, **Measured exactly**:
+
+| Column | What it is |
+|---|---|
+| Exact score | the share of its tips marked Terminal or Off Edge (a tip is an annotation linked to only one other; the soma's are left out). A finished cell scores near 100 %. It sits beside the quick score, which stays for the cells not measured |
+| Tips, Tips Terminal, Tips Off Edge, Open tips | how its processes end; an open tip is one nobody has ended |
+| Cable length | its skeleton's length, every link center to center, µm |
+| Skeleton problems, Loops, Jumps, Hairpins, Spikes | what the cell panel's Skeleton check would list to fix in Viking |
+| Arbor IPL depth, Arbor spread | the median IPL depth of its annotations, the soma's left out, and their 25th to 75th percentile (volumes with IPL markers only) |
+| Field area | its convex hull seen from above, µm² |
+| Measured, Measured at | whether and when it was measured |
+
+- Before it starts, the line beside the button says how many cells it would load and about how
+  long it takes. It loads **at most 500 a run**, the first in the table's order, **two at a time**
+  (James's choices of 2026-12-17, gentle on Viking): measured on Inferior, a cell took 0.3 s to
+  1.9 s to load and up to 2 s to check, so 200 cells take about 2 to 7 minutes. Once the server
+  has timed ten cells, the estimate is its own. **Stop** stops it between cells; what was
+  measured is kept.
+- A measurement is kept on the server for everyone (until it restarts) while the cell is unchanged: a cell edited in
+  Viking since, or a change of the volume's registration or correction settings, shows blank
+  again and is measured again by the next run. Run it again to measure the cells left over the
+  500.
+- The first run that measures something shows the Exact score, Open tips, Cable length,
+  Skeleton problems, Arbor IPL depth and Field area columns; *Columns* has the rest. Any of them
+  can be a condition, a sort or a percentile like the quick measures, and *Where and what* has
+  **Measured** yes or no. A condition on a measured column finds only measured cells.
+- Cells that could not be measured are named, with the reason, on the line beside the button.
+
 ## Settings
 
 The last tab, set apart at the far end of the tab row. When the window is too narrow for
@@ -6250,7 +6393,7 @@ being shown, and 3D render, are never in it.
 
 Since 2.86.0 the tab is in sections that fold to their title and a line saying what is in
 them: **This server** at the top right (first, where the tab is narrow), **Your settings**
-and **This browser** beside it, **Volumes**, **Render speeds** (since 2.97.0), the **Correction log** and **Volume Query** (since 2.183.0) under them, and for a
+and **This browser** beside it, **Volumes**, **Render speeds** (since 2.97.0), the **Correction log** under them (**Volume Query**, there from 2.183.0, is the [Advanced Find](#advanced-find) tab since 2.190.0), and for a
 site admin **Volume alignment** (since 2.113.0) and **Activity** (since 2.94.0). For an admin (since 2.99.1) the page is two columns
 that stack on their own: This server with Activity under it on the right, at the same width,
 and every other section on the left, as wide as that leaves; Activity's tables, lines and
@@ -6293,7 +6436,6 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
 | Volume alignment | everyone · admin | where each volume is drawn for everyone (since 2.113.0); only a site admin sees it, and its view's cells are kept in this browser |
 | Render speeds | everyone | Fast, Recommended and Best for each kind of cell (since 2.97.0); a site admin may change them |
 | Correction log | everyone's cells | every cell loaded on the server, by anyone, in the volumes you may open; its ratio is yours |
-| Volume Query | your queries | every cell of the Viking volumes you may open, measured from what Viking holds (since 2.183.0); your form and saved queries are kept in this browser |
 | Activity | everyone · admin | everyone's requests and builds; only a site admin sees it |
 
 - **Your settings**
@@ -6581,105 +6723,6 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   A cell's own pulls are also listed in its panel's
   [Position shift](#position-shift-where-each-annotation-was-and-where-it-is-drawn) section,
   at this ratio.
-- **Volume Query** (since 2.183.0) finds cells in one or more Viking volumes by how they were
-  annotated, how complete they look, how active they are, where they lie, how large they are and
-  what they connect to: every cell that is 95 % or more closed curves, say, or the cells that
-  were started and then left. **Every field is optional**: with none filled in (**Clear**), a
-  query lists every cell of the volumes chosen with every measure, so you can sort and filter the
-  table, or take the whole of it as a file.
-  - *Search*: tick the volumes (webKnossos volumes are not offered: their cells have no Viking
-    annotations), **Cells only** or **Every type** (glia, vessels and the rest too), and **Run
-    query** (or Enter in a box). **Stop** stops it. **Build again** asks Viking for everything
-    though it reports nothing changed.
-  - *Quick*: ready-made queries, each run at once and left in the form to change: **≥ 95 %
-    closed curve**, **Looks finished** (a soma, one piece, score 80 or more), **Started, then
-    left** (score under 40, at least 20 annotations, no edit for a year), **Barely started**,
-    **Edited this month**, **Cut off at the edge**, **Whole, in the center**, **Large** and
-    **Small** (the widest and narrowest tenth of the volume's cells), **Soma in the INL**, **in
-    the GCL**, **in the IPL**, **Unlabeled, with a soma**, **Large, no synapses** and **Synapses,
-    no partners**.
-  - *Saved*: **Save as…** keeps the whole form under a name in this browser
-    (`sbfsem:volume-queries`; the form as you last left it is `sbfsem:volume-query`), and the
-    list opens one again.
-  - *Who*: **Label** contains, is exactly, contains any of a comma-separated list, matches a
-    regular expression, has any label or has none, each with **not**; spacing and case are
-    ignored but for a pattern. **Notes** likewise. **Annotator**: anyone who last wrote one of its
-    annotations, or made it. **IDs**: only these (in each volume chosen).
-  - *Measures*: **+ Condition** adds a measure between two values (either may be left blank), or
-    between two **percentiles within its volume** (the top tenth by width is 90 to blank). Any
-    number or date column can be a condition.
-  - *Where and what*: **Edge** (whole or cut off), **Region** (center, middle or periphery of the
-    volume), **Soma layer** (INL, IPL, GCL, or why there is none), **Soma** and **Verified**, and
-    the **Edge margin** that decides *cut off* (2 µm).
-  - *Columns*: which measures the table shows, by group; the files have every one.
-  - The table shows the first 5,000 rows found; **Found N of M** counts them all, per volume.
-    Click a heading to sort (all the rows are sorted again on the server when not all are shown).
-    **Load** on a row loads that cell of that volume into the 3D render. **Cells .csv**,
-    **Averages .csv** and **.xlsx** (Cells, By label and About sheets) carry every row found, the
-    volume beside every ID. **Averages by label** lists, for the rows found, each label's count of
-    cells, the share with a soma and cut off, and the mean score, annotations, sections, closed
-    curve share, pieces, widest annotation, width, synapses, partners and days since an edit.
-
-  **What each row measures**, from Viking's whole-volume groupings, with no cell loaded:
-
-  | Group | Columns |
-  |---|---|
-  | Identity | volume, ID, label, type, notes, Verified |
-  | Shape | annotations; discs, closed curves (Viking's CURVEPOLYGON), polygons, other shapes; closed curve %, outline % (closed curves and polygons), disc % |
-  | Completeness | score; sections, first and last; pieces (annotations − links: fewer when the skeleton has loops); Terminal and Off Edge marks; soma (an annotation 5 µm across or more); the label's cell count and mean score; annotations as a share of the label's median |
-  | Activity | created and its creator; last edit (the newest of its row, its annotations and its child structures, UTC) and days since; annotators, the top one and the list (Viking keeps each annotation's last writer only) |
-  | Where | edge and region; the box's gap to the volume's edge in X/Y and in Z; center offset (0 at the center, 1 at the edge, by the soma or else the box's center); the soma's layer, IPL depth and position; the box |
-  | Size | widest annotation (the soma's diameter when it has one), width, depth, box area, the radii summed |
-  | Connectivity | synapses, inputs, outputs, gap junctions, glial contacts (no synapse), other child structures; partners, input partners, output partners |
-
-  **The score** (0 to 100) is five parts of 20: a soma; one linked piece (20 ÷ pieces); and the
-  cell's annotations, sections and end marks (Terminal or Off Edge), each against the upper
-  quartile of its *peers*, at most the full part. Its peers are the cells of its label with a soma
-  when there are three or more (spacing and case ignored), else every cell of its volume with a
-  soma; *Compared with* says which. The formula is printed under the table. A label's median
-  cell may itself be half done, so the upper quartile earns the full part.
-
-  **Where the numbers come from, and their limits.** Positions are Viking's stored ones (as
-  Settings → Volume alignment's Bounds), good to within the live registration's change; the
-  volume's extent is a box around all its annotations, so a cell near a corner the imaging did
-  not reach is not called cut off unless marked Off Edge. The soma's layer is measured in the
-  IPL boundary markers' own frame, and only in the volumes that have markers (Inferior, Nasal,
-  Temporal, RC1 and RC2; the others say *no markers*). The first query of a volume builds its
-  table from Viking: 30 s to 100 s for RC1 or Inferior from a Mac on 2026-12-17, as Viking was
-  busy. After that each query asks Viking whether anything changed (about a second) and, when it
-  did, asks again only for the cells that changed (about 14 s for RC1).
-
-  **Measure exactly** (since 2.184.0). The quick measures above say how much was drawn, not
-  whether it was finished. Under the count of what was found, **Measure exactly** loads the cells
-  found that are not measured yet (cells only), as the 3D render loads them (the volume's live
-  registration and section correction), and adds a group of columns, **Measured exactly**:
-
-  | Column | What it is |
-  |---|---|
-  | Exact score | the share of its tips marked Terminal or Off Edge (a tip is an annotation linked to only one other; the soma's are left out). A finished cell scores near 100 %. It sits beside the quick score, which stays for the cells not measured |
-  | Tips, Tips Terminal, Tips Off Edge, Open tips | how its processes end; an open tip is one nobody has ended |
-  | Cable length | its skeleton's length, every link center to center, µm |
-  | Skeleton problems, Loops, Jumps, Hairpins, Spikes | what the cell panel's Skeleton check would list to fix in Viking |
-  | Arbor IPL depth, Arbor spread | the median IPL depth of its annotations, the soma's left out, and their 25th to 75th percentile (volumes with IPL markers only) |
-  | Field area | its convex hull seen from above, µm² |
-  | Measured, Measured at | whether and when it was measured |
-
-  - Before it starts, the line beside the button says how many cells it would load and about how
-    long it takes. It loads **at most 500 a run**, the first in the table's order, **two at a time**
-    (James's choices of 2026-12-17, gentle on Viking): measured on Inferior, a cell took 0.3 s to
-    1.9 s to load and up to 2 s to check, so 200 cells take about 2 to 7 minutes. Once the server
-    has timed ten cells, the estimate is its own. **Stop** stops it between cells; what was
-    measured is kept.
-  - A measurement is kept on the server for everyone (until it restarts) while the cell is unchanged: a cell edited in
-    Viking since, or a change of the volume's registration or correction settings, shows blank
-    again and is measured again by the next run. Run it again to measure the cells left over the
-    500.
-  - The first run that measures something shows the Exact score, Open tips, Cable length,
-    Skeleton problems, Arbor IPL depth and Field area columns; *Columns* has the rest. Any of them
-    can be a condition, a sort or a percentile like the quick measures, and *Where and what* has
-    **Measured** yes or no. A condition on a measured column finds only measured cells.
-  - Cells that could not be measured are named, with the reason, on the line beside the button.
-
 - **This server** (at the top right) is asked again every 5 s while the tab is shown and
   this section open, and not while it is folded, another tab is chosen or the browser tab
   is hidden; its first line says when it last answered and how long it took. To an admin (the server lists them in

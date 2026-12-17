@@ -1,5 +1,6 @@
-// Settings → Volume Query (volumequery.js, 2.183.0): the query a form makes (an empty form is an
-// open query), the quick queries, the saved queries, the cells' text and the table's sort.
+// Advanced Find (volumequery.js; Settings → Volume Query 2.183.0): the query a form makes (an empty form
+// is an open query), Near a cell (2.190.0), the quick queries, the saved queries, the cells' text, the
+// table's sort, and what Add to 3D render, Load nearest and Send to Mosaic take.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,6 +11,7 @@ const {
   FORM_KEY, SAVED_KEY, PRESETS, CHOICES, emptyForm, applyPreset, parseIds, queryFromForm, filledCount, cleanForm,
   readSaved, saveNamed, deleteNamed, cellText, sortRows, foundText, builtText, defaultColumns,
   measureText, durationText, withMeasuredColumns, MEASURED_SHOWN,
+  emptyNear, nearFromForm, withNearColumns, NEAR_SHOWN, nearText, rowCells, nearestRows, mosaicPick, groupCount, FILES,
 } = await import(pathToFileURL(path.join(jsDir, 'volumequery.js')).href);
 
 let failed = 0;
@@ -195,6 +197,82 @@ test('what was found and where the tables came from, in words', () => {
       ['Volume', 'ID', 'Score', ...MEASURED_SHOWN, 'Label']);
     assert.deepEqual(withMeasuredColumns(['ID', 'TipsOpen']), ['ID', 'TipsOpen'], 'a choice already made stays');
     assert.deepEqual(CHOICES.Measured, [true, false]);
+  });
+}
+
+{
+  const nearForm = (near) => ({ ...emptyForm(['RC1']), near: { ...emptyNear(), ...near } });
+
+  test('Near a cell: nothing without a cell and its volume; an ID typed as c1178', () => {
+    assert.equal(nearFromForm(emptyForm(['RC1'])), null);
+    assert.equal(nearFromForm(nearForm({ source: 'Inferior', id: '' })), null);
+    assert.equal(nearFromForm(nearForm({ source: '', id: '1178' })), null);
+    assert.deepEqual(nearFromForm(nearForm({ source: 'Inferior', id: 'c1178' })),
+      { source: 'Inferior', id: 1178, in: 'xy', soma: true, field: false });
+    assert.deepEqual(nearFromForm(nearForm({ source: 'Inferior', id: '1178', within_um: '60', in: '3d', field: true,
+      field_margin_um: '-2' })),
+    { source: 'Inferior', id: 1178, in: '3d', soma: true, field: true, within_um: 60, field_margin_um: -2 });
+    assert.deepEqual(nearFromForm(nearForm({ source: 'Inferior', id: '1178', soma: false, within_um: '60' })),
+      { source: 'Inferior', id: 1178, in: 'xy', soma: false, field: false }, 'a distance only with the soma ticked');
+  });
+
+  test('a Near a cell query sorts nearest first unless another order was chosen', () => {
+    const q = queryFromForm(nearForm({ source: 'Inferior', id: '1178', within_um: '60' }), COLUMNS);
+    assert.deepEqual(q.near, { source: 'Inferior', id: 1178, in: 'xy', soma: true, field: false, within_um: 60 });
+    assert.deepEqual(q.sort, [{ column: 'Distance_um', desc: false }]);
+    const mine = { ...nearForm({ source: 'Inferior', id: '1178' }), sort: [{ column: 'Annotations', desc: true }] };
+    assert.deepEqual(queryFromForm(mine, COLUMNS).sort, [{ column: 'Annotations', desc: true }]);
+    assert.equal(filledCount(nearForm({ source: 'Inferior', id: '1178' }), COLUMNS), 1);
+    assert.equal(groupCount(nearForm({ source: 'Inferior', id: '1178' }), 'near', COLUMNS), '1 set');
+    assert.equal(groupCount(emptyForm(['RC1']), 'near', COLUMNS), '');
+    assert.equal(groupCount({ ...emptyForm(['RC1']), ids: '5', annotator: 'ann' }, 'who', COLUMNS), '2 set');
+  });
+
+  test('a form kept before Near a cell reads back with it empty, and a quick query keeps it', () => {
+    const old = cleanForm({ sources: ['RC1'], label: { mode: 'contains', text: 'x' } });
+    assert.deepEqual(old.near, emptyNear());
+    const kept = applyPreset(nearForm({ source: 'Inferior', id: '1178' }), PRESETS[0]);
+    assert.equal(kept.near.id, '1178');
+  });
+
+  test('the Near cell columns come into view after the label, once', () => {
+    assert.deepEqual(withNearColumns(['Volume', 'ID', 'Label', 'Score']), ['Volume', 'ID', 'Label', ...NEAR_SHOWN, 'Score']);
+    assert.deepEqual(withNearColumns(['Volume', 'ID']), ['Volume', 'ID', ...NEAR_SHOWN]);
+    assert.deepEqual(withNearColumns(['ID', 'WithRef']), ['ID', 'WithRef']);
+  });
+
+  const answer = {
+    keys: ['Volume', 'Source', 'ID', 'Distance_um'],
+    rows: [['Inferior Monkey', 'Inferior', 5, 12.5], ['Inferior Monkey', 'Inferior', 6, null],
+      ['Inferior Monkey', 'Inferior', 7, 3.25], ['Inferior Monkey', 'Inferior', 8, 7]],
+    volumes: [{ volume: 'Inferior Monkey', near: { id: 1178, frame: 'at Viking\'s stored positions', has_soma: true,
+      no_soma: 6244 } }],
+  };
+
+  test('what a Near a cell search placed and left out, in words', () => {
+    assert.equal(nearText(answer), 'Placed against c1178 of Inferior Monkey; somata placed at Viking\'s stored positions. '
+      + '6,244 cells of Inferior Monkey have no soma (no annotation 5 µm across) and cannot be placed by it yet.');
+    assert.equal(nearText({ volumes: [{ volume: 'RC1' }] }), '');
+  });
+
+  test('the nearest rows, nearest first, none without a distance', () => {
+    assert.deepEqual(rowCells(answer, nearestRows(answer, 2)).map((c) => c.id), [7, 8]);
+    assert.deepEqual(rowCells(answer, nearestRows(answer, 10)).map((c) => c.id), [7, 8, 5]);
+    assert.deepEqual(nearestRows({ keys: ['ID'], rows: [[1]] }, 3), []);
+    assert.deepEqual(rowCells(answer)[0], { source: 'Inferior', id: 5, volume: 'Inferior Monkey' });
+  });
+
+  test('Send to Mosaic takes three cells or more of one volume, at most its limit', () => {
+    const cells = (source, ids) => ids.map((id) => ({ source, id }));
+    assert.deepEqual(mosaicPick(cells('RC1', [3, 4, 5, 4])), { source: 'RC1', ids: [3, 4, 5] });
+    assert.match(mosaicPick(cells('RC1', [3, 4])).error, /at least three/);
+    assert.match(mosaicPick([...cells('RC1', [3, 4]), ...cells('RC2', [5])]).error, /one volume/);
+    assert.match(mosaicPick(cells('RC1', [1, 2, 3, 4]), 3).error, /at most 3/);
+    assert.match(mosaicPick([]).error, /run a search/);
+  });
+
+  test('the files offered: CSV, Excel, averages, JSON and IDs', () => {
+    assert.deepEqual(FILES.map(([name]) => name), ['cells.csv', 'xlsx', 'labels.csv', 'json', 'ids.txt']);
   });
 }
 

@@ -102,7 +102,8 @@ import { fillNetworkNumbersCard, fillReciprocalCard } from './connections.js';
 import { fillTypeConnectivityCard } from './typeconnectivity.js';
 import { fillCouplingCard } from './coupling.js';
 import { fillMotifsCard } from './motifs.js';
-import { fillMosaicCard } from './mosaic.js';
+import { fillMosaicCard, sendToMosaic } from './mosaic.js';
+import { VolumeQueryPanel } from './volumequery.js';
 import { fillCompletenessCard, fillSynapseCheckCard, snapshotCells } from './completeness.js';
 import { ANALYSES, fillAnalysesHead, groupHeadings, indexEntries } from './analysesindex.js';
 import {
@@ -303,6 +304,7 @@ let moves;        // manual moves of annotations (movecontrol.js)
 let network;
 let connectivity;
 let settings;     // the Settings tab's debug tools (settings.js)
+let advancedFind; // the Advanced Find tab (volumequery.js, 2.190.0)
 let tabStrip = null;   // the tab row on one line, the rest in its » menu (tabstrip.js)
 let statusBar = null;  // the status line at the top of the view (statusbar.js)
 // The size tier (layout.js), on <html> as data-density before any panel is made, so the
@@ -1112,6 +1114,7 @@ async function boot() {
     // new Flip Z on the volume in view where this browser has not set it by hand.
     onVolumesChange: async (source, keys) => {
       state.volumes = await api.volumes();
+      advancedFind?.refresh();
       refreshVolumeNotes();
       if (source === state.source && keys.includes('flip_z')) applyVolumeDisplay(source, ['flip_z']);
       if (keys.includes('placement')) applyPlacements();
@@ -1132,6 +1135,15 @@ async function boot() {
   });
   // A Settings section in a window of its own before this tab reloaded goes back into it now.
   if (panelWindows.awaits('settings-')) settings.prepare().catch(() => {});
+  // Advanced Find (2.190.0; Settings → Volume Query from 2.183.0): every cell of the volumes chosen,
+  // found by any of its measures or by how near it lies to a cell named.
+  advancedFind = new VolumeQueryPanel({
+    api, volumes: () => state.volumes || [], storage: globalThis.localStorage ?? null,
+    load: (cells) => { activateView('render'); return loadCells(cells.map(({ source, id }) => ({ source, id: Number(id) }))); },
+    focused: () => { const r = selectedRecord(); return r ? { source: r.source, id: r.id } : null; },
+    sendToMosaic: (source, ids, note) => sendCellsToMosaic(source, ids, note),
+  });
+  $('advanced-find').replaceChildren(...advancedFind.build());
 
   // The person's named renders and saved Looks, kept on the server under their sign-in
   // (2.119.0): this browser's copy is brought in step while the page starts, and again when
@@ -1149,6 +1161,7 @@ async function boot() {
   try {
     const volumes = await api.volumes();
     state.volumes = volumes;
+    advancedFind?.refresh();
     const select = $('volume');
     // Label is the display name; the value stays the wire identifier, which
     // is what every API path and cache key uses.
@@ -10667,6 +10680,7 @@ function activateView(view, { cell = null } = {}) {
     drawStratification({ cell });
   }
   if (view === 'table' && tableSignature() !== tableFor) drawTable();
+  if (view === 'advfind') advancedFind?.refresh();
   if (view === 'settings') settings?.show();
   else settings?.hide();
 }
@@ -12172,6 +12186,28 @@ async function renderAnalyses() {
       await fillMosaicCard(mosaicCard, record, { api, volumeName, loadedCells, pick: pickStructure });
     }
   }
+}
+
+/**
+ * Advanced Find's Send to Mosaic (2.190.0): the cells become the Mosaic card's for their volume, and
+ * the Analyses tab opens on that card for a cell of the volume: the focused cell when it is of that
+ * volume, else another loaded one, else the first cell sent, loaded now.
+ */
+async function sendCellsToMosaic(source, ids, note) {
+  sendToMosaic(globalThis.localStorage ?? null, source, ids, note);
+  const of = (r) => r && r.source === source;
+  let record = of(selectedRecord()) ? selectedRecord() : [...state.neurons.values()].find(of);
+  if (!record) {
+    activateView('render');
+    await loadCells([{ source, id: Number(ids[0]) }]);
+    record = state.neurons.get(keyOf(source, Number(ids[0])));
+    if (!record) return;
+  }
+  selectNeuron(record.key);
+  activateView('stats');
+  // The card is made again with the cells sent, and the tab brought to it.
+  renderAnalyses();
+  goToAnalysis('an-mosaic');
 }
 
 /**

@@ -11700,88 +11700,94 @@ def copykeys(c: Chrome, r: Report, ctx):
 
 
 def volumequery(c: Chrome, r: Report, ctx):
-    """Settings → Volume Query (2.183.0): an open query lists every cell of the volume, a 95 % closed-curve
-    query and a label filter narrow it, the files are offered, and Load on a row (a real click) loads that
-    cell of that volume into the 3D render.  The volume's table is built from Viking (30 s to 100 s for
-    Inferior from the Mac, 2026-12-17), so the first query waits up to five minutes."""
-    r.start('volumequery: Settings → Volume Query, open, 95 % closed curve, a label, Measure exactly, Load')
+    """Advanced Find (2.190.0; Settings → Volume Query from 2.183.0): its own tab, an open search lists every
+    cell of the volume, a 95 % closed-curve condition and a label filter narrow it, Measure exactly measures
+    three cells, Near a cell finds the cells whose somata lie near c1178 (Inferior) nearest first and inside
+    its field, the Download menu offers its files, a real click on + loads a cell into the 3D render, and Send
+    to Mosaic hands the rows ticked to the Analyses tab's Mosaic card.  The volume's table is built from Viking
+    (30 s to 130 s for Inferior from the Mac, 2026-12-17), so the first search waits up to five minutes."""
+    r.start('volumequery: Advanced Find, open, 95 % closed curve, a label, Measure exactly, Near a cell, +, Mosaic')
     c.emulate('mac', 1440, 900)
     boot(c, ctx.url)
     _dismiss_offer(c)
-    js(c, "document.querySelector('[data-view=settings]').click()")
-    ready = c.wait_for("!!document.querySelector('#settings-query .vq-run')"
-                       " && document.querySelectorAll('#settings-query .vq-cond-column, #settings-query .vq-add').length > 0", 20)
-    r.check('Settings has a Volume Query section with its form', ready)
+    AF = '#view-advfind'
+    js(c, "document.querySelector('.tab[data-view=advfind]').click()")
+    ready = c.wait_for(f"!!document.querySelector('{AF}.active .vq-run')"
+                       f" && document.querySelectorAll('{AF} .vq-add').length > 0"
+                       f" && !document.querySelector('{AF} .vq-add').disabled", 20)
+    r.check('the Advanced Find tab shows its search', ready)
     if not ready:
         return
-    js(c, """(() => { const s = document.getElementById('settings-query');
-        if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
-    c.settle(2)
-    r.check('its drawer opens', js(c, "document.getElementById('settings-query').classList.contains('open')") is True)
+    r.check('Settings has no Volume Query section any more',
+            js(c, "!document.getElementById('settings-query')") is True)
     src = json.dumps(ctx.source)
-    chips = js(c, """(() => { const boxes = [...document.querySelectorAll('#settings-query .vq-volumes input')];
+    chips = js(c, """(() => { const boxes = [...document.querySelectorAll('#view-advfind .vq-volumes input')];
         for (const b of boxes) if (b.checked !== (b.value === %s)) b.click();
         return { offered: boxes.map((b) => b.value), chosen: boxes.filter((b) => b.checked).map((b) => b.value) }; })()""" % src)
     r.check(f'the Viking volumes are offered, only {ctx.source} chosen', chips['chosen'] == [ctx.source]
             and 'RC1' in chips['offered'], chips)
-    js(c, "document.querySelector('#settings-query .vq-clear').click()")
-    filled = js(c, "document.querySelector('#settings-query .vq-filled').textContent")
-    r.check('Clear leaves an open query', filled == 'open query', filled)
+    js(c, f"document.querySelector('{AF} .vq-clear').click()")
+    filled = js(c, f"document.querySelector('{AF} .vq-filled').textContent")
+    r.check('Clear leaves an open search', filled == 'open search', filled)
 
     def run(seconds: float = 300) -> dict:
-        js(c, "window.__vqBefore = document.querySelector('#settings-query .vq-found').textContent;"
-              "document.querySelector('#settings-query .vq-run').click()")
-        done = c.wait_for("!document.querySelector('#settings-query .vq-run').disabled"
-                          " && document.querySelector('#settings-query .vq-status').textContent === ''"
-                          " && document.querySelector('#settings-query .vq-found').textContent !== ''", seconds)
-        out = js(c, r"""(() => { const q = document.getElementById('settings-query');
+        js(c, f"document.querySelector('{AF} .vq-run').click()")
+        done = c.wait_for(f"!document.querySelector('{AF} .vq-run').disabled"
+                          f" && document.querySelector('{AF} .vq-status').textContent === ''"
+                          f" && document.querySelector('{AF} .vq-found').textContent !== ''", seconds)
+        out = js(c, r"""(() => { const q = document.getElementById('view-advfind');
             const heads = [...q.querySelectorAll('.vq-cells thead th')].map((h) => h.dataset.key || '');
             const rows = [...q.querySelectorAll('.vq-cells tbody tr')];
             const col = (k) => rows.map((tr) => tr.children[heads.indexOf(k)]?.textContent ?? null);
             const m = q.querySelector('.vq-found').textContent.match(/Found ([\d,]+) of ([\d,]+)/);
             return { found: q.querySelector('.vq-found').textContent, status: q.querySelector('.vq-status').textContent,
               matched: m ? Number(m[1].replace(/,/g, '')) : -1, total: m ? Number(m[2].replace(/,/g, '')) : -1,
-              rows: rows.length, heads, labels: col('Label'), closed: col('ClosedCurve_pct'),
-              files: !q.querySelector('.vq-files').hidden, built: q.querySelector('.vq-built').textContent }; })()""")
+              rows: rows.length, heads, labels: col('Label'), closed: col('ClosedCurve_pct'), ids: rows.map((tr) => tr.dataset.id),
+              distance: col('Distance_um'), infield: col('InField'), near: q.querySelector('.af-near-note').textContent,
+              files: !q.querySelector('.af-actions').hidden, built: q.querySelector('.vq-built').textContent }; })()""")
         out['done'] = done
         return out
 
     started = time.time()
     everything = run()
-    r.check(f'an open query lists every cell of the volume ({everything.get("matched")}, '
+    r.check(f'an open search lists every cell of the volume ({everything.get("matched")}, '
             f'{time.time() - started:.0f} s)', everything['done'] and everything['matched'] > 100
             and everything['matched'] == everything['total'] and everything['rows'] > 100 and everything['files'],
             {k: everything[k] for k in ('found', 'status', 'rows', 'built', 'done')})
-    js(c, """(() => { const q = document.getElementById('settings-query');
+    js(c, """(() => { const q = document.getElementById('view-advfind');
+        q.querySelector('.af-measures').open = true;
         q.querySelector('.vq-add').click();
         const row = [...q.querySelectorAll('.vq-condition')].pop();
         const col = row.querySelector('.vq-cond-column'); col.value = 'ClosedCurve_pct';
         col.dispatchEvent(new Event('change'));
         const fresh = [...q.querySelectorAll('.vq-condition')].pop();
         const min = fresh.querySelector('.vq-cond-min'); min.value = '95'; min.dispatchEvent(new Event('input')); })()""")
+    count = js(c, f"document.querySelector('{AF} .af-measures .af-count').textContent")
+    r.check('the Measures fold says one condition is set', count == '1 set', count)
     closed = run(120)
     values = [float(v) for v in closed['closed'] if v not in (None, '')] if 'ClosedCurve_pct' in closed['heads'] else []
     r.check(f'≥ 95 % closed curve: fewer cells ({closed["matched"]}), each 95 % or more',
             closed['done'] and 0 < closed['matched'] < everything['matched'] and values and min(values) >= 95,
             {k: closed[k] for k in ('found', 'status', 'rows')} | {'least': min(values) if values else None})
-    js(c, """(() => { const q = document.getElementById('settings-query');
+    js(c, """(() => { const q = document.getElementById('view-advfind');
         q.querySelector('.vq-remove').click();
+        q.querySelector('.af-who').open = true;
         const label = q.querySelector('.vq-label'); label.value = 'cone'; label.dispatchEvent(new Event('input')); })()""")
     labeled = run(120)
     r.check(f'a label filter: only labels with "cone" ({labeled["matched"]})',
             labeled['done'] and 0 < labeled['matched'] < everything['matched']
             and all('cone' in (x or '').lower() for x in labeled['labels']),
             {k: labeled[k] for k in ('found', 'rows')} | {'labels': sorted(set(labeled['labels']))[:8]})
-    summary = js(c, "document.querySelector('#settings-query .vq-summary summary').textContent")
+    summary = js(c, f"document.querySelector('{AF} .vq-summary summary').textContent")
     r.check('the averages by label are listed', summary.startswith('Averages by label (') and not summary.endswith('(0)'),
             summary)
 
     # Measure exactly (2.184.0): three cells of known shape, so the run is seconds, not minutes.
-    js(c, """(() => { const q = document.getElementById('settings-query');
+    js(c, """(() => { const q = document.getElementById('view-advfind');
         const label = q.querySelector('.vq-label'); label.value = ''; label.dispatchEvent(new Event('input'));
         const ids = q.querySelector('.vq-ids'); ids.value = '943, 1178, 4983'; ids.dispatchEvent(new Event('input')); })()""")
     three = run(120)
-    note = js(c, """(() => { const q = document.getElementById('settings-query');
+    note = js(c, """(() => { const q = document.getElementById('view-advfind');
         return { note: q.querySelector('.vq-measure-note').textContent, row: !q.querySelector('.vq-measure').hidden,
           button: !q.querySelector('.vq-measure-run').hidden }; })()""")
     fresh = note['note'].startswith('3 cells found not measured yet')
@@ -11789,16 +11795,16 @@ def volumequery(c: Chrome, r: Report, ctx):
             three['done'] and three['matched'] == 3 and note['row']
             and (fresh and note['button'] or note['note'].startswith('Every cell found is measured')), note)
     if fresh:
-        js(c, "document.querySelector('#settings-query .vq-measure-run').scrollIntoView({ block: 'center' })")
+        js(c, f"document.querySelector('{AF} .vq-measure-run').scrollIntoView({{ block: 'center' }})")
         c.settle(2)
-        at = c.center('#settings-query .vq-measure-run')
+        at = c.center(f'{AF} .vq-measure-run')
         c.click(at[0], at[1])
-        c.wait_for("document.querySelector('#settings-query .vq-measure-note').textContent.startsWith('Measured')"
-                   " && !document.querySelector('#settings-query .vq-run').disabled", 300)
+        c.wait_for(f"document.querySelector('{AF} .vq-measure-note').textContent.startsWith('Measured')"
+                   f" && !document.querySelector('{AF} .vq-run').disabled", 300)
     else:   # measured by an earlier run against this server: show the column by hand
-        js(c, """(() => { const box = document.querySelector('#settings-query .vq-columns input[data-column="ExactScore_pct"]');
+        js(c, """(() => { const box = document.querySelector('#view-advfind .vq-columns input[data-column="ExactScore_pct"]');
             if (!box.checked) box.click(); })()""")
-    measured = js(c, r"""(() => { const q = document.getElementById('settings-query');
+    measured = js(c, r"""(() => { const q = document.getElementById('view-advfind');
         const heads = [...q.querySelectorAll('.vq-cells thead th')].map((h) => h.dataset.key || '');
         const rows = [...q.querySelectorAll('.vq-cells tbody tr')];
         const at = heads.indexOf('ExactScore_pct');
@@ -11813,12 +11819,40 @@ def volumequery(c: Chrome, r: Report, ctx):
             and (not fresh or measured['note'].startswith('Measured 3 of 3')),
             measured | {'fresh': fresh})
 
-    first = js(c, """(() => { const tr = document.querySelector('#settings-query .vq-cells tbody tr');
+    # Near a cell (2.190.0): c1178's neighbors by soma, then inside its field too.
+    ref = 1178 if ctx.source == 'NeitzInferiorMonkey' else ctx.cell
+    js(c, """(() => { const q = document.getElementById('view-advfind');
+        const ids = q.querySelector('.vq-ids'); ids.value = ''; ids.dispatchEvent(new Event('input'));
+        q.querySelector('.af-near').open = true;
+        const v = q.querySelector('.af-near-volume'); v.value = %s; v.dispatchEvent(new Event('change'));
+        const id = q.querySelector('.af-near-id'); id.value = 'c%d'; id.dispatchEvent(new Event('input'));
+        const w = q.querySelector('.af-near-within'); w.value = '60'; w.dispatchEvent(new Event('input'));
+        const f = q.querySelector('.af-near-field'); if (f.checked) f.click(); })()""" % (src, ref))
+    words = js(c, f"document.querySelector('{AF} .af-volume-note').textContent")
+    r.check('Near a cell says it searches the reference cell\'s volume only', 'only' in words and 'per volume' in words, words)
+    near = run(300)
+    dist = [float(v) for v in near['distance'] if v not in (None, '')]
+    r.check(f'Near c{ref}: somata within 60 µm, nearest first, the reference left out ({near["matched"]})',
+            near['done'] and 0 < near['matched'] < everything['matched'] and 'Distance_um' in near['heads']
+            and dist == sorted(dist) and dist and max(dist) <= 60 and str(ref) not in near['ids']
+            and near['near'].startswith(f'Placed against c{ref}'),
+            {k: near[k] for k in ('found', 'status', 'rows', 'near')} | {'first': dist[:3]})
+    js(c, f"document.querySelector('{AF} .af-near-field').click()")
+    inside = run(300)
+    r.check(f'… and inside its field: fewer or as many, each "yes" ({inside["matched"]})',
+            inside['done'] and 0 < inside['matched'] <= near['matched'] and set(inside['infield']) == {'yes'},
+            {k: inside[k] for k in ('found', 'status', 'rows')})
+    menu = js(c, """(() => { const m = document.querySelector('#view-advfind .af-download'); m.open = true;
+        const items = [...m.querySelectorAll('[data-file]')].map((b) => b.dataset.file); m.open = false; return items; })()""")
+    r.check('Download offers .csv, .xlsx, the averages, JSON and the IDs', menu == ['cells.csv', 'xlsx', 'labels.csv', 'json',
+                                                                              'ids.txt'], menu)
+
+    first = js(c, """(() => { const tr = document.querySelector('#view-advfind .vq-cells tbody tr');
         tr.querySelector('.vq-load').dataset.vqcheck = '1'; tr.scrollIntoView({ block: 'center' });
         return { source: tr.dataset.source, id: Number(tr.dataset.id) }; })()""")
     c.settle(2)
-    at = c.center('#settings-query .vq-load[data-vqcheck]')
-    r.check('a row has a Load button on the page', bool(at), at)
+    at = c.center(f'{AF} .vq-load[data-vqcheck]')
+    r.check('a row has a + button on the page', bool(at), at)
     if not at:
         return
     under = js(c, f"""(() => {{ const n = document.elementFromPoint({at[0]}, {at[1]});
@@ -11827,8 +11861,31 @@ def volumequery(c: Chrome, r: Report, ctx):
     key = json.dumps(f"{first['source']}/{first['id']}")
     loaded = c.wait_for(f"{STATE}.neurons.has({key})", 90)
     shown = js(c, "document.getElementById('view-render').classList.contains('active')")
-    r.check(f'Load (a real click) loads c{first["id"]} of {first["source"]} and shows the 3D render',
+    r.check(f'+ (a real click) loads c{first["id"]} of {first["source"]} and shows the 3D render',
             loaded and shown is True, [first, loaded, shown, under, at])
+
+    # Send to Mosaic: the first three rows ticked go to the Mosaic card, which opens on them.
+    js(c, "document.querySelector('.tab[data-view=advfind]').click()")
+    c.settle(2)
+    picked = js(c, """(() => { const boxes = [...document.querySelectorAll('#view-advfind .af-pick')].slice(0, 3);
+        boxes.forEach((b) => b.click());
+        return { ids: boxes.map((b) => Number(b.closest('tr').dataset.id)),
+          add: document.querySelector('#view-advfind .af-add').textContent }; })()""")
+    r.check('three rows ticked: Add says how many', picked['add'] == 'Add 3 to 3D render', picked)
+    js(c, f"document.querySelector('{AF} .af-mosaic').click()")
+    sent = c.wait_for("document.getElementById('view-stats').classList.contains('active')"
+                      " && document.querySelector('#analysis-cards [data-card=\"an-mosaic\"] select')?.value === 'sent'", 120)
+    card = js(c, """(() => { const card = document.querySelector('#analysis-cards [data-card="an-mosaic"]');
+        const kept = JSON.parse(localStorage.getItem('sbfsem:mosaic') || '{}');
+        return { from: card?.querySelector('select')?.value, sent: kept.sent?.[%s]?.ids || [],
+          options: [...(card?.querySelector('select')?.options || [])].map((o) => o.textContent) }; })()""" % src)
+    r.check('Send to Mosaic opens the Analyses tab on the Mosaic card with the three cells sent',
+            sent and card['sent'] == picked['ids'] and 'Sent from Advanced Find (3)' in card['options'],
+            card | {'picked': picked['ids']})
+    ran = c.wait_for("!!document.querySelector('#analysis-cards [data-card=\"an-mosaic\"] .mosaic-summary')", 180)
+    said = js(c, """document.querySelector('#analysis-cards [data-card="an-mosaic"] .mosaic-results')?.textContent
+        .slice(0, 200)""")
+    r.check('… and the mosaic of the three is measured (each soma a corner of the window)', ran, said)
 
 
 # -- Display & context and Render settings in the left column (2.187.0) -------------------

@@ -1485,6 +1485,11 @@ def test_a_volume_query_is_refused_for_a_volume_not_granted(signed_in, monkeypat
                     continue
                 assert response.status_code == 403, f"{where} -> {response.status_code}"
                 assert "no access to" in response.json()["detail"], where
+    # Advanced Find's Near cell (2.190.0) searches the reference cell's volume: one not granted is
+    # a 403 though every source named is granted.
+    response = _post_body(client, "/api/volume-query-job",
+                          {"sources": ["RC1"], "query": {"near": {"source": "RC2", "id": 1}}}, "application/json")
+    assert response.status_code == 403 and "no access to" in response.json()["detail"]
     assert started == []
     with pytest.raises(ValueError, match="stop"):
         _post_body(client, "/api/volume-query-job", {"sources": ["RC1"], "query": {}}, "application/json")

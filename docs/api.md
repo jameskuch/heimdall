@@ -941,7 +941,7 @@ library is `sbfsem.network.motifs` (`motifs`, `motif_tables`,
 | POST | `/api/volume-query-job` |
 | GET | `/api/volume-query-files/{job_id}/{name}` |
 
-2.183.0 (Settings → Volume Query): every top-level structure of one or more Viking
+2.183.0 (Settings → Volume Query; the Advanced Find tab since 2.190.0): every top-level structure of one or more Viking
 volumes as a row of measures, and the rows a query finds
 (`sbfsem.analysis.volume_query`). `columns` lists every column (`key`, `label`,
 `kind`: `num`, `int`, `text`, `date`, `bool` or `cat`, `group`, `unit`, `help`,
@@ -974,6 +974,26 @@ Each is kept on the server while the cell's last edit and annotation count and t
 registration and correction settings hold; every query adds the measured columns of the cells
 measured (blank for the rest).
 
+`near` (2.190.0, Advanced Find's *Near a cell*) is `{"source", "id", "within_um", "in",
+"soma", "field", "field_margin_um"}`: the cells near a reference cell of one volume. A query
+with `near` searches that volume only, whatever `sources` names (so a volume the signed-in
+user may not open is a 403 there too), leaves the reference out and sorts by `Distance_um`
+unless `sort` says otherwise. Each cell is placed by its soma, its widest annotation when 5 µm
+across or more (`volume_query.somata_of`), through the volume's current registration when its
+default is live (`SbfsemService._volume_place_somata`; no section correction), else at the
+stored `VolumeX`/`VolumeY`. `in` is `xy` (across the retina, default) or `3d`. `soma` (default
+true) with `within_um` keeps the somata that near the reference's soma; `field` keeps the
+somata inside the reference's field (its `branches.field_shape` hull, drawn with the volume's
+registration and no correction), or within `field_margin_um` outside it (negative: inside by
+that much). Both asked, both must hold. A reference not in the table, without a soma (when a
+soma distance is asked) or without a field (when the field is) is a 400. The columns of group
+*Near cell* are added to every row: `Distance_um` (as asked), `DistanceXY_um`,
+`Distance3D_um`, `NearRank` (1 the nearest, over the whole volume), `InField` (null unless
+`field`), `FieldGap_um` (negative inside), `DepthFromRef_pct` (IPL depth difference), and
+`WithRef`, `FromRef`, `ToRef`, `GapWithRef` (synapses and gap junctions with the reference,
+from `survey.partners`, glial contacts left out). Each volume of the answer carries
+`near: {"id", "frame", "has_soma", "has_field", "no_soma"}`.
+
 A job: poll `/api/mesh-jobs/{job_id}`; its `result` once done is `{"matched",
 "total", "shown", "keys", "rows", "summary", "per_volume", "volumes",
 "score_text", "exact_score_text", "measure", "measure_run"}`: the first 5,000 rows found as
@@ -983,8 +1003,11 @@ table was had (`how`: `built`, `updated` or `kept`, when, and in how many second
 not measured yet, the most a run measures, how many at a time, the rows measured, and a run's
 low and high seconds. `measure_run`, after `"measure": true`, is `{"asked", "measured",
 "failed", "left", "seconds"}`, each failure `{Volume, Source, ID, Why}`. The files, for ten
-minutes: `cells.csv` (every row found), `labels.csv` (the averages per label) and
-`xlsx` (Cells, By label, About).
+minutes: `cells.csv` (every row found), `labels.csv` (the averages per label),
+`xlsx` (Cells, By label, About), and since 2.190.0 `json` (`{"query", "found", "of",
+"volumes", "columns", "cells", "by_label"}`, the cells as records) and `ids.txt` (the IDs found,
+one a line, each volume's under a `# <volume>` line). They are named
+`advanced-find-<volumes>[-near-c<id>].<ext>` (`volume-query-…` before 2.190.0).
 
 Each volume's table is built from Viking's whole-volume `$apply` groupings
 (`ODataClient.survey_*`: per structure, counts by `TypeCode`, the sections, box and

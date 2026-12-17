@@ -23,7 +23,12 @@ export const CELLS_FROM = [
   ['loaded', 'The loaded cells', 'The cells loaded from this volume'],
   ['label', 'A label search', 'Every cell of this volume whose label matches, as Find searches, cells only: '
     + 'the server loads them for the mosaic alone'],
+  ['sent', 'Sent from Advanced Find', 'The cells Advanced Find\'s Send to Mosaic sent for this volume: the server '
+    + 'loads them for the mosaic alone'],
 ];
+
+/** The most cells Advanced Find may send (the server's mosaic limit). */
+export const MAX_SENT = 500;
 
 /** The windows: [key, label, help]. */
 export const WINDOWS = [
@@ -59,7 +64,15 @@ export function readMosaicSettings(storage) {
       }
     }
   }
+  const sent = {};
+  if (saved.sent && typeof saved.sent === 'object' && !Array.isArray(saved.sent)) {
+    for (const [source, value] of Object.entries(saved.sent)) {
+      const ids = Array.isArray(value?.ids) ? value.ids.filter((i) => Number.isInteger(i) && i > 0).slice(0, MAX_SENT) : [];
+      if (ids.length) sent[source] = { ids, note: typeof value.note === 'string' ? value.note.slice(0, 300) : '' };
+    }
+  }
   return {
+    sent,
     from: pick(CELLS_FROM, saved.from, DEFAULTS.from),
     window: pick(WINDOWS, saved.window, DEFAULTS.window),
     corners: typeof saved.corners === 'string' ? saved.corners.slice(0, 20000) : '',
@@ -74,10 +87,24 @@ export function writeMosaicSettings(storage, settings) {
   try {
     storage?.setItem(SETTINGS_KEY, JSON.stringify({
       from: settings.from, window: settings.window, corners: settings.corners, binUm: settings.binUm,
-      bins: settings.bins, samples: settings.samples, labels: settings.labels,
+      bins: settings.bins, samples: settings.samples, labels: settings.labels, sent: settings.sent || {},
     }));
     return true;
   } catch { return false; }
+}
+
+/**
+ * Advanced Find's Send to Mosaic (2.190.0): the cells `ids` of `source` become the Mosaic card's
+ * cells for that volume (at most MAX_SENT), with a line saying where they came from.  Returns the
+ * settings as kept.
+ */
+export function sendToMosaic(storage, source, ids, note = '') {
+  const settings = readMosaicSettings(storage);
+  const clean = [...new Set(ids.map(Number).filter((i) => Number.isInteger(i) && i > 0))].slice(0, MAX_SENT);
+  settings.sent = { ...settings.sent, [source]: { ids: clean, note: String(note).slice(0, 300) } };
+  settings.from = 'sent';
+  writeMosaicSettings(storage, settings);
+  return settings;
 }
 
 /**
@@ -123,7 +150,7 @@ export function mosaicBody(settings, { source, ids = [], label = '', exact = fal
     body.label = text;
     body.exact = exact === true;
   } else {
-    if (ids.length < 3) throw new Error(`A mosaic needs at least three cells; ${plural(ids.length, 'cell')} loaded here`);
+    if (ids.length < 3) throw new Error(`A mosaic needs at least three cells; ${plural(ids.length, 'cell')} ${settings.from === 'sent' ? 'sent' : 'loaded here'}`);
     body.cells = ids;
     const axon = {};
     for (const id of ids) {
@@ -244,7 +271,9 @@ export async function fillMosaicCard(card, record, {
   card.replaceChildren(heading);
   const volume = volumeName(record.source);
   const settings = readMosaicSettings(storage);
-  const ids = [...new Set(loadedCells().filter((c) => c.source === record.source).map((c) => c.id))].sort((a, b) => a - b);
+  const loadedIds = [...new Set(loadedCells().filter((c) => c.source === record.source).map((c) => c.id))].sort((a, b) => a - b);
+  const sent = settings.sent[record.source] ?? { ids: [], note: '' };
+  let ids = settings.from === 'sent' ? sent.ids : loadedIds;
   const saved = settings.labels[record.source] ?? { label: record.summary?.label || '', exact: true };
   const save = () => writeMosaicSettings(storage, settings);
 
@@ -254,8 +283,11 @@ export async function fillMosaicCard(card, record, {
 
   const tools = el('div', 'card-tools mosaic-tools');
   const fromField = el('label', 'field', 'Cells ');
-  const fromSelect = select(CELLS_FROM.map(([k, l, h]) => [k, k === 'loaded' ? `${l} (${ids.length})` : l, h]),
-    settings.from, (v) => { settings.from = v; save(); shown(); });
+  const fromSelect = select(CELLS_FROM.filter(([k]) => k !== 'sent' || sent.ids.length)
+    .map(([k, l, h]) => [k, k === 'loaded' ? `${l} (${loadedIds.length})` : k === 'sent' ? `${l} (${sent.ids.length})` : l, h]),
+  settings.from === 'sent' && !sent.ids.length ? 'loaded' : settings.from,
+  (v) => { settings.from = v; ids = v === 'sent' ? sent.ids : loadedIds; save(); shown(); });
+  if (settings.from === 'sent' && !sent.ids.length) { settings.from = 'loaded'; ids = loadedIds; }
   fromField.append(fromSelect);
   const labelField = el('label', 'field', 'Label ');
   const labelInput = el('input');
@@ -330,7 +362,10 @@ export async function fillMosaicCard(card, record, {
     status.textContent = byLabel
       ? `Run finds every cell of ${volume} with the label and loads it on the server: the first time a few `
         + 'seconds a cell, at once after.'
-      : (ids.length < 3 ? `Load at least three cells of ${volume}, or search a label.` : '');
+      : settings.from === 'sent'
+        ? `${plural(ids.length, 'cell')} sent from Advanced Find${sent.note ? ` (${sent.note})` : ''}: the server loads `
+          + 'each for the mosaic, the first time a few seconds a cell.'
+        : (ids.length < 3 ? `Load at least three cells of ${volume}, or search a label.` : '');
   }
 
   let running = null;
@@ -457,5 +492,5 @@ export async function fillMosaicCard(card, record, {
   }
 
   shown();
-  if (settings.from === 'loaded' && ids.length >= 3) await start();
+  if (settings.from !== 'label' && ids.length >= 3) await start();
 }

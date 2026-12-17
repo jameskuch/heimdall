@@ -6798,7 +6798,66 @@ class SbfsemService:
         from .volume_query import VolumeTables
         return VolumeTables(self.client, self.boundaries, measure_one=self._volume_measure_one,
                             settings=lambda volume: (self.default_correction(volume),
-                                                     self.default_registration(volume)))
+                                                     self.default_registration(volume)),
+                            place_somata=self._volume_place_somata, field_of=self._volume_field_of)
+
+    def _volume_place_somata(self, volume, somata, scale_nm) -> tuple[Any, str]:
+        """Advanced Find's Near cell: every soma of a volume placed as the 3D render draws it,
+        through the volume's current section transforms when its registration default is live
+        (each soma's section X/Y mapped as :func:`~sbfsem.io.registration.live_offsets` maps a
+        circle's), else at Viking's stored positions.  The section correction, asked of Viking
+        one cell at a time, is not applied.  Returns ``(ID, X_um, Y_um, Z_um)`` and the frame
+        in words."""
+        import numpy as np
+        import pandas as pd
+
+        sx, sy, sz = (float(v) / 1000.0 for v in scale_nm)
+        x = somata["VolumeX"].to_numpy(dtype=float) * sx
+        y = somata["VolumeY"].to_numpy(dtype=float) * sy
+        frame = "at Viking's stored positions"
+        url = volume.vikingxml_url
+        if self.default_registration(volume) and url is not None and len(somata):
+            try:
+                registration = self.registrations().registration(url)
+                z_all = somata["Z"].to_numpy()
+                maps = registration.transforms(sorted({int(z) for z in z_all if np.isfinite(z)}))
+            except RegistrationError as exc:
+                log.warning("Advanced Find: %s's section transforms not read (%s): stored positions",
+                            volume.source, exc)
+                frame = "at Viking's stored positions (its section transforms did not answer)"
+            else:
+                section_xy = somata[["X", "Y"]].to_numpy(dtype=float)
+                mapped = 0
+                for z in np.unique(z_all[np.isfinite(z_all)]):
+                    rows = np.flatnonzero(z_all == z)
+                    if int(z) == registration.control:
+                        live = section_xy[rows]
+                    elif int(z) in maps:
+                        live = maps[int(z)][0](section_xy[rows])
+                    else:
+                        continue
+                    ok = np.isfinite(live).all(axis=1)
+                    x[rows[ok]] = live[ok, 0] * sx
+                    y[rows[ok]] = live[ok, 1] * sy
+                    mapped += int(ok.sum())
+                frame = (f"through the volume's current registration, as the 3D render draws them ({mapped} of "
+                         f"{len(somata)} mapped; no section correction)")
+        placed = pd.DataFrame({"ID": somata["ID"].astype(int), "X_um": x, "Y_um": y,
+                               "Z_um": somata["Z"].to_numpy(dtype=float) * sz})
+        return placed, frame
+
+    def _volume_field_of(self, volume, structure_id: int):
+        """Advanced Find's Near cell: the reference cell's field, the convex hull of its
+        annotations seen from above (:func:`~sbfsem.analysis.branches.field_shape`), with the cell
+        drawn as :meth:`_volume_place_somata` places the somata (registration, no correction).
+        None for a cell of fewer than three annotations."""
+        from ..analysis.branches import field_shape
+        neuron = self._drawn_unshared(volume, self.client(volume), structure_id, "off",
+                                      self.default_registration(volume))
+        if len(neuron.get_cell_nodes()) < 3:
+            return None
+        points = field_shape(neuron)["points_um"]
+        return points if len(points) >= 3 else None
 
     def _volume_measure_one(self, volume, structure_id: int) -> dict[str, Any]:
         """One cell measured exactly for Volume Query (2.184.0): drawn as the volume's defaults
