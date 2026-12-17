@@ -59,8 +59,10 @@ transforms switch where a volume has none):
   annotation a triple click would choose there and a second takes it out (it used to be measured from
   the last plain press, and was never a click); ``b`` arms a box, a drag draws it without turning the
   view or letting go of the selection, and every annotation of the cell inside it joins the set, drawn as
-  rings; an Alt box takes some out, a ⌘-click takes one of Its section out, a step moves exactly the
-  set, Clear picks takes back the picks, and Esc lets go of an armed box before it leaves move mode.
+  rings; an Alt box takes some out, a step moves exactly the set; once the set has moved 20 um, a ⌘-click
+  on one member's pale ring (where its move puts it) takes that member alone out, and a ⌘-click on its
+  ring where the render still draws it puts it back; a ⌘-click takes one of Its section out,
+  Clear picks takes back the picks, and Esc lets go of an armed box before it leaves move mode.
 * ``regswitch`` -- a Registration switch and Update from Viking draw a new copy of the cell the way
   an Apply does (2026-10-20): its annotations and outlines are asked for once each, while its
   surface builds, and its rings are drawn with the surface.  A second switch made while the first
@@ -86,7 +88,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_app import boot, load  # noqa: E402
-from check_dropdowns import ALT, META, Chrome, Report, find_chrome, s_console  # noqa: E402
+from check_dropdowns import ALT, META, SHIFT, Chrome, Report, find_chrome, s_console  # noqa: E402
 
 CELL = 1178
 SOURCE = 'NeitzInferiorMonkey'
@@ -1230,6 +1232,71 @@ def s_movepick(c: Chrome, r: Report, ctx):
       return Object.entries(set).map(([id, mv]) => [Number(id), mv.dx]); })()""" % (q, json.dumps(plan['tag'])))
     r.check('→ moves every annotation of the set by one step, and no other',
             sorted(i for i, _ in moved) == after and all(abs(dx - 0.05) < 1e-9 for _, dx in moved), [len(moved), len(after)])
+    # One at a time out of the set, after it has moved: the panel's step set to 1 um and two Shift+→
+    # (ten steps each) carry it 20 um, so a member's pale ring is drawn far from the ring the render
+    # still has where it was (at 0.05 um a step the two are a few pixels apart on c1178 seen whole,
+    # and a ⌘-click on either reaches both).
+    js(c, """(() => { const s = document.querySelector('#move-panel select.mv-size'); s.value = '1';
+      s.dispatchEvent(new Event('change', { bubbles: true })); return window.sbfsem.moves.step; })()""")
+    for _ in range(2):
+        c.key('ArrowRight', SHIFT)
+    one_out = js(c, """(() => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves;
+      const rec = window.sbfsem.state.neurons.get(%s); const nodes = m.cachedNodes(rec);
+      const at = new Map(m._positions(rec, nodes).map((p) => [p.id, p.xyz]));
+      const cv = R.webgl.domElement.getBoundingClientRect(); const mp = document.getElementById('move-panel').getBoundingClientRect();
+      const ok = (p) => p && p.x > cv.left + 4 && p.x < cv.right - 4 && p.y > cv.top + 4 && p.y < cv.bottom - 4
+        && !(p.x >= mp.left && p.x <= mp.right && p.y >= mp.top && p.y <= mp.bottom);
+      const named = (p) => R.candidatesAt(p.x, p.y, { select: true }).find((x) => x.kind === 'annotation')?.locationId ?? null;
+      const tried = { far: 0, gaps: [], dx: rec.manualMoves?.[%s]?.[%d]?.dx ?? null };
+      for (const id of m.members()) {
+        if (id === %d) continue;
+        const n = nodes.find((x) => x.id === id); const c = at.get(id); const r = n.radius_um;
+        const [p0, o0] = R.screenPoints(rec.key, [{ id: 'pale', xyz: [c[0] + r, c[1], c[2]] },
+          { id: 'old', xyz: [n.xyz_um[0] + r, n.xyz_um[1], n.xyz_um[2]] }]);
+        if (!p0 || !o0 || p0.id !== 'pale') continue;
+        // A pointer lands on whole pixels, and a chain's pale rings overlap within one.
+        const pale = { x: Math.round(p0.x), y: Math.round(p0.y) };
+        const old = { x: Math.round(o0.x), y: Math.round(o0.y) };
+        if (!ok(pale) || !ok(old)) continue;
+        if (tried.gaps.length < 5) tried.gaps.push(Math.round(Math.hypot(pale.x - old.x, pale.y - old.y)));
+        if (Math.hypot(pale.x - old.x, pale.y - old.y) < 20) continue;
+        tried.far += 1;
+        // On its pale ring and no other within reach; at its old ring no pale ring, and it is named.
+        const ring = R.moveSetAt(pale.x, pale.y);
+        if (ring?.locationId !== id || R.moveSetAt(old.x, old.y) || named(old) !== id) continue;
+        return { id, pale, old, gap: Math.hypot(pale.x - old.x, pale.y - old.y), without: named(pale),
+                 n: m.members().length, rings: R.moveSets.get(rec.key).children[0].userData.rings.length };
+      }
+      return { id: null, ...tried, n: m.members().length }; })()""" % (q, json.dumps(plan['tag']), plan['target'], plan['target']))
+    r.check('after the set moved, a member\'s pale ring sits apart from where the render draws it',
+            one_out.get('id') is not None, one_out)
+    if one_out.get('id') is not None:
+        # What a ⌘-click there would take, read with the pointer there (the readout follows it).
+        under = """(() => { const R = window.sbfsem.renderer; const x = %s; const y = %s;
+          const p = R.moveSetAt(x, y); const n = R.candidatesAt(x, y, { select: true }).find((c) => c.kind === 'annotation');
+          return { pale: p && [p.locationId, +p.px.toFixed(2)], near: n && [n.locationId, +(n.px ?? -1).toFixed(2), !!n.named] }; })()"""
+        before = set(js(c, 'window.sbfsem.moves.members()'))
+        _mouse(c, 'mouseMoved', one_out['pale']['x'], one_out['pale']['y'], 0, META)
+        c.settle(2)
+        at_pale = js(c, under % (one_out['pale']['x'], one_out['pale']['y']))
+        for kind, b in (('mousePressed', 1), ('mouseReleased', 0)):
+            _mouse(c, kind, one_out['pale']['x'], one_out['pale']['y'], b, META)
+        c.settle(2)
+        less = js(c, """(() => { const m = window.sbfsem.moves; const R = window.sbfsem.renderer;
+          const g = R.moveSets.get(%s); return { members: m.members(), rings: g ? g.children[0].userData.rings.length : 0 }; })()""" % q)
+        r.check('a real ⌘-click on that member\'s pale ring takes it alone out of the set, and its ring goes',
+                set(less['members']) == before - {one_out['id']} and less['rings'] == one_out['rings'] - 1,
+                {'member': one_out['id'], 'out': sorted(before - set(less['members'])),
+                 'in': sorted(set(less['members']) - before), 'under': at_pale, 'gap_px': round(one_out['gap'])})
+        _mouse(c, 'mouseMoved', one_out['old']['x'], one_out['old']['y'], 0, META)
+        c.settle(2)
+        at_old = js(c, under % (one_out['old']['x'], one_out['old']['y']))
+        for kind, b in (('mousePressed', 1), ('mouseReleased', 0)):
+            _mouse(c, kind, one_out['old']['x'], one_out['old']['y'], b, META)
+        c.settle(2)
+        again = set(js(c, 'window.sbfsem.moves.members()'))
+        r.check('a ⌘-click on its ring where the render draws it puts it back',
+                again == before, {'out': sorted(before - again), 'in': sorted(again - before), 'under': at_old})
     # Its section: a ⌘-click on a member takes it out; Clear picks takes back every pick.
     sect = js(c, """(() => { const m = window.sbfsem.moves; const R = window.sbfsem.renderer; m.clearPicks(); m.setScope('section');
       const all = m.members(); const other = all.find((id) => id !== %d);

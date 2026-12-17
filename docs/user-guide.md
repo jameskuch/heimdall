@@ -2949,8 +2949,10 @@ Any number more can be added by hand, or taken out, whatever the scope:
 - **⌘-click** (Ctrl-click on Windows) on an annotation of the same cell adds it, and a
   second ⌘-click takes it out again. It takes the annotation a triple click would choose
   there: on a surface whose annotations are not drawn, the one the readout names. A
-  ⌘-click on an annotation that Its section or Sections moves takes it out of the set. A
-  ⌘-drag still turns the view.
+  ⌘-click on an annotation that Its section or Sections moves takes it out of the set.
+  Once the set has moved, ⌘-click an annotation's pale ring (where its move puts it) to
+  take it out; until **Apply** its ring is still drawn where it was, and a ⌘-click there
+  puts it back. A ⌘-drag still turns the view.
 - **A box**: press `b`, or **⬚ Box** in the panel, then drag over the view. The drag
   draws a dashed rectangle in the marker's color instead of turning the view, and every
   annotation of the cell whose center is inside it joins the set: through the surface,

@@ -545,7 +545,9 @@ export class MoveController {
     const at = new Map(this._positions(t.record, nodes).map((p) => [p.id, p.xyz]));
     const rings = [];
     for (const node of nodes) {
-      if (want.has(node.id)) rings.push({ center: at.get(node.id), radius: node.radius_um });
+      if (want.has(node.id)) {
+        rings.push({ id: node.id, center: at.get(node.id), radius: node.radius_um, section: node.z_section });
+      }
     }
     this.renderer.setMoveSet?.(t.item.key, rings);
   }

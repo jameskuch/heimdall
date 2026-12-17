@@ -741,11 +741,15 @@ export class Renderer3D {
       }
       // ⌘-click (Ctrl-click on Windows) on a ring, without a drag: the app adds it to a set
       // or takes it out (moving annotations by hand).  A drag with the key still turns the view.
-      // The annotation a triple click would choose there: on a surface, the one the readout
+      // On a pale ring of the set, that member, where its move puts it: the pale rings are
+      // drawn over everything, as the chosen rings are, and win within the same reach (a
+      // member moved but not yet applied is still where it was for every other pick).  Else
+      // the annotation a triple click would choose there: on a surface, the one the readout
       // names, drawn or not.
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && this.onAdditiveClick
           && Math.hypot(e.clientX - tcX, e.clientY - tcY) <= 5) {
-        const ring = this.candidatesAt(e.clientX, e.clientY, { select: true }).find((c) => c.kind === 'annotation');
+        const ring = this.moveSetAt(e.clientX, e.clientY)
+          ?? this.candidatesAt(e.clientX, e.clientY, { select: true }).find((c) => c.kind === 'annotation');
         if (ring && this.onAdditiveClick(ring)) return;
       }
       if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -2190,9 +2194,10 @@ export class Renderer3D {
 
   /**
    * The rings of what a manual step moves (a section, a run of sections, the annotations
-   * ⌘/Ctrl-clicked in): `rings` is `[{ center, radius }]` in the volume's microns, each
-   * drawn as a circle in its section plane, in the selection's yellow toward white, thin,
-   * over everything.  `[]` takes them away.
+   * ⌘/Ctrl-clicked in): `rings` is `[{ id, center, radius, section }]` in the volume's
+   * microns, each drawn as a circle in its section plane, in the selection's yellow toward
+   * white, thin, over everything.  Never picked by a ray; a ⌘-click finds one in screen space
+   * (`moveSetAt`).  `[]` takes them away.
    */
   setMoveSet(key, rings = []) {
     this._dispose(this.moveSets, key);
@@ -2219,6 +2224,10 @@ export class Renderer3D {
     const object = wideLines({ ...buffers, color: rgb }, 'rings');
     object.raycast = () => {};
     object.userData.role = 'moveset';
+    // As a discs layer keeps its rings, so `_ringCandidates` measures them (moveSetAt).
+    object.userData.rings = rings.filter((ring) => ring.id != null).map(({ id, center, radius, section }) => ({
+      id, xyz_um: center, radius_um: Number.isFinite(radius) && radius > 0 ? radius : 0.2, z_section: section ?? null,
+    }));
     object.userData.setWidth(2);
     object.material.opacity = 0.85;
     object.material.depthTest = false;
@@ -2232,6 +2241,23 @@ export class Renderer3D {
     this.renderLayer.add(group);
     this.moveSets.set(key, group);
     this._applyZHide(key);
+  }
+
+  /**
+   * The member of a manual move set whose pale ring the pointer is on (within `reach` pixels
+   * of its rim, where its move puts it, as drawn; a chosen ring's least reach, as thin): an
+   * annotation candidate as `candidatesAt` gives it, the nearest on the screen and then the
+   * nearest the camera; null for none.
+   */
+  moveSetAt(clientX, clientY, reach = CHOSEN_LEAST_PX) {
+    if (!this.moveSets.size) return null;
+    this.group.updateMatrixWorld(true);
+    const entries = [...this.moveSets].map(([key, group]) => [key, group.children[0]])
+      .filter(([, object]) => object?.userData?.rings?.length);
+    if (!entries.length) return null;
+    const found = this._ringCandidates(entries, this._screenAt(clientX, clientY)).filter((c) => c.px <= reach);
+    found.sort((a, b) => (a.px - b.px) || (a.depth - b.depth));
+    return found[0] ?? null;
   }
 
   /**
