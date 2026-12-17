@@ -45,7 +45,7 @@ class Element {
 }
 globalThis.document = { createElement: (tag) => new Element(tag) };
 
-const { buildSkeletonCheck, problemLabel, forgetSkeletonCheck, rowText, candidateLink } = await import(
+const { buildSkeletonCheck, SKELETON_FIX_GUIDE_URL, problemLabel, forgetSkeletonCheck, rowText, candidateLink } = await import(
   pathToFileURL(path.join(jsDir, 'skeletoncheck.js')).href);
 
 const cases = [];
@@ -81,6 +81,21 @@ function section(answer) {
 }
 const text = (root) => root.find((e) => e.className.includes('skel-facts')).map((e) => e.textContent);
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test('the tutorial link sits under the button, before and after a check, and opens apart', async () => {
+  forgetSkeletonCheck(record.key);
+  const s = section(async () => ({ length_floor_um: 1, length_floor_by_radius_um: 1 }));
+  const link = (root) => root.find((e) => e.className === 'skel-guide');
+  const before = link(s.draw());
+  assert.equal(before.length, 1);
+  assert.equal(before[0].href, SKELETON_FIX_GUIDE_URL);
+  assert.match(SKELETON_FIX_GUIDE_URL, /^https:\/\/github\.com\/jameskuch\/heimdall\/blob\/main\/docs\/viking-skeleton-fixes\.md$/);
+  assert.equal(before[0].target, '_blank');
+  assert.equal(before[0].rel, 'noopener');
+  await s.draw().find((e) => e.tagName === 'button')[0].click();
+  await settle();
+  assert.equal(link(s.draw()).length, 1);
+});
 
 test('while the shortest path is being found the line says so', async () => {
   forgetSkeletonCheck(record.key);

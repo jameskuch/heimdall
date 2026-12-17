@@ -3242,6 +3242,7 @@ table.cx-edgetable td.cx-links { color: var(--muted); padding-left: 0; }
 /* -- Skeleton check (skeletoncheck.js) ------------------------------------ */
 .section-body .skel-check { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 3px; }
 .skel-check .note { margin: 2px 0; }
+.skel-check .skel-guide { align-self: flex-start; font-size: 0.92em; }
 .skel-check .skel-facts { font-family: var(--mono); font-size: 11px; }
 .skel-check .skel-facts.error { color: var(--danger); }
 .skel-step { display: flex; align-items: center; gap: 6px; margin: 2px 0; }

@@ -100,6 +100,10 @@ export function forgetSkeletonCheck(key) {
  * there is no side view), openLocationInViking(record, id) | null, rerender(),
  * fail(error), volumeName(source) }.
  */
+/** The Viking fix tutorial on the public copy (docs/viking-skeleton-fixes.md). */
+export const SKELETON_FIX_GUIDE_URL =
+  'https://github.com/jameskuch/heimdall/blob/main/docs/viking-skeleton-fixes.md';
+
 export function buildSkeletonCheck(body, record, deps) {
   const entry = entryFor(record);
   const wrap = document.createElement('div');
@@ -147,6 +151,17 @@ export function buildSkeletonCheck(body, record, deps) {
     }
   });
   wrap.append(run);
+  // The tutorial that walks through fixing each kind in Viking (docs/viking-skeleton-fixes.md),
+  // read on the public copy, the one address anyone can open (2.186.0).
+  const guide = document.createElement('a');
+  guide.className = 'skel-guide';
+  guide.href = SKELETON_FIX_GUIDE_URL;
+  guide.target = '_blank';
+  guide.rel = 'noopener';
+  guide.textContent = 'How to fix these in Viking ↗';
+  guide.title = 'A step-by-step guide to fixing each kind of problem in Viking, worked on c1178. '
+    + 'Opens in a new tab.';
+  wrap.append(guide);
   if (!entry.result) {
     const note = document.createElement('p');
     note.className = 'note';

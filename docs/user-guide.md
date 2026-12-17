@@ -3717,7 +3717,9 @@ hidden entirely, right-click empty space for *Restore full render of cN*.
 
 **Skeleton check.** Each cell's panel has a *Skeleton check* section. *Check
 the skeleton* reads the cell's annotations and links — nothing is changed, here
-or in Viking — and lists what would mislead a path length, largest first:
+or in Viking — and lists what would mislead a path length, largest first.
+Under the button, **How to fix these in Viking ↗** (since 2.186.0) opens
+[the Viking fix tutorial](viking-skeleton-fixes.md) in a new tab, on the public copy:
 
 | Kind | What it is | Where it is fixed |
 |---|---|---|
