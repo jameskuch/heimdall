@@ -20,7 +20,7 @@ const {
   removeCell, sourcesOf, FLATTEN_WAYS, flattenText, cleanFlatten, volumeColorOf, DEFAULT_CELLS, defaultCells,
   cubeFrame, rotateOut, rotateIn, ownAxesLength, ownAxesSegments, DEFAULT_CELL_NOTES, defaultCellNote, defaultIdsText,
   extentSegments, FADED, volumeOpacity, spreadOffsets, VIEW_KEY, VIEW_DEFAULTS, cleanView, readView, writeView,
-  CUBE_SIZE, cubeRail,
+  CUBE_SIZE, cubeRail, PRIVATE_TAG, isPrivate, publishedOf, privateChipText,
 } = await load('alignment.js');
 const { applyPlacement, linearMatrix, normalizePlacement } = await load('placement.js');
 
@@ -322,6 +322,26 @@ test('the view\'s switches are kept cleaned: bad values dropped, opacity 1 not k
   store.set(VIEW_KEY, '{not json');
   assert.deepEqual(readView(storage), cleanView(null));
   writeView({ setItem: () => { throw new Error('full'); } }, v); // a full store is no error
+});
+
+test('a private placement: told apart by private_at, everyone\'s read from published, the chip names it', () => {
+  const mine = { name: 'RC1', display_name: 'RC1', placement: { t: [1, 0, 0] }, flatten: 'tilt', flatten_grid: null,
+    private_at: '2026-12-17T08:00:00Z', published: { placement: null, flatten: 'warp', flatten_grid: null } };
+  const plain = { name: 'RC2', display_name: 'RC2', placement: { t: [5, 0, 0] }, flatten: null };
+  assert.equal(PRIVATE_TAG, 'Only you see this');
+  assert.equal(isPrivate(mine), true);
+  assert.equal(isPrivate(plain), false);
+  assert.equal(isPrivate({ private_at: null }), false);
+  assert.deepEqual(publishedOf(mine), { placement: null, flatten: 'warp', flatten_grid: null });
+  assert.deepEqual(publishedOf(plain), { placement: { t: [5, 0, 0] }, flatten: null, flatten_grid: null });
+  assert.deepEqual(publishedOf(null), { placement: null, flatten: null, flatten_grid: null });
+  assert.equal(privateChipText([mine, plain], ['RC2']), '');
+  assert.equal(privateChipText([mine, plain], ['RC1', 'RC2', 'RC1']),
+    'Only you see RC1’s placement (Settings → Volume alignment)');
+  const two = { ...mine, name: 'X', display_name: 'Nasal' };
+  assert.equal(privateChipText([mine, two], ['RC1', 'X']),
+    'Only you see the placement of RC1, Nasal (Settings → Volume alignment)');
+  assert.equal(privateChipText(null, ['RC1']), '');
 });
 
 if (failed) {

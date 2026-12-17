@@ -21,6 +21,18 @@
     press it for a signed-in reviewer.  Each change is kept for everyone and
     logged (:class:`sbfsem.service.volume_settings.VolumeSettingsStore`).
 
+``PUT /api/volumes/{source}/private`` (2.188.0)
+    A site admin's alone: ``{"values": {"placement", "flatten", "flatten_grid"}}``
+    (a key left out keeps everyone's value) kept as the caller's own placement of the
+    volume (*Save for me only*), checked as a change for everyone is.  From then on every
+    answer to that person, and every job they start, draws the volume with it
+    (``app.private_placements``); everyone else keeps everyone's.  Not in the history:
+    only what everyone sees is.  ``application/json`` only.
+``DELETE /api/volumes/{source}/private``
+    The caller's own placement of the volume dropped (*Back to everyone's*).  A save
+    for everyone (``PUT .../settings`` with ``placement``, ``flatten`` or ``flatten_grid``)
+    drops it too (*Publish for everyone*).
+
 Who may change a volume's settings: a Viking user whose permissions on it include
 ``Review`` (or ``Admin``/``Administrator``, which production has not shown), and a
 site admin (``SBFSEM_ADMIN_USERS``, a request from the machine itself, or anyone
@@ -53,6 +65,7 @@ from sbfsem.service.volume_settings import (
 
 from ..json_response import SafeJSONRouter
 from .admin import _login_configured, _loopback, is_admin
+from .inbox import me
 from .routes import _require_volume, _source, _volume_access_guard, service
 
 log = logging.getLogger(__name__)
@@ -91,6 +104,26 @@ def place_right(request: Request) -> str | None:
     return "site admin"
 
 
+def private_viewer_of(request: Request) -> str | None:
+    """Whose private placements an answer to ``request`` draws (2.188.0): the caller's
+    sign-in name (``local`` with no sign-in configured, as the personal store names it)
+    while they may place volumes (:func:`place_right`), else ``None``.  A site admin who
+    stops being one sees everyone's again; their kept placements wait unused."""
+    who = me(request)
+    if who is None or place_right(request) is None:
+        return None
+    return who
+
+
+def _private_state(request: Request, volume: Volumes | ExternalVolume) -> dict[str, Any] | None:
+    """The caller's own placement of ``volume``: ``{"values", "at"}``, or ``None``."""
+    store = service(request).volume_settings
+    who = private_viewer_of(request)
+    if store is None or who is None:
+        return None
+    return store.private_of(who).get(volume.source)
+
+
 def _readable(request: Request) -> list[Volumes]:
     """The volumes this caller may open (``GET /volumes``'s list): the gate's, when one applies."""
     session = getattr(request.state, "viking_session", None)
@@ -106,7 +139,9 @@ def _volume_state(request: Request, volume: Volumes | ExternalVolume) -> dict[st
     changed = store.overrides().get(volume.source, {}) if store is not None else {}
     right = edit_right(request, volume.source)
     return {
-        "values": svc.volume_settings_in_force(volume),
+        # Everyone's, whoever asks: the caller's own placement is under "private".
+        "values": svc.volume_settings_in_force(volume, private=False),
+        "private": _private_state(request, volume),
         "builtin": builtin,
         "changed": changed,
         "editable": right is not None and store is not None,
@@ -195,4 +230,74 @@ def change_volume_settings(request: Request, source: str, body: Any = _BODY):
     for entry in entries:
         log.info("volume setting: %s set %s %s %r -> %r (%s)", entry["user"], volume.source,
                  entry["key"], entry["old"], entry["new"], right)
-    return {"volume": volume.source, "changes": entries, **_volume_state(request, volume)}
+    # Published for everyone: the caller's own placement of the volume, if any, is everyone's
+    # now (*Publish for everyone*, 2.188.0), so it is dropped.
+    cleared = bool(admin_keys) and store.clear_private(me(request), volume.source)
+    if cleared:
+        log.info("private placement: %s published %s for everyone; theirs dropped", user or right,
+                 volume.source)
+    return {"volume": volume.source, "changes": entries, "private_cleared": cleared,
+            **_volume_state(request, volume)}
+
+
+def _placeable(request: Request, source: str) -> tuple[Volumes | ExternalVolume, str]:
+    """The volume ``source`` names and the caller's name, for a private placement: 403 unless
+    a site admin with a name (a request from this machine with a sign-in configured has none)."""
+    volume = Volumes.from_str(_source(source))
+    _require_volume(request, volume.source)
+    user = getattr(request.state, "user", None)
+    if place_right(request) is None:
+        raise HTTPException(status_code=403, detail=(
+            f"Placing {volume.display_name} for yourself is a site admin's; {user or 'this account'} is not one"))
+    who = me(request)
+    if who is None:
+        raise HTTPException(status_code=403, detail="Sign in to keep a placement for yourself")
+    return volume, who
+
+
+@router.put("/volumes/{source}/private")
+def keep_private_placement(request: Request, source: str, body: Any = _BODY):
+    """Keep a volume's placement, Flatten IPL and grid for the caller alone (a site admin's)."""
+    volume, who = _placeable(request, source)
+    declared = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    values = body.get("values") if isinstance(body, dict) else None
+    if declared != "application/json" or not isinstance(values, dict):
+        raise HTTPException(status_code=400, detail='send {"values": {"placement", "flatten", "flatten_grid"}} '
+                                                    "as application/json")
+    svc = service(request)
+    store = svc.volume_settings
+    if store is None:
+        raise HTTPException(status_code=409, detail="This server keeps no volume settings")
+    unknown = sorted(set(values) - set(ADMIN_KEYS))
+    if unknown:
+        raise HTTPException(status_code=400, detail=(
+            f"{', '.join(unknown)} cannot be kept for yourself; these can: {', '.join(ADMIN_KEYS)}"))
+    everyone = svc.volume_settings_in_force(volume, private=False)
+    full = {key: values[key] if key in values else everyone.get(key) for key in ADMIN_KEYS}
+    has_boundary = bool(getattr(volume, "has_boundary", False))
+    if full.get("flatten_grid") is not None and has_boundary:
+        try:
+            svc.check_flatten_grid(volume.source, full["flatten_grid"])
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=400, detail=f"flatten_grid: {exc}") from exc
+    try:
+        kept = store.set_private(who, volume.source, full, has_boundary=has_boundary)
+    except VolumeSettingsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log.info("private placement: %s keeps %s for themself", who, volume.source)
+    return {"volume": volume.source, "private": kept, **_volume_state(request, volume)}
+
+
+@router.delete("/volumes/{source}/private")
+def drop_private_placement(request: Request, source: str):
+    """Drop the caller's own placement of a volume: they see everyone's again."""
+    volume = Volumes.from_str(_source(source))
+    _require_volume(request, volume.source)
+    store = service(request).volume_settings
+    who = me(request)
+    if who is None:
+        raise HTTPException(status_code=403, detail="Sign in to keep a placement for yourself")
+    cleared = store.clear_private(who, volume.source) if store is not None else False
+    if cleared:
+        log.info("private placement: %s dropped theirs of %s", who, volume.source)
+    return {"volume": volume.source, "cleared": cleared, **_volume_state(request, volume)}

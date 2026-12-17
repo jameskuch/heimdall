@@ -1034,6 +1034,15 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
   margin-left: 6px; padding: 0 5px; border-radius: 3px; font-size: 11px; font-weight: 600;
   color: #fff; background: var(--volume-color);
 }
+/* A volume this admin keeps their own placement of (Save for me only, 2.188.0): one violet, here and on
+   the 3D render's chip, so it never reads as what everyone sees. */
+.align-private-tag, .align-private-mark {
+  margin-left: 6px; padding: 0 5px; border-radius: 3px; font-size: 11px; font-weight: 600;
+  color: #fff; background: #7b4fd6;
+}
+.align-private-mark { margin-left: 4px; padding: 0 4px; font-size: 10px; }
+.align-volume-button.align-private { border-style: dashed; }
+.align-private-row td:nth-child(3) { color: #7b4fd6; font-weight: 600; }
 .align-edit input.align-box, .align-edit #align-flatten, .align-edit #align-grid-size {
   border-color: color-mix(in srgb, var(--volume-color) 60%, var(--line));
 }
@@ -2316,6 +2325,15 @@ table.files-table tr.empty:hover { background: none; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .scaled-chip[hidden] { display: none; }
+/* A volume in view drawn with this admin's own placement (Settings → Volume alignment's Save for me only). */
+.private-chip {
+  position: absolute; left: 14px; bottom: 66px; z-index: 3;
+  padding: 2px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 600; line-height: 1.4;
+  color: #fff; background: #7b4fd6; border: 1px solid #4b2a9a;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35); max-width: calc(100% - 40px);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.private-chip[hidden] { display: none; }
 .colorbar {
   position: absolute; right: 14px; bottom: 14px; width: 190px;
   padding: 5px 7px; border-radius: 6px;

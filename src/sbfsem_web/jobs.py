@@ -79,6 +79,7 @@ from typing import Any
 
 from sbfsem import progress
 from sbfsem.service.facade import BuildInterrupted
+from sbfsem.service.volume_settings import private_viewer, viewing_as
 
 log = logging.getLogger(__name__)
 
@@ -238,6 +239,15 @@ def _job_line(job: MeshJob, now: float) -> dict:
     }
 
 
+def _as_viewer(viewer: str, fn: Callable[[], Any]) -> Callable[[], Any]:
+    """``fn`` run, in a job's thread, as ``viewer`` sees the volumes (a pool thread does not
+    take the asking request's context)."""
+    def run() -> Any:
+        with viewing_as(viewer):
+            return fn()
+    return run
+
+
 def _wake(job: MeshJob) -> None:
     """The job has ended: wake every poll waiting on it.  Called under the store's lock."""
     watchers, job.watchers = job.watchers, []
@@ -276,6 +286,9 @@ class MeshJobStore:
         self._ended: deque[dict] = deque(maxlen=ENDED_KEPT)
         # Told of each ended job's line (2.96.0: the activity log, which keeps it on disk).
         self._on_end = on_end
+        # A person's private placements' token (``VolumeSettingsStore.private_token``,
+        # 2.188.0), set by the app: a job asked for by a site admin who keeps one is theirs alone.
+        self.private_token: Callable[[str], str] | None = None
 
     def submit(self, key: Hashable, fn: Callable[[], Any], *, weight_mb: float = 0.0,
                kind: str = "mesh", label: str = "", user: str | None = None,
@@ -304,6 +317,14 @@ class MeshJobStore:
         under a smaller number than the slot's newest is an older draw's, already
         retired on the page.  It takes nothing from the slot (the page lets go of it).
         """
+        # Who asked, when that is a site admin with their own placements (*Save for me only*):
+        # the job runs as they see the volumes, and is shared only with requests that see the same.
+        viewer = private_viewer()
+        if viewer is not None:
+            token = self.private_token(viewer) if self.private_token is not None else ""
+            if token:
+                key = (key, "private", token)
+            fn = _as_viewer(viewer, fn)
         with self._lock:
             self._sweep()
             job = None

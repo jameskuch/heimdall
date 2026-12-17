@@ -35,7 +35,9 @@ MATLAB-faithful defaults are not touched (CLAUDE.md ground rule 1).
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import csv
+import hashlib
 import io
 import json
 import os
@@ -58,6 +60,7 @@ except ImportError:  # pragma: no cover - not on the server
 
 __all__ = [
     "ADMIN_KEYS",
+    "PRIVATE_VIEWER",
     "EDITABLE",
     "FLATTEN_CHOICES",
     "NOTE_MAX",
@@ -69,6 +72,8 @@ __all__ = [
     "clean_value",
     "parameters_csv",
     "parameters_json",
+    "private_viewer",
+    "viewing_as",
 ]
 
 #: The identity server's per-volume permissions that may change a volume's
@@ -234,7 +239,8 @@ PARAMETERS: tuple[VolumeParameter, ...] = (
                     "they make, row-major for column vectors. Null is the identity. It never changes a "
                     "mesh or a measurement, which stay in the volume's own µm. Set by a site admin only "
                     "(Settings → Volume alignment, since 2.113.0), for webKnossos volumes too; a site "
-                    "admin may also place a volume for themselves, in their browser", "server",
+                    "admin may also place a volume for themselves, in their browser, or keep a placement "
+                    "for themselves on the server (Save for me only, 2.188.0) that only they see", "server",
                     "editable", unit="µm, °", api=_VOLUMES),
     VolumeParameter("retina", "Retina position", "retina",
                     "Where the volume sits in the retina: eccentricity_mm (mm from the fovea in a primate, "
@@ -285,6 +291,35 @@ ADMIN_KEYS: tuple[str, ...] = ("placement", "flatten", "flatten_grid")
 FLATTEN_CHOICES: tuple[str, ...] = ("tilt", "warp")
 
 _BY_KEY = {p.key: p for p in PARAMETERS}
+
+#: Who the calls in this context are made for, when that person is a site admin who may
+#: keep a volume's placement for themself (*Save for me only*, 2.188.0): their sign-in's
+#: name, or ``None``.  The web layer sets it per request (``app.private_placements``) and
+#: carries it into the jobs a request starts (``jobs.MeshJobStore.submit``); the library
+#: never sets it, so a library call sees what everyone sees.
+PRIVATE_VIEWER: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "sbfsem_private_viewer", default=None)
+
+
+def private_viewer() -> str | None:
+    """The person :data:`PRIVATE_VIEWER` names in this context, or ``None``."""
+    return PRIVATE_VIEWER.get()
+
+
+@contextlib.contextmanager
+def viewing_as(person: str | None) -> Iterator[None]:
+    """Run the block as ``person`` sees the volumes (their private placements over everyone's)."""
+    token = PRIVATE_VIEWER.set(person)
+    try:
+        yield
+    finally:
+        PRIVATE_VIEWER.reset(token)
+
+
+def _person_key(person: str) -> str:
+    """How a person's private placements are filed: the sign-in's name, trimmed and case-folded
+    (as the inbox and the personal store tell people apart)."""
+    return str(person).strip().casefold()
 
 
 def parameters_json(version: str = "") -> dict[str, Any]:
@@ -407,6 +442,11 @@ class VolumeSettingsStore:
 
     OVERRIDES = "overrides.json"
     AUDIT = "audit.jsonl"
+    #: The site admins' private placements (*Save for me only*, 2.188.0): ``{"people":
+    #: {person: {volume: {"values": {placement, flatten, flatten_grid}, "at": UTC}}}}``,
+    #: ``person`` the sign-in's name case-folded.  Each is drawn for its owner alone, and
+    #: is not in ``audit.jsonl``: only what everyone sees is history.
+    PRIVATE = "private.json"
     LOCK = ".lock"
 
     def __init__(self, base: str | os.PathLike[str]) -> None:
@@ -414,6 +454,8 @@ class VolumeSettingsStore:
         self._lock = threading.Lock()
         self._seen: tuple[int, int] | None = None
         self._cache: dict[str, dict[str, dict[str, Any]]] = {}
+        self._private_seen: tuple[int, int] | None = None
+        self._private_cache: dict[str, dict[str, dict[str, Any]]] = {}
 
     def ensure_base(self) -> None:
         self.base.mkdir(parents=True, exist_ok=True)
@@ -467,12 +509,109 @@ class VolumeSettingsStore:
             return {volume: {key: dict(entry) for key, entry in values.items()}
                     for volume, values in self._read().items()}
 
-    def effective(self, volume: str, builtin: Mapping[str, Any]) -> dict[str, Any]:
-        """The values in force for ``volume``: its overrides over ``builtin``."""
+    def effective(self, volume: str, builtin: Mapping[str, Any], *, viewer: str | None = None) -> dict[str, Any]:
+        """The values in force for ``volume``: its overrides over ``builtin``, and, for
+        ``viewer``, their own private placement of it over those (:meth:`private_of`)."""
         out = dict(builtin)
         for key, entry in self.overrides().get(volume, {}).items():
             out[key] = entry["value"]
+        if viewer:
+            mine = self.private_of(viewer).get(volume)
+            if mine is not None:
+                out.update(mine["values"])
         return out
+
+    # -- private placements (*Save for me only*, 2.188.0) ---------------------------------
+
+    @property
+    def private_path(self) -> Path:
+        return self.base / self.PRIVATE
+
+    def _read_private(self) -> dict[str, dict[str, dict[str, Any]]]:
+        path = self.private_path
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            self._private_seen, self._private_cache = None, {}
+            return {}
+        seen = (stat.st_mtime_ns, stat.st_size)
+        if seen != self._private_seen:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            people = data.get("people") if isinstance(data, dict) else None
+            clean: dict[str, dict[str, dict[str, Any]]] = {}
+            for person, volumes in (people or {}).items():
+                if not isinstance(volumes, dict):
+                    continue
+                kept = {}
+                for volume, entry in volumes.items():
+                    values = entry.get("values") if isinstance(entry, dict) else None
+                    if isinstance(values, dict):
+                        kept[str(volume)] = {"values": {k: values.get(k) for k in ADMIN_KEYS},
+                                             "at": entry.get("at")}
+                if kept:
+                    clean[str(person)] = kept
+            self._private_seen, self._private_cache = seen, clean
+        return self._private_cache
+
+    def private_of(self, person: str) -> dict[str, dict[str, Any]]:
+        """Volume -> ``{"values", "at"}``: the placements ``person`` keeps for themself."""
+        if not person:
+            return {}
+        with self._lock:
+            mine = self._read_private().get(_person_key(person), {})
+            return {volume: {"values": dict(entry["values"]), "at": entry["at"]}
+                    for volume, entry in mine.items()}
+
+    def private_token(self, person: str | None) -> str:
+        """A short name for everything ``person`` keeps privately, ``""`` for none: a job a
+        request starts is keyed by it, so a surface or a load made with one person's private
+        placement is never handed to anyone else."""
+        mine = self.private_of(person) if person else {}
+        if not mine:
+            return ""
+        text = json.dumps(mine, sort_keys=True, ensure_ascii=False)
+        return "p" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+    def set_private(self, person: str, volume: str, values: Mapping[str, Any], *,
+                    has_boundary: bool = True) -> dict[str, Any]:
+        """Keep ``values`` (``placement``, ``flatten`` and ``flatten_grid``, each checked as
+        :func:`clean_value` checks it; ``None`` for none) as ``person``'s own placement of
+        ``volume``.  Returns ``{"values", "at"}`` as kept."""
+        if not person or not str(person).strip():
+            raise VolumeSettingsError("A placement kept for yourself needs a sign-in")
+        unknown = sorted(set(values) - set(ADMIN_KEYS))
+        if unknown:
+            raise VolumeSettingsError(
+                f"{', '.join(unknown)} cannot be kept for yourself; these can: {', '.join(ADMIN_KEYS)}")
+        cleaned = {key: (None if values.get(key) is None
+                         else clean_value(key, values[key], has_boundary=has_boundary))
+                   for key in ADMIN_KEYS}
+        entry = {"values": cleaned, "at": _utc_now()}
+        with self._locked():
+            people = {p: {v: dict(e) for v, e in vols.items()} for p, vols in self._read_private().items()}
+            people.setdefault(_person_key(person), {})[volume] = entry
+            self._write_private(people)
+        return {"values": dict(cleaned), "at": entry["at"]}
+
+    def clear_private(self, person: str | None, volume: str) -> bool:
+        """Drop ``person``'s own placement of ``volume``: whether there was one."""
+        if not person:
+            return False
+        key = _person_key(person)
+        with self._locked():
+            people = {p: {v: dict(e) for v, e in vols.items()} for p, vols in self._read_private().items()}
+            if volume not in people.get(key, {}):
+                return False
+            del people[key][volume]
+            if not people[key]:
+                del people[key]
+            self._write_private(people)
+        return True
+
+    def _write_private(self, people: Mapping[str, Any]) -> None:
+        body = json.dumps({"people": people}, indent=1, sort_keys=True, ensure_ascii=False)
+        _write_atomic(self.private_path, (body + "\n").encode("utf-8"))
+        self._private_seen = None
 
     def change(self, volume: str, changes: Mapping[str, Any], *, builtin: Mapping[str, Any],
                user: str, user_id: str = "", right: str = "", viking_name: str | None = None,

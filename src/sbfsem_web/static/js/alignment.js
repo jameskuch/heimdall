@@ -464,3 +464,37 @@ export function writeView(storage, view) {
     // A full or refused store keeps the view for this visit only.
   }
 }
+
+// -- a site admin's own placement (Save for me only, 2.188.0) ---------------------------------
+// The server keeps it under the admin's sign-in and answers them with it: `/api/volumes` gives
+// their own placement, Flatten and grid in the volume's usual fields, with `private_at` (when it
+// was saved) and `published` (everyone's).  Everyone else gets everyone's, with neither.
+
+/** What the page says beside a volume this person keeps their own placement of. */
+export const PRIVATE_TAG = 'Only you see this';
+
+/** Whether this person keeps their own placement of `volume` (a `/api/volumes` entry). */
+export function isPrivate(volume) {
+  return typeof volume?.private_at === 'string' && volume.private_at !== '';
+}
+
+/** Everyone's `{ placement, flatten, flatten_grid }` of `volume`: `published` while it is private. */
+export function publishedOf(volume) {
+  const from = isPrivate(volume) && volume.published && typeof volume.published === 'object'
+    ? volume.published : volume || {};
+  return { placement: from.placement ?? null, flatten: from.flatten ?? null, flatten_grid: from.flatten_grid ?? null };
+}
+
+/**
+ * The 3D render's chip while a volume with cells in view is drawn with this person's own
+ * placement: '' when none is.  `sources` are the volumes in view.
+ */
+export function privateChipText(volumes, sources) {
+  const named = [...new Set(sources || [])]
+    .map((source) => (volumes || []).find((v) => v.name === source))
+    .filter(isPrivate)
+    .map((v) => v.display_name || v.name);
+  if (!named.length) return '';
+  return `Only you see ${named.length === 1 ? `${named[0]}’s placement` : `the placement of ${named.join(', ')}`}`
+    + ' (Settings → Volume alignment)';
+}

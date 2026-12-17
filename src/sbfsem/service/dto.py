@@ -118,6 +118,13 @@ class VolumeInfoDTO(BaseModel):
     #: inl_um, gcl_um}`` (:mod:`sbfsem.core.flatgrid`); one is drawn only while the
     #: volume is flattened the way ``flatten`` names.  ``None``: none.
     flatten_grid: dict[str, Any] | None = None
+    #: When the caller keeps a placement of this volume for themself (a site admin's
+    #: *Save for me only*, 2.188.0): when it was saved (UTC).  ``placement``, ``flatten``
+    #: and ``flatten_grid`` above are then the caller's own, and ``published`` holds
+    #: everyone's.  ``None`` (and ``published`` ``None``) for everyone else.
+    private_at: str | None = None
+    #: Everyone's ``placement``, ``flatten`` and ``flatten_grid`` while ``private_at`` is set.
+    published: dict[str, Any] | None = None
 
 
 class VolumeFactsDTO(BaseModel):

@@ -42,7 +42,7 @@ from sbfsem.core.external import NotFromViking
 from sbfsem.io.cache import default_cache_dir
 from sbfsem.service.facade import SbfsemService
 from sbfsem.service.speed_table import SpeedTableStore
-from sbfsem.service.volume_settings import VolumeSettingsStore
+from sbfsem.service.volume_settings import PRIVATE_VIEWER, VolumeSettingsStore
 
 from . import sources
 from .activity import KEEP_DAYS as ACTIVITY_KEEP_DAYS
@@ -54,6 +54,7 @@ from .api.personal import router as personal_router
 from .api.render_speeds import router as render_speeds_router
 from .api.routes import router
 from .api.store import router as store_router
+from .api.volume_settings import private_viewer_of
 from .api.volume_settings import router as volume_settings_router
 from .auth import COOKIE_NAME, MIN_PASSWORD_LENGTH, SESSION_TTL, AuthManager
 from .inbox import Inbox
@@ -630,6 +631,8 @@ async def lifespan(app: FastAPI):
         activity.attach(os.environ.get("SBFSEM_ACTIVITY_DIR") or Path.home() / ".sbfsem" / "activity",
                         keep_days=_env_count("SBFSEM_ACTIVITY_DAYS") or ACTIVITY_KEEP_DAYS)
     app.state.mesh_jobs = MeshJobStore(on_end=activity.record_job)
+    # A job a site admin asks for while keeping their own placements is theirs alone (2.188.0).
+    app.state.mesh_jobs.private_token = volume_settings.private_token
     log.info("mesh builds: %s", app.state.mesh_jobs.load())
     _watch_stop(app.state.service)
     app.state.instance_id = uuid.uuid4().hex[:12]
@@ -763,6 +766,22 @@ def create_app() -> FastAPI:
                     status_code=507,
                 )
         return await call_next(request)
+
+    @app.middleware("http")
+    async def private_placements(request: Request, call_next):
+        """Who this API request is answered for, when that is a site admin (2.188.0).
+
+        A site admin may keep a volume's placement, Flatten IPL and grid for themself
+        (Settings → Volume alignment's *Save for me only*): every answer to them, and every
+        job they start, draws that volume with it (``volume_settings.PRIVATE_VIEWER``); every
+        other caller gets everyone's.  Inside the sign-in's middleware, so it knows who asked.
+        """
+        viewer = private_viewer_of(request) if request.url.path.startswith("/api/") else None
+        token = PRIVATE_VIEWER.set(viewer)
+        try:
+            return await call_next(request)
+        finally:
+            PRIVATE_VIEWER.reset(token)
 
     # What each person asks of the server, for the Settings tab's Activity (an admin's,
     # 2.94.0).  Added before the login, so it runs inside it and sees who signed in.

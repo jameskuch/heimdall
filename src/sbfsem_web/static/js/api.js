@@ -1188,6 +1188,19 @@ export const api = {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ changes }),
     }, 'saving…').then((r) => r.json()),
+  /**
+   * Keep a volume's placement, Flatten IPL and grid for this site admin alone (Settings → Volume
+   * alignment's Save for me only, 2.188.0): `values` `{ placement, flatten, flatten_grid }`.
+   */
+  keepPrivatePlacement: (source, values) =>
+    request(`/api/volumes/${encodeURIComponent(source)}/private`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ values }),
+    }, 'saving…').then((r) => r.json()),
+  /** Drop this person's own placement of a volume (Back to everyone's). */
+  dropPrivatePlacement: (source) =>
+    request(`/api/volumes/${encodeURIComponent(source)}/private`, { method: 'DELETE' }, 'saving…')
+      .then((r) => r.json()),
   /** Fast, Recommended and Best for each kind of cell as they stand, and whether this account may change them. */
   renderSpeeds: () => getJSON('/api/render-speeds'),
   /** Set one speed for one kind of cell, for everyone (a site admin's); `set` null puts the tier's own back. */

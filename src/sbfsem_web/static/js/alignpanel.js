@@ -15,6 +15,11 @@
 // control points on its two flat sheets (flatgrid.js), each moved up or down by a drag on the view
 // or a typed offset, which stretches its cells between the sheets.  Drawn only while the volume is
 // flattened the way it was made for; the drawing only (no statistic reads it).
+//
+// Save for me only (2.188.0): a site admin keeps a volume's draft on the server under their own
+// sign-in, and from then on their own 3D render, on every device, draws the volume with it,
+// exports included (the server answers them with it).  Everyone else keeps everyone's.  Publish
+// for everyone (Save for Volume …) makes it everyone's and drops theirs; Back to everyone's drops it.
 
 import {
   normalizePlacement, keptPlacement, placementText, readPlacement, LIMITS,
@@ -22,7 +27,7 @@ import {
 import {
   CELLS_KEY, DEFAULT_CELLS, MAX_CELLS, addCells, alignableVolumes, alignmentSummary, anchoredAt, cleanFlatten, defaultCellNote,
   defaultCells, defaultIdsText, draftChanged, flattenText, isInverted, parseIds, quarterTurn, readCells, readView,
-  removeCell, volumeColorOf, withInvertZ, writeCells, writeView,
+  removeCell, volumeColorOf, withInvertZ, writeCells, writeView, PRIVATE_TAG, isPrivate, publishedOf,
 } from './alignment.js';
 import {
   OFFSET_MAX_UM, blankGrid, closedGap, readGrids, resampleGrid, sameGrids, withGrid, withOffset,
@@ -142,7 +147,22 @@ export class AlignmentPanel {
     return this._list().find((v) => v.name === source)?.display_name || source;
   }
 
-  /** What everyone sees `source` with now (normalized), or null for its own frame. */
+  /** Whether this person keeps their own placement of `source` (Save for me only, 2.188.0). */
+  isPrivate(source) {
+    return isPrivate(this._volume(source));
+  }
+
+  /** What everyone sees `source` with: `{ placement (normalized, or null), flatten, grids }`. */
+  everyone(source) {
+    const all = publishedOf(this._volume(source));
+    return { placement: all.placement ? normalizePlacement(all.placement) : null,
+      flatten: cleanFlatten(all.flatten), grids: readGrids(all.flatten_grid) };
+  }
+
+  /**
+   * What this person sees `source` with now (normalized), or null for its own frame: their own
+   * placement where they keep one (Save for me only), else everyone's.  A draft is made on it.
+   */
   saved(source) {
     const raw = this._list().find((v) => v.name === source)?.placement;
     return raw ? normalizePlacement(raw) : null;
@@ -153,7 +173,7 @@ export class AlignmentPanel {
     return this.drafts.has(source) ? this.drafts.get(source) : this.saved(source);
   }
 
-  /** How everyone's Flatten IPL lays `source` flat now: `'tilt'`, `'warp'` or null (Off). */
+  /** How this person's Flatten IPL lays `source` flat now (their own, else everyone's): `'tilt'`, `'warp'` or null (Off). */
   savedFlatten(source) {
     return cleanFlatten(this._list().find((v) => v.name === source)?.flatten);
   }
@@ -177,7 +197,7 @@ export class AlignmentPanel {
     return flattenText(way, this._volume(source)?.ipl_tilt_deg);
   }
 
-  /** `source`'s grids as everyone's view draws them: `{ tilt?, warp? }` (flatgrid.js). */
+  /** `source`'s grids as this person's view draws them (their own, else everyone's): `{ tilt?, warp? }` (flatgrid.js). */
   savedGrids(source) {
     return readGrids(this._volume(source)?.flatten_grid);
   }
@@ -260,6 +280,11 @@ export class AlignmentPanel {
       onclick: () => this.save() });
     this.revertButton = el(d, 'button', { type: 'button', id: 'align-revert', class: 'align-discard',
       text: 'Discard changes', onclick: () => this.revert() });
+    // A private step between them (2.188.0): the draft kept for this admin alone, and dropped again.
+    this.privateButton = el(d, 'button', { type: 'button', id: 'align-private', class: 'align-private-save',
+      text: 'Save for me only', onclick: () => this.savePrivate() });
+    this.backButton = el(d, 'button', { type: 'button', id: 'align-back', class: 'align-back', hidden: true,
+      text: 'Back to everyone’s', onclick: () => this.backToEveryone() });
     this.otherDrafts = el(d, 'p', { class: 'settings-text align-other-drafts', id: 'align-other-drafts', hidden: true });
     this.ownButton = el(d, 'button', { type: 'button', id: 'align-own', text: 'Its own frame',
       title: 'Empty the boxes: the volume drawn where Viking (or its source) puts it. Save makes that everyone’s',
@@ -267,7 +292,7 @@ export class AlignmentPanel {
     this.status = el(d, 'p', { class: 'settings-text muted', role: 'status', id: 'align-status' });
     this.tableBody = el(d, 'tbody');
     const table = el(d, 'table', { class: 'settings-table align-table' }, [
-      el(d, 'thead', {}, el(d, 'tr', {}, ['Volume', 'For everyone', 'Draft'].map((t) => el(d, 'th', { text: t })))),
+      el(d, 'thead', {}, el(d, 'tr', {}, ['Volume', 'For everyone', 'Only you', 'Draft'].map((t) => el(d, 'th', { text: t })))),
       this.tableBody,
     ]);
 
@@ -336,7 +361,8 @@ export class AlignmentPanel {
       this.gridNote,
       el(d, 'div', { class: 'row' }, [this.note]),
       this.problem,
-      el(d, 'div', { class: 'row settings-actions' }, [this.saveButton, this.revertButton, this.ownButton]),
+      el(d, 'div', { class: 'row settings-actions' }, [this.saveButton, this.privateButton, this.backButton,
+        this.revertButton, this.ownButton]),
       this.otherDrafts,
       this.status,
       el(d, 'div', { class: 'settings-scroll' }, table),
@@ -390,7 +416,8 @@ export class AlignmentPanel {
     this.root = el(d, 'div', { class: 'align-layout' }, [edit, view]);
     return [
       el(d, 'p', { class: 'settings-text align-intro', text: `${ALIGN_HELP} A draft is drawn on the view at once and `
-        + 'reaches everyone only by Save; every save is listed in Volumes, with your name.' }),
+        + 'reaches everyone only by Save; every save is listed in Volumes, with your name. Save for me only keeps it '
+        + 'for your own 3D render alone, on every device you sign in on, until you publish it or go back to everyone’s.' }),
       this.root,
     ];
   }
@@ -404,10 +431,13 @@ export class AlignmentPanel {
     const option = (v) => el(this.doc, 'option', { value: v.name, text: v.display_name || v.name });
     const chosen = this.source && list.some((v) => v.name === this.source) ? this.source : list[0]?.name ?? null;
     this.picker.replaceChildren(...list.map((v) => el(this.doc, 'button', {
-      type: 'button', class: 'align-volume-button', role: 'radio', 'data-source': v.name,
-      style: `--volume-color:${this.colorOf(v.name)}`, title: `Place ${v.display_name || v.name} in the boxes`,
+      type: 'button', class: `align-volume-button${isPrivate(v) ? ' align-private' : ''}`, role: 'radio',
+      'data-source': v.name, style: `--volume-color:${this.colorOf(v.name)}`,
+      title: `Place ${v.display_name || v.name} in the boxes`
+        + (isPrivate(v) ? `. ${PRIVATE_TAG}: you keep your own placement of it` : ''),
       onclick: () => this.choose(v.name, { person: true }),
-    }, [el(this.doc, 'span', { class: 'align-swatch' }), v.display_name || v.name])));
+    }, [el(this.doc, 'span', { class: 'align-swatch' }), v.display_name || v.name,
+      isPrivate(v) ? el(this.doc, 'span', { class: 'align-private-mark', text: 'you', 'aria-label': PRIVATE_TAG }) : null])));
     const adding = this.cellVolume.value;
     this.cellVolume.replaceChildren(...list.map(option));
     if (adding && list.some((v) => v.name === adding)) this.cellVolume.value = adding;
@@ -480,6 +510,9 @@ export class AlignmentPanel {
     const d = this.doc;
     this.editingLine.replaceChildren(...(this.source ? [
       el(d, 'span', { class: 'align-swatch' }), 'Editing ', el(d, 'strong', { text: this._name(this.source) }),
+      this.isPrivate(this.source) ? el(d, 'span', { class: 'align-private-tag', id: 'align-private-tag',
+        text: PRIVATE_TAG, title: 'You keep your own placement of this volume: your 3D render draws it so, on every '
+          + 'device you sign in on. Everyone else sees what is under For everyone' }) : null,
       this._changed(this.source) ? el(d, 'span', { class: 'align-draft-tag', text: 'draft' }) : null,
     ].filter(Boolean) : ['No volume to place.']));
   }
@@ -498,9 +531,15 @@ export class AlignmentPanel {
     const way = this.source ? this.flattenDraft(this.source) : null;
     const savedWay = this.source ? this.savedFlatten(this.source) : null;
     const changed = this._changed(this.source);
+    const all = this.source ? this.everyone(this.source) : null;
+    const mine = this.source ? this.isPrivate(this.source) : false;
+    const allGrid = all?.flatten ? all.grids[all.flatten] : null;
+    const myGrid = savedWay ? this.savedGrids(this.source)[savedWay] : null;
     this.savedLine.textContent = this.source
-      ? `For everyone now: ${saved ? placementText(saved) : 'its own frame'}; Flatten IPL `
-        + `${this._flattenWords(this.source, savedWay)}`
+      ? `For everyone now: ${all.placement ? placementText(all.placement) : 'its own frame'}; Flatten IPL `
+        + `${this._flattenWords(this.source, all.flatten)}${allGrid ? `, grid ${gridText(allGrid)}` : ''}`
+        + (mine ? `. Only you see: ${saved ? placementText(saved) : 'its own frame'}; Flatten IPL `
+          + `${this._flattenWords(this.source, savedWay)}${myGrid ? `, grid ${gridText(myGrid)}` : ''}` : '')
         + (moved ? `. Draft, not saved: ${p ? placementText(p) : 'its own frame'}` : '')
         + (way !== savedWay ? `. Flatten draft, not saved: ${this._flattenWords(this.source, way)}` : '')
       : 'No volume to place.';
@@ -509,9 +548,12 @@ export class AlignmentPanel {
     }
     this._drawFlatten(way);
     this._drawGrid();
-    this.saveButton.disabled = !this.source || !changed || this.saving;
+    this.saveButton.disabled = !this.source || (!changed && !mine) || this.saving;
+    this.privateButton.disabled = !this.source || !changed || this.saving;
+    this.backButton.hidden = !mine;
+    this.backButton.disabled = !mine || this.saving;
     this.revertButton.disabled = !changed;
-    this._drawActions(changed);
+    this._drawActions(changed, mine);
     this.ownButton.disabled = !this.source || !p;
     this.middle.disabled = !this.source || !this.view?.middleOf(this.source);
     this.problem.hidden = true;
@@ -526,16 +568,25 @@ export class AlignmentPanel {
    * Save and Discard named for the edited volume, in its color, saying what each does; and the other
    * volumes whose changes are not saved yet, each a button that edits it.
    */
-  _drawActions(changed) {
+  _drawActions(changed, mine = false) {
     const d = this.doc;
     const name = this.source ? this._name(this.source) : '';
-    this.saveButton.textContent = this.source ? `Save for Volume ${name}` : 'Save';
+    this.saveButton.textContent = !this.source ? 'Save'
+      : mine && !changed ? `Publish ${name} for everyone` : `Save for Volume ${name}`;
     this.saveButton.title = !this.source ? 'No volume to save'
       : changed ? `Keep ${name}’s changes (its placement, Flatten IPL and grid) on the server: everyone who `
-        + `opens ${name} starts with them, at once. The other volumes’ unsaved changes are not saved`
+        + `opens ${name} starts with them, at once.${mine ? ' Your own placement of it is dropped: you see what '
+          + 'everyone sees' : ''} The other volumes’ unsaved changes are not saved`
+        : mine ? `Make what only you see of ${name} everyone’s, at once, and drop your own: listed in Volumes with your name`
+          : `${name} has no unsaved changes`;
+    this.privateButton.title = !this.source ? 'No volume to save'
+      : changed ? `Keep ${name}’s changes on the server for you alone: your own 3D render draws ${name} with them `
+        + 'on every device you sign in on, exports included. Everyone else keeps what they see now; Publish makes '
+        + 'it theirs. Not listed in Volumes'
         : `${name} has no unsaved changes`;
+    this.backButton.title = mine ? `Drop your own placement of ${name}: you see what everyone sees again` : '';
     this.revertButton.title = changed
-      ? `Throw away ${name}’s unsaved changes: its boxes, Flatten IPL and grid go back to what everyone sees now. `
+      ? `Throw away ${name}’s unsaved changes: its boxes, Flatten IPL and grid go back to what you see now. `
         + 'The other volumes’ changes stay'
       : `${name} has no unsaved changes`;
     const others = this._list().filter((v) => v.name !== this.source && this._changed(v.name));
@@ -578,14 +629,19 @@ export class AlignmentPanel {
       const flat = (w, grids) => (v.has_boundary ? ` · Flatten ${this._flattenWords(v.name, w)}`
         + (w && grids[w] ? ` · grid ${gridText(grids[w])}` : '') : '');
       const color = this.colorOf(v.name);
+      const all = this.everyone(v.name);
+      const mine = this.isPrivate(v.name);
       const row = el(d, 'tr', {
-        class: [v.name === this.source ? 'selected' : '', changed ? 'settings-changed' : ''].filter(Boolean).join(' ') || null,
+        class: [v.name === this.source ? 'selected' : '', changed ? 'settings-changed' : '',
+          mine ? 'align-private-row' : ''].filter(Boolean).join(' ') || null,
         'data-source': v.name, title: `Place ${v.display_name || v.name} in the boxes`,
         onclick: () => this.choose(v.name, { person: true }),
       }, [
         el(d, 'td', {}, [color ? el(d, 'span', { class: 'align-swatch', style: `background:${color}` }) : null,
           v.display_name || v.name]),
-        el(d, 'td', { text: `${saved ? placementText(saved) : 'its own frame'}${flat(savedWay, this.savedGrids(v.name))}` }),
+        el(d, 'td', { text: `${all.placement ? placementText(all.placement) : 'its own frame'}${flat(all.flatten, all.grids)}` }),
+        el(d, 'td', { text: mine ? `${saved ? placementText(saved) : 'its own frame'}${flat(savedWay, this.savedGrids(v.name))}`
+          : '—', title: mine ? PRIVATE_TAG : null }),
         el(d, 'td', { text: changed ? `${draft ? placementText(draft) : 'its own frame'}${flat(way, this.gridsDraft(v.name))}`
           : '—' }),
       ]);
@@ -661,8 +717,8 @@ export class AlignmentPanel {
     const changes = { placement: keptPlacement(draft) ?? null };
     // A volume without markers takes no Flatten; null for one that has them is Off.
     if (this._volume(source)?.has_boundary) changes.flatten = this.flattenDraft(source);
-    // Its grids, only when the draft changed them (null when none is left).
-    if (this._volume(source)?.has_boundary && !sameGrids(this.gridsDraft(source), this.savedGrids(source))) {
+    // Its grids, only when they differ from everyone's (null when none is left).
+    if (this._volume(source)?.has_boundary && !sameGrids(this.gridsDraft(source), this.everyone(source).grids)) {
       const grids = this.gridsDraft(source);
       changes.flatten_grid = Object.keys(grids).length ? grids : null;
     }
@@ -678,12 +734,70 @@ export class AlignmentPanel {
       const now = answer?.values?.placement;
       const way = cleanFlatten(answer?.values?.flatten);
       const grid = way ? readGrids(answer?.values?.flatten_grid)[way] : null;
-      this.status.textContent = (answer?.changes || []).length
+      this.status.textContent = ((answer?.changes || []).length
         ? `${name} is placed for everyone: ${now ? placementText(normalizePlacement(now)) : 'its own frame'}; `
           + `Flatten IPL ${this._flattenWords(source, way)}${grid ? `, grid ${gridText(grid)}` : ''}.`
-        : `${name}: nothing changed.`;
+        : answer?.private_cleared ? `${name}: everyone already sees this.` : `${name}: nothing changed.`)
+        + (answer?.private_cleared ? ' Your own placement of it is dropped: you see what everyone sees.' : '');
     } catch (error) {
       this.status.textContent = `Not saved: ${error?.detail || error?.message || error}`;
+    } finally {
+      this.saving = false;
+      this.refresh();
+    }
+  }
+
+  /** The changes `save` would send for `source`, as a private placement keeps them: all three. */
+  _privateValues(source) {
+    const values = { placement: keptPlacement(this.draft(source)) ?? null };
+    if (this._volume(source)?.has_boundary) {
+      const grids = this.gridsDraft(source);
+      values.flatten = this.flattenDraft(source);
+      values.flatten_grid = Object.keys(grids).length ? grids : null;
+    }
+    return values;
+  }
+
+  /** Keep the chosen volume's draft for this admin alone (Save for me only, 2.188.0). */
+  async savePrivate() {
+    const source = this.source;
+    if (!source || this.saving || !this._changed(source)) return;
+    const name = this._name(source);
+    this.saving = true;
+    this.privateButton.disabled = true;
+    this.status.textContent = `Saving ${name} for you…`;
+    try {
+      const answer = await this.api.keepPrivatePlacement(source, this._privateValues(source));
+      this.drafts.delete(source);
+      this.flattens.delete(source);
+      this.gridDrafts.delete(source);
+      await this.onSaved?.(source, answer);
+      this.status.textContent = `${name} is placed for you only: your 3D render draws it so, on every device you `
+        + 'sign in on. Everyone else sees what they saw.';
+    } catch (error) {
+      this.status.textContent = `Not saved: ${error?.detail || error?.message || error}`;
+    } finally {
+      this.saving = false;
+      this.refresh();
+    }
+  }
+
+  /** Drop this admin's own placement of the chosen volume: they see everyone's again. */
+  async backToEveryone() {
+    const source = this.source;
+    if (!source || this.saving || !this.isPrivate(source)) return;
+    const name = this._name(source);
+    this.saving = true;
+    this.backButton.disabled = true;
+    try {
+      const answer = await this.api.dropPrivatePlacement(source);
+      this.drafts.delete(source);
+      this.flattens.delete(source);
+      this.gridDrafts.delete(source);
+      await this.onSaved?.(source, answer);
+      this.status.textContent = `${name}: back to everyone’s placement.`;
+    } catch (error) {
+      this.status.textContent = `Not changed: ${error?.detail || error?.message || error}`;
     } finally {
       this.saving = false;
       this.refresh();

@@ -153,9 +153,11 @@ def test_every_volume_info_field_and_facts_field_the_card_shows_is_in_the_list()
     from sbfsem.service.dto import VolumeFactsDTO, VolumeInfoDTO
 
     keys = {p.key for p in PARAMETERS}
-    # ``may_place`` is the caller's right on the volume, not one of its parameters.
+    # ``may_place`` is the caller's right on the volume, not one of its parameters; ``private_at``
+    # and ``published`` say the caller keeps their own placement of it (2.188.0).
     shown = (set(VolumeInfoDTO.model_fields)
-             - {"is_odata", "display_defaults", "organization_from", "may_place"} | {"flip_z"})
+             - {"is_odata", "display_defaults", "organization_from", "may_place", "private_at",
+                "published"} | {"flip_z"})
     assert shown <= keys, shown - keys
     facts = set(VolumeFactsDTO.model_fields) - {"name", "damaged_listed", "damaged_note",
                                                 "volume_name", "stos_group", "built_utc"}

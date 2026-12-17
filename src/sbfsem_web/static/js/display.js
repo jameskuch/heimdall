@@ -13,6 +13,7 @@ import {
 } from './colormaps.js';
 import { RENDER_FIELDS } from './render-schema.js';
 import { PER_VOLUME_KEYS } from './volumedisplay.js';
+import { privateChipText } from './alignment.js';
 import {
   PLACE_RIGHT_TEXT, applyPlacement, isScaled, nativeLength, normalizePlacement, numberText, placementText,
   readPlacement, samePlacement, savedPlacements, scaledChipText, translationOnto, withTranslation,
@@ -447,6 +448,13 @@ export class DisplayPanel {
     if (text && chip.dataset.text !== text) {
       chip.dataset.text = text;
       chip.textContent = text;
+    }
+    // A volume in view drawn with this admin's own placement (Save for me only, 2.188.0).
+    const own = $('private-chip');
+    if (own) {
+      const mine = privateChipText(this.state.volumes, this._sourcesInScene());
+      own.hidden = !mine;
+      if (own.textContent !== mine) own.textContent = mine;
     }
     if (this.scaleBar.visible) this.scaleBar.update();
   }

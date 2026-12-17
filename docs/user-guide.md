@@ -6370,7 +6370,20 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   volume only: another volume's changes are kept until you save or discard them, and the
   line *Also not saved:* under the buttons names each such volume, a click editing it.
   *Its own frame* empties the boxes. The note box says why, and goes into the history under Volumes with your name. The
-  table under them lists every volume, what everyone sees and any draft not saved.
+  table under them lists every volume, what everyone sees, what only you see and any draft not saved.
+  **Save for me only** (since 2.188.0), beside Save, tries a placement out before anyone else
+  gets it: the volume's draft, placement, Flatten IPL and grid, is kept on the server under
+  your sign-in, and from then on your own 3D render, on every device you sign in on, draws the
+  volume with it, exactly as a saved one is drawn: its Flatten IPL, its grid and your exports
+  included. Everyone else keeps what they see now. While you keep one, the volume's button is
+  marked *you*, the line above the boxes says **Only you see this**, the table's *Only you*
+  column shows it, and the 3D render shows a violet chip, *Only you see RC1's placement*, while
+  a cell of the volume is in view. Save then reads **Publish RC1 for everyone**: it makes yours
+  everyone's, listed in the history under Volumes with your name and note as any save is, and
+  drops yours; Save for Volume … with a new draft does the same. **Back to everyone's** drops
+  yours, and you see what everyone sees again. A private save is not listed in the history:
+  only what everyone sees is. Only a site admin may keep one, and the server draws it for that
+  admin alone; an admin who stops being one sees everyone's again.
   On the right, a bare-bones view: add cells by volume and Structure ID (*Add*, up to 24
   cells, any volumes), each volume in one color, surfaces only, built at the Fast render
   speed. A cell is read as a copy of its own, so the 3D render's cells are left as they are.

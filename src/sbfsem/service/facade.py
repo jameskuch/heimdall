@@ -297,7 +297,7 @@ from .estimate import (
 from .estimate import traced_um as _traced_um
 from .labels import LabelIndex, label_counts
 from .meshcache import MeshDiskCache
-from .volume_settings import ADMIN_KEYS, VolumeSettingsStore
+from .volume_settings import ADMIN_KEYS, VolumeSettingsStore, private_viewer
 
 if TYPE_CHECKING:
     from ..export.bulk import SwcArchive
@@ -1815,7 +1815,21 @@ class SbfsemService:
             flatten=values.get("flatten"),
             ipl_tilt_deg=self.ipl_tilt_deg(volume),
             flatten_grid=values.get("flatten_grid"),
+            **self._private_fields(volume),
         )
+
+    def _private_fields(self, volume) -> dict[str, Any]:
+        """``private_at`` and ``published`` for :meth:`volume_info`: set only while the person
+        the context names keeps their own placement of ``volume``."""
+        viewer = private_viewer()
+        if not viewer or self.volume_settings is None:
+            return {}
+        mine = self.volume_settings.private_of(viewer).get(volume.source)
+        if mine is None:
+            return {}
+        everyone = self.volume_settings_in_force(volume, private=False)
+        return {"private_at": mine["at"],
+                "published": {key: everyone.get(key) for key in ADMIN_KEYS}}
 
     def builtin_volume_settings(self, source) -> dict[str, Any]:
         """The defaults a volume has before anyone changes them: the volume table's
@@ -1862,15 +1876,22 @@ class SbfsemService:
                 rows.append(("Retina position" if len(named) == 1 else f"Retina position, {source}", text))
         return rows
 
-    def volume_settings_in_force(self, source) -> dict[str, Any]:
+    def volume_settings_in_force(self, source, *, private: bool = True) -> dict[str, Any]:
         """A volume's defaults as they stand: :meth:`builtin_volume_settings` with the
         changes made from the Settings tab over them.  A volume from outside Viking keeps
-        its fixed defaults but where it is drawn (``ADMIN_KEYS``, 2.113.0)."""
+        its fixed defaults but where it is drawn (``ADMIN_KEYS``, 2.113.0).
+
+        For the person the context names (:func:`~.volume_settings.private_viewer`, a site
+        admin the web layer sets per request), their own placement of the volume, when they
+        keep one (*Save for me only*, 2.188.0), over everyone's: so their view, flattening,
+        grid and exports are drawn with it, and nobody else's.  ``private=False`` gives
+        everyone's whoever asks."""
         volume = Volumes.from_str(source)
         builtin = self.builtin_volume_settings(volume)
         if self.volume_settings is None:
             return builtin
-        effective = self.volume_settings.effective(volume.source, builtin)
+        viewer = private_viewer() if private else None
+        effective = self.volume_settings.effective(volume.source, builtin, viewer=viewer)
         if isinstance(volume, ExternalVolume):
             return {**builtin, **{k: effective[k] for k in ADMIN_KEYS if k in effective}}
         return effective

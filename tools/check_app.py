@@ -9948,7 +9948,7 @@ def alignment(c: Chrome, r: Report, ctx):
     js(c, """(() => { const s = document.getElementById('settings-alignment');
         if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
     c.settle(2)
-    r.check('its drawer opens', js(c, "document.getElementById('settings-query').classList.contains('open')") is True)
+    r.check('its drawer opens', js(c, "document.getElementById('settings-alignment').classList.contains('open')") is True)
 
     # -- cells from two volumes on the bare-bones view ------------------------------------------------
     def add(source, ids):
@@ -10199,7 +10199,7 @@ def alignmentcolors(c: Chrome, r: Report, ctx):
     js(c, """(() => { const s = document.getElementById('settings-alignment');
         if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
     c.settle(2)
-    r.check('its drawer opens', js(c, "document.getElementById('settings-query').classList.contains('open')") is True)
+    r.check('its drawer opens', js(c, "document.getElementById('settings-alignment').classList.contains('open')") is True)
     first = js(c, """(async () => { const A = await import('/static/js/alignment.js');
         const names = [...document.querySelectorAll('#align-volume [data-source]')].map((b) => b.dataset.source);
         return { names, want: A.defaultCells([], names), palette: A.VOLUME_COLORS,
@@ -10914,7 +10914,7 @@ def alignmentgrid(c: Chrome, r: Report, ctx):
     js(c, """(() => { const s = document.getElementById('settings-alignment');
         if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
     c.settle(2)
-    r.check('its drawer opens', js(c, "document.getElementById('settings-query').classList.contains('open')") is True)
+    r.check('its drawer opens', js(c, "document.getElementById('settings-alignment').classList.contains('open')") is True)
     js(c, """(() => { const v = document.getElementById('align-cell-volume'); v.value = %s;
         document.getElementById('align-cell-ids').value = %s; document.getElementById('align-add').click(); })()"""
        % (json.dumps(home), json.dumps(str(ctx.cell))))
@@ -12020,6 +12020,203 @@ def sidepanels(c: Chrome, r: Report, ctx):
     js(c, "localStorage.removeItem('sbfsem:side-panels')")
 
 
+
+#: The address the alignmentprivate section's requests say they come from (X-Forwarded-For): not
+#: this machine, so a server with sign-in configured asks who it is (uvicorn takes the header from
+#: 127.0.0.1, as it does from nginx on production).  An address kept for documentation (RFC 5737).
+AWAY = '203.0.113.9'
+
+
+def _sign_in(c: Chrome, url: str, login: str) -> None:
+    """Sign in as `login` (`name:password`, the built-in sign-in), with the browser's cookies cleared first."""
+    name, _, word = login.partition(':')
+    c.send('Network.clearBrowserCookies')
+    c.send('Page.navigate', url=url.rstrip('/') + '/login')
+    c.wait_for("document.readyState === 'complete'", 30)
+    said = js(c, """fetch('/login', { method: 'POST', body: new URLSearchParams({ username: %s, password: %s,
+        next: '/' }) }).then((x) => x.url)""" % (json.dumps(name), json.dumps(word)), wait=True)
+    if '/login' in str(said):
+        raise RuntimeError(f'{name} could not sign in ({said})')
+
+
+def alignmentprivate(c: Chrome, r: Report, ctx):
+    """Settings → Volume alignment's Save for me only (2.188.0), on --other-source and --other: a site admin
+    keeps a draft for themself, their 3D render draws it (the chip says so, a reload keeps it), another person
+    sees everyone's, Publish for everyone makes it everyone's and drops theirs, Back to everyone's drops it.
+
+    With --admin-login and --other-login (built-in accounts on a server with sign-in, the first named in
+    SBFSEM_ADMIN_USERS) the page signs in as each, its requests marked as from elsewhere (X-Forwarded-For);
+    without them it runs as the open server's one person, "local", and the other person's steps are skipped.
+    The volume's placement for everyone is always put back, and the private one dropped."""
+    r.start('alignmentprivate: Save for me only, drawn for its owner alone, published or dropped (2.188.0)')
+    people = bool(ctx.admin_login and ctx.other_login)
+    src, other = ctx.other_source, ctx.other
+    url = ctx.url
+    if people:
+        c.send('Network.enable')
+        c.send('Network.setExtraHTTPHeaders', headers={'X-Forwarded-For': AWAY})
+        _sign_in(c, url, ctx.admin_login)
+    q = json.dumps(src)
+    volume_api = "fetch('/api/volumes').then((x) => x.json()).then((l) => l.find((v) => v.name === %s))" % q
+    settings_api = "fetch('/api/volumes/settings').then((x) => x.json())"
+    before, read = None, False
+    try:
+        c.emulate('mac', 1440, 900)
+        boot(c, url)
+        _dismiss_offer(c)
+        js(c, "localStorage.setItem('sbfsem:alignment-cells', '[]')")
+        # Whatever an earlier run left: the private one dropped.
+        js(c, "fetch('/api/volumes/%s/private', { method: 'DELETE' }).then((x) => x.status)" % src, wait=True)
+        start = js(c, settings_api, wait=True)
+        before, read = start['volumes'][src]['values'].get('placement'), True
+        history = len(start['history'])
+        t0 = (before or {}).get('t', [0, 0, 0])[0]
+
+        def open_alignment():
+            # No default cells: a fresh page's 24 fill the browser's six connections, and a save's answer
+            # waits behind them (36 s here), which is the check's doing, not the save's.
+            js(c, "localStorage.setItem('sbfsem:alignment-cells', '[]')")
+            js(c, "document.querySelector('[data-view=settings]').click()")
+            ok = c.wait_for("!!document.getElementById('settings-alignment')"
+                            " && !document.getElementById('settings-alignment').hidden"
+                            " && document.querySelectorAll('#align-volume [data-source]').length > 1", 20)
+            js(c, """(() => { const s = document.getElementById('settings-alignment');
+                if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
+            c.settle(2)
+            js(c, "document.querySelector('.align-table tr[data-source=%s]').click()" % q)
+            return ok
+
+        r.check('a site admin sees Volume alignment, with Save for me only beside Save',
+                open_alignment() and js(c, "!!document.getElementById('align-private')") is True)
+        js(c, """(() => { const b = document.querySelector('.align-box[data-part="t"][data-axis="0"]');
+            b.value = %s; b.dispatchEvent(new Event('change')); })()""" % json.dumps(str(t0 + 40)))
+        offered = js(c, """(() => ({ mine: document.getElementById('align-private').disabled,
+            all: document.getElementById('align-save').disabled,
+            back: document.getElementById('align-back').hidden }))()""")
+        r.check('a draft offers Save for me only and Save; Back to everyone\'s is not shown',
+                offered == {'mine': False, 'all': False, 'back': True}, offered)
+        js(c, "document.getElementById('align-private').click()")
+        kept = c.wait_for("document.getElementById('align-status').textContent.includes('placed for you only')", 20)
+        api = js(c, volume_api, wait=True)
+        mine = (api.get('placement') or {}).get('t', [None])[0]
+        r.check('Save for me only keeps it on the server, for this person: the list draws it, everyone\'s beside it',
+                kept and api.get('private_at') and mine == t0 + 40
+                and (api.get('published') or {}).get('placement') == before,
+                {'status': js(c, "document.getElementById('align-status').textContent"), 'private_at': api.get('private_at'),
+                 't0': mine})
+        after = js(c, settings_api, wait=True)
+        r.check('what everyone sees is unchanged, and nothing is added to the history',
+                after['volumes'][src]['values'].get('placement') == before and len(after['history']) == history
+                and after['volumes'][src]['private'] is not None, {'history': [len(after['history']), history]})
+        panel = js(c, """(() => ({ tag: document.getElementById('align-private-tag')?.textContent,
+            mark: !!document.querySelector('#align-volume [data-source=%s].align-private .align-private-mark'),
+            col: document.querySelector('.align-table tr[data-source=%s] td:nth-child(3)').textContent,
+            line: document.querySelector('.align-saved').textContent,
+            save: document.getElementById('align-save').textContent,
+            back: document.getElementById('align-back').hidden }))()""" % (q, q))
+        r.check('Volume alignment says so: "Only you see this", the volume\'s button marked, its Only you column, '
+                'Publish and Back to everyone\'s offered',
+                panel['tag'] == 'Only you see this' and panel['mark'] and panel['col'] != '—'
+                and 'Only you see:' in panel['line'] and panel['save'].startswith('Publish')
+                and panel['back'] is False, panel)
+
+        # -- the 3D render draws it, and says so ------------------------------------------------------
+        js(c, "document.querySelector('[data-view=render]').click()")
+        load(c, other, src)
+        drawn = js(c, """(() => ({ t: window.sbfsem.renderer.placement(%s).t,
+            chip: document.getElementById('private-chip').hidden ? null
+              : document.getElementById('private-chip').textContent }))()""" % q)
+        r.check('the 3D render draws the volume with it, and its chip says only you see it',
+                drawn['t'][0] == t0 + 40 and drawn['chip'] and 'Only you see' in drawn['chip'], drawn)
+        boot(c, url, keep=True)
+        _dismiss_offer(c)
+        again = js(c, "window.sbfsem.renderer.placement(%s).t" % q)
+        r.check('kept on the server: a fresh page draws it too', again[0] == t0 + 40, again)
+
+        # -- another person sees everyone's ------------------------------------------------------------
+        if people:
+            _sign_in(c, url, ctx.other_login)
+            boot(c, url)
+            _dismiss_offer(c)
+            theirs = js(c, volume_api, wait=True)
+            shown = js(c, """(() => ({ t: window.sbfsem.renderer.placement(%s).t,
+                align: !!document.getElementById('settings-alignment') && !document.getElementById('settings-alignment').hidden,
+                refused: null }))()""" % q)
+            shown['refused'] = js(c, """fetch('/api/volumes/%s/private', { method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ values: { placement: { t: [1, 2, 3] } } }) }).then((x) => x.status)""" % src,
+                                  wait=True)
+            r.check('another person, not an admin, gets everyone\'s placement and no Volume alignment',
+                    theirs.get('private_at') is None and theirs.get('placement') == before
+                    and shown['t'][0] == t0 and not shown['align'], {**shown, 'private_at': theirs.get('private_at')})
+            r.check('the server refuses them a placement of their own', shown['refused'] == 403, shown['refused'])
+            _sign_in(c, url, ctx.admin_login)
+            boot(c, url)
+            _dismiss_offer(c)
+        else:
+            r.skip('another person sees everyone\'s', 'needs --admin-login and --other-login on a server with sign-in')
+
+        # -- Publish for everyone ----------------------------------------------------------------------
+        open_alignment()
+        js(c, "document.getElementById('align-save').click()")
+        clicked = time.time()
+        published = c.wait_for("document.getElementById('align-status').textContent.includes('placed for everyone')"
+                               " || document.getElementById('align-status').textContent.includes('everyone already')", 120)
+        took = round(time.time() - clicked, 1)
+        api = js(c, volume_api, wait=True)
+        now = js(c, settings_api, wait=True)
+        r.check('Publish makes it everyone\'s, listed in the history, and drops the private one',
+                published and api.get('private_at') is None and (api.get('placement') or {}).get('t', [0])[0] == t0 + 40
+                and len(now['history']) == history + 1 and now['history'][0]['key'] == 'placement'
+                and js(c, "!document.getElementById('align-private-tag')") is True,
+                {'status': js(c, "document.getElementById('align-status').textContent"), 'private_at': api.get('private_at'),
+                 't': (api.get('placement') or {}).get('t'), 'history': [len(now['history']), history],
+                 'newest': (now['history'] or [{}])[0].get('key'),
+                 'tag': js(c, "!!document.getElementById('align-private-tag')"), 'waited': published, 't0': t0, 'seconds': took})
+        # Everyone's put back as it was.
+        js(c, """fetch('/api/volumes/%s/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ changes: { placement: %s } }) }).then((x) => x.status)""" % (src, json.dumps(before)),
+           wait=True)
+
+        # -- Back to everyone's ------------------------------------------------------------------------
+        boot(c, url)
+        _dismiss_offer(c)
+        open_alignment()
+        js(c, """(() => { const b = document.querySelector('.align-box[data-part="t"][data-axis="0"]');
+            b.value = %s; b.dispatchEvent(new Event('change')); })()""" % json.dumps(str(t0 + 20)))
+        js(c, "document.getElementById('align-private').click()")
+        clicked = time.time()
+        c.wait_for("!document.getElementById('align-back').hidden && !document.getElementById('align-back').disabled"
+                   " && document.getElementById('align-status').textContent.includes('placed for you only')", 120)
+        kept_s = round(time.time() - clicked, 1)
+        js(c, "document.getElementById('align-back').click()")
+        clicked = time.time()
+        dropped = c.wait_for("document.getElementById('align-status').textContent.includes('back to everyone')", 120)
+        back_s = round(time.time() - clicked, 1)
+        api = js(c, volume_api, wait=True)
+        main = js(c, """(() => ({ t: window.sbfsem.renderer.placement(%s).t,
+            back: document.getElementById('align-back').hidden,
+            col: document.querySelector('.align-table tr[data-source=%s] td:nth-child(3)').textContent }))()""" % (q, q))
+        r.check('Back to everyone\'s drops it: the list, the 3D render and the panel are everyone\'s again',
+                dropped and api.get('private_at') is None and main['t'][0] == t0 and main['back'] and main['col'] == '—',
+                {**main, 'private_at': api.get('private_at'), 'dropped': dropped, 'seconds': [kept_s, back_s],
+                 'status': js(c, "document.getElementById('align-status').textContent")})
+    finally:
+        with suppress(Exception):
+            js(c, "fetch('/api/volumes/%s/private', { method: 'DELETE' }).then((x) => x.status)" % src, wait=True)
+        # Everyone's put back as it was before the section (no change when it already is).
+        if read:
+            with suppress(Exception):
+                js(c, """fetch('/api/volumes/%s/settings', { method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ changes: { placement: %s } }) }).then((x) => x.status)"""
+                   % (src, json.dumps(before)), wait=True)
+        if people:
+            with suppress(Exception):
+                c.send('Network.setExtraHTTPHeaders', headers={})
+                c.send('Network.clearBrowserCookies')
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -12100,6 +12297,7 @@ SECTIONS = {
     'copykeys': copykeys,
     'volumequery': volumequery,
     'sidepanels': sidepanels,
+    'alignmentprivate': alignmentprivate,
 }
 
 
@@ -12133,6 +12331,9 @@ def main() -> int:
                         help='skeletoncheck: a cell of --source whose unlinked pieces chain and has Terminal marks')
     parser.add_argument('--diff-techs', default='voxel2,original',
                         help='comparelayerdiff: the two layers\' techniques (one twice: the second tuned)')
+    parser.add_argument('--admin-login', help='alignmentprivate: name:password of a built-in account the server '
+                        'names in SBFSEM_ADMIN_USERS (its requests marked as from elsewhere)')
+    parser.add_argument('--other-login', help='alignmentprivate: name:password of a built-in account that is not an admin')
     parser.add_argument('--only', help='comma list of: ' + ', '.join(SECTIONS))
     parser.add_argument('--shots', help='sidepanels, annodepth, sectionstrip, difffaint, errordisplay, rendererror, legendstages, placement, skeletoncheck and comparesave: write their pictures (and comparesave its file) into this folder')
     parser.add_argument('--launch-real-viking', action='store_true',

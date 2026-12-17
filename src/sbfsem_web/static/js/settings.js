@@ -2569,11 +2569,12 @@ export class SettingsPanel {
   async _alignmentSaved(source, answer) {
     if (answer && this.volumeSettings?.volumes) {
       const { values, builtin, changed, editable, right, inert } = answer;
-      this.volumeSettings.volumes[source] = { values, builtin, changed, editable, right, inert };
+      this.volumeSettings.volumes[source] = { values, builtin, changed, editable, right, inert,
+        private: answer.private ?? null };
       this.volumeSettings.history = [...[...(answer.changes || [])].reverse(),
         ...(this.volumeSettings.history || [])];
     }
-    await this.onVolumesChange?.(source, ['placement', 'flatten']);
+    await this.onVolumesChange?.(source, ['placement', 'flatten', 'flatten_grid']);
     this._drawVolumes();
   }
 
