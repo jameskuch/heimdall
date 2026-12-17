@@ -21,7 +21,7 @@ const {
   extrasWanted, startExtras, adoptExtras, sharedRequest, sameCamera,
   extrasKey, extrasWeight, keptAnswer, keptRequest, KEPT_EXTRAS_LIMIT,
   WORKSPACE_VERSION, workspaceProblem, workspacePage, workspacePageField, seedsSavedRender, positionField,
-  vikingCheckText, VIKING_POLL_MS, vikingPollDue, vikingNoticeText,
+  vikingCheckText, VIKING_POLL_MS, vikingPollDue, vikingNoticeText, pageKeyToView, KEEPS_ITS_KEYS,
 } = await load('appcore.js');
 
 const cases = [];
@@ -208,6 +208,43 @@ test('Ctrl+Z belongs to a text field, not to a checkbox, slider or button', () =
   assert.ok(!isTypingTarget({ tagName: 'BUTTON' }));
   assert.ok(!isTypingTarget({ tagName: 'BODY' }));
   assert.ok(!isTypingTarget(null));
+});
+
+test('i and c reach the 3D render from anywhere on the page only with the pointer over it', () => {
+  // A stand-in element: `closest` answers for the selector the page passes on to no view.
+  const el = (tagName, { type, inside = false, editable = false } = {}) => ({
+    tagName, type, isContentEditable: editable,
+    closest: (selector) => (selector === KEEPS_ITS_KEYS && inside ? {} : null),
+  });
+  const row = el('BUTTON');                      // a Skeleton check row, just clicked
+  const key = (k, extra = {}) => ({ key: k, target: row, ...extra });
+  const over = { pointerInView: true };
+  for (const k of ['i', 'c']) {
+    assert.equal(pageKeyToView(key(k), over), true, `${k} with the pointer over the view`);
+    assert.equal(pageKeyToView(key(k), { pointerInView: false }), false, `${k} with the pointer elsewhere`);
+    assert.equal(pageKeyToView(key(k)), false, `${k}: the pointer is elsewhere unless said`);
+  }
+  // m and p as before 2.181.0: wherever the pointer is.
+  for (const k of ['m', 'p', 'P']) assert.equal(pageKeyToView(key(k)), true, k);
+  for (const k of ['I', 'C', 'x', 'f', 'Escape', '1']) assert.equal(pageKeyToView(key(k), over), false, k);
+  // Typing: the Load box, Find, a contenteditable.
+  for (const target of [el('INPUT', { type: 'text' }), el('INPUT'), el('TEXTAREA'), el('DIV', { editable: true })]) {
+    assert.equal(pageKeyToView({ key: 'i', target }, over), false, `${target.tagName} ${target.type ?? ''}`);
+    assert.equal(pageKeyToView({ key: 'm', target }), false);
+  }
+  // A checkbox or a button edits no text: the key goes on.
+  assert.equal(pageKeyToView({ key: 'c', target: el('INPUT', { type: 'checkbox' }) }, over), true);
+  // A dropdown, a list, a menu or a dialog keeps its letters.
+  assert.equal(pageKeyToView({ key: 'i', target: el('SELECT', { inside: true }) }, over), false);
+  assert.equal(pageKeyToView({ key: 'c', target: el('LI', { inside: true }) }, over), false);
+  // Held, with a modifier (⌘C copies the page's selection), or used by the page already.
+  for (const extra of [{ repeat: true }, { metaKey: true }, { ctrlKey: true }, { altKey: true },
+    { defaultPrevented: true }]) {
+    assert.equal(pageKeyToView(key('c', extra), over), false, JSON.stringify(extra));
+    assert.equal(pageKeyToView(key('m', extra)), false, JSON.stringify(extra));
+  }
+  assert.equal(pageKeyToView({ key: 'i', target: null }, over), true, 'the page itself (body) as target');
+  assert.equal(pageKeyToView(null, over), false);
 });
 
 // -- undo (W1-F05) -----------------------------------------------------------------

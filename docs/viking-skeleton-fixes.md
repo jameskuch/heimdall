@@ -39,9 +39,9 @@ list every gesture it offers there: use it to check a step on your own version.
    unlinked piece, or a Terminal end beside another piece, also draws the link that
    most likely joins it and offers **Open N in Viking** for its other end. If
    it does not land, copy the Location ID instead: point at the annotation in the
-   3D view and press `i`, or right-click it and, in the menu's *Copy* row, click
-   *Location ID …*. *X Y Z* beside it copies the place as Viking's X, Y, Z and
-   downsample (also `c`).
+   3D view and press `i` (no click in the view first), or right-click it and, in
+   the menu's *Copy* row, click *Location ID …*. *X Y Z* beside it copies the place
+   as Viking's X, Y, Z and downsample (also `c`).
 7. Under an unlinked piece's or a Terminal mark's row, a **side view** draws the
    place as Viking will show it section by section (since 2.179.0): the section
    number up the side, X or Y across, the row's piece in red, another unlinked piece

@@ -233,6 +233,11 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
   both ends of its own, fills the annotations marked Terminal, and fits the panel; ▶ to the next row draws
   that row's; the Terminal mark at the end of the piece it waits on draws its one link; a mark with two links
   draws none; and the colors follow the dark theme.
+* ``copykeys`` -- ``i`` and ``c`` with the keyboard focus off the 3D render (2.181.0), on ``--skeleton-cell``:
+  after a real click on a Skeleton check row, the real pointer moved onto the annotation it lit and ``i`` pressed
+  puts the Location ID the readout names on the clipboard and says Copied on the status line, and ``c`` puts
+  Viking's X Y Z and downsample there; with the focus in the Load box (the pointer still over the view), or the
+  pointer off the view, neither copies anything.  The clipboard is a stand-in: the machine's own is untouched.
 """
 
 # ruff: noqa: UP031
@@ -11548,6 +11553,130 @@ def skeletonview(c: Chrome, r: Report, ctx):
     js(c, "window.sbfsem.renderer.select(null)")
 
 
+#: The page's clipboard as a stand-in that keeps what is written (`window.__copied`), so a check never touches the
+#: machine's own; `undo` puts the browser's back.
+CLIPBOARD_STAND_IN = """(() => { window.__copied = [];
+    Object.defineProperty(navigator, 'clipboard', { configurable: true,
+      value: { writeText: async (text) => { window.__copied.push(String(text)); }, readText: async () => '' } }); })()"""
+CLIPBOARD_UNDO = "delete navigator.clipboard"
+
+
+def copykeys(c: Chrome, r: Report, ctx):
+    """`i` and `c` from anywhere on the page, with the pointer over the 3D render (2.181.0): after a click on a
+    Skeleton check row they waited for a click in the view (found 2026-12-17 recording c1178 for the Viking tutorial)."""
+    r.start('copykeys: i and c with the focus off the 3D render, the pointer over it')
+    R = 'window.sbfsem.renderer'
+    status = "document.getElementById('status').textContent"
+    problems = _skeleton_checked(c, ctx)
+    target = next((p for p in problems if p['kind'] == 'fragment'), problems[0] if problems else None)
+    r.check('the Skeleton check lists a row to click', target is not None, len(problems))
+    if target is None:
+        return
+    js(c, CLIPBOARD_STAND_IN)
+
+    def still() -> None:
+        """Until the camera stops moving (the row's flight, damping)."""
+        last = js(c, f'{R}.cameraState()')
+        for _ in range(80):
+            time.sleep(0.1)
+            now = js(c, f'{R}.cameraState()')
+            if now == last:
+                return
+            last = now
+
+    def copied() -> list:
+        return js(c, 'window.__copied.splice(0)') or []
+
+    # A real click on the row, as a person makes it: the keyboard focus is the panel's, not the view's.
+    js(c, """(() => { const row = [...document.querySelectorAll('.cell-panel .skel-row')]
+        .find((e) => e.textContent.startsWith(%s) && e.title === %s);
+        if (row) row.dataset.copykeys = '1'; })()""" % (json.dumps(f"section {target['z_section']} · "),
+                                                        json.dumps(target['detail'])))
+    at = c.center('.cell-panel .skel-row[data-copykeys]')
+    r.check('the row is on the page', bool(at), at)
+    if not at:
+        return
+    c.click(at[0], at[1])
+    lit = c.wait_for(f"{R}.selection?.locationId === {target['anchor_id']}", 20)
+    r.check('the click lights the row\'s annotation', lit, js(c, f'{R}.selection?.locationId'))
+    if not lit:
+        return
+    still()
+    focus = js(c, f"""(() => {{ const a = document.activeElement;
+        return {{ canvas: a === {R}.webgl.domElement, tag: a?.tagName, cls: a?.className || '' }}; }})()""")
+    r.check('the keyboard focus is not on the 3D render', not focus.get('canvas'), focus)
+
+    # The real pointer onto the annotation the row lit: where it is drawn on the screen, the canvas the first thing
+    # there (a pixel or two aside when the ring's middle is covered).
+    spot = js(c, """(() => { const R = window.sbfsem.renderer; const sel = R.selection;
+        const node = sel.nodes.find((n) => n.id === sel.locationId) ?? sel.nodes[0];
+        const source = window.sbfsem.state.neurons.get(sel.key).source;
+        R.group.updateMatrixWorld(true);
+        const v = new (R.camera.position.constructor)(...R.toWorld(node.xyz_um, source)).project(R.camera);
+        const canvas = R.webgl.domElement; const rect = canvas.getBoundingClientRect();
+        const x0 = rect.left + (v.x + 1) / 2 * rect.width; const y0 = rect.top + (1 - v.y) / 2 * rect.height;
+        for (const [dx, dy] of [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2], [4, 4], [-4, -4]]) {
+          const x = Math.round(x0 + dx), y = Math.round(y0 + dy);
+          if (document.elementFromPoint(x, y) === canvas) return { x, y, id: node.id };
+        }
+        return null; })()""")
+    r.check('the lit annotation is in the view, uncovered', bool(spot), spot)
+    if not spot:
+        return
+    c.move(spot['x'] + 3, spot['y'] + 3)
+    c.move(spot['x'], spot['y'])
+    named = c.wait_for(f'({READOUT}).id !== null', 30)
+    c.settle(3)
+    readout = js(c, READOUT)
+    near = set(target['location_ids']) | set(target['extra'].get('candidate_link') or [])
+    r.check('the pointer over it: the readout names an annotation of the row', named and readout['id'] in near,
+            [readout['id'], spot['id']])
+    r.check('… and the pointer is over the view', js(c, f'{R}.pointerInView') is True)
+
+    copied()
+    c.key('i')
+    c.settle(2)
+    got, said = copied(), js(c, status)
+    r.check('i puts that Location ID on the clipboard', got == [str(readout['id'])], got)
+    r.check('… and says Copied on the status line', said.startswith(f"Copied “{readout['id']}”"), said)
+    c.key('c')
+    c.settle(2)
+    got, said = copied(), js(c, status)
+    field = js(c, "document.getElementById('pick-viking').textContent")
+    r.check("c puts Viking's X Y Z and downsample there, as the readout shows them",
+            len(got) == 1 and field == f'Viking {got[0]}' and len(got[0].split()) == 4, [got, field])
+    r.check('… and says Copied', bool(got) and said.startswith(f'Copied “{got[0]}”'), said)
+
+    # Typing in the Load box, the pointer still over the view: the box takes the letters.
+    js(c, "(() => { const box = document.getElementById('neuron-id'); box.value = ''; box.focus(); })()")
+    c.key('i')
+    c.key('c')
+    c.settle(2)
+    got = copied()
+    typed = js(c, "document.getElementById('neuron-id').value")
+    r.check('typing i and c in the Load box copies nothing, with the pointer over the view', got == [], got)
+    r.check('… the box has them', typed == 'ic', typed)
+    js(c, "(() => { const box = document.getElementById('neuron-id'); box.value = ''; box.blur(); })()")
+
+    # The pointer off the view, onto the cell panel: nothing new.
+    panel = c.center('.cell-panel .skel-row[data-copykeys], .cell-panel .skel-row.current')
+    if panel:
+        c.move(panel[0], panel[1])
+        c.settle(2)
+    before = js(c, status)
+    c.key('i')
+    c.key('c')
+    c.settle(2)
+    got = copied()
+    r.check('with the pointer off the view, i and c copy nothing', got == [] and js(c, f'{R}.pointerInView') is False,
+            [got, js(c, f'{R}.pointerInView')])
+    # The earlier "Copied" note may run out and turn to "ready" meanwhile: only a new Copied counts.
+    after = js(c, status)
+    r.check('… and say nothing', after == before or not after.startswith('Copied'), [before, after])
+    js(c, CLIPBOARD_UNDO)
+    js(c, f'{R}.select(null)')
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -11625,6 +11754,7 @@ SECTIONS = {
     'comparelayerdiff': comparelayerdiff,
     'skeletoncheck': skeletoncheck,
     'skeletonview': skeletonview,
+    'copykeys': copykeys,
 }
 
 

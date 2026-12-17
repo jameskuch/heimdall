@@ -3256,8 +3256,8 @@ The MATLAB `RenderApp` keyboard navigation is preserved alongside it:
 | `[` `]` `PageUp` `PageDown` `Home` `End` | step the Position shift slice, while it is on |
 | `p` | turn about the point under the pointer from now on, or about the middle of the view again (see below; also wherever the focus is) |
 | `f` | full screen on or off (see below) |
-| `c` | copy the picked point as “X Y Z downsample” for Viking's Goto Location (on a webKnossos cell, “X, Y, Z” for webKnossos's Position box) |
-| `i` | copy the Location ID the readout names (the annotation under the pointer) for Viking's Goto Location ID (none on a webKnossos cell) |
+| `c` | copy the picked point as “X Y Z downsample” for Viking's Goto Location (on a webKnossos cell, “X, Y, Z” for webKnossos's Position box); since 2.181.0 wherever the focus is, with the pointer over the view (see below) |
+| `i` | copy the Location ID the readout names (the annotation under the pointer) for Viking's Goto Location ID (none on a webKnossos cell); since 2.181.0 wherever the focus is, with the pointer over the view |
 
 ### Show presets: keys 1 to 5
 
@@ -3456,7 +3456,11 @@ off the view leaves the readout as it was.
 Left-click the Viking field to copy the four numbers for Viking's *Commands →
 Goto Location*, or the Location ID field to copy the ID for *Annotation →
 Goto Location ID*; `c`, with the pointer on the view, copies the Viking field of
-the annotation under it, and `i` its Location ID. The numbers are
+the annotation under it, and `i` its Location ID. Since 2.181.0 the view need not be
+clicked first: point at the annotation and press the key, wherever the keyboard focus
+is (just after a click on a Skeleton check row, say), but not while typing in a box
+(Load, Find), with a dropdown or a list focused, or with ⌘, Ctrl or Alt held. With
+the pointer off the view the two keys copy nothing. The numbers are
 space-separated (`5120 3810 371 2`): Viking's paste parser treats a comma as
 a digit-group separator, so a comma-separated string arrived as `5120,` and
 was refused. Right-click either field
@@ -3717,7 +3721,9 @@ light up with the links between them (through the surface, whatever layers are
 shown), the pick readout takes the Location ID, and *Open in Viking* goes to
 that annotation. An unlinked piece or a Terminal end beside another piece also
 lights the annotation it most likely joins, with the link drawn, and *Open N in
-Viking* goes there.
+Viking* goes there. To copy another annotation's Location ID, point at it in the view
+and press `i` (`c` for its Viking X Y Z), with no click in the view first (since
+2.181.0).
 
 **Side view** (2.179.0). The open row of an unlinked piece or a Terminal mark also
 draws the place seen from the side, so an annotator sees at a glance where to link

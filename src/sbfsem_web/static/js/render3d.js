@@ -4091,7 +4091,7 @@ export class Renderer3D {
     return false;
   }
 
-  /** A key the canvas would take, pressed with the focus elsewhere on the page (`m`). */
+  /** A key the canvas would take, pressed with the focus elsewhere on the page (`m`, `p`, and `i` and `c` with the pointer here). */
   handleKey(event) {
     this._key(event);
   }

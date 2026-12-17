@@ -28,7 +28,7 @@ import {
   StatusHold, extrasWanted, startExtras, adoptExtras, sharedRequest, sameCamera,
   extrasWeight, keptRequest, KEPT_EXTRAS_LIMIT, WORKSPACE_VERSION, workspaceProblem,
   workspacePage, workspacePageField, seedsSavedRender, positionField, vikingCheckText,
-  VIKING_POLL_MS, vikingPollDue, vikingNoticeText,
+  VIKING_POLL_MS, vikingPollDue, vikingNoticeText, pageKeyToView, KEEPS_ITS_KEYS,
 } from './appcore.js';
 import { buildRenderForm } from './renderform.js';
 import {
@@ -9291,14 +9291,15 @@ document.addEventListener('pointerdown', (event) => {
 });
 // `m` resets the view wherever the focus is, not only once the canvas has been
 // clicked (it said nothing after a load, with the focus on Load: 2026-10-21), and
-// `p` sets or lets go of the pivot point (after a click on the Pivot box).  Not
+// `p` sets or lets go of the pivot point (after a click on the Pivot box).  `i` and
+// `c` copy what the readout names, with the pointer over the 3D render only (after a
+// click on a Skeleton check row they waited for a click in the view: 2026-12-17).  Not
 // from a box being typed in, a dropdown (which takes letters to pick an entry), or
-// with a modifier; the canvas takes its own keys.
+// with a modifier (appcore.js `pageKeyToView`); the canvas takes its own keys.
 document.addEventListener('keydown', (event) => {
-  if (!['m', 'p', 'P'].includes(event.key) || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
-  if (event.defaultPrevented) return;
+  const pointerInView = state.view === 'render' && !!renderer?.pointerInView;
+  if (!pageKeyToView(event, { pointerInView })) return;
   const target = event.target;
-  if (isTypingTarget(target) || target?.closest?.('select, [role="listbox"], [role="combobox"], [role="menu"], dialog')) return;
   // In Render compare, P goes to the pane under the pointer (a pane's canvas takes its own).
   if (state.view === 'compare' && compare && event.key !== 'm') {
     if (target?.tagName === 'CANVAS' && target.closest?.('.compare-viewport')) return;
@@ -9315,7 +9316,7 @@ document.addEventListener('keydown', (event) => {
   const preset = presetForKey(event);
   if (!preset || event.repeat || event.defaultPrevented) return;
   const target = event.target;
-  if (isTypingTarget(target) || target?.closest?.('select, [role="listbox"], [role="combobox"], [role="menu"], dialog')) return;
+  if (isTypingTarget(target) || target?.closest?.(KEEPS_ITS_KEYS)) return;
   if (state.view !== 'render' || !renderer || moves?.active) return;
   event.preventDefault();
   applyShowPreset(preset);

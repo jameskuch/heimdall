@@ -554,6 +554,27 @@ export function isTypingTarget(element) {
   return false;
 }
 
+/** Where a letter picks an entry or belongs to what is open: the page passes it on to no view. */
+export const KEEPS_ITS_KEYS = 'select, [role="listbox"], [role="combobox"], [role="menu"], dialog';
+
+/**
+ * Whether a key pressed with the keyboard focus off the 3D render's canvas goes to the view
+ * (app.js's document listener; the canvas takes its own).  `m` (Reset view) and `p` / `P`
+ * (the pivot) wherever the pointer is; `i` and `c` (copy the Location ID, or Viking's X Y Z
+ * and downsample, of what the readout names) only with the pointer over the view
+ * (`pointerInView`), since the readout names what the pointer is on there: after a click on a
+ * Skeleton check row they needed a click in the view first (2026-12-17).  Never a held key,
+ * one with ⌘, Ctrl or Alt, one the page has used, or one typed in a box, a dropdown, a list, a
+ * menu or a dialog.
+ */
+export function pageKeyToView(event, { pointerInView = false } = {}) {
+  if (!event || event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return false;
+  const { key, target } = event;
+  const wanted = key === 'm' || key === 'p' || key === 'P' || ((key === 'i' || key === 'c') && pointerInView);
+  if (!wanted) return false;
+  return !isTypingTarget(target) && !target?.closest?.(KEEPS_ITS_KEYS);
+}
+
 // -- undo ----------------------------------------------------------------------
 
 /**
