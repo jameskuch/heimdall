@@ -387,6 +387,61 @@ export function stepSet(store, tag, ids, axis, sign, step, options = {}) {
   return { store: setMoves(store, tag, entries), along, over };
 }
 
+/**
+ * A drag in the screen's plane (2.178.0, James: "go with Xp, Yp for translation, and Zp is
+ * the plane along which it moves.  The user must use the cube or defined 90 degree
+ * viewports in order to make Zp be parallel to the correct slice plane"): every member of
+ * `ids` carried from its move in `store` (as the drag began) by `delta`, `[dx, dy, dz]` um in
+ * the volume's frame, the same for each.  X and Y follow the pointer to 0.1 nm; Z is whole
+ * sections of `thicknessUm`, the nearest, so a view squared to the sections never changes
+ * one and a tilted view carries the set onto others.  The delta is held back, axis by axis,
+ * so no member goes past MAX_MOVE_UM or MAX_MOVE_SECTIONS.
+ *
+ * Returns `{ store, moved: [dx, dy, dzSections], held }`: `moved` what each member took,
+ * `held` true when a limit held the delta back.
+ */
+export function dragSet(store, tag, ids, delta, thicknessUm) {
+  const set = movesOf(store, tag);
+  const t = isNumber(thicknessUm) && thicknessUm > 0 ? thicknessUm : 0.07;
+  const want = [
+    isNumber(delta?.[0]) ? delta[0] : 0,
+    isNumber(delta?.[1]) ? delta[1] : 0,
+    isNumber(delta?.[2]) ? Math.round(delta[2] / t) + 0 : 0,
+  ];
+  const limits = [MAX_MOVE_UM, MAX_MOVE_UM, MAX_MOVE_SECTIONS];
+  const lo = [-Infinity, -Infinity, -Infinity];
+  const hi = [Infinity, Infinity, Infinity];
+  for (const id of ids || []) {
+    const m = set[String(id)] ?? { dx: 0, dy: 0, dz: 0 };
+    [m.dx, m.dy, m.dz].forEach((had, axis) => {
+      lo[axis] = Math.max(lo[axis], -limits[axis] - had);
+      hi[axis] = Math.min(hi[axis], limits[axis] - had);
+    });
+  }
+  // A member already past a limit (a saved session) holds that axis where it is.
+  const moved = want.map((v, axis) => (lo[axis] > hi[axis] ? 0 : clamp(v, lo[axis], hi[axis])));
+  const held = moved.some((v, axis) => Math.abs(v - want[axis]) > 1e-9);
+  if (!moved.some((v) => v !== 0)) return { store, moved: [0, 0, 0], held };
+  const entries = (ids || []).map((id) => {
+    const m = set[String(id)] ?? { dx: 0, dy: 0, dz: 0 };
+    return [id, { dx: m.dx + moved[0], dy: m.dy + moved[1], dz: m.dz + moved[2] }];
+  });
+  return { store: setMoves(store, tag, entries), moved, held };
+}
+
+/**
+ * How far the screen's plane is turned from the sections, in degrees: 0 when Zp (`out`, the
+ * screen's axis toward the viewer in the volume's frame, Renderer3D.viewAxes) is the
+ * volume's Z either way, 90 seen edge-on.  null without a frame.
+ */
+export function tiltFromSections(frame) {
+  const out = frame?.out;
+  if (!Array.isArray(out) || !out.every(isNumber)) return null;
+  const n = Math.hypot(out[0], out[1], out[2]);
+  if (!(n > 0)) return null;
+  return (Math.acos(Math.min(1, Math.abs(out[2]) / n)) * 180) / Math.PI;
+}
+
 // -- the skeleton, as the moves not yet applied bend it ----------------------------------------
 
 /**

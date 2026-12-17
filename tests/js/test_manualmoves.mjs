@@ -367,6 +367,50 @@ test('a set steps together: each member the same step from its own move, or none
   assert.equal(many['off.0']['1'].t, 5);
 });
 
+test('a drag carries every member by the same delta: X and Y to 0.1 nm, Z in whole sections', () => {
+  let store = M.setMove({}, 'neighbor.1', 1, { dx: 0.5, dy: 0, dz: 1 }, 1);
+  // Seen square to the sections: no Z at all, or the float noise of a view cube's turn.
+  let r = M.dragSet(store, 'neighbor.1', [1, 2], [0.123456, -2, 1e-15], 0.09);
+  assert.deepEqual(r.moved, [0.123456, -2, 0]);
+  assert.equal(r.held, false);
+  assert.deepEqual(M.movesOf(r.store, 'neighbor.1')['1'], { dx: 0.6235, dy: -2, dz: 1, t: M.movesOf(r.store, 'neighbor.1')['1'].t });
+  assert.equal(M.movesOf(r.store, 'neighbor.1')['2'].dx, 0.1235);
+  assert.equal(M.movesOf(r.store, 'neighbor.1')['2'].dz, 0);
+  // Tilted: Z rounds to the nearest section, either way; under half a section is none.
+  r = M.dragSet(store, 'neighbor.1', [2], [0, 0, 0.14], 0.09);
+  assert.deepEqual(r.moved, [0, 0, 2]);
+  r = M.dragSet(store, 'neighbor.1', [2], [0, 0, -0.04], 0.09);
+  assert.deepEqual(r.moved, [0, 0, 0]);
+  assert.equal(r.store, store, 'nothing moved: the same store');
+  // Seen from the side (an XZ slice of the screen): X and sections, no Y.
+  r = M.dragSet({}, 'off.0', [7], [3, 0, -0.27], 0.09);
+  assert.deepEqual(M.movesOf(r.store, 'off.0')['7'], { dx: 3, dy: 0, dz: -3, t: M.movesOf(r.store, 'off.0')['7'].t });
+  // The drag starts from the store as it began: dragging back to the start puts each back.
+  r = M.dragSet(store, 'neighbor.1', [1, 2], [0, 0, 0], 0.09);
+  assert.equal(r.store, store);
+});
+
+test('a drag is held at the limits by its member nearest them, axis by axis', () => {
+  const store = M.setMoves({}, 'neighbor.1', [[1, { dx: M.MAX_MOVE_UM - 1, dy: 0, dz: M.MAX_MOVE_SECTIONS - 1 }], [2, { dx: -3 }]], 1);
+  const r = M.dragSet(store, 'neighbor.1', [1, 2], [5, -4, 0.09 * 10], 0.09);
+  assert.deepEqual(r.moved, [1, -4, 1], 'X held by 1, Y free, Z held to one section');
+  assert.equal(r.held, true);
+  assert.equal(M.movesOf(r.store, 'neighbor.1')['1'].dx, M.MAX_MOVE_UM);
+  assert.equal(M.movesOf(r.store, 'neighbor.1')['2'].dx, -2);
+  // A bad delta or thickness moves nothing, rather than NaN.
+  assert.deepEqual(M.dragSet(store, 'neighbor.1', [2], [NaN, undefined, 0.5], 0).moved, [0, 0, 7], 'thickness 0: the 70 nm default');
+  assert.deepEqual(M.dragSet(store, 'neighbor.1', [1], null, 0.09).moved, [0, 0, 0]);
+});
+
+test('the screen\'s tilt from the sections: 0 square to them either way, 90 edge-on', () => {
+  close(M.tiltFromSections({ out: [0, 0, 1] }), 0);
+  close(M.tiltFromSections({ out: [0, 0, -1] }), 0);
+  close(M.tiltFromSections({ out: [0, 1, 0] }), 90);
+  close(M.tiltFromSections({ out: [0, Math.sin(Math.PI / 12), Math.cos(Math.PI / 12)] }), 15, 1e-9);
+  assert.equal(M.tiltFromSections(null), null);
+  assert.equal(M.tiltFromSections({ out: [0, 0, 0] }), null);
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

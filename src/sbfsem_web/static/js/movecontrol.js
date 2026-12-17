@@ -15,8 +15,8 @@
 
 import {
   AXES, AXIS_KEYS, MAX_MOVE_SECTIONS, MAX_MOVE_UM, STEPS, STEP_DEFAULT, axisNote, baseTag, boxFrom, deleteMoves,
-  editPick, idsInBox, membersOf, moveCounts, moveRows, movesOf, normalizeStore, pendingDeltas, resetMoves,
-  signedMove, stepSet, tagWords,
+  dragSet, editPick, idsInBox, membersOf, moveCounts, moveRows, movesOf, normalizeStore, pendingDeltas, resetMoves,
+  signedMove, stepSet, tagWords, tiltFromSections,
 } from './manualmoves.js';
 import { correctedXyz, pairEnds } from './shifts.js';
 
@@ -40,6 +40,15 @@ export function appliedMove(node) {
     dy: Array.isArray(m) ? m[1] : 0,
     dz: Number.isFinite(node?.manual_dz) ? node.manual_dz : 0,
   };
+}
+
+/**
+ * Whose set it is: the yellow selection's annotation, `key#locationId`, or null.  What a step
+ * moves belongs to the annotation chosen when it was picked (2.178.0): another annotation
+ * chosen, or none, starts it over.
+ */
+export function ownerOf(item) {
+  return item?.kind === 'annotation' && item.locationId != null ? `${item.key}#${item.locationId}` : null;
 }
 
 /** Whether two moves are the same, to 0.1 nm. */
@@ -108,6 +117,13 @@ export class MoveController {
     this.scope = 'one';
     this.range = null;
     this.picks = new Map();     // cell key -> { extra, omit }: Sets of Location IDs
+    // The yellow selection the set was made for (ownerOf): it was kept per cell before, so a
+    // set picked for one annotation moved with the next one chosen (2.178.0).
+    this._owner = null;
+    // The drag (d, ✥ Drag): on, a plain left drag moves the set in the screen's plane.
+    this.dragOn = false;
+    this._drag = null;          // a drag under way: { t, tag, ids, base, had, moved, held }
+    this._redrawing = 0;        // Applies under way (apply)
     this._build();
     // The panel's gizmo follows the camera while move mode is on.
     renderer.controls?.addEventListener?.('change', () => { if (this.active) this._drawGizmo(); });
@@ -165,21 +181,25 @@ export class MoveController {
     this.scope = 'one';
     this.range = null;
     this.picks = new Map();
+    this._owner = ownerOf(this.renderer.slotItem('primary'));
     // The server keeps the cell's whole-cell grid from here, so Apply contours again
     // only the blocks its moves touch (asked once, quietly: nothing waits on it).
     this.hooks.prepare?.(t.record);
     await this.nodesFor(t.record).catch((error) => this.hooks.fail(error));
     this.update();
     this.hooks.status(`Moving annotation ${t.item.locationId}: ←/→ move along ${this._axisLabel()} · 1–7 axis `
-      + '· ⌘/Ctrl-click or b (a box) picks more · Enter applies · Esc done');
+      + '· ⌘/Ctrl-click or b (a box) picks more · d drags · Enter applies · Esc done');
     return true;
   }
 
   /** Leave move mode; a move not yet in the render is applied on the way out. */
   async stop({ apply = true } = {}) {
     if (!this.active) return;
+    this.renderer.cancelDrag?.();
     this.active = false;
     this.renderer.disarmBox?.();
+    this.dragOn = false;
+    this.renderer.disarmDrag?.();
     this.picks = new Map();
     this.update();
     if (apply) await this.applyPending();
@@ -188,9 +208,10 @@ export class MoveController {
   /**
    * The keyboard, while move mode is on (Renderer3D.onMoveKey): Left and Right move the
    * annotation along the axis (Shift ten steps, Alt a tenth), 1 to 7 choose the axis,
-   * b arms a box over the view (again: lets go of it), Enter applies, Esc lets go of an
-   * armed box, else leaves.  `g` starts it with an annotation selected.  True when the
-   * key was this one's.
+   * b arms a box over the view (again: lets go of it), d turns the drag on or off, Enter
+   * applies.  Esc lets go of the first of: an armed box, a drag under way (put back), the
+   * set (back to the chosen one alone); else it leaves.  `g` starts it with an annotation
+   * selected.  True when the key was this one's.
    */
   onKey(event) {
     if (event.metaKey || event.ctrlKey) return false;
@@ -215,10 +236,19 @@ export class MoveController {
       this.boxSelect();
       return true;
     }
+    if ((event.key === 'd' || event.key === 'D') && !event.altKey) {
+      if (!event.repeat) this.toggleDrag();
+      return true;
+    }
     if (event.key === 'Enter') { this.applyPending(); return true; }
     if (event.key === 'Escape') {
       if (this.renderer.boxArmed) this.renderer.disarmBox();
-      else this.stop();
+      else if (this._drag) this.renderer.cancelDrag?.();
+      else if (this.hasSet()) {
+        this.clearPicks();
+        const t = this.target();
+        if (t) this.hooks.status(`Moving annotation ${t.item.locationId} alone · Esc again: done moving`);
+      } else this.stop();
       return true;
     }
     return false;
@@ -313,11 +343,39 @@ export class MoveController {
     return result;
   }
 
-  /** Take back every annotation added or taken out by hand (Clear). */
+  /** Whether a step moves more than the chosen annotation by choice: a scope, or picks by hand. */
+  hasSet() {
+    if (this.scope !== 'one') return true;
+    for (const pick of this.picks.values()) if (pick.extra.size || pick.omit.size) return true;
+    return false;
+  }
+
+  /**
+   * Back to the chosen annotation alone (Clear, Esc): every annotation added or taken out by
+   * hand goes, and the scope is This one again.
+   */
   clearPicks() {
-    const t = this.target();
-    if (t) this.picks.delete(t.item.key);
+    this.picks = new Map();
+    this.scope = 'one';
+    this.range = null;
     this.update();
+  }
+
+  /**
+   * The set belongs to the yellow selection (ownerOf): when it is let go (a click on empty
+   * space) or another annotation is chosen, the set starts over, This one alone.  Not while
+   * Apply draws the cell again, which lets go of the selection and puts it back.  The red and
+   * blue markers leave it as it is: Sections takes its run from them.
+   */
+  _followSelection() {
+    if (!this.active || this._redrawing) return;
+    const owner = ownerOf(this.renderer.slotItem('primary'));
+    if (owner === this._owner) return;
+    this._owner = owner;
+    this.renderer.cancelDrag?.();
+    this.picks = new Map();
+    this.scope = 'one';
+    this.range = null;
   }
 
   /**
@@ -339,6 +397,91 @@ export class MoveController {
     });
     this.hooks.status(`Drag a box: the annotations of c${t.record.id} in it move too (Alt: take out) · Esc lets go`);
     this.update();
+  }
+
+  /**
+   * The drag (d, ✥ Drag): while on, a plain left drag over the view moves what a step moves
+   * in the screen's plane, Xp and Yp, Zp held (James's choice, 2.178.0): the set follows the
+   * pointer in any orientation, and squaring the view to the sections (the view cube) keeps
+   * it on them.  A drag with a key held, the right drag and the wheel do what they always do;
+   * a click is still a click.  `on` sets it; without, it turns over.
+   */
+  toggleDrag(on = !this.dragOn) {
+    if (!this.active) return;
+    const t = this.target();
+    if (on && !t) {
+      this.hooks.flare('Select an annotation first (triple click a ring), then d drags it');
+      return;
+    }
+    this.dragOn = !!on;
+    if (this.dragOn) {
+      this.renderer.armDrag?.({
+        start: () => this._dragStart(),
+        move: (delta) => this._dragMove(delta),
+        end: (how) => this._dragEnd(how),
+      });
+      const tilt = tiltFromSections(this.renderer.viewAxes?.(t.record.source));
+      this.hooks.status('Drag on: a drag moves the set in the screen\'s plane, the view stays · '
+        + `${tilt !== null && tilt > 0.5 ? `the screen is ${tilt.toFixed(0)}° off the sections: a drag will change `
+          + 'sections (the view cube\'s +Z face squares it) · ' : ''}d again turns the view`);
+    } else {
+      this.renderer.cancelDrag?.();
+      this.renderer.disarmDrag?.();
+      this.hooks.status('Drag off: a drag turns the view');
+    }
+    this.update();
+  }
+
+  /** A drag begins: where the chosen annotation is (its move included), or null to turn the view. */
+  _dragStart() {
+    const t = this.active ? this.target() : null;
+    const nodes = t ? this.cachedNodes(t.record) : null;
+    const tag = t ? this.tagOf(t.record) : null;
+    if (!t || !nodes || !tag) return null;
+    const anchor = this._positions(t.record, nodes).find((p) => p.id === t.item.locationId)?.xyz;
+    if (!anchor) return null;
+    this._drag = {
+      t, tag, ids: this.members(t), base: this.storeOf(t.record), had: t.record.manualMoves, moved: [0, 0, 0], held: false,
+    };
+    return { anchor, source: t.record.source };
+  }
+
+  /** The pointer moved: the set carried by `delta` (um, the volume's frame) from where it began. */
+  _dragMove(delta) {
+    const d = this._drag;
+    if (!d) return;
+    const { store, moved, held } = dragSet(d.base, d.tag, d.ids, delta, sectionUm(d.t.record));
+    d.moved = moved;
+    d.held = held;
+    d.t.record.manualMoves = store;
+    this.update();
+    const n = d.ids.length;
+    const tilt = tiltFromSections(this.renderer.viewAxes?.(d.t.record.source));
+    this.hooks.status(`Dragging ${n === 1 ? `annotation ${d.t.item.locationId}` : `${n} annotations`}: `
+      + `ΔX ${signedMove(moved[0])}  ΔY ${signedMove(moved[1])} µm · ΔZ ${signedMove(moved[2], 0)} section`
+      + `${Math.abs(moved[2]) === 1 ? '' : 's'}${held ? ` · held at the limit (${MAX_MOVE_UM} µm, `
+        + `${MAX_MOVE_SECTIONS} sections)` : ''}${tilt !== null && tilt > 0.5 ? ` · the screen is ${tilt.toFixed(0)}° `
+        + 'off the sections' : ''} · Esc puts it back`);
+  }
+
+  /** The drag let go (kept, and a step of the page's state) or put back (`cancelled`: Esc, a lost pointer). */
+  _dragEnd({ cancelled = false } = {}) {
+    const d = this._drag;
+    this._drag = null;
+    if (!d) return;
+    if (cancelled) {
+      d.t.record.manualMoves = d.had;
+      this.update();
+      this.hooks.status('Drag put back');
+      return;
+    }
+    if (d.moved.every((v) => v === 0)) return;
+    this.hooks.persist();
+    this.update();
+    const n = d.ids.length;
+    this.hooks.status(`Dragged ${n === 1 ? `annotation ${d.t.item.locationId}` : `${n} annotations`} `
+      + `ΔX ${signedMove(d.moved[0])}  ΔY ${signedMove(d.moved[1])} µm · ΔZ ${signedMove(d.moved[2], 0)} · `
+      + 'Enter applies');
   }
 
   /** A box let go: what it took, added or taken out. */
@@ -449,6 +592,9 @@ export class MoveController {
     if (this.applying) await this.applying.catch(() => {});
     const n = this.pendingOf(record).length;
     this.hooks.status(`Applying ${n} manual move${n === 1 ? '' : 's'} to c${record.id}…`);
+    // Drawing the cell again lets go of the selection and puts it back: the set stays
+    // (_followSelection).  Counted before the reload starts, which may let go at once.
+    this._redrawing += 1;
     const run = (async () => {
       const fresh = await this.hooks.reload(record);
       if (!fresh) return;
@@ -466,6 +612,7 @@ export class MoveController {
     } catch (error) {
       this.hooks.fail(error);
     } finally {
+      this._redrawing -= 1;
       if (this.applying === run) this.applying = null;
       this.update();
     }
@@ -497,6 +644,7 @@ export class MoveController {
 
   /** Draw again: every cell's move arrows, the chosen rings ahead of their moves, the panel. */
   update() {
+    this._followSelection();
     const marked = new Map();       // key -> Map(id -> slot)
     for (const slot of SLOTS) {
       const item = this.renderer.slotItem(slot);
@@ -689,11 +837,19 @@ export class MoveController {
     this._boxButton.title = 'Then drag a box over the view: every annotation of the cell inside it moves too, '
       + 'through the surface; Alt-drag takes them out (b; Esc lets go)';
     this._boxButton.addEventListener('click', () => { this.boxSelect(); this._refocus(); });
-    this._clear = el('button', 'mv-scope-btn mv-clear', 'Clear picks');
+    this._clear = el('button', 'mv-scope-btn mv-clear', 'Clear (Esc)');
     this._clear.type = 'button';
-    this._clear.title = 'Take back every annotation added or taken out by ⌘/Ctrl-click or a box';
+    this._clear.title = 'Back to the chosen annotation alone: every annotation added or taken out by '
+      + '⌘/Ctrl-click or a box goes, and the scope is This one (Esc). Choosing another annotation, or '
+      + 'clicking on empty space, starts a new set too';
     this._clear.addEventListener('click', () => { this.clearPicks(); this._refocus(); });
-    picks.append(this._boxButton, this._clear);
+    this._dragButton = el('button', 'mv-scope-btn mv-drag', '✥ Drag');
+    this._dragButton.type = 'button';
+    this._dragButton.title = 'On: a drag over the view moves the set in the screen\'s plane (Xp, Yp; Zp held) '
+      + 'instead of turning it. Square the view to the sections first (the view cube\'s +Z or −Z face) to keep them on '
+      + 'their sections. Esc during a drag puts it back (d)';
+    this._dragButton.addEventListener('click', () => { this.toggleDrag(); this._refocus(); });
+    picks.append(this._boxButton, this._dragButton, this._clear);
     this._count = el('div', 'mv-count');
 
     const foot = el('div', 'mv-foot');
@@ -766,9 +922,11 @@ export class MoveController {
       : this.scope === 'range' && this.range ? ` on sections ${this.range.from}–${this.range.to}` : '';
     const byHand = [added ? `${added} added` : '', out ? `${out} taken out` : ''].filter(Boolean).join(', ');
     this._count.textContent = `Moving ${members.length} annotation${members.length === 1 ? '' : 's'}${where}`
-      + `${byHand ? ` (${byHand} by hand)` : ''} · ⌘/Ctrl-click or a box (b) adds or takes out`;
+      + `${byHand ? ` (${byHand} by hand)` : ''} · ⌘/Ctrl-click or a box (b) adds or takes out`
+      + `${this.hasSet() ? ' · Esc: this one alone' : ''}`;
     this._boxButton.classList.toggle('on', !!this.renderer.boxArmed);
-    this._clear.disabled = !pick.extra.size && !pick.omit.size;
+    this._dragButton.classList.toggle('on', this.dragOn);
+    this._clear.disabled = !this.hasSet();
     if (document.activeElement !== this._stepSelect) this._stepSelect.value = String(this.step);
     this._note.textContent = `${this._axisLabel()}: ${axisNote(this.axis, this.step, {
       frame: this.renderer.viewAxes?.(record.source), shift: this._shiftOf(record, node),

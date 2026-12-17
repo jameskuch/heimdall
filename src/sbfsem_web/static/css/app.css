@@ -533,6 +533,10 @@ fieldset.groupbox legend {
 /* A box over the view (b, or Box): armed, the pointer is a crosshair; drawn, a dashed
    rectangle in the moved marker's color, red-tinted while Alt takes annotations out.
    Over the canvas, so never in a snapshot or a video. */
+/* The drag (d, or Drag): on, the pointer is a move cross over the view, a closed hand while
+   dragging.  An armed box's crosshair wins. */
+.drag-armed canvas { cursor: move; }
+.drag-armed.dragging canvas { cursor: grabbing; }
 .box-armed canvas { cursor: crosshair; }
 .move-box {
   position: absolute; z-index: 3; box-sizing: border-box; pointer-events: none;

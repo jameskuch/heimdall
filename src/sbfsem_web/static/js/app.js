@@ -7764,6 +7764,12 @@ function contextMenuFor({
     const t = moves?.target();
     if (!t || !volumeProvides(t.record.source, 'manual_moves')) return;
     if (moves.active) {
+      if (moves.hasSet()) {
+        item(`Move annotation ${t.item.locationId} alone (Esc)`, () => moves.clearPicks()).title =
+          'Let go of the annotations added or taken out by hand, and of Its section or Sections';
+      }
+      item(moves.dragOn ? 'Drag off: a drag turns the view (d)' : 'Drag to move (d)', () => moves.toggleDrag())
+        .title = 'On, a drag over the view moves what the arrows move in the screen\'s plane (Xp, Yp; Zp held)';
       item('Done moving (Esc)', () => moves.stop()).title = 'Leave move mode; a move not yet in the render is applied';
       return;
     }
@@ -9319,6 +9325,10 @@ document.addEventListener('keydown', (event) => {
   // leaves the keyboard focus on a button that no longer exists, and Esc
   // then never reached the canvas (2026-09-19: "how does one deselect it?").
   if (document.getElementById('ctx-menu')) { hideContextMenu(); return; }
+  // Move mode took this one (an armed box, a drag, the set, or leaving: Renderer3D._key
+  // prevents its default).  2.176.0 let it go on to the selection too, so an Esc meant for
+  // an armed box also let go of the annotation being moved.
+  if (event.defaultPrevented) return;
   if (state.view === 'render' && renderer?.pivotArmed) { renderer.clearPivot('off'); return; }
   // Render compare: its header popover first (compare.js closes it), then every pane's pivot.
   if (state.view === 'compare' && compare?.pivotOn && !compare.popoverOpen

@@ -1,0 +1,270 @@
+// Move mode's controller (static/js/movecontrol.js MoveController) driven without a page:
+// a stand-in renderer holds the yellow selection and the red and blue markers, and the
+// controller is told of every change as app.js tells it (`update()`, from focusShifts).
+// What the set holds as the selection changes, Esc, and the drag in the screen's plane.
+// Run with
+//
+//     node tests/js/test_movecontrol.mjs
+//
+// One line per case; exits non-zero if any failed.  Dependency free.
+
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+const jsDir = process.env.SBFSEM_JS_DIR
+  || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..',
+    'src', 'sbfsem_web', 'static', 'js');
+const load = (name) => import(pathToFileURL(path.join(jsDir, name)).href);
+const { MoveController } = await load('movecontrol.js');
+const M = await load('manualmoves.js');
+
+const cases = [];
+const test = (name, fn) => cases.push([name, fn]);
+
+const TAG = 'neighbor.1';
+const KEY = 'NeitzInferiorMonkey:1178';
+
+/** Six annotations of one cell: 1 to 3 on section 100, 4 to 6 on 101; 0.09 um sections. */
+function cellNodes() {
+  return [1, 2, 3, 4, 5, 6].map((id) => ({
+    id, z_section: id <= 3 ? 100 : 101, radius_um: 0.5, xyz_um: [id, 2 * id, (id <= 3 ? 100 : 101) * 0.09],
+  }));
+}
+
+class StandInRenderer {
+  constructor() {
+    this.selection = null;
+    this.markers = { above: null, below: null };
+    this.moveSets = new Map();
+    this.boxArmed = false;
+    this.frame = { right: [1, 0, 0], up: [0, 1, 0], out: [0, 0, 1] };
+  }
+
+  slotItem(slot) { return slot === 'primary' ? this.selection : this.markers[slot] ?? null; }
+  setMoveSet(key, rings) { if (rings.length) this.moveSets.set(key, rings); else this.moveSets.delete(key); }
+  viewAxes() { return this.frame; }
+  disarmBox() { this.boxArmed = false; }
+  markerColor() { return '#ffc107'; }
+  // The drag, as Renderer3D runs it: a press asks `start`, the pointer `move`, the release `end`.
+  armDrag(handlers) { this.drag = handlers; }
+  disarmDrag() { this.drag = null; }
+  cancelDrag() {
+    if (!this.dragging) return;
+    this.dragging = false;
+    this.drag?.end({ cancelled: true });
+  }
+  press() {
+    const begin = this.drag?.start() ?? null;
+    this.dragging = !!begin;
+    return begin;
+  }
+  release() {
+    if (!this.dragging) return;
+    this.dragging = false;
+    this.drag.end({ cancelled: false });
+  }
+}
+
+/** A controller over one cell, its annotations fetched, nothing moved. */
+function setup() {
+  const renderer = new StandInRenderer();
+  const record = {
+    key: KEY, id: 1178, source: 'NeitzInferiorMonkey', summary: { copy_tag: TAG },
+    volume: { volume_scale: [2.18, 2.18, 90] }, manualMoves: {},
+  };
+  const nodes = cellNodes();
+  const state = { neurons: new Map([[KEY, record]]) };
+  const said = [];
+  let persisted = 0;
+  const moves = new MoveController({
+    renderer, state,
+    nodesFor: async () => nodes,
+    cachedNodes: () => nodes,
+    activeSlot: () => 'primary',
+    hooks: {
+      persist: () => { persisted += 1; }, reload: async (r) => r, renderNeuronList: () => {},
+      status: (text) => said.push(text), flare: (text) => said.push(text), fail: (e) => { throw e; },
+      fly: () => {}, prepare: () => {},
+    },
+    dom: {},
+  });
+  const choose = (id) => {
+    renderer.selection = id == null ? null : { kind: 'annotation', key: KEY, locationId: id };
+    moves.update();     // app.js onSelectionChange -> focusShifts -> moves.update()
+  };
+  const moved = () => Object.keys(M.movesOf(record.manualMoves, TAG)).map(Number).sort((a, b) => a - b);
+  const persists = () => persisted;
+  return { renderer, record, nodes, state, moves, choose, moved, said, persists };
+}
+
+test('a set picked by hand is let go when the selection is cleared and another annotation chosen', async () => {
+  // James, 2026-12-16: "Any time I click off and then click on a new one, the original group
+  // that I had multi-selected are always still selected and move."
+  const { moves, choose, moved } = setup();
+  choose(1);
+  assert.equal(await moves.start(), true);
+  moves.toggleMember(KEY, 2);
+  moves.toggleMember(KEY, 3);
+  assert.deepEqual(moves.members(), [1, 2, 3]);
+  moves.nudge(1);
+  assert.deepEqual(moved(), [1, 2, 3]);
+  choose(null);         // a plain click on empty space lets go of the selection
+  choose(5);            // a triple click chooses another annotation of the cell
+  assert.deepEqual(moves.members(), [5], 'only the new one moves');
+  moves.nudge(1);
+  assert.deepEqual(moved(), [1, 2, 3, 5], '1 to 3 kept their one step; only 5 took the second');
+});
+
+test('choosing another annotation outright starts a new set too, scope and range included', async () => {
+  const { moves, choose } = setup();
+  choose(1);
+  await moves.start();
+  moves.setRange(100, 101);
+  moves.toggleMember(KEY, 6);
+  assert.equal(moves.scope, 'range');
+  choose(4);
+  assert.equal(moves.scope, 'one');
+  assert.equal(moves.range, null);
+  assert.deepEqual(moves.members(), [4]);
+});
+
+test('the set stays while the same annotation stays chosen: a marker placed, an Apply', async () => {
+  const { moves, choose, renderer, record } = setup();
+  choose(1);
+  await moves.start();
+  moves.toggleMember(KEY, 3);
+  // The red marker placed with Up: the yellow stays, so does the set.
+  renderer.markers.above = { kind: 'annotation', key: KEY, locationId: 4, section: 101 };
+  moves.update();
+  renderer.markers.above = null;
+  moves.update();
+  assert.deepEqual(moves.members(), [1, 3]);
+  // Apply draws the cell again, which lets go of the selection for a moment and puts it back.
+  moves.nudge(1);
+  moves.hooks.reload = async (r) => {
+    choose(null);
+    choose(1);
+    return r;
+  };
+  await moves.apply(record);
+  assert.deepEqual(moves.members(), [1, 3], 'still the set after Apply');
+});
+
+test('Esc goes back to the chosen one alone first, then leaves move mode', async () => {
+  const { moves, choose } = setup();
+  choose(1);
+  await moves.start();
+  moves.setScope('section');
+  moves.toggleMember(KEY, 5);
+  assert.deepEqual(moves.members(), [1, 2, 3, 5]);
+  assert.equal(moves.onKey({ key: 'Escape' }), true);
+  assert.equal(moves.active, true, 'still moving');
+  assert.equal(moves.scope, 'one');
+  assert.deepEqual(moves.members(), [1]);
+  assert.equal(moves.onKey({ key: 'Escape' }), true);
+  assert.equal(moves.active, false, 'the second Esc leaves');
+});
+
+test('Clear goes back to the chosen one alone; it has nothing to do with the one alone', async () => {
+  const { moves, choose } = setup();
+  choose(2);
+  await moves.start();
+  assert.equal(moves.hasSet(), false);
+  moves.setScope('section');
+  assert.equal(moves.hasSet(), true);
+  moves.clearPicks();
+  assert.equal(moves.scope, 'one');
+  assert.deepEqual(moves.members(), [2]);
+  moves.toggleMember(KEY, 6);
+  assert.equal(moves.hasSet(), true);
+  moves.clearPicks();
+  assert.equal(moves.hasSet(), false);
+});
+
+test('d turns the drag on: a press at the chosen one carries the whole set with the pointer', async () => {
+  const { moves, choose, renderer, record, persists } = setup();
+  choose(1);
+  await moves.start();
+  moves.toggleMember(KEY, 2);
+  moves.toggleMember(KEY, 5);
+  assert.equal(renderer.drag ?? null, null, 'off until asked');
+  assert.equal(moves.onKey({ key: 'd' }), true);
+  assert.equal(moves.dragOn, true);
+  const begin = renderer.press();
+  assert.deepEqual(begin, { anchor: [1, 2, 100 * 0.09], source: 'NeitzInferiorMonkey' }, 'the chosen one, where it is');
+  renderer.drag.move([0.5, -0.25, 0]);
+  renderer.drag.move([1.5, -0.5, 1e-14]);   // each delta from where the drag began, not the last
+  const set = M.movesOf(record.manualMoves, TAG);
+  assert.deepEqual(Object.keys(set).map(Number), [1, 2, 5]);
+  for (const id of [1, 2, 5]) assert.deepEqual([set[id].dx, set[id].dy, set[id].dz], [1.5, -0.5, 0]);
+  assert.equal(persists(), 0, 'kept in the page once, at the release');
+  renderer.release();
+  assert.equal(persists(), 1);
+  // A second drag starts from the first one's end, the chosen one where it now is.
+  assert.deepEqual(renderer.press().anchor, [2.5, 1.5, 100 * 0.09]);
+  renderer.drag.move([0, 0, 0.09 * 2]);       // a tilted view: two sections up
+  renderer.release();
+  assert.deepEqual([M.movesOf(record.manualMoves, TAG)[5].dx, M.movesOf(record.manualMoves, TAG)[5].dz], [1.5, 2]);
+  assert.equal(moves.onKey({ key: 'd' }), true);
+  assert.equal(moves.dragOn, false);
+  assert.equal(renderer.drag, null);
+});
+
+test('Esc during a drag puts the set back where the drag found it, and leaves the set picked', async () => {
+  const { moves, choose, renderer, record } = setup();
+  choose(4);
+  await moves.start();
+  moves.nudge(1);                               // 4 had a move before the drag
+  const before = record.manualMoves;
+  moves.setScope('section');
+  moves.toggleDrag(true);
+  renderer.press();
+  renderer.drag.move([3, 3, 0]);
+  assert.notEqual(record.manualMoves, before);
+  assert.equal(moves.onKey({ key: 'Escape' }), true);
+  assert.equal(record.manualMoves, before, 'put back');
+  assert.equal(moves.scope, 'section', 'the first Esc took the drag only');
+  assert.equal(moves.active, true);
+});
+
+test('with nothing chosen a press is not a drag: the view turns; leaving move mode turns the drag off', async () => {
+  const { moves, choose, renderer } = setup();
+  choose(3);
+  await moves.start();
+  moves.toggleDrag(true);
+  choose(null);
+  assert.equal(renderer.press(), null);
+  choose(3);
+  moves.onKey({ key: 'Escape' });               // nothing picked: Esc leaves
+  assert.equal(moves.active, false);
+  assert.equal(moves.dragOn, false);
+  assert.equal(renderer.drag, null);
+});
+
+test('another annotation chosen during a drag ends it, put back', async () => {
+  const { moves, choose, renderer, record } = setup();
+  choose(1);
+  await moves.start();
+  moves.toggleDrag(true);
+  renderer.press();
+  renderer.drag.move([1, 0, 0]);
+  choose(6);
+  assert.deepEqual(record.manualMoves, {}, 'the half-made drag of 1 put back');
+  assert.equal(renderer.dragging, false);
+  assert.equal(moves.dragOn, true, 'the drag stays on for the next one');
+  assert.deepEqual(renderer.press().anchor, [6, 12, 101 * 0.09]);
+});
+
+let failed = 0;
+for (const [name, fn] of cases) {
+  try {
+    await fn();
+    console.log(`ok   ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.log(`FAIL ${name}\n${error.stack || error}`);
+  }
+}
+console.log(failed ? `${failed} of ${cases.length} failed` : `${cases.length} passed`);
+process.exit(failed ? 1 : 0);

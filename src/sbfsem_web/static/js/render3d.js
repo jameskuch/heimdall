@@ -340,6 +340,8 @@ const BEHIND_ALPHA = 0.9;
 
 /** How near the pointer, in screen pixels, an item must pass to be selectable. */
 const SELECT_PX = 6;
+/** How far a press under the drag (armDrag) goes before it is a drag and not a click, px. */
+const DRAG_PX = 3;
 
 /** Whether `object` is drawn: it and every group above it visible. */
 function shown(object) {
@@ -731,6 +733,59 @@ export class Renderer3D {
     this.webgl.domElement.addEventListener('pointerdown', (e) => {
       if (e.button === 0) { tcX = e.clientX; tcY = e.clientY; }
     }, { capture: true, signal });
+    // The drag (armDrag: manual move mode's d, ✥ Drag).  A plain left press, with no box or
+    // Pivot box armed, asks what it moves; given something, the view does not turn until the
+    // release (OrbitControls off), but the press goes on, so a click is still a click (a
+    // triple click chooses, a click on empty space lets go).  Past DRAG_PX the pointer's line
+    // of sight meets the plane through what it moves, facing the screen (Xp and Yp, Zp held),
+    // and the displacement from the press is handed back in the volume's frame, once a frame.
+    // After the press records where a click starts, ahead of the roll and single-axis drags,
+    // which a modifier's press is left to.
+    this._dragMode = null;
+    this.webgl.domElement.addEventListener('pointerdown', (e) => {
+      const d = this._dragMode;
+      if (!d || d.on || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey
+          || this._box || this._pivotArmed) return;
+      const begin = d.handlers.start?.();
+      if (!begin) return;
+      const anchor = new THREE.Vector3(...this.toWorld(begin.anchor, begin.source));
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+        this.camera.getWorldDirection(new THREE.Vector3()), anchor);
+      const from = this._onPlane(e.clientX, e.clientY, plane);
+      if (!from) {
+        d.handlers.end?.({ cancelled: true });
+        return;
+      }
+      this.controls.enabled = false;
+      d.on = { plane, from, source: begin.source, x: e.clientX, y: e.clientY, far: false, frame: 0, at: null };
+      this.container.classList.add('dragging');
+    }, { capture: true, signal });
+    window.addEventListener('pointermove', (e) => {
+      const on = this._dragMode?.on;
+      if (!on) return;
+      if (!on.far && Math.hypot(e.clientX - on.x, e.clientY - on.y) <= DRAG_PX) return;
+      on.far = true;
+      on.at = [e.clientX, e.clientY];
+      if (on.frame) return;
+      on.frame = requestAnimationFrame(() => {
+        on.frame = 0;
+        if (this._dragMode?.on === on) this._dragTo(on, on.at);
+      });
+    }, { signal });
+    window.addEventListener('pointerup', (e) => {
+      const on = this._dragMode?.on;
+      if (!on || e.button !== 0) return;
+      if (on.far) {
+        this._dragTo(on, [e.clientX, e.clientY]);
+        // The click a drag ends with selects nothing and lets go of nothing.
+        this._swallowClick = true;
+        setTimeout(() => { this._swallowClick = false; }, 0);
+      }
+      this._endDrag({ cancelled: false });
+    }, { signal });
+    window.addEventListener('pointercancel', () => {
+      if (this._dragMode?.on) this._endDrag({ cancelled: true });
+    }, { signal });
     this.webgl.domElement.addEventListener('click', (e) => {
       if (e.button !== 0) return;
       // Armed by the toolbar's Pivot box (armPivot): a click, not a drag, says where
@@ -2136,6 +2191,69 @@ export class Renderer3D {
   get boxArmed() { return !!this._box; }
 
   /**
+   * Manual move mode's drag (2.178.0): while armed, a plain left drag moves something in the
+   * screen's plane instead of turning the view.  `handlers.start()` is asked at each press
+   * and gives `{ anchor, source }` (where what moves is, in `source`'s volume frame, um) or
+   * null (the press turns the view, as ever); `move(delta)` hears, once a frame, how far the
+   * pointer has carried the anchor from the press, `[dx, dy, dz]` um in the volume's frame,
+   * on the plane through the anchor facing the screen; `end({ cancelled })` hears the release
+   * (cancelled: Esc through cancelDrag, a lost pointer, disarmDrag).  Stays armed until
+   * disarmDrag.  A press with a key held, the right drag and the wheel are left as they are.
+   */
+  armDrag(handlers) {
+    this.disarmDrag();
+    this._dragMode = { handlers, on: null };
+    this.container.classList.add('drag-armed');
+  }
+
+  /** The drag let go of; one under way is put back. */
+  disarmDrag() {
+    this.cancelDrag();
+    this._dragMode = null;
+    this.container.classList.remove('drag-armed');
+  }
+
+  /** Whether the drag is armed, and whether a drag is under way. */
+  get dragArmed() { return !!this._dragMode; }
+
+  get dragging() { return !!this._dragMode?.on; }
+
+  /** A drag under way put back (Esc): `end({ cancelled: true })`. */
+  cancelDrag() {
+    if (this._dragMode?.on) this._endDrag({ cancelled: true });
+  }
+
+  _endDrag({ cancelled = false } = {}) {
+    const d = this._dragMode;
+    const on = d?.on;
+    if (!on) return;
+    if (on.frame) cancelAnimationFrame(on.frame);
+    d.on = null;
+    this.controls.enabled = true;
+    this.container.classList.remove('dragging');
+    d.handlers.end?.({ cancelled });
+  }
+
+  /** The drag's anchor carried to the client point `at`: `move` hears it. */
+  _dragTo(on, at) {
+    if (!at) return;
+    const p = this._onPlane(at[0], at[1], on.plane);
+    if (p) this._dragMode?.handlers.move?.(this.toVolumeDelta(p.sub(on.from).toArray(), on.source));
+  }
+
+  /** Where the pointer's line of sight at client (x, y) meets `plane` (world), or null. */
+  _onPlane(clientX, clientY, plane) {
+    const rect = this.webgl.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.camera.updateMatrixWorld(true);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    return ray.ray.intersectPlane(plane, new THREE.Vector3());
+  }
+
+  /**
    * Let go of an armed box, and of the rectangle if one is being drawn (the view did not
    * move: no undo step).  `cancel` is heard unless `finished` (a drag let go).
    */
@@ -3077,6 +3195,19 @@ export class Renderer3D {
       if (placed.placement.t.some((v) => v !== 0)) out[source] = [...placed.placement.t];
     }
     return out;
+  }
+
+  /**
+   * A displacement in the world (a difference of two `toWorld` points) in `source`'s own
+   * frame, um: Flip Z, and a turned or scaled placement, undone.  A translation alone changes
+   * no displacement.
+   */
+  toVolumeDelta(delta, source = null) {
+    const w = [delta[0], delta[1], this.flipZ ? -delta[2] : delta[2]];
+    const placed = source ? this.placements.get(source) : null;
+    if (!placed || placed.translation) return w;
+    const inv = linearInverse(placed.placement);
+    return [0, 1, 2].map((i) => inv[i][0] * w[0] + inv[i][1] * w[1] + inv[i][2] * w[2]);
   }
 
   /** A point in `source`'s frame -> where it is drawn (array of 3). */

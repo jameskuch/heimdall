@@ -62,7 +62,17 @@ transforms switch where a volume has none):
   rings; an Alt box takes some out, a step moves exactly the set; once the set has moved 20 um, a ⌘-click
   on one member's pale ring (where its move puts it) takes that member alone out, and a ⌘-click on its
   ring where the render still draws it puts it back; a ⌘-click takes one of Its section out,
-  Clear picks takes back the picks, and Esc lets go of an armed box before it leaves move mode.
+  Clear goes back to the chosen one alone, and Esc lets go of an armed box before it leaves move mode.
+* ``moveselect`` -- the set belongs to the chosen annotation (2.178.0), with a real mouse: a box picks a
+  set, ``→`` and Enter move and apply it, and the set is still there with the same annotation; a click on
+  empty space lets go of the selection, a triple click chooses another annotation, and it alone moves
+  (2.176.0 kept the old set until a reload); a ⌘-click adds one, Esc goes back to the chosen one alone,
+  and a second Esc leaves.
+* ``movedrag`` -- the drag (2.178.0): ``d`` turns it on; in a view squared to the sections a real drag
+  carries Its section by the same step, on its sections, the chosen annotation ending under the pointer
+  and the view still; Esc mid-drag puts it back; in a view 50 degrees off the sections a drag changes
+  sections and the status line says so; ``d`` again lets a drag turn the view; a click while it is on
+  still lets go of the selection.
 * ``regswitch`` -- a Registration switch and Update from Viking draw a new copy of the cell the way
   an Apply does (2026-10-20): its annotations and outlines are asked for once each, while its
   surface builds, and its rings are drawn with the surface.  A second switch made while the first
@@ -1297,7 +1307,7 @@ def s_movepick(c: Chrome, r: Report, ctx):
         again = set(js(c, 'window.sbfsem.moves.members()'))
         r.check('a ⌘-click on its ring where the render draws it puts it back',
                 again == before, {'out': sorted(before - again), 'in': sorted(again - before), 'under': at_old})
-    # Its section: a ⌘-click on a member takes it out; Clear picks takes back every pick.
+    # Its section: a ⌘-click on a member takes it out; Clear goes back to the chosen one alone.
     sect = js(c, """(() => { const m = window.sbfsem.moves; const R = window.sbfsem.renderer; m.clearPicks(); m.setScope('section');
       const all = m.members(); const other = all.find((id) => id !== %d);
       const rec = window.sbfsem.state.neurons.get(%s); const n = m.cachedNodes(rec).find((x) => x.id === other);
@@ -1306,15 +1316,251 @@ def s_movepick(c: Chrome, r: Report, ctx):
       document.querySelector('#move-panel .mv-clear').click();
       return { all: all.length, less: less.length, out: !less.includes(other), cleared, again: m.members().length }; })()"""
                % (plan['target'], q))
-    r.check('in Its section a ⌘-click takes a member out; Clear picks puts it back',
+    r.check('in Its section a ⌘-click takes a member out; Clear goes back to the chosen one alone',
             sect['all'] == plan['n'] and sect['less'] == plan['n'] - 1 and sect['out'] and sect['cleared']
-            and sect['again'] == plan['n'], sect)
+            and sect['again'] == 1, sect)
     # Esc lets go of an armed box first, then leaves move mode.
     js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
     c.key('b')
     c.key('Escape')
     esc1 = js(c, '({ armed: window.sbfsem.renderer.boxArmed, active: window.sbfsem.moves.active })')
     r.check('Esc lets go of an armed box and stays in move mode', esc1 == {'armed': False, 'active': True}, esc1)
+    js(c, """(async () => { const rec = window.sbfsem.state.neurons.get(%s); rec.manualMoves = {};
+      await window.sbfsem.moves.stop({ apply: false }); })()""" % q, wait=True)
+
+
+def _click(c: Chrome, x: float, y: float, count: int = 1, mods: int = 0):
+    """`count` real clicks at (x, y), counted as the browser counts a double or a triple click."""
+    _mouse(c, 'mouseMoved', x, y, 0, mods)
+    for k in range(1, count + 1):
+        c.send('Input.dispatchMouseEvent', type='mousePressed', x=x, y=y, modifiers=mods, buttons=1,
+               button='left', clickCount=k)
+        c.send('Input.dispatchMouseEvent', type='mouseReleased', x=x, y=y, modifiers=mods, buttons=0,
+               button='left', clickCount=k)
+    c.settle(3)
+
+
+def _move_on(c: Chrome, q: str, scope: str = 'one'):
+    """A section with three annotations or more; its first chosen and moved (move mode on `scope`)."""
+    return js(c, """(async () => { const R = window.sbfsem.renderer; const rec = window.sbfsem.state.neurons.get(%s);
+      const nodes = await window.sbfsem.api.nodes(rec.source, rec.id);
+      const by = new Map(); for (const n of nodes) { if (!by.has(n.z_section)) by.set(n.z_section, []); by.get(n.z_section).push(n); }
+      const sec = [...by.keys()].sort((a, b) => a - b).find((s) => by.get(s).length >= 3);
+      const y = by.get(sec)[0];
+      R.select({ kind: 'annotation', key: rec.key, locationId: y.id, point: y.xyz_um, section: y.z_section, zUm: y.xyz_um[2] });
+      const m = window.sbfsem.moves; await m.start(); m.setScope(%s); m.setAxis('x');
+      return { target: y.id, sec, n: by.get(sec).length, tag: rec.summary.copy_tag, cell: rec.id }; })()"""
+              % (q, json.dumps(scope)), wait=True)
+
+
+# Where the cell's annotations are on the screen (each where its move puts it), those a real
+# click on the canvas reaches, and the canvas.
+_SCREEN = """(() => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(%s);
+  const canvas = R.webgl.domElement; const pts = R.screenPoints(rec.key, m._positions(rec, m.cachedNodes(rec)));
+  const onCanvas = (p) => document.elementFromPoint(p.x, p.y) === canvas;
+  return { pts: pts.filter(onCanvas), all: pts, canvas: (() => { const b = canvas.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })() }; })()"""
+
+# Every move of the cell under its setting: { id: [dx, dy, dz] }.
+_MOVED = """(() => { const rec = window.sbfsem.state.neurons.get(%s); const set = rec.manualMoves?.[%s] || {};
+  return Object.fromEntries(Object.entries(set).map(([id, mv]) => [id, [mv.dx, mv.dy, mv.dz]])); })()"""
+
+
+def _empty_spot(c: Chrome):
+    """A point on the canvas with nothing under it to choose: a corner, inside the panels."""
+    return js(c, """(() => { const R = window.sbfsem.renderer; const canvas = R.webgl.domElement; const b = canvas.getBoundingClientRect();
+      for (const fx of [0.06, 0.94, 0.5]) for (const fy of [0.9, 0.1, 0.5]) {
+        const x = Math.round(b.left + fx * b.width); const y = Math.round(b.top + fy * b.height);
+        if (document.elementFromPoint(x, y) === canvas && !R.candidatesAt(x, y).length) return [x, y]; }
+      return null; })()""")
+
+
+def s_moveselect(c: Chrome, r: Report, ctx):
+    r.start('moveselect: a set picked by hand belongs to the chosen annotation; a click off, or another one chosen, lets go')
+    # James, 2026-12-16: "Any time I click off and then click on a new one, the original group that I had
+    # multi-selected are always still selected and move."  2.176.0 kept the picks per cell until a reload.
+    key = start(c, ctx)
+    ctx.key = key
+    q = json.dumps(key)
+    plan = _move_on(c, q)
+    r.check('move mode is on, with one annotation chosen', bool(plan) and js(c, 'window.sbfsem.moves.active'), plan)
+    if not plan:
+        return
+    c.settle(2)
+    tag = json.dumps(plan['tag'])
+    # A box over the middle of the cell, with a real mouse.
+    scr = js(c, _SCREEN % q)
+    xs = sorted(p['x'] for p in scr['pts'])
+    ys = sorted(p['y'] for p in scr['pts'])
+    a = (round(xs[len(xs) // 4]), round(ys[len(ys) // 4]))
+    b = (round(xs[3 * len(xs) // 4]), round(ys[3 * len(ys) // 4]))
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('b')
+    _drag(c, a, b)
+    first = js(c, 'window.sbfsem.moves.members()')
+    r.check('a box picks a set', len(first) >= 5 and plan['target'] in first, len(first))
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('ArrowRight')
+    moved = js(c, _MOVED % (q, tag))
+    r.check('→ moves the set, each one step', sorted(int(i) for i in moved) == first
+            and all(abs(v[0] - 0.05) < 1e-9 for v in moved.values()), [len(moved), len(first)])
+    # Apply draws the cell again, letting go of the selection and putting it back: the set stays.
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('Enter')
+    applied = c.wait_for('!window.sbfsem.moves.applying && !window.sbfsem.moves.pendingOf(window.sbfsem.state.neurons.get(%s)).length'
+                         % q, 180)
+    c.settle(3)
+    kept = js(c, '({ members: window.sbfsem.moves.members(), selected: window.sbfsem.renderer.selection?.locationId ?? null })')
+    r.check('after Apply the same annotation is chosen and the set is still picked',
+            applied and kept['selected'] == plan['target'] and kept['members'] == first, [applied, kept['selected'], len(kept['members'])])
+    # A real plain click on empty space lets go of the selection, and with it the set.
+    spot = _empty_spot(c)
+    r.check('an empty spot on the canvas', bool(spot), spot)
+    if not spot:
+        return
+    _click(c, spot[0], spot[1])
+    off = js(c, """({ selected: window.sbfsem.renderer.selection?.locationId ?? null, active: window.sbfsem.moves.active,
+      panel: document.getElementById('move-panel').hidden })""")
+    r.check('a click on empty space lets go of the selection; the move panel hides', off['selected'] is None and off['panel'], off)
+    # A real triple click on an annotation outside the old set chooses it.
+    aim = js(c, """((pts, old) => { const R = window.sbfsem.renderer;
+      for (const p of pts) { const c = R.candidatesAt(p.x, p.y, { select: true });
+        if (c.length === 1 && c[0].kind === 'annotation' && !old.includes(c[0].locationId)) return { x: Math.round(p.x), y: Math.round(p.y), id: c[0].locationId }; }
+      return null; })(%s, %s)""" % (json.dumps(js(c, _SCREEN % q)['pts']), json.dumps(first)))
+    r.check('a point names one annotation outside the set', bool(aim), aim)
+    if not aim:
+        return
+    _click(c, aim['x'], aim['y'], 3)
+    if js(c, "!!document.getElementById('ctx-menu')"):
+        js(c, "document.querySelector('#ctx-menu .ctx-item').click(); true")
+        c.settle(3)
+    now = js(c, """({ selected: window.sbfsem.renderer.selection?.locationId ?? null, members: window.sbfsem.moves.members(),
+      count: document.querySelector('#move-panel .mv-count').textContent, panel: document.getElementById('move-panel').hidden })""")
+    r.check('the triple click chooses it, and it alone moves: the old set is let go',
+            now['selected'] is not None and now['selected'] not in first and now['members'] == [now['selected']]
+            and not now['panel'] and now['count'].startswith('Moving 1 annotation'), now)
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('ArrowRight')
+    after = js(c, _MOVED % (q, tag))
+    r.check('→ then moves the new one only; the old set keeps its one step',
+            abs(after.get(str(now['selected']), [0])[0] - 0.05) < 1e-9
+            and all(abs(after[str(i)][0] - 0.05) < 1e-9 for i in first)
+            and sorted(int(i) for i in after) == sorted(set(first) | {now['selected']}),
+            [after.get(str(now['selected'])), len(after)])
+    # ⌘-click adds one; Esc goes back to the chosen one alone, a second Esc leaves.
+    extra = next((i for i in first if i != now['selected']), None)
+    xy = next((p for p in js(c, _SCREEN % q)['pts'] if p['id'] == extra), None)
+    if xy:
+        _click(c, round(xy['x']), round(xy['y']), 1, META)
+    two = js(c, """({ members: window.sbfsem.moves.members().length,
+      clear: !document.querySelector('#move-panel .mv-clear').disabled })""")
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('Escape')
+    esc1 = js(c, """({ members: window.sbfsem.moves.members(), active: window.sbfsem.moves.active,
+      clear: document.querySelector('#move-panel .mv-clear').disabled, status: document.getElementById('status').textContent })""")
+    c.key('Escape')
+    esc2 = js(c, 'window.sbfsem.moves.active')
+    r.check('Esc goes back to the chosen one alone (Clear greys out), a second Esc leaves move mode',
+            (not xy or two['members'] >= 2) and esc1['members'] == [now['selected']] and esc1['active'] and esc1['clear']
+            and 'alone' in esc1['status'] and esc2 is False, [two, esc1, esc2])
+    js(c, """(async () => { const rec = window.sbfsem.state.neurons.get(%s); await window.sbfsem.moves.reset(rec); })()""" % q, wait=True)
+
+
+def s_movedrag(c: Chrome, r: Report, ctx):
+    r.start('movedrag: d turns the drag on; a real drag moves the set in the screen\'s plane, Zp held')
+    key = start(c, ctx)
+    ctx.key = key
+    q = json.dumps(key)
+    plan = _move_on(c, q, 'section')
+    r.check('move mode is on, Its section', bool(plan) and js(c, 'window.sbfsem.moves.members().length') == (plan or {}).get('n'), plan)
+    if not plan:
+        return
+    tag = json.dumps(plan['tag'])
+    # Square the view to the sections (the view cube's Top), the way James would before a drag.
+    js(c, '(async () => { await window.sbfsem.renderer.turnTo([0, 0, 1], [0, 1, 0], { duration: 0 }); })()', wait=True)
+    c.settle(4)
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('d')
+    armed = js(c, """({ armed: window.sbfsem.renderer.dragArmed, on: document.querySelector('#move-panel .mv-drag').classList.contains('on'),
+      cursor: getComputedStyle(window.sbfsem.renderer.webgl.domElement).cursor })""")
+    r.check('d turns the drag on: the panel\'s ✥ Drag lit, a move cursor', armed == {'armed': True, 'on': True, 'cursor': 'move'}, armed)
+    camera = "JSON.stringify(window.sbfsem.renderer.camera.position.toArray().map((v) => +v.toFixed(4)))"
+    target_at = """(() => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(%s);
+      const p = R.screenPoints(rec.key, m._positions(rec, m.cachedNodes(rec))).find((s) => s.id === %d); return p ? [p.x, p.y] : null; })()""" % (q, plan['target'])
+    p0 = js(c, target_at)
+    on_canvas = js(c, "((x, y) => document.elementFromPoint(x, y) === window.sbfsem.renderer.webgl.domElement)(%s, %s)"
+                   % (round(p0[0]), round(p0[1]))) if p0 else False
+    r.check('the chosen annotation is on the canvas', bool(on_canvas), p0)
+    if not on_canvas:
+        return
+    a = (round(p0[0]), round(p0[1]))
+    b = (a[0] + 90, a[1] - 50)
+    cam0 = js(c, camera)
+    _drag(c, a, b, steps=10)
+    p1 = js(c, target_at)
+    moved = js(c, _MOVED % (q, tag))
+    vals = list(moved.values())
+    cam1 = js(c, camera)
+    st = js(c, "document.getElementById('status').textContent")
+    r.check('a drag carries the whole section by the same step, on its section (ΔZ 0)',
+            sorted(int(i) for i in moved) == js(c, 'window.sbfsem.moves.members()') and len(vals) == plan['n']
+            and all(v == vals[0] for v in vals) and vals[0][2] == 0 and abs(vals[0][0]) + abs(vals[0][1]) > 0.05, [vals[:2], st])
+    r.check('the chosen annotation ends under the pointer, and the view did not turn',
+            p1 is not None and abs(p1[0] - b[0]) <= 1.5 and abs(p1[1] - b[1]) <= 1.5 and cam0 == cam1, [p1, b, cam0 == cam1])
+    r.check('the status line says what the drag did', st.startswith('Dragged') and 'Enter applies' in st, st)
+    # Esc during a drag puts it back.
+    _mouse(c, 'mouseMoved', b[0], b[1], 0)
+    _mouse(c, 'mousePressed', b[0], b[1], 1)
+    for k in range(1, 7):
+        _mouse(c, 'mouseMoved', b[0] - 10 * k, b[1] + 6 * k, 1)
+        time.sleep(0.01)
+    c.settle(2)
+    mid = js(c, _MOVED % (q, tag))
+    c.key('Escape')
+    _mouse(c, 'mouseReleased', b[0] - 60, b[1] + 36, 0)
+    c.settle(2)
+    back = js(c, _MOVED % (q, tag))
+    still = js(c, '({ active: window.sbfsem.moves.active, armed: window.sbfsem.renderer.dragArmed, members: window.sbfsem.moves.members().length })')
+    r.check('Esc during a drag puts the set back where the drag found it; move mode and the drag stay on',
+            mid != moved and back == moved and still == {'active': True, 'armed': True, 'members': plan['n']}, [still, mid == moved])
+    # A tilted view: the screen's plane crosses the sections, so a drag up the screen changes them.
+    js(c, '(async () => { const a = 50 * Math.PI / 180; await window.sbfsem.renderer.turnTo([0, -Math.sin(a), Math.cos(a)], [0, 0, 1], { duration: 0 }); })()', wait=True)
+    c.settle(4)
+    p2 = js(c, target_at)
+    tilted = None
+    if p2:
+        a2 = (round(p2[0]), round(p2[1]))
+        _mouse(c, 'mouseMoved', a2[0], a2[1], 0)
+        _mouse(c, 'mousePressed', a2[0], a2[1], 1)
+        for k in range(1, 9):
+            _mouse(c, 'mouseMoved', a2[0], a2[1] - 10 * k, 1)
+            time.sleep(0.01)
+        c.settle(2)
+        say = js(c, "document.getElementById('status').textContent")
+        _mouse(c, 'mouseReleased', a2[0], a2[1] - 80, 0)
+        c.settle(2)
+        tilted = js(c, _MOVED % (q, tag))
+    tv = list((tilted or {}).values())
+    r.check('in a view 50° off the sections a drag up the screen changes sections, the set together, and says so',
+            bool(tv) and tv[0][2] != 0 and all(v[2] == tv[0][2] for v in tv) and 'off the sections' in say,
+            [tv[:1], say if p2 else None])
+    # d again: a drag turns the view and moves nothing.
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('d')
+    before = js(c, _MOVED % (q, tag))
+    cam2 = js(c, camera)
+    spot = _empty_spot(c) or a
+    _drag(c, spot, (spot[0] + 120, spot[1] + 20))
+    r.check('d again turns the drag off: a drag turns the view and moves nothing',
+            js(c, 'window.sbfsem.renderer.dragArmed') is False and js(c, camera) != cam2 and js(c, _MOVED % (q, tag)) == before,
+            js(c, 'window.sbfsem.renderer.dragArmed'))
+    # With the drag on, a click is still a click: one on empty space lets go of the selection.
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('d')
+    spot = _empty_spot(c)
+    if spot:
+        _click(c, spot[0], spot[1])
+    r.check('with the drag on, a click on empty space still lets go of the selection',
+            bool(spot) and js(c, 'window.sbfsem.renderer.selection') is None and js(c, _MOVED % (q, tag)) == before, spot)
     js(c, """(async () => { const rec = window.sbfsem.state.neurons.get(%s); rec.manualMoves = {};
       await window.sbfsem.moves.stop({ apply: false }); })()""" % q, wait=True)
 
@@ -1651,7 +1897,7 @@ SECTIONS = {
     'panel': s_panel, 'help': s_help, 'arrows': s_arrows, 'slice': s_slice, 'legend': s_legend,
     'rc1': s_rc1, 'compare': s_compare, 'layout': s_layout, 'focus': s_focus, 'moves': s_moves,
     'slicecolors': s_slicecolors, 'moveset': s_moveset, 'movepick': s_movepick, 'moveplane': s_moveplane,
-    'regswitch': s_regswitch,
+    'regswitch': s_regswitch, 'moveselect': s_moveselect, 'movedrag': s_movedrag,
 }
 
 
