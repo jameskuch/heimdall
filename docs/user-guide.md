@@ -2560,7 +2560,7 @@ Each row carries two controls, at opposite ends so they are never confused:
 
 **Quick picks for many cells** (since 2.166.0). **More ▸** beside **Enable all**
 opens them; they stay folded until then, and the browser keeps whether they are
-open. **Change: Shown | Enabled** says which of the two controls above they set:
+open. **Change: Visible | Enabled** says ("Shown" until 2.182.0) which of the two controls above they set:
 the eyes or the boxes. A pick sets only that one, so hiding every cell never
 changes what an Apply acts on, and enabling a volume never hides anything.
 

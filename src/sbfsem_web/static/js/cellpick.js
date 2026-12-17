@@ -5,7 +5,7 @@
 //   Enabled    the row's box: the cells Apply and the other many-cell actions act on
 //              (`state.selection`; the target's code name stays 'selected').  Shown to the
 //              person as "Enabled" since 2.170.0, the user's word, not "Selected".
-// A pick acts on the one the person chose with the Shown | Enabled switch beside the
+// A pick acts on the one the person chose with the Visible | Enabled switch beside the
 // picks (kept in `sbfsem:cell-pick`), and the right-click menu offers Isolate for each.
 //
 // The picks:
@@ -23,10 +23,10 @@
 
 export const PICK_KEY = 'sbfsem:cell-pick';
 export const TARGETS = Object.freeze(['shown', 'selected']);
-export const TARGET_LABELS = Object.freeze({ shown: 'Shown', selected: 'Enabled' });
+export const TARGET_LABELS = Object.freeze({ shown: 'Visible', selected: 'Enabled' });
 export const HOWS = Object.freeze(['only', 'add', 'remove']);
 
-/** What this browser keeps: `{ open, target }`; closed and Shown by default. */
+/** What this browser keeps: `{ open, target }`; closed and Visible by default. */
 export function keptPick(store) {
   let raw = null;
   try { raw = JSON.parse(store?.getItem(PICK_KEY) ?? 'null'); } catch { /* storage refused or bad */ }

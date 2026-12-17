@@ -1484,8 +1484,8 @@ def cellpick(c: Chrome, r: Report, ctx):
     words = js(c, """[...document.querySelectorAll('.cell-pick-target button')].map((b) => b.textContent)
         .concat([document.getElementById('select-all').textContent, document.getElementById('select-none').textContent,
                  document.querySelector('.list-header .hdr-sel').textContent])""")
-    r.check('the box is called enabled: Shown | Enabled, Enable all, Enable none, and "on" over the boxes',
-            words == ['Shown', 'Enabled', 'Enable all', 'Enable none', 'on'], words)
+    r.check('the box is called enabled: Visible | Enabled, Enable all, Enable none, and "on" over the boxes',
+            words == ['Visible', 'Enabled', 'Enable all', 'Enable none', 'on'], words)
     r.check('More opens them, and they change Shown to begin with', opened and js(
         c, "document.querySelector('.cell-pick-target [data-target=shown]').getAttribute('aria-pressed')") == 'true')
 
