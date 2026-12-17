@@ -6178,7 +6178,7 @@ being shown, and 3D render, are never in it.
 
 Since 2.86.0 the tab is in sections that fold to their title and a line saying what is in
 them: **This server** at the top right (first, where the tab is narrow), **Your settings**
-and **This browser** beside it, **Volumes**, **Render speeds** (since 2.97.0) and the **Correction log** under them, and for a
+and **This browser** beside it, **Volumes**, **Render speeds** (since 2.97.0), the **Correction log** and **Volume Query** (since 2.183.0) under them, and for a
 site admin **Volume alignment** (since 2.113.0) and **Activity** (since 2.94.0). For an admin (since 2.99.1) the page is two columns
 that stack on their own: This server with Activity under it on the right, at the same width,
 and every other section on the left, as wide as that leaves; Activity's tables, lines and
@@ -6221,6 +6221,7 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
 | Volume alignment | everyone · admin | where each volume is drawn for everyone (since 2.113.0); only a site admin sees it, and its view's cells are kept in this browser |
 | Render speeds | everyone | Fast, Recommended and Best for each kind of cell (since 2.97.0); a site admin may change them |
 | Correction log | everyone's cells | every cell loaded on the server, by anyone, in the volumes you may open; its ratio is yours |
+| Volume Query | your queries | every cell of the Viking volumes you may open, measured from what Viking holds (since 2.183.0); your form and saved queries are kept in this browser |
 | Activity | everyone · admin | everyone's requests and builds; only a site admin sees it |
 
 - **Your settings**
@@ -6495,6 +6496,74 @@ Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for
   A cell's own pulls are also listed in its panel's
   [Position shift](#position-shift-where-each-annotation-was-and-where-it-is-drawn) section,
   at this ratio.
+- **Volume Query** (since 2.183.0) finds cells in one or more Viking volumes by how they were
+  annotated, how complete they look, how active they are, where they lie, how large they are and
+  what they connect to: every cell that is 95 % or more closed curves, say, or the cells that
+  were started and then left. **Every field is optional**: with none filled in (**Clear**), a
+  query lists every cell of the volumes chosen with every measure, so you can sort and filter the
+  table, or take the whole of it as a file.
+  - *Search*: tick the volumes (webKnossos volumes are not offered: their cells have no Viking
+    annotations), **Cells only** or **Every type** (glia, vessels and the rest too), and **Run
+    query** (or Enter in a box). **Stop** stops it. **Build again** asks Viking for everything
+    though it reports nothing changed.
+  - *Quick*: ready-made queries, each run at once and left in the form to change: **≥ 95 %
+    closed curve**, **Looks finished** (a soma, one piece, score 80 or more), **Started, then
+    left** (score under 40, at least 20 annotations, no edit for a year), **Barely started**,
+    **Edited this month**, **Cut off at the edge**, **Whole, in the center**, **Large** and
+    **Small** (the widest and narrowest tenth of the volume's cells), **Soma in the INL**, **in
+    the GCL**, **in the IPL**, **Unlabeled, with a soma**, **Large, no synapses** and **Synapses,
+    no partners**.
+  - *Saved*: **Save as…** keeps the whole form under a name in this browser
+    (`sbfsem:volume-queries`; the form as you last left it is `sbfsem:volume-query`), and the
+    list opens one again.
+  - *Who*: **Label** contains, is exactly, contains any of a comma-separated list, matches a
+    regular expression, has any label or has none, each with **not**; spacing and case are
+    ignored but for a pattern. **Notes** likewise. **Annotator**: anyone who last wrote one of its
+    annotations, or made it. **IDs**: only these (in each volume chosen).
+  - *Measures*: **+ Condition** adds a measure between two values (either may be left blank), or
+    between two **percentiles within its volume** (the top tenth by width is 90 to blank). Any
+    number or date column can be a condition.
+  - *Where and what*: **Edge** (whole or cut off), **Region** (center, middle or periphery of the
+    volume), **Soma layer** (INL, IPL, GCL, or why there is none), **Soma** and **Verified**, and
+    the **Edge margin** that decides *cut off* (2 µm).
+  - *Columns*: which measures the table shows, by group; the files have every one.
+  - The table shows the first 5,000 rows found; **Found N of M** counts them all, per volume.
+    Click a heading to sort (all the rows are sorted again on the server when not all are shown).
+    **Load** on a row loads that cell of that volume into the 3D render. **Cells .csv**,
+    **Averages .csv** and **.xlsx** (Cells, By label and About sheets) carry every row found, the
+    volume beside every ID. **Averages by label** lists, for the rows found, each label's count of
+    cells, the share with a soma and cut off, and the mean score, annotations, sections, closed
+    curve share, pieces, widest annotation, width, synapses, partners and days since an edit.
+
+  **What each row measures**, from Viking's whole-volume groupings, with no cell loaded:
+
+  | Group | Columns |
+  |---|---|
+  | Identity | volume, ID, label, type, notes, Verified |
+  | Shape | annotations; discs, closed curves (Viking's CURVEPOLYGON), polygons, other shapes; closed curve %, outline % (closed curves and polygons), disc % |
+  | Completeness | score; sections, first and last; pieces (annotations − links: fewer when the skeleton has loops); Terminal and Off Edge marks; soma (an annotation 5 µm across or more); the label's cell count and mean score; annotations as a share of the label's median |
+  | Activity | created and its creator; last edit (the newest of its row, its annotations and its child structures, UTC) and days since; annotators, the top one and the list (Viking keeps each annotation's last writer only) |
+  | Where | edge and region; the box's gap to the volume's edge in X/Y and in Z; center offset (0 at the center, 1 at the edge, by the soma or else the box's center); the soma's layer, IPL depth and position; the box |
+  | Size | widest annotation (the soma's diameter when it has one), width, depth, box area, the radii summed |
+  | Connectivity | synapses, inputs, outputs, gap junctions, glial contacts (no synapse), other child structures; partners, input partners, output partners |
+
+  **The score** (0 to 100) is five parts of 20: a soma; one linked piece (20 ÷ pieces); and the
+  cell's annotations, sections and end marks (Terminal or Off Edge), each against the upper
+  quartile of its *peers*, at most the full part. Its peers are the cells of its label with a soma
+  when there are three or more (spacing and case ignored), else every cell of its volume with a
+  soma; *Compared with* says which. The formula is printed under the table. A label's median
+  cell may itself be half done, so the upper quartile earns the full part.
+
+  **Where the numbers come from, and their limits.** Positions are Viking's stored ones (as
+  Settings → Volume alignment's Bounds), good to within the live registration's change; the
+  volume's extent is a box around all its annotations, so a cell near a corner the imaging did
+  not reach is not called cut off unless marked Off Edge. The soma's layer is measured in the
+  IPL boundary markers' own frame, and only in the volumes that have markers (Inferior, Nasal,
+  Temporal, RC1 and RC2; the others say *no markers*). The first query of a volume builds its
+  table from Viking: 30 s to 100 s for RC1 or Inferior from a Mac on 2026-12-17, as Viking was
+  busy. After that each query asks Viking whether anything changed (about a second) and, when it
+  did, asks again only for the cells that changed (about 14 s for RC1).
+
 - **This server** (at the top right) is asked again every 5 s while the tab is shown and
   this section open, and not while it is folded, another tab is chosen or the browser tab
   is hidden; its first line says when it last answered and how long it took. To an admin (the server lists them in

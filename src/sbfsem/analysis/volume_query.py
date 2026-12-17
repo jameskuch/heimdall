@@ -1,0 +1,767 @@
+"""Volume Query: every cell of a volume as a row of measures, and a query over them.
+
+James's request of 2026-12-17: find the cells of one or more volumes by how they were annotated
+(the share of closed curves, say 95 % or more), how complete they look, how active they are,
+where in the volume they lie, how large they are and what they connect to, so finished,
+started and abandoned cells can be told apart.  Every field of a query is optional: with none
+filled in it lists every cell of the volumes chosen with every measure.
+
+**Where the numbers come from.**  :class:`Survey` holds the answers of a dozen whole-volume
+OData groupings (``ODataClient.survey_*``: counts, minima, maxima and sums per structure, a few
+seconds for RC1's 18,101 top-level structures), and :func:`survey_table` turns them into one
+row per top-level structure.  No cell's annotations are loaded for it.
+
+**What a cheap row can and cannot say.**
+
+* *Pieces* is ``annotations − links``: the number of linked pieces when the cell's skeleton
+  has no loops, fewer otherwise (a loop adds a link and joins nothing).
+* Positions are Viking's stored ones (``VolumeX``/``VolumeY`` and ``Z``), which a stos edit
+  can leave behind the live registration: the box and the edge gaps are good to within the
+  registration's change, as Settings → Volume alignment's Bounds are.
+* The *soma* is the cell's widest annotation when it is at least
+  :data:`~sbfsem.analysis.completeness.MIN_SOMA_UM` across, the rule the Completeness card
+  uses; its layer is measured in the IPL boundary markers' own frame (``X``/``Y``).
+* *Annotators* are ``Location.Username``, the last person to write each annotation.
+
+**The completeness score** (James's choice, "fast proxy, refine on demand") is five parts of
+:data:`SCORE_PART` points each, :data:`SCORE_TEXT` in words.  The *peers* a cell is compared
+with are the cells of its label that have a soma, when there are at least
+:data:`MIN_PEERS`, else every cell of its volume that has one.  Measuring a row exactly (a
+later stage) replaces it with the share of tips that end Terminal or Off Edge.
+
+**The averages** (James: "Both"): each row carries its label's mean score and its count of
+annotations as a share of the label's median, and :func:`label_summary` gives the means of the
+measures per label over the rows a query found.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import math
+import re
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from ..core.frames import TYPECODE_CLOSED_CURVE, TYPECODE_DISC, TYPECODE_POLYGON
+from ..core.types import StructureTypes, VikingStructureTypes
+from .completeness import MIN_SOMA_UM
+
+__all__ = [
+    "COLUMNS", "Column", "DEFAULT_COLUMNS", "QueryError", "QueryResult", "SCORE_TEXT", "Survey",
+    "label_summary", "run_query", "survey_table", "to_csv", "to_xlsx",
+]
+
+# -- the columns -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Column:
+    """One measure of a row: its key, its words, its kind (``num``, ``int``, ``text``,
+    ``date``, ``bool`` or ``cat``), the group the panel lists it under, its unit, its help, and
+    whether a new query shows it."""
+
+    key: str
+    label: str
+    kind: str
+    group: str
+    unit: str = ""
+    help: str = ""
+    shown: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"key": self.key, "label": self.label, "kind": self.kind, "group": self.group,
+                "unit": self.unit, "help": self.help, "shown": self.shown}
+
+
+#: The score's parts, each worth this many points (five parts: 100 in all).
+SCORE_PART = 20.0
+#: Where among its peers a cell's count earns the full part: their upper quartile.
+PEER_QUANTILE = 0.75
+#: A label needs this many cells with a soma to be a cell's peers; fewer, and the volume's
+#: cells with a soma are.
+MIN_PEERS = 3
+
+SCORE_TEXT = (
+    f"Completeness score, 0 to 100: five parts of {SCORE_PART:g} points. "
+    f"Soma: {SCORE_PART:g} if the cell has an annotation at least {MIN_SOMA_UM:g} µm across. "
+    f"One piece: {SCORE_PART:g} ÷ the number of linked pieces (annotations − links). "
+    f"Annotations, Sections and End marks: {SCORE_PART:g} × the cell's count ÷ its peers' upper quartile "
+    "(a label's median cell may itself be half done), at most the full part; End marks are annotations "
+    "marked Terminal or Off Edge. "
+    f"Peers: the cells of its label that have a soma, when there are at least {MIN_PEERS}; "
+    "else every cell of its volume that has one."
+)
+
+_C = Column
+COLUMNS: tuple[Column, ...] = (
+    # Identity
+    _C("Volume", "Volume", "cat", "Identity", help="The volume's name; an ID is numbered per volume", shown=True),
+    _C("Source", "Volume key", "cat", "Identity", help="The volume as the server names it (Load, /open)"),
+    _C("ID", "ID", "int", "Identity", help="Viking's Structure ID, in its volume", shown=True),
+    _C("Label", "Label", "text", "Identity", help="Viking's label (blank: none)", shown=True),
+    _C("Type", "Type", "cat", "Identity", help="Viking's structure type"),
+    _C("Notes", "Notes", "text", "Identity", help="Viking's notes on the structure"),
+    _C("Verified", "Verified", "bool", "Identity", help="Viking's Verified flag on the structure"),
+    # Annotation shape
+    _C("Annotations", "Annotations", "int", "Shape", help="The cell's own annotations (its synapses' are not counted)",
+       shown=True),
+    _C("Discs", "Discs", "int", "Shape", help="Annotations that are discs (Viking's circles)"),
+    _C("ClosedCurves", "Closed curves", "int", "Shape", help="Traced outlines Viking smooths (CURVEPOLYGON)"),
+    _C("Polygons", "Polygons", "int", "Shape", help="Traced outlines with straight edges (POLYGON)"),
+    _C("OtherShapes", "Other shapes", "int", "Shape", help="Points, lines, open curves, ellipses"),
+    _C("ClosedCurve_pct", "Closed curve %", "num", "Shape", "%", "Closed curves as a share of the annotations",
+       shown=True),
+    _C("Outline_pct", "Outline %", "num", "Shape", "%", "Closed curves and polygons: every traced outline"),
+    _C("Disc_pct", "Disc %", "num", "Shape", "%", "Discs as a share of the annotations"),
+    # Completeness
+    _C("Score", "Score", "num", "Completeness", "", "The completeness score (its formula is under the table)",
+       shown=True),
+    _C("ScoreBasis", "Compared with", "text", "Completeness", help="The peers the score was measured against"),
+    _C("HasSoma", "Soma", "bool", "Completeness", help=f"An annotation at least {MIN_SOMA_UM:g} µm across",
+       shown=True),
+    _C("Sections", "Sections", "int", "Completeness", help="Sections the cell has an annotation on", shown=True),
+    _C("ZFirst", "First section", "int", "Completeness", help="Its first section"),
+    _C("ZLast", "Last section", "int", "Completeness", help="Its last section"),
+    _C("Pieces", "Pieces", "int", "Completeness", help="Linked pieces: annotations − links (fewer if it has loops)",
+       shown=True),
+    _C("TerminalMarks", "Terminal marks", "int", "Completeness", help="Annotations marked Terminal: a real ending"),
+    _C("OffEdgeMarks", "Off Edge marks", "int", "Completeness", help="Annotations marked Off Edge: it leaves the volume"),
+    _C("EndMarks", "End marks", "int", "Completeness", help="Terminal and Off Edge marks"),
+    _C("LabelCells", "Cells of label", "int", "Completeness", help="Cells (any type) with the same label in the volume"),
+    _C("LabelMeanScore", "Label mean score", "num", "Completeness", help="The mean score of the cells of its label"),
+    _C("Annotations_vs_label_pct", "Annotations vs label", "num", "Completeness", "%",
+       "Its annotations as a share of its label's median", shown=True),
+    # Activity
+    _C("Created", "Created", "date", "Activity", "UTC", "When the structure was made"),
+    _C("Creator", "Creator", "text", "Activity", help="Who made the structure"),
+    _C("LastEdit", "Last edit", "date", "Activity", "UTC",
+       "The newest of its own row, its annotations and its child structures"),
+    _C("DaysSinceEdit", "Days since edit", "num", "Activity", "days", "Days since the last edit", shown=True),
+    _C("Annotators", "Annotators", "int", "Activity", help="People who last wrote one of its annotations"),
+    _C("TopAnnotator", "Top annotator", "text", "Activity",
+       help="Who last wrote the most of its annotations (Viking keeps the last writer only)", shown=True),
+    _C("AnnotatorList", "Annotator list", "text", "Activity", help="Each last writer and how many annotations"),
+    # Where
+    _C("Edge", "Edge", "cat", "Where",
+       help="Cut off: marked Off Edge, or its box within the edge margin of the volume's; else whole", shown=True),
+    _C("Region", "Region", "cat", "Where", help="Center, middle or periphery of the volume's X/Y extent"),
+    _C("CenterOffset", "Center offset", "num", "Where", "",
+       "0 at the volume's center, 1 at its edge (the soma, else the box's center)"),
+    _C("EdgeGap_um", "Edge gap", "num", "Where", "µm", "Its box's least X/Y distance to the volume's"),
+    _C("ZEdgeGap_um", "Z edge gap", "num", "Where", "µm", "Its least distance to the volume's first or last section"),
+    _C("SomaLayer", "Soma layer", "cat", "Where", help="INL, IPL or GCL, from the volume's IPL boundary markers",
+       shown=True),
+    _C("SomaIPLDepth_pct", "Soma IPL depth", "num", "Where", "%", "0 at the INL border, 100 at the GCL's"),
+    _C("SomaX_um", "Soma X", "num", "Where", "µm"), _C("SomaY_um", "Soma Y", "num", "Where", "µm"),
+    _C("SomaZ_um", "Soma Z", "num", "Where", "µm"),
+    _C("X0_um", "X min", "num", "Where", "µm"), _C("X1_um", "X max", "num", "Where", "µm"),
+    _C("Y0_um", "Y min", "num", "Where", "µm"), _C("Y1_um", "Y max", "num", "Where", "µm"),
+    # Size
+    _C("Soma_um", "Widest", "num", "Size", "µm", "Its widest annotation's diameter (the soma's, when it has one)",
+       shown=True),
+    _C("Width_um", "Width", "num", "Size", "µm", "Its box's larger X/Y side"),
+    _C("Depth_um", "Depth", "num", "Size", "µm", "First to last section"),
+    _C("BoxArea_um2", "Box area", "num", "Size", "µm²", "Its box's X × Y area"),
+    _C("RadiusSum_um", "Radius sum", "num", "Size", "µm", "Every annotation's radius summed: how much was drawn"),
+    # Connectivity
+    _C("Synapses", "Synapses", "int", "Connectivity", help="Inputs, outputs and gap junctions", shown=True),
+    _C("Inputs", "Inputs", "int", "Connectivity", help="Postsynapses"),
+    _C("Outputs", "Outputs", "int", "Connectivity", help="Ribbon and conventional presynapses"),
+    _C("GapJunctions", "Gap junctions", "int", "Connectivity"),
+    _C("GlialContacts", "Glial contacts", "int", "Connectivity", help="Glial Adjacency: no synapse"),
+    _C("OtherChildren", "Other children", "int", "Connectivity", help="Child structures of other kinds"),
+    _C("Partners", "Partners", "int", "Connectivity", help="Cells it is linked with, any kind", shown=True),
+    _C("InputPartners", "Input partners", "int", "Connectivity"),
+    _C("OutputPartners", "Output partners", "int", "Connectivity"),
+)
+_BY_KEY = {c.key: c for c in COLUMNS}
+DEFAULT_COLUMNS = tuple(c.key for c in COLUMNS if c.shown)
+_NUMERIC = {c.key for c in COLUMNS if c.kind in ("num", "int")}
+
+#: Viking type IDs read as each side of a synapse without its tags.
+_SIDE_CACHE: dict[int, str] = {}
+
+
+def side_of_type(type_id) -> str:
+    """``input``, ``output``, ``gap``, ``glial`` or ``other`` for a child structure's Viking type."""
+    try:
+        tid = int(type_id)
+    except (TypeError, ValueError):
+        return "other"
+    if tid not in _SIDE_CACHE:
+        try:
+            kind = StructureTypes.from_viking(tid)
+        except ValueError:
+            side = "other"
+        else:
+            side = ("output" if kind.is_pre else "input" if kind.is_post else "glial" if kind.is_glial
+                    else "gap" if kind is StructureTypes.GapJunction else "other")
+        _SIDE_CACHE[tid] = side
+    return _SIDE_CACHE[tid]
+
+
+# -- the survey ------------------------------------------------------------------------------
+
+
+@dataclass
+class Survey:
+    """The whole-volume answers one volume's table is built from (``ODataClient.survey_*``)."""
+
+    source: str
+    volume_name: str
+    #: nm per pixel X, Y and per section Z.
+    scale_nm: tuple[float, float, float]
+    structures: list[dict[str, Any]]
+    shapes: list[dict[str, Any]] = field(default_factory=list)
+    locations: list[dict[str, Any]] = field(default_factory=list)
+    links: list[dict[str, Any]] = field(default_factory=list)
+    end_marks: list[dict[str, Any]] = field(default_factory=list)
+    annotators: list[dict[str, Any]] = field(default_factory=list)
+    wide: list[dict[str, Any]] = field(default_factory=list)
+    children: list[dict[str, Any]] = field(default_factory=list)
+    partners: list[dict[str, Any]] = field(default_factory=list)
+    #: ``{ID: (LastModified UTC, AnnotationCount)}`` (StructureFreshnessBatch, depth 1).
+    freshness: Mapping[int, tuple[datetime, int]] = field(default_factory=dict)
+    #: The volume's annotation box (``ODataClient.annotation_extent``): stored pixels, sections.
+    extent: Mapping[str, float] | None = None
+    #: ``{TypeID: name}``.
+    type_names: Mapping[int, str] = field(default_factory=dict)
+    #: The volume's fitted IPL boundaries (``IPLBoundaries``), or None.
+    boundaries: Any = None
+    fingerprint: Mapping[str, Any] = field(default_factory=dict)
+
+
+def _int(v) -> int | None:
+    try:
+        return None if v is None else int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _stamp(value) -> datetime | None:
+    from ..io.odata import odata_utc
+    return odata_utc(value)
+
+
+def label_key(label) -> str:
+    """A label as peers are matched: spacing collapsed, case ignored; blank for none."""
+    return " ".join(str(label or "").split()).lower()
+
+
+def survey_table(s: Survey, *, now: datetime | None = None) -> pd.DataFrame:
+    """One row per top-level structure of the volume, every column of :data:`COLUMNS` but
+    ``Edge`` and ``Region`` (a query's edge margin sets those: :func:`place`)."""
+    now = now or datetime.now(UTC)
+    sx, sy, sz = (float(v) / 1000.0 for v in s.scale_nm)   # µm per pixel, per section
+    ids = [i for i in (_int(r.get("ID")) for r in s.structures) if i is not None]
+    index = pd.Index(ids, name="ID")
+    t = pd.DataFrame(index=index)
+    t["Volume"] = s.volume_name
+    t["Source"] = s.source
+
+    base = {int(r["ID"]): r for r in s.structures if _int(r.get("ID")) is not None}
+    t["Label"] = [str(base[i].get("Label") or "").strip() for i in ids]
+    t["TypeID"] = [_int(base[i].get("TypeID")) for i in ids]
+    t["Type"] = [s.type_names.get(tid, f"Type {tid}") if tid is not None else "" for tid in t["TypeID"]]
+    t["Notes"] = [str(base[i].get("Notes") or "").strip() for i in ids]
+    t["Verified"] = [bool(base[i].get("Verified")) for i in ids]
+    t["Creator"] = [str(base[i].get("Username") or "").strip() for i in ids]
+    created = [_stamp(base[i].get("Created")) for i in ids]
+    own = [_stamp(base[i].get("LastModified")) for i in ids]
+
+    # Shapes.
+    shape: dict[int, np.ndarray] = defaultdict(lambda: np.zeros(4, dtype=np.int64))  # disc, curve, polygon, other
+    for r in s.shapes:
+        pid, code, n = _int(r.get("ParentID")), _int(r.get("TypeCode")), _int(r.get("n")) or 0
+        if pid is None:
+            continue
+        slot = {TYPECODE_DISC: 0, TYPECODE_CLOSED_CURVE: 1, TYPECODE_POLYGON: 2}.get(code, 3) if code is not None else 3
+        shape[pid][slot] += n
+    counts = np.array([shape[i] if i in shape else np.zeros(4, dtype=np.int64) for i in ids]).reshape(-1, 4)
+    t["Discs"], t["ClosedCurves"], t["Polygons"], t["OtherShapes"] = counts.T
+    t["Annotations"] = counts.sum(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        n = t["Annotations"].to_numpy(dtype=float)
+        t["ClosedCurve_pct"] = np.where(n > 0, 100.0 * t["ClosedCurves"] / n, np.nan)
+        t["Outline_pct"] = np.where(n > 0, 100.0 * (t["ClosedCurves"] + t["Polygons"]) / n, np.nan)
+        t["Disc_pct"] = np.where(n > 0, 100.0 * t["Discs"] / n, np.nan)
+
+    # Sections, box, radii.
+    loc = {pid: r for r in s.locations if (pid := _int(r.get("ParentID"))) is not None}
+
+    def col(key, scale=1.0):
+        return np.array([float(loc[i][key]) * scale if i in loc and loc[i].get(key) is not None else np.nan
+                         for i in ids], dtype=float)
+
+    t["Sections"] = np.nan_to_num(col("nz")).astype(np.int64)
+    t["ZFirst"], t["ZLast"] = col("z0"), col("z1")
+    t["Depth_um"] = (t["ZLast"] - t["ZFirst"]) * sz
+    x0, x1, y0, y1 = col("x0", sx), col("x1", sx), col("y0", sy), col("y1", sy)
+    t["X0_um"], t["X1_um"], t["Y0_um"], t["Y1_um"] = x0, x1, y0, y1
+    t["Width_um"] = np.fmax(x1 - x0, y1 - y0)
+    t["BoxArea_um2"] = (x1 - x0) * (y1 - y0)
+    t["Soma_um"] = 2.0 * col("rmax", sx)
+    t["RadiusSum_um"] = col("rsum", sx)
+    t["HasSoma"] = t["Soma_um"].fillna(0) >= MIN_SOMA_UM
+
+    # Pieces and end marks.
+    links: dict[int, int] = defaultdict(int)
+    for r in s.links:
+        if (pid := _int(r.get("ParentID"))) is not None:
+            links[pid] += _int(r.get("n")) or 0
+    t["Pieces"] = [max(1, int(t.at[i, "Annotations"]) - links.get(i, 0)) if t.at[i, "Annotations"] > 0 else 0
+                   for i in ids]
+    term: dict[int, int] = defaultdict(int)
+    off: dict[int, int] = defaultdict(int)
+    for r in s.end_marks:
+        if (pid := _int(r.get("ParentID"))) is None:
+            continue
+        if r.get("Terminal"):
+            term[pid] += _int(r.get("n")) or 0
+        if r.get("OffEdge"):
+            off[pid] += _int(r.get("n")) or 0
+    t["TerminalMarks"] = [term.get(i, 0) for i in ids]
+    t["OffEdgeMarks"] = [off.get(i, 0) for i in ids]
+    t["EndMarks"] = t["TerminalMarks"] + t["OffEdgeMarks"]
+
+    # Activity.
+    t["Created"] = [c.isoformat() if c else None for c in created]
+    last = []
+    for i, mine in zip(ids, own, strict=True):
+        fresh = s.freshness.get(i)
+        stamp = max((x for x in (mine, fresh[0] if fresh else None) if x is not None), default=None)
+        last.append(stamp)
+    t["LastEdit"] = [x.isoformat() if x else None for x in last]
+    t["DaysSinceEdit"] = [round((now - x).total_seconds() / 86400.0, 1) if x else np.nan for x in last]
+    people: dict[int, list[tuple[str, int]]] = defaultdict(list)
+    for r in s.annotators:
+        if (pid := _int(r.get("ParentID"))) is not None:
+            people[pid].append((str(r.get("Username") or "").strip() or "(none)", _int(r.get("n")) or 0))
+    t["Annotators"] = [len(people.get(i, ())) for i in ids]
+    tops, lists = [], []
+    for i in ids:
+        who = sorted(people.get(i, ()), key=lambda p: (-p[1], p[0]))
+        tops.append(who[0][0] if who else "")
+        lists.append("; ".join(f"{name} ({k})" for name, k in who))
+    t["TopAnnotator"], t["AnnotatorList"] = tops, lists
+
+    # The soma: the widest annotation at least MIN_SOMA_UM across.
+    soma: dict[int, dict[str, Any]] = {}
+    for r in s.wide:
+        pid = _int(r.get("ParentID"))
+        if pid is None or r.get("Radius") is None:
+            continue
+        if pid not in soma or float(r["Radius"]) > float(soma[pid]["Radius"]):
+            soma[pid] = r
+    t["SomaX_um"] = [float(soma[i]["VolumeX"]) * sx if i in soma and t.at[i, "HasSoma"] else np.nan for i in ids]
+    t["SomaY_um"] = [float(soma[i]["VolumeY"]) * sy if i in soma and t.at[i, "HasSoma"] else np.nan for i in ids]
+    t["SomaZ_um"] = [float(soma[i]["Z"]) * sz if i in soma and t.at[i, "HasSoma"] else np.nan for i in ids]
+    depth = np.full(len(ids), np.nan)
+    if s.boundaries is not None:
+        have = [k for k, i in enumerate(ids) if i in soma and t.at[i, "HasSoma"]
+                and soma[i].get("X") is not None and soma[i].get("Y") is not None]
+        if have:
+            pts = np.array([[float(soma[ids[k]]["X"]) * sx, float(soma[ids[k]]["Y"]) * sy,
+                             float(soma[ids[k]]["Z"]) * sz] for k in have], dtype=float)
+            with contextlib.suppress(ValueError, IndexError):   # a fit that cannot be evaluated there
+                depth[have] = np.asarray(s.boundaries.micron2ipl(pts), dtype=float) * 100.0
+    t["SomaIPLDepth_pct"] = depth
+    t["SomaLayer"] = [layer_of(d, has, s.boundaries is not None)
+                      for d, has in zip(depth, t["HasSoma"], strict=True)]
+
+    # Where in the volume, as numbers; Edge and Region come with the query's margin (place()).
+    ext = s.extent
+    if ext:
+        gx = np.fmin(x0 - ext["x0"] * sx, ext["x1"] * sx - x1)
+        gy = np.fmin(y0 - ext["y0"] * sy, ext["y1"] * sy - y1)
+        # np.maximum keeps a cell with no annotations' gaps missing (np.fmax would make them 0: cut off).
+        t["EdgeGap_um"] = np.maximum(0.0, np.fmin(gx, gy))
+        t["ZEdgeGap_um"] = np.maximum(0.0, np.fmin(t["ZFirst"] - ext["z0"], ext["z1"] - t["ZLast"]) * sz)
+        cx, cy = (ext["x0"] + ext["x1"]) / 2 * sx, (ext["y0"] + ext["y1"]) / 2 * sy
+        hx, hy = max((ext["x1"] - ext["x0"]) / 2 * sx, 1e-9), max((ext["y1"] - ext["y0"]) / 2 * sy, 1e-9)
+        px = np.where(np.isnan(t["SomaX_um"]), (x0 + x1) / 2, t["SomaX_um"])
+        py = np.where(np.isnan(t["SomaY_um"]), (y0 + y1) / 2, t["SomaY_um"])
+        t["CenterOffset"] = np.clip(np.fmax(np.abs(px - cx) / hx, np.abs(py - cy) / hy), 0.0, 1.0)
+    else:
+        t["EdgeGap_um"] = t["ZEdgeGap_um"] = t["CenterOffset"] = np.nan
+
+    # Child structures and partners.
+    kids: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for r in s.children:
+        if (pid := _int(r.get("ParentID"))) is not None:
+            kids[pid][side_of_type(r.get("TypeID"))] += _int(r.get("n")) or 0
+    for key, side in (("Inputs", "input"), ("Outputs", "output"), ("GapJunctions", "gap"),
+                      ("GlialContacts", "glial"), ("OtherChildren", "other")):
+        t[key] = [kids[i][side] if i in kids else 0 for i in ids]
+    t["Synapses"] = t["Inputs"] + t["Outputs"] + t["GapJunctions"]
+    partners, ins, outs = defaultdict(set), defaultdict(set), defaultdict(set)
+    for r in s.partners:
+        a, b = _int(r.get("SourceParent")), _int(r.get("TargetParent"))
+        if a is None or b is None or a == b:
+            continue
+        if side_of_type(r.get("SourceType")) == "glial" or side_of_type(r.get("TargetType")) == "glial":
+            continue   # a glial contact joins no partners (composition.link_sides)
+        partners[a].add(b)
+        partners[b].add(a)
+        if side_of_type(r.get("SourceType")) == "output":
+            outs[a].add(b)
+        if side_of_type(r.get("TargetType")) == "input":
+            ins[b].add(a)
+    t["Partners"] = [len(partners.get(i, ())) for i in ids]
+    t["InputPartners"] = [len(ins.get(i, ())) for i in ids]
+    t["OutputPartners"] = [len(outs.get(i, ())) for i in ids]
+
+    _score(t)
+    return t.reset_index()
+
+
+def layer_of(depth_pct, has_soma: bool, has_boundaries: bool) -> str:
+    """The layer a soma lies in by its IPL depth: INL above 0 %, GCL past 100 %."""
+    if not has_soma:
+        return "no soma"
+    if not has_boundaries:
+        return "no markers"
+    if depth_pct is None or not np.isfinite(depth_pct):
+        return "outside markers"
+    return "INL" if depth_pct < 0 else "GCL" if depth_pct > 100 else "IPL"
+
+
+def _score(t: pd.DataFrame) -> None:
+    """The proxy score and the label's averages, in place (see :data:`SCORE_TEXT`)."""
+    keys = t["Label"].map(label_key)
+    cells = t["TypeID"] == int(VikingStructureTypes.Cell)
+    with_soma = cells & t["HasSoma"]
+    measures = {"Annotations": "Annotations", "Sections": "Sections", "EndMarks": "EndMarks"}
+    volume_ref = {m: float(t.loc[with_soma, c].quantile(PEER_QUANTILE)) if with_soma.any() else np.nan
+                  for m, c in measures.items()}
+    volume_n = int(with_soma.sum())
+    label_ref: dict[str, dict[str, float]] = {}
+    peers = t[with_soma].groupby(keys[with_soma])
+    for key, group in peers:
+        if key and len(group) >= MIN_PEERS:
+            label_ref[key] = {"n": len(group), **{m: float(group[c].quantile(PEER_QUANTILE)) for m, c in measures.items()}}
+
+    def part(value, ref) -> float:
+        if not np.isfinite(ref) or ref <= 0:
+            return SCORE_PART if value > 0 else 0.0
+        return SCORE_PART * min(1.0, float(value) / ref)
+
+    scores, basis = [], []
+    for i, key in zip(t.index, keys, strict=True):
+        ref = label_ref.get(key)
+        refs = ref if ref else volume_ref
+        basis.append(f"label ({ref['n']} cells)" if ref else f"volume ({volume_n} cells)")
+        pieces = int(t.at[i, "Pieces"])
+        total = (SCORE_PART if t.at[i, "HasSoma"] else 0.0) + (SCORE_PART / pieces if pieces > 0 else 0.0)
+        for m in measures:
+            total += part(t.at[i, m], refs[m])
+        scores.append(round(total, 1) if t.at[i, "Annotations"] > 0 else 0.0)
+    t["Score"] = scores
+    t["ScoreBasis"] = basis
+    by_label = t.groupby(keys)
+    t["LabelCells"] = by_label["ID"].transform("count") if "ID" in t.columns else by_label["Score"].transform("count")
+    t["LabelMeanScore"] = by_label["Score"].transform("mean").round(1)
+    median_n = by_label["Annotations"].transform("median")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t["Annotations_vs_label_pct"] = np.where(median_n > 0, (100.0 * t["Annotations"] / median_n).round(0), np.nan)
+    blank = keys == ""
+    t.loc[blank, ["LabelCells", "LabelMeanScore", "Annotations_vs_label_pct"]] = np.nan
+
+
+def place(t: pd.DataFrame, edge_margin_um: float) -> pd.DataFrame:
+    """``Edge`` and ``Region`` by ``edge_margin_um``: cut off when marked Off Edge or its box
+    lies within the margin of the volume's (in X/Y, or in Z by the sections), else whole;
+    the center third, the middle third or the periphery of the volume's X/Y extent."""
+    t = t.copy()
+    near = (t["EdgeGap_um"] <= edge_margin_um) | (t["ZEdgeGap_um"] <= edge_margin_um)
+    t["Edge"] = np.where((t["OffEdgeMarks"] > 0) | near.fillna(False), "cut off", "whole")
+    off = t["CenterOffset"]
+    t["Region"] = np.select([off.isna(), off < 1 / 3, off < 2 / 3], ["", "center", "middle"], "periphery")
+    return t
+
+
+# -- the query -------------------------------------------------------------------------------
+
+
+class QueryError(ValueError):
+    """A query that cannot be run as written (a column that does not exist, a bad pattern)."""
+
+
+#: Label and notes matching modes.
+TEXT_MODES = ("contains", "exact", "words", "regex", "labeled", "unlabeled")
+#: The most rows a query returns (the count is of all it found).
+MAX_ROWS = 20_000
+
+
+@dataclass
+class QueryResult:
+    rows: pd.DataFrame
+    matched: int
+    total: int
+    summary: pd.DataFrame
+    per_volume: list[dict[str, Any]]
+
+
+def _text_mask(values: pd.Series, spec: Mapping[str, Any] | None, what: str) -> pd.Series:
+    if not spec:
+        return pd.Series(True, index=values.index)
+    mode = str(spec.get("mode") or "contains")
+    text = str(spec.get("text") or "")
+    if mode not in TEXT_MODES:
+        raise QueryError(f"{what}: mode must be one of {', '.join(TEXT_MODES)}")
+    case = bool(spec.get("case"))
+    vals = values.fillna("").astype(str)
+    if mode == "labeled":
+        mask = vals.str.strip() != ""
+    elif mode == "unlabeled":
+        mask = vals.str.strip() == ""
+    elif not text.strip():
+        return pd.Series(True, index=values.index)
+    elif mode == "regex":
+        if len(text) > 200:
+            raise QueryError(f"{what}: a pattern of at most 200 characters")
+        try:
+            pattern = re.compile(text, 0 if case else re.IGNORECASE)
+        except re.error as exc:
+            raise QueryError(f"{what}: not a regular expression ({exc})") from exc
+        mask = vals.map(lambda v: bool(pattern.search(v)))
+    else:
+        norm = (lambda v: " ".join(v.split())) if case else (lambda v: " ".join(v.split()).lower())
+        hay = vals.map(norm)
+        if mode == "exact":
+            mask = hay == norm(text)
+        elif mode == "words":   # any of several, comma-separated
+            needles = [norm(w) for w in text.split(",") if w.strip()]
+            mask = hay.map(lambda v: any(n in v for n in needles))
+        else:
+            mask = hay.str.contains(norm(text), regex=False)
+    return ~mask if spec.get("negate") else mask
+
+
+def _as_time(value, what: str):
+    if value in (None, ""):
+        return None
+    try:
+        stamp = pd.Timestamp(value)
+    except (TypeError, ValueError) as exc:
+        raise QueryError(f"{what}: not a date ({value!r})") from exc
+    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+
+
+def _check_column(key: str) -> Column:
+    column = _BY_KEY.get(key)
+    if column is None:
+        raise QueryError(f"No column {key!r}")
+    return column
+
+
+def run_query(tables: Sequence[pd.DataFrame], query: Mapping[str, Any]) -> QueryResult:
+    """The rows of ``tables`` (one per volume, from :func:`survey_table`) that ``query`` finds.
+
+    Every key is optional::
+
+        types        [TypeID, ...]          default [1] (cells); [] for every type
+        ids          [ID, ...]              only these IDs (in every volume chosen)
+        label        {text, mode, negate, case}   mode: contains, exact, words (any of a
+                                            comma-separated list), regex, labeled, unlabeled
+        notes        {text, mode, negate, case}
+        annotator    text                   anyone in its annotator list, case ignored
+        ranges       {column: [min, max]}   either may be null; dates as ISO text
+        percentiles  {column: [min, max]}   0-100, within its volume among the types chosen
+        choices      {column: [value, ...]} for Volume, Type, Edge, Region, SomaLayer, HasSoma, Verified
+        edge_margin_um  number              default 2
+        sort         [{column, desc}]       default Score, then Annotations, highest first
+        limit        rows returned          default and most MAX_ROWS
+    """
+    margin = float(query.get("edge_margin_um", 2.0) or 0.0)
+    if not math.isfinite(margin) or margin < 0:
+        raise QueryError("edge_margin_um: a distance of 0 or more")
+    frames = [place(t, margin) for t in tables if t is not None and not t.empty]
+    t = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["ID"])
+    types = query.get("types", [int(VikingStructureTypes.Cell)])
+    if types:
+        t = t[t["TypeID"].isin([int(x) for x in types])]
+    total = len(t)
+    per_volume_total = t.groupby("Volume").size().to_dict() if total else {}
+    mask = pd.Series(True, index=t.index)
+    if query.get("ids"):
+        mask &= t["ID"].isin([int(x) for x in query["ids"]])
+    mask &= _text_mask(t["Label"], query.get("label"), "Label")
+    mask &= _text_mask(t["Notes"], query.get("notes"), "Notes")
+    who = str(query.get("annotator") or "").strip().lower()
+    if who:
+        mask &= t["AnnotatorList"].str.lower().str.contains(who, regex=False) | \
+            t["Creator"].str.lower().str.contains(who, regex=False)
+    for key, bounds in (query.get("ranges") or {}).items():
+        column = _check_column(key)
+        lo, hi = (list(bounds) + [None, None])[:2]
+        if column.kind == "date":
+            values = pd.to_datetime(t[key], utc=True, errors="coerce")
+            lo, hi = _as_time(lo, key), _as_time(hi, key)
+        elif column.key in _NUMERIC:
+            values = pd.to_numeric(t[key], errors="coerce")
+        else:
+            raise QueryError(f"{column.label}: no range on a {column.kind} column")
+        if lo is not None:
+            mask &= values >= (lo if column.kind == "date" else float(lo))
+        if hi is not None:
+            mask &= values <= (hi if column.kind == "date" else float(hi))
+    for key, bounds in (query.get("percentiles") or {}).items():
+        column = _check_column(key)
+        if column.key not in _NUMERIC:
+            raise QueryError(f"{column.label}: percentiles of numbers only")
+        lo, hi = (list(bounds) + [None, None])[:2]
+        pct = t.groupby("Volume")[key].rank(pct=True) * 100.0
+        if lo is not None:
+            mask &= pct >= float(lo)
+        if hi is not None:
+            mask &= pct <= float(hi)
+    for key, values in (query.get("choices") or {}).items():
+        column = _check_column(key)
+        if column.kind not in ("cat", "bool"):
+            raise QueryError(f"{column.label}: choices of a category only")
+        if values:
+            wanted = [bool(v) if column.kind == "bool" else str(v) for v in values]
+            mask &= t[key].isin(wanted)
+    found = t[mask]
+    sort = query.get("sort") or [{"column": "Score", "desc": True}, {"column": "Annotations", "desc": True}]
+    by, ascending = [], []
+    for s in sort:
+        _check_column(str(s.get("column")))
+        by.append(str(s["column"]))
+        ascending.append(not s.get("desc", False))
+    if by:
+        found = found.sort_values(by, ascending=ascending, na_position="last", kind="mergesort")
+    limit = int(query.get("limit") or MAX_ROWS)
+    per_volume = [{"volume": v, "cells": int(n), "matched": int((found["Volume"] == v).sum())}
+                  for v, n in per_volume_total.items()]
+    return QueryResult(rows=found.head(max(0, min(limit, MAX_ROWS))), matched=len(found), total=total,
+                       summary=label_summary(found), per_volume=per_volume)
+
+
+#: The measures :func:`label_summary` averages.
+SUMMARY_MEASURES = ("Score", "Annotations", "Sections", "ClosedCurve_pct", "Pieces", "Soma_um", "Width_um",
+                    "Synapses", "Partners", "DaysSinceEdit")
+
+
+def label_summary(rows: pd.DataFrame) -> pd.DataFrame:
+    """Per volume and label: how many of the rows, the share with a soma and cut off, and the
+    mean of each of :data:`SUMMARY_MEASURES`; most cells first."""
+    columns = ["Volume", "Label", "Cells", "WithSoma_pct", "CutOff_pct",
+               *[f"Mean{m}" for m in SUMMARY_MEASURES]]
+    if rows.empty:
+        return pd.DataFrame(columns=columns)
+    frame = rows.assign(_key=rows["Label"].map(label_key))
+    out = []
+    for (volume, _), group in frame.groupby(["Volume", "_key"], sort=False):
+        label = group["Label"].mode().iat[0] if (group["Label"] != "").any() else ""
+        row = {"Volume": volume, "Label": label or "(no label)", "Cells": len(group),
+               "WithSoma_pct": round(100.0 * float(group["HasSoma"].mean()), 1),
+               "CutOff_pct": round(100.0 * float((group["Edge"] == "cut off").mean()), 1)
+               if "Edge" in group else np.nan}
+        for m in SUMMARY_MEASURES:
+            row[f"Mean{m}"] = round(float(pd.to_numeric(group[m], errors="coerce").mean()), 2)
+        out.append(row)
+    return pd.DataFrame(out, columns=columns).sort_values(["Cells", "Volume", "Label"], ascending=[False, True, True],
+                                                          kind="mergesort").reset_index(drop=True)
+
+
+# -- files -------------------------------------------------------------------------------------
+
+def _ordered(rows: pd.DataFrame, columns: Iterable[str] | None) -> pd.DataFrame:
+    keys = [c for c in (columns or [c.key for c in COLUMNS]) if c in rows.columns]
+    for must in ("ID", "Source", "Volume"):
+        if must not in keys and must in rows.columns:
+            keys.insert(0, must)   # an ID always travels with its volume
+    return rows[keys]
+
+
+def to_csv(rows: pd.DataFrame, columns: Iterable[str] | None = None) -> str:
+    """The rows as CSV, every column (or ``columns``), the volume beside every ID."""
+    return _ordered(rows, columns).to_csv(index=False)
+
+
+def to_xlsx(result: QueryResult, *, columns: Iterable[str] | None = None,
+            made: Sequence[tuple[str, str]] = ()) -> bytes:
+    """Cells, By label and About sheets."""
+    buffer = io.BytesIO()
+    about = pd.DataFrame([*made, ("Found", f"{result.matched} of {result.total}"), ("Score formula", SCORE_TEXT),
+                          *[(c.label, f"{c.help}{f' ({c.unit})' if c.unit else ''}") for c in COLUMNS]],
+                         columns=["Item", "Value"])
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        _ordered(result.rows, columns).to_excel(writer, sheet_name="Cells", index=False)
+        result.summary.to_excel(writer, sheet_name="By label", index=False)
+        about.to_excel(writer, sheet_name="About", index=False)
+    return buffer.getvalue()
+
+
+def rows_json(rows: pd.DataFrame, columns: Iterable[str] | None = None) -> list[list[Any]]:
+    """The rows as lists in the order of ``columns``, NaN as null: what the panel draws."""
+    frame = _ordered(rows, columns)
+    out: list[list[Any]] = []
+    for values in frame.itertuples(index=False, name=None):
+        row = []
+        for v in values:
+            if isinstance(v, (np.floating, float)):
+                row.append(None if not math.isfinite(float(v)) else round(float(v), 3))
+            elif isinstance(v, np.integer):
+                row.append(int(v))
+            elif isinstance(v, np.bool_):
+                row.append(bool(v))
+            else:
+                row.append(v)
+        out.append(row)
+    return out
+
+
+#: The keys a query may have.
+QUERY_KEYS = frozenset({"types", "ids", "label", "notes", "annotator", "ranges", "percentiles", "choices",
+                        "edge_margin_um", "sort", "limit"})
+
+
+def check_query(query: Mapping[str, Any]) -> None:
+    """Raise :class:`QueryError` for what :func:`run_query` would refuse, without any data."""
+    if not isinstance(query, Mapping):
+        raise QueryError("A query is an object")
+    unknown = set(query) - QUERY_KEYS
+    if unknown:
+        raise QueryError(f"Unknown query field(s): {', '.join(sorted(unknown))}")
+    empty = pd.Series([], dtype=object)
+    _text_mask(empty, query.get("label"), "Label")
+    _text_mask(empty, query.get("notes"), "Notes")
+    for name in ("ranges", "percentiles", "choices"):
+        part = query.get(name) or {}
+        if not isinstance(part, Mapping):
+            raise QueryError(f"{name}: an object of column: values")
+        for key, value in part.items():
+            column = _check_column(str(key))
+            if name == "choices":
+                if column.kind not in ("cat", "bool"):
+                    raise QueryError(f"{column.label}: choices of a category only")
+                continue
+            if not isinstance(value, (list, tuple)) or len(value) > 2:
+                raise QueryError(f"{column.label}: [min, max]")
+            if column.kind == "date" and name == "ranges":
+                for v in value:
+                    _as_time(v, column.label)
+            elif column.key not in _NUMERIC:
+                raise QueryError(f"{column.label}: {name} of numbers only")
+            else:
+                for v in value:
+                    if v is not None and not (isinstance(v, (int, float)) and math.isfinite(float(v))):
+                        raise QueryError(f"{column.label}: {v!r} is not a number")
+    for s in query.get("sort") or []:
+        if not isinstance(s, Mapping):
+            raise QueryError("sort: [{column, desc}]")
+        _check_column(str(s.get("column")))
+    margin = query.get("edge_margin_um", 2.0)
+    if margin is not None and (not isinstance(margin, (int, float)) or not math.isfinite(float(margin))
+                               or float(margin) < 0):
+        raise QueryError("edge_margin_um: a distance of 0 or more")

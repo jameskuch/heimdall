@@ -1,0 +1,475 @@
+"""Settings → Volume Query (2.183.0): every cell of a volume as a row of measures from Viking's
+whole-volume groupings, a query over them, the service's kept and updated tables, and the
+routes.  A small volume of seven structures stands in for Viking."""
+
+from __future__ import annotations
+
+import copy
+import io
+import time
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+from sbfsem.analysis import volume_query as vq
+from sbfsem.service.volume_query import VolumeTables
+from sbfsem_web.app import create_app
+
+NOW = datetime(2026, 12, 17, tzinfo=UTC)
+SCALE = (2.176, 2.176, 70.0)
+PX = 1000.0 / SCALE[0]          # pixels per µm
+SOMA_R = 3.0 * PX               # a 6 µm soma's radius in pixels
+
+
+def _stamp(days_ago: float) -> str:
+    return (NOW - timedelta(days=days_ago)).isoformat().replace("+00:00", "Z")
+
+
+class FakeViking:
+    """The answers of ``ODataClient.survey_*`` for a small volume, and a record of what was asked."""
+
+    def __init__(self):
+        self.asked: list[tuple[str, object]] = []
+        self.structures = [
+            {"ID": 1, "TypeID": 1, "Label": "ON BC", "Notes": "done; check tips", "Verified": True,
+             "Created": _stamp(900), "LastModified": _stamp(400), "Username": "ann"},
+            {"ID": 2, "TypeID": 1, "Label": "ON  bc", "Notes": "", "Verified": False,
+             "Created": _stamp(800), "LastModified": _stamp(800), "Username": "bob"},
+            {"ID": 3, "TypeID": 1, "Label": "OFF BC", "Notes": "", "Verified": False,
+             "Created": _stamp(30), "LastModified": _stamp(30), "Username": "cy"},
+            {"ID": 4, "TypeID": 1, "Label": None, "Notes": None, "Verified": False,
+             "Created": _stamp(2), "LastModified": _stamp(2), "Username": "cy"},
+            {"ID": 5, "TypeID": 3, "Label": "vessel", "Notes": "", "Verified": False,
+             "Created": _stamp(10), "LastModified": _stamp(10), "Username": "ann"},
+            {"ID": 6, "TypeID": 1, "Label": "ON BC", "Notes": "", "Verified": False,
+             "Created": _stamp(10), "LastModified": _stamp(10), "Username": "ann"},
+            {"ID": 7, "TypeID": 1, "Label": "on bc", "Notes": "", "Verified": False,
+             "Created": _stamp(10), "LastModified": _stamp(10), "Username": "ann"},
+        ]
+        # (ParentID, TypeCode) -> n
+        self.shapes = {(1, 1): 100, (2, 6): 95, (2, 1): 5, (3, 1): 3, (5, 1): 10, (6, 1): 50, (7, 1): 200,
+                       (101, 1): 4}    # 101: a synapse's own annotations, not a row
+        self.loc = {
+            1: {"n": 100, "z0": 10, "z1": 60, "nz": 51, "x0": 4000, "x1": 6000, "y0": 4000, "y1": 6000, "rmax": SOMA_R, "rsum": 100 * PX},
+            2: {"n": 100, "z0": 0, "z1": 40, "nz": 41, "x0": 100, "x1": 2000, "y0": 3000, "y1": 4000, "rmax": 1 * PX, "rsum": 50 * PX},
+            3: {"n": 3, "z0": 20, "z1": 22, "nz": 3, "x0": 5000, "x1": 5100, "y0": 5000, "y1": 5100, "rmax": 0.5 * PX, "rsum": 1.5 * PX},
+            5: {"n": 10, "z0": 20, "z1": 30, "nz": 10, "x0": 7000, "x1": 8000, "y0": 7000, "y1": 8000, "rmax": 2 * PX, "rsum": 10 * PX},
+            6: {"n": 50, "z0": 40, "z1": 60, "nz": 21, "x0": 1000, "x1": 1500, "y0": 8000, "y1": 8500, "rmax": SOMA_R, "rsum": 50 * PX},
+            7: {"n": 200, "z0": 60, "z1": 95, "nz": 36, "x0": 4500, "x1": 9000, "y0": 4500, "y1": 9000, "rmax": SOMA_R, "rsum": 300 * PX},
+            101: {"n": 4, "z0": 11, "z1": 12, "nz": 2, "x0": 4100, "x1": 4200, "y0": 4100, "y1": 4200, "rmax": 0.1 * PX, "rsum": 0.4 * PX},
+        }
+        self.links = {1: 99, 2: 98, 3: 0, 5: 9, 6: 49, 7: 199}
+        self.marks = [{"ParentID": 1, "Terminal": True, "OffEdge": False, "n": 2},
+                      {"ParentID": 2, "Terminal": False, "OffEdge": True, "n": 3},
+                      {"ParentID": 7, "Terminal": True, "OffEdge": False, "n": 4}]
+        self.annotators = [(1, "ann", 70), (1, "bob", 30), (2, "bob", 100), (3, "cy", 3), (5, "ann", 10),
+                           (6, "ann", 50), (7, "ann", 150), (7, "dee", 50)]
+        self.wide = [{"ParentID": 1, "X": 5000, "Y": 5000, "VolumeX": 5000, "VolumeY": 5000, "Z": 20, "Radius": SOMA_R},
+                     {"ParentID": 1, "X": 5000, "Y": 5000, "VolumeX": 5000, "VolumeY": 5000, "Z": 21, "Radius": SOMA_R * 0.9},
+                     {"ParentID": 6, "X": 1200, "Y": 8200, "VolumeX": 1200, "VolumeY": 8200, "Z": 50, "Radius": SOMA_R},
+                     {"ParentID": 7, "X": 6000, "Y": 6000, "VolumeX": 6000, "VolumeY": 6000, "Z": 80, "Radius": SOMA_R}]
+        self.children = [{"ParentID": 1, "TypeID": 35, "n": 5}, {"ParentID": 1, "TypeID": 73, "n": 3},
+                         {"ParentID": 1, "TypeID": 28, "n": 1}, {"ParentID": 1, "TypeID": 267, "n": 1},
+                         {"ParentID": 3, "TypeID": 35, "n": 2}, {"ParentID": 7, "TypeID": 245, "n": 1}]
+        self.partners = [
+            {"SourceParent": 1, "SourceType": 73, "TargetParent": 3, "TargetType": 35, "n": 2},
+            {"SourceParent": 1, "SourceType": 28, "TargetParent": 6, "TargetType": 28, "n": 1},
+            {"SourceParent": 1, "SourceType": 34, "TargetParent": 7, "TargetType": 267, "n": 1},   # glial
+            {"SourceParent": None, "SourceType": 1, "TargetParent": 2, "TargetType": 35, "n": 1},
+        ]
+        self.fresh = {r["ID"]: (NOW - timedelta(days=d), 0) for r, d in
+                      zip(self.structures, (5, 700, 30, 2, 10, 10, 1), strict=True)}
+        self.print = {"locations": 466, "location_links": 454, "structure_links": 5,
+                      "newest_location": "2026-12-16T00:00:00+00:00", "newest_structure": "2026-12-15T00:00:00+00:00"}
+
+    def _note(self, what, ids=None):
+        self.asked.append((what, None if ids is None else sorted(ids)))
+
+    def _keep(self, pid, ids):
+        return ids is None or pid in set(ids)
+
+    def survey_fingerprint(self):
+        self._note("fingerprint")
+        return dict(self.print)
+
+    def survey_structures(self):
+        self._note("structures")
+        return copy.deepcopy(self.structures)
+
+    def survey_shapes(self, ids=None):
+        self._note("shapes", ids)
+        return [{"ParentID": p, "TypeCode": c, "n": n} for (p, c), n in self.shapes.items() if self._keep(p, ids)]
+
+    def survey_locations(self, ids=None):
+        self._note("locations", ids)
+        return [{"ParentID": p, **v} for p, v in self.loc.items() if self._keep(p, ids)]
+
+    def survey_links(self):
+        self._note("links")
+        return [{"ParentID": p, "n": n} for p, n in self.links.items()]
+
+    def survey_end_marks(self):
+        self._note("end_marks")
+        return copy.deepcopy(self.marks)
+
+    def survey_annotators(self, ids=None):
+        self._note("annotators", ids)
+        return [{"ParentID": p, "Username": u, "n": n} for p, u, n in self.annotators if self._keep(p, ids)]
+
+    def survey_wide_annotations(self, min_radius, ids=None):
+        self._note("wide", ids)
+        return [r for r in copy.deepcopy(self.wide) if r["Radius"] >= min_radius and self._keep(r["ParentID"], ids)]
+
+    def survey_children(self):
+        self._note("children")
+        return copy.deepcopy(self.children)
+
+    def survey_partners(self):
+        self._note("partners")
+        return copy.deepcopy(self.partners)
+
+    def annotation_extent(self):
+        return {"x0": 0.0, "x1": 10000.0, "y0": 0.0, "y1": 10000.0, "z0": -100.0, "z1": 200.0, "n": 466.0}
+
+    def structure_type_names(self):
+        return {1: "Cell", 3: "Vessel", 35: "Postsynapse"}
+
+    def structure_freshness(self, ids, depth=0):
+        self._note("freshness")
+        return {i: self.fresh[i] for i in ids if i in self.fresh}
+
+    def get_scale(self):
+        return SCALE
+
+
+class FakeBoundaries:
+    """IPL depth fraction = (z µm − 2) / 2: section 20 (1.4 µm) is in the INL, 50 (3.5) in
+    the IPL, 80 (5.6) in the GCL."""
+
+    def micron2ipl(self, xyz, method="column"):
+        pts = np.asarray(xyz, dtype=float).reshape(-1, 3)
+        return (pts[:, 2] - 2.0) / 2.0
+
+
+def _survey(fake: FakeViking | None = None, *, boundaries=True) -> vq.Survey:
+    fake = fake or FakeViking()
+    return vq.Survey(
+        source="RC1", volume_name="RC1", scale_nm=SCALE, structures=fake.survey_structures(),
+        shapes=fake.survey_shapes(), locations=fake.survey_locations(), links=fake.survey_links(),
+        end_marks=fake.survey_end_marks(), annotators=fake.survey_annotators(),
+        wide=fake.survey_wide_annotations(2.5 * PX), children=fake.survey_children(),
+        partners=fake.survey_partners(), freshness=fake.fresh, extent=fake.annotation_extent(),
+        type_names=fake.structure_type_names(), boundaries=FakeBoundaries() if boundaries else None)
+
+
+@pytest.fixture(scope="module")
+def table() -> pd.DataFrame:
+    return vq.survey_table(_survey(), now=NOW)
+
+
+def _row(t, sid) -> pd.Series:
+    return t.set_index("ID").loc[sid]
+
+
+# -- the table -------------------------------------------------------------------------------
+
+def test_one_row_per_top_level_structure_with_every_column(table):
+    assert sorted(table["ID"]) == [1, 2, 3, 4, 5, 6, 7], "a synapse's own annotations are no row"
+    missing = {c.key for c in vq.COLUMNS} - set(table.columns) - {"Edge", "Region"}
+    assert missing == set()
+
+
+def test_shapes_counts_and_shares(table):
+    two = _row(table, 2)
+    assert (two["Annotations"], two["ClosedCurves"], two["Discs"]) == (100, 95, 5)
+    assert two["ClosedCurve_pct"] == pytest.approx(95.0)
+    assert two["Outline_pct"] == pytest.approx(95.0) and two["Disc_pct"] == pytest.approx(5.0)
+    four = _row(table, 4)
+    assert four["Annotations"] == 0 and np.isnan(four["ClosedCurve_pct"]), "no annotations: no share"
+
+
+def test_sections_box_size_and_soma_in_microns(table):
+    one = _row(table, 1)
+    assert (one["Sections"], one["ZFirst"], one["ZLast"]) == (51, 10, 60)
+    assert one["Depth_um"] == pytest.approx(50 * 0.070)
+    assert one["X0_um"] == pytest.approx(4000 * 0.002176) and one["Width_um"] == pytest.approx(2000 * 0.002176)
+    assert one["Soma_um"] == pytest.approx(6.0) and bool(one["HasSoma"])
+    assert one["RadiusSum_um"] == pytest.approx(100.0)
+    assert not bool(_row(table, 2)["HasSoma"]), "2 µm across is no soma"
+    assert one["SomaX_um"] == pytest.approx(5000 * 0.002176) and one["SomaZ_um"] == pytest.approx(20 * 0.070)
+
+
+def test_pieces_are_annotations_less_links_and_marks_are_counted(table):
+    assert [_row(table, i)["Pieces"] for i in (1, 2, 3, 4)] == [1, 2, 3, 0]
+    assert (_row(table, 1)["TerminalMarks"], _row(table, 2)["OffEdgeMarks"], _row(table, 7)["EndMarks"]) == (2, 3, 4)
+
+
+def test_soma_layer_from_the_boundaries_and_without_them(table):
+    assert [_row(table, i)["SomaLayer"] for i in (1, 6, 7, 2)] == ["INL", "IPL", "GCL", "no soma"]
+    assert _row(table, 1)["SomaIPLDepth_pct"] == pytest.approx((1.4 - 2.0) / 2.0 * 100)
+    bare = vq.survey_table(_survey(boundaries=False), now=NOW)
+    assert _row(bare, 1)["SomaLayer"] == "no markers" and np.isnan(_row(bare, 1)["SomaIPLDepth_pct"])
+    assert vq.layer_of(float("nan"), True, True) == "outside markers"
+
+
+def test_activity_dates_and_annotators(table):
+    one = _row(table, 1)
+    assert one["Creator"] == "ann" and one["Created"].startswith("2024-")
+    assert one["DaysSinceEdit"] == pytest.approx(5.0), "the freshness (its annotations) is newer than its row"
+    assert _row(table, 2)["DaysSinceEdit"] == pytest.approx(700.0)
+    assert (one["Annotators"], one["TopAnnotator"], one["AnnotatorList"]) == (2, "ann", "ann (70); bob (30)")
+
+
+def test_synapses_by_side_and_partners_without_glial_contacts(table):
+    one = _row(table, 1)
+    assert (one["Inputs"], one["Outputs"], one["GapJunctions"], one["GlialContacts"]) == (5, 3, 1, 1)
+    assert one["Synapses"] == 9
+    assert (one["Partners"], one["OutputPartners"], one["InputPartners"]) == (2, 1, 0), "3 and 6; 7 is glial"
+    assert (_row(table, 3)["InputPartners"], _row(table, 7)["Partners"]) == (1, 0)
+    assert _row(table, 7)["OtherChildren"] == 1
+    assert vq.side_of_type(267) == "glial" and vq.side_of_type(28) == "gap" and vq.side_of_type("x") == "other"
+
+
+def test_edge_and_region_by_the_margin():
+    t = vq.place(vq.survey_table(_survey(), now=NOW), 2.0)
+    assert _row(t, 2)["Edge"] == "cut off", "marked Off Edge"
+    assert _row(t, 4)["Edge"] == "whole" and np.isnan(_row(t, 4)["EdgeGap_um"]), "nothing drawn: not at an edge"
+    assert _row(t, 1)["Edge"] == "whole" and _row(t, 1)["Region"] == "center"
+    assert _row(t, 6)["Region"] == "periphery" and _row(t, 4)["Region"] == ""
+    wide = vq.place(vq.survey_table(_survey(), now=NOW), 8.0)
+    assert _row(wide, 1)["Edge"] == "cut off", "an 8 µm margin reaches 1's box (7.7 µm from the first section)"
+
+
+def test_the_score_compares_a_cell_with_its_label_s_peers(table):
+    one, six, seven, two = (_row(table, i) for i in (1, 6, 7, 2))
+    # Peers: 1, 6 and 7 (label "ON BC" in any spacing or case, with a soma); upper quartiles:
+    # annotations 150, sections 43.5, end marks 3.
+    assert one["ScoreBasis"] == "label (3 cells)"
+    assert one["Score"] == pytest.approx(20 + 20 + 20 * 100 / 150 + 20 + 20 * 2 / 3, abs=0.06)
+    assert seven["Score"] == pytest.approx(100 - 20 * (1 - 36 / 43.5), abs=0.06) and six["ScoreBasis"] == "label (3 cells)"
+    assert two["Score"] == pytest.approx(0 + 10 + 20 * 100 / 150 + 20 * 41 / 43.5 + 20, abs=0.06)
+    assert _row(table, 3)["ScoreBasis"].startswith("volume"), "OFF BC has no three peers"
+    assert _row(table, 4)["Score"] == 0.0
+    assert one["LabelCells"] == 4 and one["LabelMeanScore"] == pytest.approx(
+        table[table["Label"].map(vq.label_key) == "on bc"]["Score"].mean(), abs=0.05)
+    assert one["Annotations_vs_label_pct"] == pytest.approx(100 * 100 / 100.0), "the label's median is 100"
+    assert np.isnan(_row(table, 4)["LabelCells"]), "no label: no label average"
+
+
+# -- the query --------------------------------------------------------------------------------
+
+def _ids(result) -> list[int]:
+    return sorted(int(i) for i in result.rows["ID"])
+
+
+def test_an_open_query_lists_every_cell_and_every_type_on_request(table):
+    open_ = vq.run_query([table], {})
+    assert (open_.matched, open_.total) == (6, 6) and 5 not in _ids(open_)
+    assert list(open_.rows["ID"])[:2] == [7, 1], "highest score first"
+    assert vq.run_query([table], {"types": []}).total == 7
+
+
+def test_95_percent_closed_curve(table):
+    assert _ids(vq.run_query([table], {"ranges": {"ClosedCurve_pct": [95, None]}})) == [2]
+    assert _ids(vq.run_query([table], {"ranges": {"ClosedCurve_pct": [None, 94.9]}})) == [1, 3, 6, 7]
+
+
+@pytest.mark.parametrize(("label", "ids"), [
+    ({"text": "on bc"}, [1, 2, 6, 7]),
+    ({"text": "ON BC", "mode": "exact", "case": True}, [1, 6]),
+    ({"text": "OFF, vessel", "mode": "words"}, [3]),
+    ({"text": "^o(n|ff) +bc$", "mode": "regex"}, [1, 2, 3, 6, 7]),
+    ({"mode": "unlabeled"}, [4]),
+    ({"mode": "labeled"}, [1, 2, 3, 6, 7]),
+    ({"text": "on", "negate": True}, [3, 4]),
+    ({"text": "   "}, [1, 2, 3, 4, 6, 7]),
+])
+def test_label_matching(table, label, ids):
+    assert _ids(vq.run_query([table], {"label": label})) == ids
+
+
+def test_notes_annotator_ids_dates_percentiles_and_choices(table):
+    assert _ids(vq.run_query([table], {"notes": {"text": "tips"}})) == [1]
+    assert _ids(vq.run_query([table], {"annotator": "DEE"})) == [7]
+    assert _ids(vq.run_query([table], {"annotator": "cy"})) == [3, 4], "the creator counts"
+    assert _ids(vq.run_query([table], {"ids": [2, 3, 99]})) == [2, 3]
+    assert _ids(vq.run_query([table], {"ranges": {"LastEdit": ["2026-12-01", None]}})) == [1, 4, 6, 7]
+    assert _ids(vq.run_query([table], {"ranges": {"DaysSinceEdit": [365, None]}})) == [2]
+    top = vq.run_query([table], {"percentiles": {"Annotations": [80, None]}})
+    assert _ids(top) == [7], "the top fifth of six cells"
+    assert _ids(vq.run_query([table], {"choices": {"SomaLayer": ["GCL", "INL"]}})) == [1, 7]
+    assert _ids(vq.run_query([table], {"choices": {"HasSoma": [False]}})) == [2, 3, 4]
+    assert _ids(vq.run_query([table], {"choices": {"Edge": ["cut off"]}, "edge_margin_um": 0})) == [2]
+
+
+def test_sort_limit_and_the_count_of_all_found(table):
+    r = vq.run_query([table], {"sort": [{"column": "Annotations", "desc": False}], "limit": 2})
+    assert list(r.rows["ID"]) == [4, 3] and r.matched == 6
+
+
+def test_several_volumes_keep_each_id_with_its_volume(table):
+    other = table.assign(Volume="Inferior Monkey", Source="NeitzInferiorMonkey")
+    r = vq.run_query([table, other], {"ids": [1]})
+    assert sorted(zip(r.rows["Source"], r.rows["ID"], strict=True)) == [("NeitzInferiorMonkey", 1), ("RC1", 1)]
+    assert sorted((v["volume"], v["matched"]) for v in r.per_volume) == [("Inferior Monkey", 1), ("RC1", 1)]
+
+
+@pytest.mark.parametrize(("query", "words"), [
+    ({"ranges": {"Nope": [1, 2]}}, "No column"),
+    ({"ranges": {"Label": [1, 2]}}, "numbers only"),
+    ({"ranges": {"Score": ["a", 2]}}, "not a number"),
+    ({"ranges": {"LastEdit": ["yesterday-ish", None]}}, "not a date"),
+    ({"choices": {"Score": [1]}}, "category only"),
+    ({"label": {"text": "(", "mode": "regex"}}, "regular expression"),
+    ({"label": {"text": "x", "mode": "fuzzy"}}, "mode must be"),
+    ({"sort": [{"column": "Nope"}]}, "No column"),
+    ({"edge_margin_um": -1}, "0 or more"),
+    ({"whatever": 1}, "Unknown"),
+])
+def test_a_query_that_cannot_run_is_refused_before_any_data(query, words):
+    with pytest.raises(vq.QueryError, match=words):
+        vq.check_query(query)
+
+
+def test_the_averages_per_label(table):
+    s = vq.run_query([table], {}).summary
+    on = s[s["Label"].str.lower().str.replace(" ", "") == "onbc"].iloc[0]
+    assert on["Cells"] == 4 and on["WithSoma_pct"] == pytest.approx(75.0)
+    assert on["MeanAnnotations"] == pytest.approx((100 + 100 + 50 + 200) / 4)
+    assert list(s["Label"]).count("(no label)") == 1
+    assert vq.label_summary(table.iloc[0:0]).empty
+
+
+def test_files_carry_the_volume_beside_every_id(table):
+    r = vq.run_query([table], {})
+    head = vq.to_csv(r.rows, ["Score", "Label"]).splitlines()[0]
+    assert head == "Volume,Source,ID,Score,Label"
+    import openpyxl
+    book = openpyxl.load_workbook(io.BytesIO(vq.to_xlsx(r, made=[("Volumes", "RC1")])))
+    assert book.sheetnames == ["Cells", "By label", "About"]
+    about = {row[0]: row[1] for row in book["About"].iter_rows(min_row=2, values_only=True)}
+    assert about["Found"] == "6 of 6" and about["Score formula"] == vq.SCORE_TEXT
+    rows = vq.rows_json(r.rows, ["ID", "Score", "HasSoma", "ClosedCurve_pct"])
+    assert all(x[:2] == ["RC1", "RC1"] and isinstance(x[2], int) and isinstance(x[4], bool) for x in rows)
+    assert any(x[5] is None for x in rows), "NaN as null"
+
+
+# -- the service --------------------------------------------------------------------------
+
+def _tables(fake):
+    return VolumeTables(lambda source: fake, lambda volume: FakeBoundaries())
+
+
+def test_a_table_is_kept_while_the_fingerprint_holds_and_updated_when_it_moves():
+    fake = FakeViking()
+    tables = _tables(fake)
+    first, about = tables.table("RC1")
+    assert about["how"] == "built" and about["has_boundaries"] and len(first) == 7
+    again, about = tables.table("RC1")
+    assert about["how"] == "kept" and again is first
+    # Cell 3 gets 40 discs and two links, by someone new; Viking's freshness and fingerprint move.
+    fake.shapes[(3, 1)] = 43
+    fake.loc[3] = {**fake.loc[3], "n": 43, "z1": 60, "nz": 41}
+    fake.links[3] = 40
+    fake.annotators.append((3, "eve", 40))
+    fake.fresh[3] = (NOW, 43)
+    fake.print["locations"] += 40
+    fake.asked.clear()
+    updated, about = tables.table("RC1")
+    assert about["how"] == "updated"
+    assert ("shapes", [3]) in fake.asked and ("locations", [3]) in fake.asked, "only the changed cell asked again"
+    assert ("shapes", None) not in fake.asked
+    whole = vq.survey_table(_survey(fake), now=NOW)
+    cols = [c for c in whole.columns if c not in ("DaysSinceEdit", "Source", "Volume")]
+    pd.testing.assert_frame_equal(updated.set_index("ID").sort_index()[cols[1:]],
+                                  whole.set_index("ID").sort_index()[cols[1:]], check_dtype=False)
+    assert _row(updated, 3)["Annotations"] == 43 and _row(updated, 3)["TopAnnotator"] == "eve"
+
+
+def test_too_many_changes_or_a_rebuild_ask_for_everything(monkeypatch):
+    import sbfsem.service.volume_query as svq
+
+    fake = FakeViking()
+    tables = _tables(fake)
+    tables.table("RC1")
+    monkeypatch.setattr(svq, "UPDATE_MAX", 0)
+    fake.fresh[1] = (NOW, 1)
+    fake.print["locations"] += 1
+    assert tables.table("RC1")[1]["how"] == "built"
+    assert tables.table("RC1", rebuild=True)[1]["how"] == "built"
+
+
+def test_a_webknossos_volume_is_refused(monkeypatch):
+    import sbfsem.service.volume_query as svq
+    from sbfsem.core.external import ExternalVolume
+
+    outside = object.__new__(ExternalVolume)
+    object.__setattr__(outside, "display_name", "wk")
+    object.__setattr__(outside, "kind", "webknossos")
+    monkeypatch.setattr(svq.Volumes, "from_str", staticmethod(lambda source: outside))
+    with pytest.raises(ValueError, match="Viking's annotations"):
+        VolumeTables.volume("wk")
+
+
+# -- the routes ---------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def client():
+    app = create_app()
+    with TestClient(app) as test_client:
+        app.state.service.offline = True
+        yield test_client
+
+
+def _done(client, start):
+    assert start.status_code == 200, start.text
+    job_id = start.json()["job_id"]
+    for _ in range(300):
+        job = client.get(f"/api/mesh-jobs/{job_id}?wait=1").json()
+        if job["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.05)
+    assert job["status"] == "done", job
+    return job_id, job["result"]
+
+
+def test_the_columns_route(client):
+    answer = client.get("/api/volume-query/columns").json()
+    assert [c["key"] for c in answer["columns"]] == [c.key for c in vq.COLUMNS]
+    assert answer["score_text"] == vq.SCORE_TEXT and "regex" in answer["text_modes"]
+
+
+def test_a_query_job_answers_rows_averages_and_files(client, monkeypatch):
+    svc = client.app.state.service
+    monkeypatch.setattr(svc, "volume_tables", _tables(FakeViking()))
+    job_id, result = _done(client, client.post("/api/volume-query-job", json={
+        "sources": ["RC1"], "query": {"ranges": {"ClosedCurve_pct": [95, None]}}}))
+    assert (result["matched"], result["total"]) == (1, 6)
+    row = dict(zip(result["keys"], result["rows"][0], strict=True))
+    assert (row["Source"], row["ID"], row["Label"]) == ("RC1", 2, "ON  bc")
+    assert result["summary"][0]["Cells"] == 1 and result["volumes"][0]["how"] == "built"
+    _, open_ = _done(client, client.post("/api/volume-query-job", json={"sources": ["RC1"]}))
+    assert open_["matched"] == 6 and open_["volumes"][0]["how"] == "kept"
+    csv = client.get(f"/api/volume-query-files/{job_id}/cells.csv")
+    assert csv.status_code == 200 and 'filename="volume-query-RC1-cells.csv"' in csv.headers["content-disposition"]
+    assert csv.text.splitlines()[0].startswith("Volume,Source,ID,")
+    assert client.get(f"/api/volume-query-files/{job_id}/labels.csv").text.startswith("Volume,Label,Cells")
+    assert client.get(f"/api/volume-query-files/{job_id}/xlsx").status_code == 200
+    assert client.get(f"/api/volume-query-files/{job_id}/notes.txt").status_code == 404
+    assert client.get("/api/volume-query-files/nosuchjob/xlsx").status_code == 404
+
+
+@pytest.mark.parametrize(("body", "status", "words"), [
+    ({"sources": ["RC1"], "query": {"ranges": {"Nope": [1, 2]}}}, 400, "No column"),
+    ({"sources": ["RC1"], "columns": ["Nope"]}, 400, "No column"),
+    ({"sources": []}, 422, ""),
+    ({"sources": ["NoSuchVolume"]}, 404, ""),
+])
+def test_a_query_that_cannot_run_is_refused(client, body, status, words):
+    response = client.post("/api/volume-query-job", json=body)
+    assert response.status_code == status
+    if words:
+        assert words in response.json()["detail"]

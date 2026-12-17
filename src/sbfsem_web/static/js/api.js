@@ -1308,6 +1308,23 @@ export const api = {
   },
   /** A finished mosaic's file (`cells.csv`, `profile.csv`, `xlsx`, `map.svg`, `profile.svg`), saved. */
   mosaicFile: (jobId, name, filename) => downloadFile(`/api/mosaic-files/${jobId}/${name}`, filename),
+  /** Settings → Volume Query's columns, score formula and text modes (volumequery.js, 2.183.0). */
+  volumeQueryColumns: () => getJSON('/api/volume-query/columns', 'volume query columns'),
+  /**
+   * A Volume Query (volumequery.js): `body` is `{ sources, query, columns, rebuild }`.  A server
+   * job, as a volume's table may have to be built from Viking: followed by pollJob, its stage
+   * given to `onStatus`.  Resolves with `{ answer, jobId }`; the files are `volumeQueryFile`'s
+   * for ten minutes.
+   */
+  volumeQuery: async (body, { signal, onStatus } = {}) => {
+    let jobId = null;
+    const job = await pollJob(() => postJSON('/api/volume-query-job', body, 'volume query…'), {
+      label: 'volume query…', what: 'the volume query', signal, onStatus, onSubmitted: (id) => { jobId = id; },
+    });
+    return { answer: job.result, jobId: jobId ?? job.job_id };
+  },
+  /** A finished Volume Query's file (`cells.csv`, `labels.csv`, `xlsx`), saved. */
+  volumeQueryFile: (jobId, name, filename) => downloadFile(`/api/volume-query-files/${jobId}/${name}`, filename),
   /** How the cell's tips end and what its synapses are attached to (completeness.js, 2.136.0). */
   completeness: (source, id) =>
     getJSON(`/api/neurons/${source}/${id}/completeness`, `completeness of c${id}…`),

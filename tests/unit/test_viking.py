@@ -1401,6 +1401,8 @@ def test_every_route_with_a_body_is_gated_by_the_guard_or_by_itself(signed_in):
         ("POST", "/api/composition/cells.{fmt}"),
         ("POST", "/api/stats/summary.{fmt}"),
         ("POST", "/api/snapshot"),
+        # The route checks each volume it is asked to search (2.183.0).
+        ("POST", "/api/volume-query-job"),
         # The route checks, once the uploaded file says which volume it holds.
         ("POST", "/api/neurons/import"),
         # No volume: shared documents, shared libraries, and a job already started.
@@ -1462,6 +1464,31 @@ def test_a_body_that_names_a_volume_is_refused_however_it_is_spelled(signed_in, 
                     assert response.status_code == 403, f"{where} -> {response.status_code}"
                     assert "no access to" in response.json()["detail"], where
     assert reached == [], "a route ran for a volume the account was not granted"
+
+
+def test_a_volume_query_is_refused_for_a_volume_not_granted(signed_in, monkeypatch):
+    """Volume Query's body names several volumes: one the account may not open is a 403
+    in every spelling of JSON, beside a granted one or with one in the query string, and
+    no job starts; a granted one alone gets through."""
+    client, app, _ = signed_in
+    started = []
+    monkeypatch.setattr(app.state.mesh_jobs, "submit",
+                        lambda *a, **kw: started.append(a) or (_ for _ in ()).throw(ValueError("stop")))
+    for content_type in JSON_SPELLINGS:
+        for query in ("", "?source=RC1"):
+            for sources in (["RC2"], ["RC1", "RC2"], ["Inferior Monkey", "RC1"], ["i"]):
+                body = {"sources": sources, "query": {}}
+                response = _post_body(client, "/api/volume-query-job" + query, body, content_type)
+                where = f"{sources} as {content_type!r}{query}"
+                if content_type is None:    # current FastAPI does not read it: 422, the route never runs
+                    assert response.status_code in (403, 422), f"{where} -> {response.status_code}"
+                    continue
+                assert response.status_code == 403, f"{where} -> {response.status_code}"
+                assert "no access to" in response.json()["detail"], where
+    assert started == []
+    with pytest.raises(ValueError, match="stop"):
+        _post_body(client, "/api/volume-query-job", {"sources": ["RC1"], "query": {}}, "application/json")
+    assert len(started) == 1
 
 
 def test_a_stratification_export_is_refused_for_a_volume_not_granted(signed_in, monkeypatch):

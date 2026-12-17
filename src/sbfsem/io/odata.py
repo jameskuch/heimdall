@@ -100,6 +100,11 @@ QUERY_POLICIES: dict[str, str] = {
     "labeled_structures": "live", "structures_changed_since": "live",
     "newest_structure_change": "live", "structures_with_wide_annotation": "live",
     "annotation_extent": "live",
+    # live, the whole volume grouped per structure: Settings → Volume Query (2.183.0)
+    "survey_structures": "live", "survey_shapes": "live", "survey_locations": "live",
+    "survey_links": "live", "survey_end_marks": "live", "survey_annotators": "live",
+    "survey_wide_annotations": "live", "survey_children": "live", "survey_partners": "live",
+    "survey_fingerprint": "live",
     # checked: a cell's own rows, kept and checked against Viking before use
     "get_structure": "checked", "fetch_locations": "checked",
     "fetch_location_links": "checked", "fetch_children": "checked",
@@ -1139,6 +1144,167 @@ class ODataClient:
             max_age=LIVE,
         )
         return {int(r["ParentID"]) for r in rows if r.get("ParentID") is not None}
+
+
+    # -- the whole volume, grouped per structure (Settings → Volume Query, 2.183.0) ----------
+    # Viking answers OData ``$apply`` groupings: a count, min, max, sum or distinct count per
+    # structure over every Location of the volume in one query (dates cannot be aggregated:
+    # HTTP 500).  Each is asked every time and never stored on disk: the answers run to
+    # 100,000 rows, and the service keeps the table built from them keyed by
+    # :meth:`survey_fingerprint`.  Measured from the Mac on 2026-12-17: RC1 (18,101
+    # top-level structures) 0.2 to 3.4 s each when split in :attr:`SURVEY_PARTS` ranges of
+    # ParentID asked :attr:`BATCH_WORKERS` at a time (the numeric summary took 21 s whole).
+
+    #: The ID ranges a grouping over Locations is split into, asked side by side.
+    SURVEY_PARTS = 8
+
+    def _survey_rows(self, url: str) -> list[dict[str, Any]]:
+        return self.get_collection(url, use_cache=False)
+
+    def _newest_id(self) -> int:
+        page = self.get(f"{self.base_url}Structures?$select=ID&$orderby=ID desc&$top=1", use_cache=False)
+        rows = page.get("value") or []
+        return int(rows[0]["ID"]) if rows else 0
+
+    def _survey_split(self, collection: str, field: str, apply: str,
+                      ids: Iterable[int] | None = None) -> list[dict[str, Any]]:
+        """``{collection}?$apply=filter(<field> in a range)/<apply>``, over every range of
+        structure IDs, side by side, in order; or, given ``ids``, over those structures alone
+        (batched, :meth:`_id_filter_query`: a table brought up to date)."""
+        if ids is not None:
+            return self._id_filter_query("{base}" + collection + "?$apply=filter({filter})/" + apply,
+                                         ids, field=field, max_age=LIVE)
+        top = self._newest_id() + 1
+        parts = max(1, self.SURVEY_PARTS)
+        edges = sorted({int(i * top / parts) for i in range(parts)} | {top})
+        ranges = list(zip(edges[:-1], edges[1:], strict=True))
+
+        def one(pair: tuple[int, int]) -> list[dict[str, Any]]:
+            lo, hi = pair
+            return self._survey_rows(
+                f"{self.base_url}{collection}?$apply=filter({field} ge {lo} and {field} lt {hi})/{apply}")
+
+        rows: list[dict[str, Any]] = []
+        for part in self._in_parallel(one, ranges):
+            rows.extend(part)
+        return rows
+
+    def survey_structures(self) -> list[dict[str, Any]]:
+        """Every top-level structure (``ParentID eq null``): its type, label, notes, who made
+        it and when, and when its own row was last written (not its annotations')."""
+        return self._survey_rows(
+            f"{self.base_url}Structures?$select=ID,TypeID,Label,Notes,Verified,Created,LastModified,Username"
+            "&$filter=ParentID eq null")
+
+    def survey_shapes(self, ids: Iterable[int] | None = None) -> list[dict[str, Any]]:
+        """``{ParentID, TypeCode, n}``: how many annotations of each shape every structure (or
+        each of ``ids``) has."""
+        return self._survey_split("Locations", "ParentID", "groupby((ParentID,TypeCode),aggregate($count as n))", ids)
+
+    #: The numbers :meth:`survey_locations` reads of each structure's annotations, as three
+    #: groupings: asked as one (with ``Username with countdistinct``) Viking took 77 to 85 s on
+    #: RC1 and Inferior, as these three 5.7 and 3.0 s (2026-12-17).
+    SURVEY_AGGREGATES = ("Z with min as z0,Z with max as z1,Z with countdistinct as nz,$count as n",
+                         "VolumeX with min as x0,VolumeX with max as x1,VolumeY with min as y0,"
+                         "VolumeY with max as y1",
+                         "Radius with max as rmax,Radius with sum as rsum")
+
+    def survey_locations(self, ids: Iterable[int] | None = None) -> list[dict[str, Any]]:
+        """``{ParentID, n, z0, z1, nz, x0, x1, y0, y1, rmax, rsum}`` per structure: its
+        annotations' count, sections (first, last, how many), box in stored volume
+        coordinates (``VolumeX``/``VolumeY`` pixels) and largest and summed radius (pixels).
+        Every structure, or each of ``ids``."""
+        wanted = None if ids is None else [int(i) for i in ids]
+        merged: dict[Any, dict[str, Any]] = {}
+        for aggregate in self.SURVEY_AGGREGATES:
+            for row in self._survey_split("Locations", "ParentID", f"groupby((ParentID),aggregate({aggregate}))",
+                                          wanted):
+                row.pop("@odata.id", None)
+                merged.setdefault(row.get("ParentID"), {}).update(row)
+        return list(merged.values())
+
+    def survey_links(self) -> list[dict[str, Any]]:
+        """``{ParentID, n}``: how many LocationLinks join each structure's annotations."""
+        rows = self._survey_split("LocationLinks", "LocationA/ParentID",
+                                  "groupby((LocationA/ParentID),aggregate($count as n))")
+        return [{"ParentID": (r.get("LocationA") or {}).get("ParentID"), "n": r.get("n")} for r in rows]
+
+    def survey_end_marks(self) -> list[dict[str, Any]]:
+        """``{ParentID, Terminal, OffEdge, n}``: annotations marked Terminal or Off Edge."""
+        return self._survey_rows(
+            f"{self.base_url}Locations?$apply=filter(Terminal eq true or OffEdge eq true)"
+            "/groupby((ParentID,Terminal,OffEdge),aggregate($count as n))")
+
+    def survey_annotators(self, ids: Iterable[int] | None = None) -> list[dict[str, Any]]:
+        """``{ParentID, Username, n}``: how many of each structure's (or each of ``ids``')
+        annotations each person last wrote (``Location.Username`` is the last writer, not who
+        placed it)."""
+        rows = self._survey_split("Locations", "ParentID", "groupby((ParentID,Username),aggregate($count as n))",
+                                  ids)
+        for r in rows:
+            r["Username"] = str(r.get("Username") or "").strip()
+        return rows
+
+    def survey_wide_annotations(self, min_radius: float, ids: Iterable[int] | None = None) -> list[dict[str, Any]]:
+        """Every annotation of the volume whose ``Radius`` is at least ``min_radius``
+        (pixels), with its structure and position: the somata.  ``X``/``Y`` are the
+        section's coordinates, the frame the IPL boundary markers are read in
+        (:func:`~sbfsem.analysis.boundary.fetch_boundary`); ``VolumeX``/``VolumeY`` the stored
+        volume coordinates, the frame of :meth:`annotation_extent`.  RC1 at 2.5 µm: 46,941
+        rows of 1,045 structures in 1.0 s.  Of every structure, or of each of ``ids``."""
+        if ids is not None:
+            return self._id_filter_query(
+                "{base}Locations?$filter=({filter}) and Radius ge " + f"{float(min_radius):.3f}"
+                + "&$select=ParentID,X,Y,VolumeX,VolumeY,Z,Radius", ids, max_age=LIVE)
+        return self._survey_rows(
+            f"{self.base_url}Locations?$filter=Radius ge {float(min_radius):.3f}"
+            "&$select=ParentID,X,Y,VolumeX,VolumeY,Z,Radius")
+
+    def survey_children(self) -> list[dict[str, Any]]:
+        """``{ParentID, TypeID, n}``: each structure's child structures (synapses and the
+        like) by Viking type."""
+        return self._survey_rows(
+            f"{self.base_url}Structures?$apply=filter(ParentID ne null)"
+            "/groupby((ParentID,TypeID),aggregate($count as n))")
+
+    def survey_partners(self) -> list[dict[str, Any]]:
+        """``{SourceParent, SourceType, TargetParent, TargetType, n}``: the volume's
+        StructureLinks grouped by both ends' structures and types (a link joins two
+        child structures, so the parents are the two cells)."""
+        rows = self._survey_rows(
+            f"{self.base_url}StructureLinks?$apply=groupby((Source/ParentID,Source/TypeID,"
+            "Target/ParentID,Target/TypeID),aggregate($count as n))")
+        out = []
+        for r in rows:
+            s, t = r.get("Source") or {}, r.get("Target") or {}
+            out.append({"SourceParent": s.get("ParentID"), "SourceType": s.get("TypeID"),
+                        "TargetParent": t.get("ParentID"), "TargetType": t.get("TypeID"), "n": r.get("n")})
+        return out
+
+    def survey_fingerprint(self) -> dict[str, Any]:
+        """What a survey was built from, in five small questions: how many annotations,
+        LocationLinks and StructureLinks the volume has, and when its newest annotation and
+        structure were written (UTC).  An edit, a deletion, a link or a label changes it."""
+        def newest(collection: str) -> str | None:
+            page = self.get(f"{self.base_url}{collection}?$select=ID,LastModified"
+                            "&$orderby=LastModified desc&$top=1", use_cache=False)
+            rows = page.get("value") or []
+            stamp = odata_utc(rows[0].get("LastModified")) if rows else None
+            return stamp.isoformat() if stamp else None
+
+        def counted(collection: str) -> int:
+            page = self.get(f"{self.base_url}{collection}?$top=0&$count=true", use_cache=False)
+            for key in ("@odata.count", "odata.count"):
+                if key in page:
+                    return int(page[key])
+            return -1
+
+        questions = [("locations", lambda: counted("Locations")), ("location_links", lambda: counted("LocationLinks")),
+                     ("structure_links", lambda: counted("StructureLinks")),
+                     ("newest_location", lambda: newest("Locations")),
+                     ("newest_structure", lambda: newest("Structures"))]
+        answers = self._in_parallel(lambda q: q[1](), questions)
+        return {name: answer for (name, _), answer in zip(questions, answers, strict=True)}
 
 
 def _unique_links(parts: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:

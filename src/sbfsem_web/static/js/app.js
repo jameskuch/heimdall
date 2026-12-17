@@ -1087,6 +1087,8 @@ async function boot() {
         return selectLocation(record, locationId);
       },
       load: (source, id) => { activateView('render'); pickStructure(source, id); },
+      // Volume Query's Load (2.183.0): the cell itself, loaded into the 3D render.
+      open: async (source, id) => { activateView('render'); await loadCells([{ source, id: Number(id) }]); },
       viking: (source) => Boolean(state.volumes.find((v) => v.name === source)?.viking_name),
       openInViking: (source, id, locationId) =>
         openLocationInViking(state.neurons.get(keyOf(source, id)) || { source, id }, locationId),

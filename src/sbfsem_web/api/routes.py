@@ -1463,7 +1463,7 @@ def _job_status_body(job) -> dict:
         # client holds the mesh and the result says which one it is for); a
         # report's is what the file is (GET /api/compare-reports/{id} sends it).
         "mesh": job.result if status == "done" and job.kind == "mesh" else None,
-        "result": (job.result.meta() if job.kind in ("report", "mosaic") else job.result)
+        "result": (job.result.meta() if job.kind in ("report", "mosaic", "volume-query") else job.result)
         if status == "done" and job.kind != "mesh" else None,
     }
 
@@ -3282,6 +3282,83 @@ def mosaic_file(request: Request, job_id: str, name: str):
     _require_volume(request, str(job.key[1]))
     if job.status != "done":
         raise HTTPException(status_code=409, detail=f"The mosaic is not ready: it is {job.status}")
+    try:
+        data, media, filename = job.result.file(name)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(content=data, media_type=media, headers={
+        "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
+# -- Settings → Volume Query (2.183.0) ---------------------------------------------
+class VolumeQueryBody(BaseModel):
+    """The volumes to search and the query (:func:`sbfsem.analysis.volume_query.run_query`,
+    every field optional), the columns the files carry (all when left out), and whether to
+    build the tables again whatever Viking says."""
+
+    sources: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(min_length=1, max_length=20)
+    query: dict[str, Any] = Field(default_factory=dict)
+    columns: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = Field(default=None, max_length=200)
+    rebuild: bool = False
+
+
+@router.get("/volume-query/columns")
+def volume_query_columns():
+    """Every column a Volume Query row has (key, words, kind, group, unit, help, shown at
+    first), the score's formula and the label and notes matching modes."""
+    from sbfsem.analysis import volume_query as vq
+    return {"columns": [c.as_dict() for c in vq.COLUMNS], "score_text": vq.SCORE_TEXT,
+            "text_modes": list(vq.TEXT_MODES), "max_rows": vq.MAX_ROWS}
+
+
+@router.post("/volume-query-job")
+def start_volume_query_job(request: Request, body: VolumeQueryBody):
+    """Start a Volume Query over ``sources``: each volume's table (every top-level structure,
+    its measures from Viking's whole-volume groupings: 30 s to 100 s for RC1 when it must
+    be built, as Viking is busy, kept while Viking reports nothing changed) and the rows the query finds.  Poll
+    ``/api/mesh-jobs/{id}``; ``GET /api/volume-query-files/{id}/{name}`` sends ``cells.csv``,
+    ``labels.csv`` or ``xlsx``."""
+    from sbfsem.analysis import volume_query as vq
+    svc = service(request)
+    sources = []
+    for value in body.sources:
+        src = _source(value)
+        _require_volume(request, src)
+        try:
+            svc.volume_tables.volume(src)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if src not in sources:
+            sources.append(src)
+    try:
+        vq.check_query(body.query)
+        for key in body.columns or []:
+            vq._check_column(key)
+    except vq.QueryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def run():
+        return svc.volume_query(sources, body.query, columns=body.columns, rebuild=body.rebuild)
+
+    job = request.app.state.mesh_jobs.submit(
+        ("volume-query", ",".join(sources), uuid.uuid4().hex), run, weight_mb=150.0,
+        kind="volume-query", label=f"Volume Query, {', '.join(sources)}", user=_asker(request),
+    )
+    return {"job_id": job.id, "status": job.status, "kind": job.kind}
+
+
+@router.get("/volume-query-files/{job_id}/{name}")
+def volume_query_file(request: Request, job_id: str, name: str):
+    """A file of a finished Volume Query: ``cells.csv`` (every row found, the volume beside
+    each ID), ``labels.csv`` (the averages per label) or ``xlsx`` (both and About)."""
+    job = request.app.state.mesh_jobs.get(job_id)
+    if job is None or job.kind != "volume-query":
+        raise HTTPException(status_code=404, detail="No such query (it may have expired, or the server "
+                            "restarted): run it again")
+    for src in str(job.key[1]).split(","):
+        _require_volume(request, src)
+    if job.status != "done":
+        raise HTTPException(status_code=409, detail=f"The query is not ready: it is {job.status}")
     try:
         data, media, filename = job.result.file(name)
     except ValueError as exc:

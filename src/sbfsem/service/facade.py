@@ -6761,6 +6761,22 @@ class SbfsemService:
                 else f"{'-'.join(sorted(volumes))}-{len(out)}-cells")
         return data, f"{name}-snapshot-{datetime.now(UTC):%Y%m%d-%H%M}.zip"
 
+    # -- Settings → Volume Query (2.183.0) -------------------------------------------
+    @functools.cached_property
+    def volume_tables(self):
+        """Each volume's Volume Query table (:mod:`sbfsem.service.volume_query`)."""
+        from .volume_query import VolumeTables
+        return VolumeTables(self.client, self.boundaries)
+
+    def volume_query(self, sources: Sequence, query: Mapping[str, Any], *, columns: Sequence[str] | None = None,
+                     rebuild: bool = False):
+        """The cells of ``sources`` that ``query`` finds (:func:`sbfsem.analysis.volume_query.run_query`),
+        each volume's table built from Viking's whole-volume groupings or kept."""
+        from .volume_query import VolumeQueryAnswer
+        result, abouts = self.volume_tables.query(sources, query, rebuild=rebuild)
+        return VolumeQueryAnswer(result=result, abouts=abouts, query=dict(query),
+                                 columns=list(columns) if columns else None)
+
     # -- mosaics (2.128.0, the analysis plan's C1) ---------------------------------
     #: The most structures a label search may bring to a mosaic.
     MOSAIC_MAX_CELLS = 500

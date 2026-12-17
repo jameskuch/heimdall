@@ -13,6 +13,7 @@ its policy and fail for a method that has none.
 from __future__ import annotations
 
 import inspect
+import re
 from datetime import UTC, datetime
 
 import httpx
@@ -63,6 +64,16 @@ CALLS = {
     "structures_changed_since": lambda c: c.structures_changed_since(WHEN),
     "newest_structure_change": lambda c: c.newest_structure_change(),
     "annotation_extent": lambda c: c.annotation_extent(),
+    "survey_structures": lambda c: c.survey_structures(),
+    "survey_shapes": lambda c: (c.survey_shapes(), c.survey_shapes([1, 2])),
+    "survey_locations": lambda c: (c.survey_locations(), c.survey_locations([1])),
+    "survey_links": lambda c: c.survey_links(),
+    "survey_end_marks": lambda c: c.survey_end_marks(),
+    "survey_annotators": lambda c: (c.survey_annotators(), c.survey_annotators([1])),
+    "survey_wide_annotations": lambda c: (c.survey_wide_annotations(1000.0), c.survey_wide_annotations(1000.0, [1])),
+    "survey_children": lambda c: c.survey_children(),
+    "survey_partners": lambda c: c.survey_partners(),
+    "survey_fingerprint": lambda c: c.survey_fingerprint(),
     "get_structure": lambda c: c.get_structure(1),
     "fetch_locations": lambda c: c.fetch_locations(1),
     "fetch_location_links": lambda c: c.fetch_location_links(1),
@@ -258,3 +269,25 @@ def test_a_connection_viking_dropped_is_asked_again_once_on_a_new_one(tmp_path):
     with pytest.raises(ODataError):
         patient.get_label(1)
     assert len(asked) == 1
+
+
+def test_a_volume_survey_is_split_by_id_range_and_never_stored(tmp_path):
+    """Settings → Volume Query (2.183.0): a whole-volume grouping over Locations is asked in
+    SURVEY_PARTS ranges of ParentID side by side (21 s whole on RC1, 3.4 s split), and, given
+    IDs, over those structures alone."""
+    calls: list[str] = []
+    client = _client(tmp_path, calls)
+    client.survey_shapes()
+    asked = [httpx.URL(c.split(" ", 1)[1]).params.get("$apply", "") for c in calls if "$apply" in c]
+    assert 1 <= len(asked) <= client.SURVEY_PARTS
+    assert all("groupby((ParentID,TypeCode)" in a for a in asked)
+    bounds = [tuple(int(x) for x in re.findall(r"ParentID (?:ge|lt) (\d+)", a)) for a in asked]
+    assert bounds[0][0] == 0 and bounds[-1][1] == 2, "up to the newest structure's ID (1 here), inclusive"
+    assert all(lo_next == hi for (_, hi), (lo_next, _) in zip(bounds, bounds[1:], strict=False)), "no gap, no overlap"
+    client.survey_fingerprint()
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()], "a whole-volume answer is never stored"
+    calls.clear()
+    client.survey_locations([5, 6])
+    asked = [httpx.URL(c.split(" ", 1)[1]).params["$apply"] for c in calls]
+    assert len(asked) == len(client.SURVEY_AGGREGATES)
+    assert all(a.startswith("filter(ParentID in (5,6))/groupby((ParentID),aggregate(") for a in asked)

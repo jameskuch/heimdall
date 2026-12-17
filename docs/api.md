@@ -931,6 +931,57 @@ cells (a connection that touches none of them, a cell twice) are a 400. The
 library is `sbfsem.network.motifs` (`motifs`, `motif_tables`,
 `tables_from_rows`, `triad_census`, `null_samples`, `motifs_to_xlsx`).
 
+## Volume Query
+
+| Method | Path |
+|---|---|
+| GET | `/api/volume-query/columns` |
+| POST | `/api/volume-query-job` |
+| GET | `/api/volume-query-files/{job_id}/{name}` |
+
+2.183.0 (Settings → Volume Query): every top-level structure of one or more Viking
+volumes as a row of measures, and the rows a query finds
+(`sbfsem.analysis.volume_query`). `columns` lists every column (`key`, `label`,
+`kind`: `num`, `int`, `text`, `date`, `bool` or `cat`, `group`, `unit`, `help`,
+`shown`), the score's formula (`score_text`), the label matching modes and the most
+rows a query returns.
+
+```json
+{"sources": ["RC1", "NeitzInferiorMonkey"],
+ "query": {"ranges": {"ClosedCurve_pct": [95, null]}, "label": {"text": "cone", "mode": "contains"}},
+ "columns": ["Label", "Score", "ClosedCurve_pct"], "rebuild": false}
+```
+
+Every field of `query` is optional (`{}` lists every cell): `types` (Viking type IDs,
+default `[1]`, `[]` for all), `ids`, `label` and `notes` (`{text, mode, negate, case}`,
+mode `contains`, `exact`, `words`, `regex`, `labeled` or `unlabeled`), `annotator`,
+`ranges` and `percentiles` (`{column: [min, max]}`, either null; dates as ISO text;
+percentiles within each volume), `choices` (`{column: [values]}` for Volume, Type,
+Edge, Region, SomaLayer, HasSoma and Verified), `edge_margin_um` (2), `sort`
+(`[{column, desc}]`, default Score then Annotations, highest first) and `limit`. A
+column, mode or pattern that does not exist is a 400 before any job; a webKnossos
+volume is a 400; a volume the signed-in Viking user may not open is a 403. `columns`
+picks the columns of `cells.csv` and the xlsx's Cells sheet (all when left out; the
+volume and the ID always). `rebuild` builds the tables again whatever Viking says.
+
+A job: poll `/api/mesh-jobs/{job_id}`; its `result` once done is `{"matched",
+"total", "shown", "keys", "rows", "summary", "per_volume", "volumes",
+"score_text"}`: the first 5,000 rows found as arrays in `keys` order, the averages
+per label, each volume's count, and how each volume's table was had (`how`:
+`built`, `updated` or `kept`, when, and in how many seconds). The files, for ten
+minutes: `cells.csv` (every row found), `labels.csv` (the averages per label) and
+`xlsx` (Cells, By label, About).
+
+Each volume's table is built from Viking's whole-volume `$apply` groupings
+(`ODataClient.survey_*`: per structure, counts by `TypeCode`, the sections, box and
+radii, the links, the Terminal and Off Edge marks, who last wrote each annotation, the
+somata, the child structures by type, the StructureLinks by both ends; and
+StructureFreshnessBatch for the last edits). It is kept while
+`ODataClient.survey_fingerprint` (the counts of annotations, LocationLinks and
+StructureLinks, and the newest annotation and structure) holds; when it moves, only
+the structures whose freshness moved are asked again (at most 2,000; more, and it is
+built again whole), and every table is built again after six hours.
+
 ## Mosaic
 
 | Method | Path |

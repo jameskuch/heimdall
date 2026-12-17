@@ -9947,6 +9947,7 @@ def alignment(c: Chrome, r: Report, ctx):
     js(c, """(() => { const s = document.getElementById('settings-alignment');
         if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
     c.settle(2)
+    r.check('its drawer opens', js(c, "document.getElementById('settings-query').classList.contains('open')") is True)
 
     # -- cells from two volumes on the bare-bones view ------------------------------------------------
     def add(source, ids):
@@ -10197,6 +10198,7 @@ def alignmentcolors(c: Chrome, r: Report, ctx):
     js(c, """(() => { const s = document.getElementById('settings-alignment');
         if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
     c.settle(2)
+    r.check('its drawer opens', js(c, "document.getElementById('settings-query').classList.contains('open')") is True)
     first = js(c, """(async () => { const A = await import('/static/js/alignment.js');
         const names = [...document.querySelectorAll('#align-volume [data-source]')].map((b) => b.dataset.source);
         return { names, want: A.defaultCells([], names), palette: A.VOLUME_COLORS,
@@ -10911,6 +10913,7 @@ def alignmentgrid(c: Chrome, r: Report, ctx):
     js(c, """(() => { const s = document.getElementById('settings-alignment');
         if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
     c.settle(2)
+    r.check('its drawer opens', js(c, "document.getElementById('settings-query').classList.contains('open')") is True)
     js(c, """(() => { const v = document.getElementById('align-cell-volume'); v.value = %s;
         document.getElementById('align-cell-ids').value = %s; document.getElementById('align-add').click(); })()"""
        % (json.dumps(home), json.dumps(str(ctx.cell))))
@@ -11677,6 +11680,100 @@ def copykeys(c: Chrome, r: Report, ctx):
     js(c, f'{R}.select(null)')
 
 
+def volumequery(c: Chrome, r: Report, ctx):
+    """Settings → Volume Query (2.183.0): an open query lists every cell of the volume, a 95 % closed-curve
+    query and a label filter narrow it, the files are offered, and Load on a row (a real click) loads that
+    cell of that volume into the 3D render.  The volume's table is built from Viking (30 s to 100 s for
+    Inferior from the Mac, 2026-12-17), so the first query waits up to five minutes."""
+    r.start('volumequery: Settings → Volume Query, open, 95 % closed curve, a label, Load')
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    js(c, "document.querySelector('[data-view=settings]').click()")
+    ready = c.wait_for("!!document.querySelector('#settings-query .vq-run')"
+                       " && document.querySelectorAll('#settings-query .vq-cond-column, #settings-query .vq-add').length > 0", 20)
+    r.check('Settings has a Volume Query section with its form', ready)
+    if not ready:
+        return
+    js(c, """(() => { const s = document.getElementById('settings-query');
+        if (!s.classList.contains('open')) s.querySelector('.drawer-head').click(); })()""")
+    c.settle(2)
+    r.check('its drawer opens', js(c, "document.getElementById('settings-query').classList.contains('open')") is True)
+    src = json.dumps(ctx.source)
+    chips = js(c, """(() => { const boxes = [...document.querySelectorAll('#settings-query .vq-volumes input')];
+        for (const b of boxes) if (b.checked !== (b.value === %s)) b.click();
+        return { offered: boxes.map((b) => b.value), chosen: boxes.filter((b) => b.checked).map((b) => b.value) }; })()""" % src)
+    r.check(f'the Viking volumes are offered, only {ctx.source} chosen', chips['chosen'] == [ctx.source]
+            and 'RC1' in chips['offered'], chips)
+    js(c, "document.querySelector('#settings-query .vq-clear').click()")
+    filled = js(c, "document.querySelector('#settings-query .vq-filled').textContent")
+    r.check('Clear leaves an open query', filled == 'open query', filled)
+
+    def run(seconds: float = 300) -> dict:
+        js(c, "window.__vqBefore = document.querySelector('#settings-query .vq-found').textContent;"
+              "document.querySelector('#settings-query .vq-run').click()")
+        done = c.wait_for("!document.querySelector('#settings-query .vq-run').disabled"
+                          " && document.querySelector('#settings-query .vq-status').textContent === ''"
+                          " && document.querySelector('#settings-query .vq-found').textContent !== ''", seconds)
+        out = js(c, r"""(() => { const q = document.getElementById('settings-query');
+            const heads = [...q.querySelectorAll('.vq-cells thead th')].map((h) => h.dataset.key || '');
+            const rows = [...q.querySelectorAll('.vq-cells tbody tr')];
+            const col = (k) => rows.map((tr) => tr.children[heads.indexOf(k)]?.textContent ?? null);
+            const m = q.querySelector('.vq-found').textContent.match(/Found ([\d,]+) of ([\d,]+)/);
+            return { found: q.querySelector('.vq-found').textContent, status: q.querySelector('.vq-status').textContent,
+              matched: m ? Number(m[1].replace(/,/g, '')) : -1, total: m ? Number(m[2].replace(/,/g, '')) : -1,
+              rows: rows.length, heads, labels: col('Label'), closed: col('ClosedCurve_pct'),
+              files: !q.querySelector('.vq-files').hidden, built: q.querySelector('.vq-built').textContent }; })()""")
+        out['done'] = done
+        return out
+
+    started = time.time()
+    everything = run()
+    r.check(f'an open query lists every cell of the volume ({everything.get("matched")}, '
+            f'{time.time() - started:.0f} s)', everything['done'] and everything['matched'] > 100
+            and everything['matched'] == everything['total'] and everything['rows'] > 100 and everything['files'],
+            {k: everything[k] for k in ('found', 'status', 'rows', 'built', 'done')})
+    js(c, """(() => { const q = document.getElementById('settings-query');
+        q.querySelector('.vq-add').click();
+        const row = [...q.querySelectorAll('.vq-condition')].pop();
+        const col = row.querySelector('.vq-cond-column'); col.value = 'ClosedCurve_pct';
+        col.dispatchEvent(new Event('change'));
+        const fresh = [...q.querySelectorAll('.vq-condition')].pop();
+        const min = fresh.querySelector('.vq-cond-min'); min.value = '95'; min.dispatchEvent(new Event('input')); })()""")
+    closed = run(120)
+    values = [float(v) for v in closed['closed'] if v not in (None, '')] if 'ClosedCurve_pct' in closed['heads'] else []
+    r.check(f'≥ 95 % closed curve: fewer cells ({closed["matched"]}), each 95 % or more',
+            closed['done'] and 0 < closed['matched'] < everything['matched'] and values and min(values) >= 95,
+            {k: closed[k] for k in ('found', 'status', 'rows')} | {'least': min(values) if values else None})
+    js(c, """(() => { const q = document.getElementById('settings-query');
+        q.querySelector('.vq-remove').click();
+        const label = q.querySelector('.vq-label'); label.value = 'cone'; label.dispatchEvent(new Event('input')); })()""")
+    labeled = run(120)
+    r.check(f'a label filter: only labels with "cone" ({labeled["matched"]})',
+            labeled['done'] and 0 < labeled['matched'] < everything['matched']
+            and all('cone' in (x or '').lower() for x in labeled['labels']),
+            {k: labeled[k] for k in ('found', 'rows')} | {'labels': sorted(set(labeled['labels']))[:8]})
+    summary = js(c, "document.querySelector('#settings-query .vq-summary summary').textContent")
+    r.check('the averages by label are listed', summary.startswith('Averages by label (') and not summary.endswith('(0)'),
+            summary)
+    first = js(c, """(() => { const tr = document.querySelector('#settings-query .vq-cells tbody tr');
+        tr.querySelector('.vq-load').dataset.vqcheck = '1'; tr.scrollIntoView({ block: 'center' });
+        return { source: tr.dataset.source, id: Number(tr.dataset.id) }; })()""")
+    c.settle(2)
+    at = c.center('#settings-query .vq-load[data-vqcheck]')
+    r.check('a row has a Load button on the page', bool(at), at)
+    if not at:
+        return
+    under = js(c, f"""(() => {{ const n = document.elementFromPoint({at[0]}, {at[1]});
+        return n ? `${{n.tagName}}.${{n.className}} ${{(n.textContent || '').slice(0, 30)}}` : null; }})()""")
+    c.click(at[0], at[1])
+    key = json.dumps(f"{first['source']}/{first['id']}")
+    loaded = c.wait_for(f"{STATE}.neurons.has({key})", 90)
+    shown = js(c, "document.getElementById('view-render').classList.contains('active')")
+    r.check(f'Load (a real click) loads c{first["id"]} of {first["source"]} and shows the 3D render',
+            loaded and shown is True, [first, loaded, shown, under, at])
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -11755,6 +11852,7 @@ SECTIONS = {
     'skeletoncheck': skeletoncheck,
     'skeletonview': skeletonview,
     'copykeys': copykeys,
+    'volumequery': volumequery,
 }
 
 
