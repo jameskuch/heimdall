@@ -94,6 +94,13 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.185.0 — 2026-12-17
+
+### Load render settings from a cell's right-click menu
+
+- **James asked for it (2026-12-17):** right-click a cell, choose **Load render settings**, and the render it is drawn with (its technique and every option) is in the Render settings panel, which opens, or comes to the front in its own window. On a cell's row, rail chip and surface; not in a Render compare pane. Nothing is built and neither the open cell nor the enabled cells change, so Apply then draws the enabled cells with it; the status line names them. A cell drawn *auto* gives the render it fell back to, and says so.
+- Frontend: `app.js` (the cell menu's item), `contextmenu.js` (`loadRenderNote`, the status line). Tests: `tests/js/test_contextmenu.mjs` (+3), `tools/check_contextmenu.py --only loadrender` (14 checks: a real right click on c21768's row and on its surface, drawn with Tube while the panel held c1178's Hybrid; Apply then draws c1178 with every option of c21768's render).
+
 ## 2.184.0 — 2026-12-17
 
 ### Volume Query: Measure exactly, the cells found loaded and measured

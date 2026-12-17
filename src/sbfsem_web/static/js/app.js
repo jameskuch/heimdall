@@ -150,7 +150,7 @@ import {
 import { planBulkSwc, savedNotice, bulkSwcSummary, exportQuery } from './exports.js';
 import {
   SELECTABLE_KINDS, contextTitle, describeCandidate as nameCandidate, listCandidates, offersChoice,
-  placeInside, sameCandidate,
+  loadRenderNote, placeInside, sameCandidate,
 } from './contextmenu.js';
 import {
   cameraUnderFlip, choiceAfterUndo, effectiveDisplay, readChoices, remember, seedFromSession, unsettledKeys,
@@ -7823,6 +7823,28 @@ function contextMenuFor({
   submenu('Visualizations', visualizationItems(record, visualizationContext(), { x: clientX, y: clientY }));
   // Its default, remembered and named renders, as the open row's Render list (2.114.0).
   submenu('Renders', renderItems(record, renderMenuContext()));
+  // The render this cell is drawn with, into the Render settings panel (2.185.0): the enabled
+  // cells' editor, so Apply then draws them with it.  Focus and the boxes stay as they are.
+  // Not in a Render compare pane, whose layers have options panels of their own.
+  if (!pane) {
+    item('Load render settings', () => {
+      const live = state.neurons.get(record.key) ?? record;
+      const render = normalizeRender(live.render);
+      writeControls(render);
+      updateScopeNote();
+      // Open as the toolbar's Render options opens it, or bring its window to the front.
+      if (renderDock?.popped) renderDock.popOut();
+      else if (renderDock && !renderDock.shown) renderDock.dock();
+      statusEl.textContent = loadRenderNote({
+        cell: `c${live.id}`,
+        technique: techniqueLabel(render),
+        enabled: selectedRecords().map((r) => `c${r.id}`),
+        fallback: live.fallback?.text ?? '',
+      });
+      statusEl.className = 'status';
+    }).title = `Put the render c${record.id} is drawn with now (its technique and every option) into `
+      + 'Render settings and open them; Apply then draws the enabled cells with it';
+  }
   // What every cell shows of its surface, annotations and skeleton, as keys 1 to 5 (2.126.0).
   submenu('Show, every cell', showPresetItems());
   submenu('Change Transparency', [1, 0.75, 0.5, 0.25, 0.1].map((v) => [

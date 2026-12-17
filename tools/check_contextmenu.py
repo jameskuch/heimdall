@@ -74,7 +74,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_app import STATE, boot, js, load  # noqa: E402
+from check_app import STATE, boot, js, load, real_click, real_right_click, row  # noqa: E402
 from check_dropdowns import SHIFT, Chrome, Report, find_chrome  # noqa: E402
 
 BACKGROUND = (16, 20, 24)
@@ -1591,10 +1591,148 @@ def leftpick(c: Chrome, r: Report, ctx):
     lines(c, r, ctx, BY_PICK)
 
 
+# -- load render settings --------------------------------------------------------------------------
+
+#: The panel's state: its technique, whether it is shown, the focused cell, the enabled cells, the status line.
+PANEL = """(() => { const s = window.sbfsem.state; const p = document.getElementById('panel-render');
+    return { technique: document.getElementById('rp-technique').value,
+             shown: !!p && !p.hidden && p.getClientRects().length > 0,
+             focus: s.selected, enabled: [...s.selection].sort(),
+             status: document.getElementById('status')?.textContent ?? '' }; })()"""
+
+
+def same_render(a: str, b: str) -> str:
+    """A JavaScript expression: whether two cells are drawn with the same render (every option), key order aside."""
+    return ("((s, sorted) => sorted(s.neurons.get(%s).render) === sorted(s.neurons.get(%s).render))"
+            "(window.sbfsem.state, (o) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]])))"
+            % (json.dumps(a), json.dumps(b)))
+
+
+def renders_equal(c: Chrome, a: str, b: str) -> bool:
+    return js(c, same_render(a, b))
+
+
+def enable_only(c: Chrome, key: str) -> None:
+    """Tick `key`'s box alone, as the list's boxes are clicked."""
+    js(c, """(() => { const s = window.sbfsem.state;
+        for (const k of [...s.neurons.keys()]) {
+          const want = k === %s; if (s.selection.has(k) !== want)
+            document.querySelector(`.neuron-item[data-key="${k}"] .sel`).click(); }
+        return true; })()""" % json.dumps(key))
+    c.settle(2)
+
+
+def press_load(c: Chrome) -> bool:
+    """Press the open menu's Load render settings with the mouse; False when it has none."""
+    item = ("[...document.querySelectorAll('#ctx-menu > .ctx-item')]"
+            ".find((e) => e.textContent.trim() === 'Load render settings')")
+    if not c.wait_for(f'!!({item})', 5):
+        return False
+    real_click(c, item)
+    c.settle(3)
+    return True
+
+
+def loadrender(c: Chrome, r: Report, ctx):
+    """Right-click Load render settings (2.185.0): a cell's render into the Render settings panel,
+    from its row and from its surface, for Apply to put on the enabled cells."""
+    r.start('loadrender: Load render settings puts a cell\'s render in the panel, for the enabled cells')
+    boot(c, ctx.url)
+    a = load(c, ctx.cell)
+    b = load(c, ctx.second)
+    hide_rings(c, (a, b))
+    # b drawn with Tube, a with the default: two renders the panel tells apart by technique.
+    enable_only(c, b)
+    tube = js(c, """(() => { const sel = document.getElementById('rp-technique');
+        const o = [...sel.options].find((e) => /tube/i.test(e.textContent)); if (!o) return null;
+        sel.value = o.value; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        document.getElementById('apply-selected').click(); return o.value; })()""")
+    r.check('the panel offers Tube', bool(tube), tube)
+    if not tube:
+        return
+    built = c.wait_for(f"window.sbfsem.builds().count === 0 && !{same_render(a, b)}", 240)
+    time.sleep(1)
+    c.settle(3)
+    differ = not renders_equal(c, a, b)
+    r.check(f'c{ctx.second} is drawn with Tube, c{ctx.cell} with another render', built and differ)
+    # The panel back to c{cell}'s render, c{cell} alone enabled and open in the list, the panel put away.
+    js(c, f"{row(a, '.neuron-head')}.click()")
+    c.settle(2)
+    enable_only(c, a)
+    js(c, """(() => { const p = document.getElementById('panel-render');
+        if (p && !p.hidden && p.getClientRects().length) document.getElementById('rp-close').click(); return true; })()""")
+    c.settle(2)
+    before = js(c, PANEL)
+    r.check('before: the panel shows the open cell\'s technique, not Tube, and is put away',
+            before['technique'] != tube and not before['shown'], before)
+
+    # From the row: a real right click on c{second}'s row.
+    real_right_click(c, row(b, '.neuron-head'))
+    m = c.wait_for("!!document.getElementById('ctx-menu')", 5) and menu(c)
+    r.check('a row\'s right-click menu offers Load render settings',
+            bool(m) and 'Load render settings' in m['items'], m and m['items'])
+    r.check('the menu still fits a 620 px window with it (the right-click menu\'s budget, 2.132.0)',
+            bool(m) and m['box'][3] <= 620 - 16, m and m['box'])
+    pressed = press_load(c)
+    after = js(c, PANEL)
+    r.check(f'from the row: the panel shows c{ctx.second}\'s Tube and is open',
+            pressed and after['technique'] == tube and after['shown'], after)
+    r.check('the open cell and the enabled cells are as they were',
+            after['focus'] == before['focus'] and after['enabled'] == before['enabled'],
+            {'before': (before['focus'], before['enabled']), 'after': (after['focus'], after['enabled'])})
+    r.check('the status line names the cell and the enabled cell Apply draws with it',
+            f'c{ctx.second}' in after['status'] and f'(c{ctx.cell})' in after['status'], after['status'])
+    # Apply puts that render, every option of it, on the enabled cell.
+    real_click(c, "document.getElementById('apply-selected')")
+    built = c.wait_for(f"window.sbfsem.builds().count === 0 && {same_render(a, b)}", 240)
+    time.sleep(1)
+    c.settle(3)
+    r.check(f'Apply then draws c{ctx.cell} with c{ctx.second}\'s render, every option the same',
+            built and renders_equal(c, a, b))
+
+    # From the surface: the panel set to another technique (not applied: c{cell}'s Hybrid build is
+    # minutes here), put away, then a right click on c{second}'s surface.
+    js(c, f"""(() => {{ const sel = document.getElementById('rp-technique');
+        sel.value = {json.dumps(before['technique'])}; sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        return true; }})()""")
+    c.settle(2)
+    js(c, """(() => { document.getElementById('rp-close')?.click(); return true; })()""")
+    prepare(c)
+    for key in (a, b):
+        js(c, "window.sbfsem.renderer.setStyle(%s, { opacity: 1 }); true" % json.dumps(key))
+    c.settle(3)
+    readout_ready(c)
+    back = js(c, PANEL)
+    r.check('before the surface: the panel shows another technique again', back['technique'] != tube, back)
+    found = None
+    for x, y, _ in sample(drawn(c), 80, seed=11):
+        right_click(c, x, y)
+        m = menu(c)
+        if m and cell_of(m['title']) == f'c{ctx.second}' and m['heading'] is None:
+            found = (x, y)
+            break
+        close_menu(c)
+    r.check(f'a right click finds c{ctx.second}\'s surface alone', found is not None)
+    if not found:
+        return
+    r.check('its menu offers Load render settings', 'Load render settings' in m['items'], m['items'])
+    # A pick on the way may have opened a cell in the list, which writes its render into the panel:
+    # set the panel off Tube again with the menu open, so only the item can bring it back.
+    js(c, f"""(() => {{ const sel = document.getElementById('rp-technique');
+        sel.value = {json.dumps(before['technique'])}; sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        return true; }})()""")
+    held = js(c, PANEL)
+    pressed = press_load(c)
+    after = js(c, PANEL)
+    r.check(f'from the surface: the panel shows c{ctx.second}\'s Tube and is open, focus and boxes unchanged',
+            pressed and held['technique'] != tube and after['technique'] == tube and after['shown']
+            and after['focus'] == held['focus'] and after['enabled'] == held['enabled'], {'held': held, 'after': after})
+
+
 SECTIONS = {
     'thin': thin, 'layers': layers, 'hidden': hidden, 'ortho': ortho, 'gesture': gesture,
     'candidates': candidates, 'cells': cells, 'lines': lines, 'compare': compare, 'markers': markers,
-    'leftpick': leftpick, 'markerthird': markerthird, 'zslice': zslice,
+    'leftpick': leftpick, 'markerthird': markerthird, 'zslice': zslice, 'loadrender': loadrender,
 }
 
 

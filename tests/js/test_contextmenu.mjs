@@ -16,7 +16,7 @@ const jsDir = process.env.SBFSEM_JS_DIR
 const {
   CLICK_SLOP_PX, SURFACE_REACH_PX, MAX_ROWS, CELL_KINDS, SELECTABLE_KINDS, isClick,
   ContextGesture, identity, sameCandidate, listCandidates, offersChoice, describeCandidate,
-  contextTitle, placeInside, pickOf,
+  contextTitle, placeInside, pickOf, loadRenderNote,
 } = await import(pathToFileURL(path.join(jsDir, 'contextmenu.js')).href);
 
 const cases = [];
@@ -288,6 +288,31 @@ test('a menu taller than the window starts at the top, where its first items are
 test('the constants are what the docs say', () => {
   assert.equal(SURFACE_REACH_PX, 4);
   assert.equal(MAX_ROWS, 12);
+});
+
+// -- Load render settings -------------------------------------------------------------
+
+test('Load render settings names the cell, its technique and the enabled cells Apply then draws', () => {
+  const note = loadRenderNote({ cell: 'c1178', technique: 'Voxel remesh', enabled: ['c943', 'c476'] });
+  assert.equal(note, "c1178's render (Voxel remesh) is in Render settings: "
+    + 'Apply draws the enabled cells (c943, c476) with it');
+  assert.match(loadRenderNote({ cell: 'c1178', technique: 'Tube', enabled: ['c943'] }),
+    /Apply draws the enabled cell \(c943\) with it$/);
+});
+
+test('the cell itself enabled is named first; alone, the panel is what it is drawn with', () => {
+  assert.match(loadRenderNote({ cell: 'c1', technique: 'Tube', enabled: ['c2', 'c1'] }),
+    /enabled cells \(c1, c2\)/);
+  assert.match(loadRenderNote({ cell: 'c1', technique: 'Tube', enabled: ['c1'] }),
+    /: it is what c1 is drawn with$/);
+});
+
+test('no cell enabled says to enable some; many are shortened; a fallback says so', () => {
+  assert.match(loadRenderNote({ cell: 'c1', technique: 'Tube' }), /enable cells in the list/);
+  const many = loadRenderNote({ cell: 'c0', technique: 'Tube', enabled: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'] });
+  assert.match(many, /\(c1, c2, c3, c4 and 2 more\)/);
+  assert.match(loadRenderNote({ cell: 'c9', technique: 'Voxel remesh', fallback: 'Tube', enabled: ['c9'] }),
+    /^c9's render as drawn \(Tube, its asked render failed\)/);
 });
 
 // -- run ----------------------------------------------------------------------------

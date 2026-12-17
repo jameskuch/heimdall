@@ -653,6 +653,21 @@ workspace or a saved session (those keep the render each cell is drawn with). Ch
 cell loads as before, with its Remembered render if it has one. To load it with a
 named render, choose it, then **Remember**.
 
+**Load render settings** (2.185.0). A cell's right-click menu (its row, its rail chip,
+its surface in the 3D render) has **Load render settings**: the render that cell is
+drawn with now, its technique and every option, goes into the Render settings panel,
+which opens (or, in its own window, comes to the front). Nothing is built, and the cell
+open in the list and the ticked (enabled) cells stay as they were, so **Apply** then
+draws the enabled cells with that render; the status line names the cell and the cells
+Apply would draw, or says to enable some. It is the one-click form of opening a cell in
+the list, which also writes its render into the panel. What goes in is what the cell
+is drawn with: a cell marked *auto* gives the render it fell back to (the status line
+says its asked render failed), a cell marked ◆ its remembered render unless it was
+changed since, a webKnossos cell its own render as for any other. Options set away from
+the technique's defaults show at any level, Basic included, tagged with the level that
+holds them. It is not in a Render compare pane's menu: each layer has its own options
+panel and its own list of saved renders there.
+
 **A saved render in Render compare** (2.148.0). A layer's technique list, in the
 editor its chip opens, has a **Saved for c943** group under the techniques: the
 renders saved for the layer's cell under names, and its Remembered render when that is
