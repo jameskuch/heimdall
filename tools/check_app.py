@@ -11704,9 +11704,10 @@ def volumequery(c: Chrome, r: Report, ctx):
     cell of the volume, a 95 % closed-curve condition and a label filter narrow it, Measure exactly measures
     three cells, Near a cell finds the cells whose somata lie near c1178 (Inferior) nearest first and inside
     its field, the Download menu offers its files, a real click on + loads a cell into the 3D render, and Send
-    to Mosaic hands the rows ticked to the Analyses tab's Mosaic card.  The volume's table is built from Viking
+    to Mosaic hands the rows ticked to the Analyses tab's Mosaic card.  Then closest approach (stage 2): the
+    cells that come within 3 µm of c4283 in 3-D, c1178 among them, some without a soma, and the answer kept.  The volume's table is built from Viking
     (30 s to 130 s for Inferior from the Mac, 2026-12-17), so the first search waits up to five minutes."""
-    r.start('volumequery: Advanced Find, open, 95 % closed curve, a label, Measure exactly, Near a cell, +, Mosaic')
+    r.start('volumequery: Advanced Find, open, 95 % closed curve, a label, Measure exactly, Near a cell, +, Mosaic, closest')
     c.emulate('mac', 1440, 900)
     boot(c, ctx.url)
     _dismiss_offer(c)
@@ -11886,6 +11887,39 @@ def volumequery(c: Chrome, r: Report, ctx):
     said = js(c, """document.querySelector('#analysis-cards [data-card="an-mosaic"] .mosaic-results')?.textContent
         .slice(0, 200)""")
     r.check('… and the mosaic of the three is measured (each soma a corner of the window)', ran, said)
+
+    # Closest approach (stage 2, 2.191.0): every annotation, so cells without a soma are found too.  A small
+    # reference keeps it quick: c4283 (sOFF mBC, Inferior) has a synapse onto c1178, so c1178 comes within 0.
+    if ctx.source == 'NeitzInferiorMonkey':
+        js(c, "document.querySelector('.tab[data-view=advfind]').click()")
+        c.settle(2)
+        js(c, """(() => { const q = document.getElementById('view-advfind');
+            q.querySelector('.af-near').open = true;
+            const id = q.querySelector('.af-near-id'); id.value = 'c4283'; id.dispatchEvent(new Event('input'));
+            const soma = q.querySelector('.af-near-soma'); if (soma.checked) soma.click();
+            const field = q.querySelector('.af-near-field'); if (field.checked) field.click();
+            const way = q.querySelector('.af-near-in'); way.value = '3d'; way.dispatchEvent(new Event('change'));
+            const box = q.querySelector('.af-near-closest'); if (!box.checked) box.click();
+            const um = q.querySelector('.af-near-closest-um'); um.value = '3'; um.dispatchEvent(new Event('input')); })()""")
+        started = time.time()
+        close = run(300)
+        took = time.time() - started
+        gaps = [float(v) for v in (js(c, """(() => { const q = document.getElementById('view-advfind');
+            const heads = [...q.querySelectorAll('.vq-cells thead th')].map((h) => h.dataset.key || '');
+            const at = heads.indexOf('Closest_um');
+            return at < 0 ? [] : [...q.querySelectorAll('.vq-cells tbody tr')].map((tr) => tr.children[at].textContent); })()""")
+            or []) if v not in (None, '')]
+        no_soma = sum(1 for v in close['distance'] if v in (None, ''))
+        r.check(f'closest approach to c4283 within 3 µm in 3-D ({close["matched"]} cells, {no_soma} without a soma, '
+                f'{took:.0f} s): nearest first, c1178 touching it',
+                close['done'] and close['matched'] > 0 and gaps == sorted(gaps) and bool(gaps) and max(gaps) <= 3
+                and '1178' in close['ids'] and 'Closest approach:' in close['near'],
+                {k: close[k] for k in ('found', 'status', 'rows', 'near')} | {'first': gaps[:5]})
+        r.check('… cells without a soma among them', no_soma > 0, no_soma)
+        started = time.time()
+        again = run(120)
+        r.check(f'the same search again is kept ({time.time() - started:.1f} s)',
+                again['matched'] == close['matched'] and 'kept from the last search' in again['near'], again['near'])
 
 
 # -- Display & context and Render settings in the left column (2.187.0) -------------------

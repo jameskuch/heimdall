@@ -11,7 +11,7 @@ const {
   FORM_KEY, SAVED_KEY, PRESETS, CHOICES, emptyForm, applyPreset, parseIds, queryFromForm, filledCount, cleanForm,
   readSaved, saveNamed, deleteNamed, cellText, sortRows, foundText, builtText, defaultColumns,
   measureText, durationText, withMeasuredColumns, MEASURED_SHOWN,
-  emptyNear, nearFromForm, withNearColumns, NEAR_SHOWN, nearText, rowCells, nearestRows, mosaicPick, groupCount, FILES,
+  emptyNear, nearFromForm, withNearColumns, NEAR_SHOWN, CLOSEST_SHOWN, CLOSEST_DEFAULT_UM, CLOSEST_MAX_UM, nearText, rowCells, nearestRows, mosaicPick, groupCount, FILES,
 } = await import(pathToFileURL(path.join(jsDir, 'volumequery.js')).href);
 
 let failed = 0;
@@ -251,7 +251,8 @@ test('what was found and where the tables came from, in words', () => {
 
   test('what a Near a cell search placed and left out, in words', () => {
     assert.equal(nearText(answer), 'Placed against c1178 of Inferior Monkey; somata placed at Viking\'s stored positions. '
-      + '6,244 cells of Inferior Monkey have no soma (no annotation 5 µm across) and cannot be placed by it yet.');
+      + '6,244 cells of Inferior Monkey have no soma (no annotation 5 µm across): the soma distances and the field '
+      + 'leave them out; closest approach does not.');
     assert.equal(nearText({ volumes: [{ volume: 'RC1' }] }), '');
   });
 
@@ -273,6 +274,48 @@ test('what was found and where the tables came from, in words', () => {
 
   test('the files offered: CSV, Excel, averages, JSON and IDs', () => {
     assert.deepEqual(FILES.map(([name]) => name), ['cells.csv', 'xlsx', 'labels.csv', 'json', 'ids.txt']);
+  });
+}
+
+{
+  const nearForm = (near) => ({ ...emptyForm(['RC1']), near: { ...emptyNear(), source: 'Inferior', id: '1178', ...near } });
+
+  test('closest approach: a distance, the default when blank, at most the server\'s most', () => {
+    assert.equal(nearFromForm(nearForm({})).closest, undefined, 'not asked: not sent');
+    assert.deepEqual(nearFromForm(nearForm({ closest: true, closest_um: '4.5' })),
+      { source: 'Inferior', id: 1178, in: 'xy', soma: true, field: false, closest: true, closest_um: 4.5 });
+    assert.equal(nearFromForm(nearForm({ closest: true, closest_um: '' })).closest_um, CLOSEST_DEFAULT_UM);
+    assert.equal(nearFromForm(nearForm({ closest: true, closest_um: '900' })).closest_um, CLOSEST_MAX_UM);
+    assert.equal(nearFromForm(nearForm({ closest: true, closest_um: '-3' })).closest_um, 0);
+  });
+
+  test('a closest approach search sorts by it, then by the somata\'s distance', () => {
+    const q = queryFromForm(nearForm({ closest: true, closest_um: '10', soma: false }), COLUMNS);
+    assert.deepEqual(q.sort, [{ column: 'Closest_um', desc: false }, { column: 'Distance_um', desc: false }]);
+    assert.deepEqual(q.near, { source: 'Inferior', id: 1178, in: 'xy', soma: false, field: false, closest: true, closest_um: 10 });
+  });
+
+  test('its column comes into view after the label, once', () => {
+    assert.deepEqual(withNearColumns(['Volume', 'ID', 'Label'], { closest: true }),
+      ['Volume', 'ID', 'Label', ...CLOSEST_SHOWN, ...NEAR_SHOWN]);
+    assert.deepEqual(withNearColumns(['Volume', 'ID', 'Label', ...NEAR_SHOWN], { closest: true }),
+      ['Volume', 'ID', 'Label', ...CLOSEST_SHOWN, ...NEAR_SHOWN], 'added beside the soma columns already shown');
+    assert.deepEqual(withNearColumns(['ID', 'Closest_um', 'WithRef'], { closest: true }), ['ID', 'Closest_um', 'WithRef']);
+  });
+
+  test('Load nearest goes by closest approach when the answer has it, else by the somata', () => {
+    const answer = { keys: ['Volume', 'Source', 'ID', 'Distance_um', 'Closest_um'],
+      rows: [['I', 'Inferior', 5, 2, 9], ['I', 'Inferior', 6, null, 0.5], ['I', 'Inferior', 7, 30, null], ['I', 'Inferior', 8, 1, 4]] };
+    assert.deepEqual(rowCells(answer, nearestRows(answer, 3)).map((c) => c.id), [6, 8, 5]);
+    const somaOnly = { ...answer, rows: answer.rows.map((r) => [...r.slice(0, 4), null]) };
+    assert.deepEqual(rowCells(somaOnly, nearestRows(somaOnly, 2)).map((c) => c.id), [8, 5]);
+  });
+
+  test('what closest approach asked of Viking, in words', () => {
+    const text = nearText({ volumes: [{ volume: 'Inferior Monkey', near: { id: 1178, frame: 'at stored positions', has_soma: true,
+      no_soma: 0, closest: { structures: 828, within_um: 10, in_3d: true, annotations: 412345, seconds: 21.4, kept: false } } }] });
+    assert.match(text, /Closest approach: 828 structures within 10 µm in 3-D, from 412,345 annotations around it \(21.4 s\)/);
+    assert.match(text, /cells without a soma are found too/);
   });
 }
 

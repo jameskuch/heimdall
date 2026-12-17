@@ -41,6 +41,7 @@ from scipy.spatial import cKDTree
 
 from ..network.links import label_details_by_id
 from .composition import link_sides, side_of
+from .soma import MIN_SOMA_UM  # one rule for every card (soma.py)
 from .synapse_distance import synapse_name
 
 __all__ = [
@@ -49,8 +50,6 @@ __all__ = [
     "attachment", "check_synapses", "completeness", "completeness_to_xlsx", "edge_text", "tips",
 ]
 
-#: A soma is at least this wide, µm (the mosaic's and the density card's rule).
-MIN_SOMA_UM = 5.0
 TIP_KINDS = ("Terminal", "OffEdge", "open")
 #: What a synapse is attached to, best first.
 ATTACHMENTS: dict[str, str] = {

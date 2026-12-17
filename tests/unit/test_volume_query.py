@@ -132,6 +132,42 @@ class FakeViking:
         self._note("partners")
         return copy.deepcopy(self.partners)
 
+    #: Single annotations, as ``fetch_locations`` and ``locations_in_boxes`` answer them.
+    annotations = [
+        {"ID": 1001, "ParentID": 1, "X": 5000, "Y": 5000, "VolumeX": 5000, "VolumeY": 5000, "Z": 20, "Radius": PX,
+         "TypeCode": 1},
+        {"ID": 1002, "ParentID": 1, "X": 5000, "Y": 5000 + 20 * PX, "VolumeX": 5000, "VolumeY": 5000 + 20 * PX, "Z": 30,
+         "Radius": 0.2 * PX, "TypeCode": 1},
+        {"ID": 7001, "ParentID": 7, "X": 5000 + 4 * PX, "Y": 5000, "VolumeX": 5000 + 4 * PX, "VolumeY": 5000, "Z": 20,
+         "Radius": 0.5 * PX, "TypeCode": 1},          # 4 µm from c1's 1 µm disc, itself 0.5: 2.5 µm
+        {"ID": 3001, "ParentID": 3, "X": 5000 + 3 * PX, "Y": 5000 + 20 * PX, "VolumeX": 5000 + 3 * PX,
+         "VolumeY": 5000 + 20 * PX, "Z": 30,
+         "Radius": 0.2 * PX, "TypeCode": 1},          # 3 µm from c1's 0.2 µm disc: 2.6 µm
+        {"ID": 5001, "ParentID": 5, "X": 5000 + 12 * PX, "Y": 5000, "VolumeX": 5000 + 12 * PX, "VolumeY": 5000, "Z": 20,
+         "Radius": 9 * PX, "TypeCode": 1},            # a wide vessel disc 12 µm off: 2 µm
+        {"ID": 6001, "ParentID": 6, "X": 1200, "Y": 8200, "VolumeX": 1200, "VolumeY": 8200, "Z": 50, "Radius": SOMA_R,
+         "TypeCode": 1},                              # far
+        {"ID": 10101, "ParentID": 101, "X": 5000, "Y": 5000, "VolumeX": 5000, "VolumeY": 5000, "Z": 20,
+         "Radius": 0.1 * PX, "TypeCode": 1},          # a synapse of c1's own: no cell
+    ]
+
+    def fetch_locations(self, structure_id):
+        self._note("fetch_locations", [structure_id])
+        return [dict(r) for r in self.annotations if r["ParentID"] == structure_id]
+
+    def locations_in_boxes(self, boxes, *, min_radius=None, max_rows=None):
+        from sbfsem.io.odata import TooManyRows
+
+        self._note("boxes")
+        boxes = list(boxes)
+        rows = [dict(r) for r in self.annotations
+                if (min_radius is None or r["Radius"] >= min_radius)
+                and any(x0 <= r["VolumeX"] <= x1 and y0 <= r["VolumeY"] <= y1 and z0 <= r["Z"] <= z1
+                        for x0, x1, y0, y1, z0, z1 in boxes)]
+        if max_rows is not None and len(rows) > max_rows:
+            raise TooManyRows(len(rows), max_rows)
+        return rows
+
     def annotation_extent(self):
         return {"x0": 0.0, "x1": 10000.0, "y0": 0.0, "y1": 10000.0, "z0": -100.0, "z1": 200.0, "n": 466.0}
 
@@ -751,3 +787,197 @@ def test_a_near_job_answers_and_offers_json_and_ids(client, monkeypatch):
     xlsx = client.get(f"/api/volume-query-files/{job_id}/xlsx")
     about = pd.read_excel(io.BytesIO(xlsx.content), sheet_name="About")
     assert about["Value"].astype(str).str.contains("c1 of RC1").any()
+
+
+# -- Closest approach (Advanced Find stage 2, 2.191.0) ----------------------------------------
+
+def _discs(rows, parents=False):
+    frame = pd.DataFrame(rows, columns=["ID", "X_um", "Y_um", "Z_um", "R_um"] + (["ParentID"] if parents else []))
+    return frame
+
+
+def test_the_gap_between_two_cells_is_edge_to_edge_each_annotation_a_disc_in_its_section():
+    ref = _discs([(101, 0.0, 0.0, 0.0, 1.0), (102, 50.0, 0.0, 0.0, 0.3)])
+    others = _discs([(201, 10.0, 0.0, 0.0, 2.0, 2),      # 10 apart, radii 1 and 2: 7
+                     (202, 0.0, 0.0, 0.7, 0.2, 3),       # over c101, 0.7 µm deeper
+                     (203, 0.0, 30.0, 0.0, 0.5, 4),      # beyond any reach asked
+                     (204, 53.0, 0.0, 4.0, 0.2, 5),      # 3 from c102 across, 4 deeper: 2.5 and 5 in 3-D
+                     (205, 8.5, 0.0, 0.0, 1.0, 2)],      # c2's nearer annotation: 8.5 − 1 − 1 = 6.5
+                    parents=True)
+    xy = vq.closest_approach(ref, others, 10)
+    assert xy.set_index("ID")["Closest_um"].to_dict() == {3: 0.0, 5: 2.5, 2: 6.5}
+    two = xy.set_index("ID").loc[2]
+    assert (two["ClosestLocation"], two["ClosestRefLocation"]) == (205, 101)
+    assert list(xy["ID"]) == [3, 5, 2], "nearest first"
+    d3 = vq.closest_approach(ref, others, 10, in_3d=True).set_index("ID")["Closest_um"].to_dict()
+    assert d3 == {3: 0.7, 5: 4.717, 2: 6.5}
+    assert vq.closest_approach(ref, others, 5, in_3d=True)["ID"].tolist() == [3, 5]
+    assert vq.closest_approach(ref, others.iloc[:0], 10).empty and vq.closest_approach(ref, others, -1).empty
+
+
+def test_closest_approach_is_exact_against_every_pair():
+    rng = np.random.default_rng(3)
+    n, m = 300, 3000
+    ref = _discs({"ID": np.arange(n), "X_um": rng.uniform(0, 80, n), "Y_um": rng.uniform(0, 80, n),
+                  "Z_um": rng.uniform(0, 20, n), "R_um": rng.choice([0.2, 0.6, 1.5, 6.0], n, p=[.6, .25, .14, .01])})
+    others = _discs({"ID": np.arange(m) + 10_000, "X_um": rng.uniform(-20, 100, m), "Y_um": rng.uniform(-20, 100, m),
+                     "Z_um": rng.uniform(-10, 30, m), "R_um": rng.choice([0.2, 0.6, 3.0, 8.0], m, p=[.6, .3, .08, .02]),
+                     "ParentID": rng.integers(1, 120, m)}, parents=True)
+    for in_3d in (False, True):
+        got = vq.closest_approach(ref, others, 6, in_3d=in_3d).set_index("ID")["Closest_um"]
+        d = others[["X_um", "Y_um", "Z_um"]].to_numpy()[:, None] - ref[["X_um", "Y_um", "Z_um"]].to_numpy()[None]
+        edge = np.maximum(np.hypot(d[..., 0], d[..., 1]) - others["R_um"].to_numpy()[:, None]
+                          - ref["R_um"].to_numpy()[None], 0)
+        gap = (np.hypot(edge, d[..., 2]) if in_3d else edge).min(axis=1)
+        want = pd.Series(gap).groupby(others["ParentID"].to_numpy()).min()
+        want = want[want <= 6].round(3)
+        pd.testing.assert_series_equal(got.sort_index(), want.sort_index(), check_names=False, atol=1e-3)
+
+
+@pytest.mark.parametrize("in_3d", [False, True])
+def test_the_tiles_asked_hold_every_annotation_that_could_come_within_reach(in_3d):
+    rng = np.random.default_rng(5)
+    n, m, reach, z_um = 80, 4000, 7.0, 0.07
+    xy = rng.uniform(0, 100, (n, 2))
+    z = rng.integers(100, 400, n)
+    r = rng.choice([0.2, 0.8, 4.0], n, p=[.7, .25, .05])
+    boxes, wide = vq.reach_boxes(xy, z, r, reach, in_3d=in_3d, z_um=z_um)
+    o_xy = rng.uniform(-30, 130, (m, 2))
+    o_z = rng.integers(0, 500, m)
+    o_r = rng.choice([0.2, 1.0, 2.0, 3.0, 9.0], m, p=[.5, .25, .15, .07, .03])
+    d = o_xy[:, None] - xy[None]
+    edge = np.maximum(np.hypot(d[..., 0], d[..., 1]) - o_r[:, None] - r[None], 0)
+    gap = np.hypot(edge, (o_z[:, None] - z[None]) * z_um) if in_3d else edge
+    near = np.flatnonzero(gap.min(axis=1) <= reach)
+    assert len(near) > 50
+
+    def inside(box, k):
+        x0, x1, y0, y1, z0, z1 = box
+        return x0 <= o_xy[k, 0] <= x1 and y0 <= o_xy[k, 1] <= y1 and z0 <= o_z[k] <= z1
+
+    for k in near:
+        held = inside(wide, k) if o_r[k] >= vq.CLOSEST_WIDE_UM else any(inside(b, k) for b in boxes)
+        assert held, (k, o_xy[k], o_z[k], o_r[k])
+    area = sum((b[1] - b[0]) * (b[3] - b[2]) for b in boxes)
+    assert area < (wide[1] - wide[0]) * (wide[3] - wide[2]), "the tiles ask less than the whole box"
+    assert vq.reach_boxes(np.zeros((0, 2)), [], [], 5, in_3d=in_3d, z_um=z_um)[0] == []
+
+
+@pytest.mark.parametrize(("near", "words"), [
+    ({"source": "RC1", "id": 1, "closest": True}, "closest_um"),
+    ({"source": "RC1", "id": 1, "closest": True, "closest_um": 500}, "0 to 100"),
+    ({"source": "RC1", "id": 1, "closest": True, "closest_um": "near"}, "number"),
+])
+def test_a_closest_approach_that_cannot_run_is_refused(near, words):
+    with pytest.raises(vq.QueryError, match=words):
+        vq.check_query({"near": near})
+
+
+def test_closest_approach_columns_their_filter_and_order(table):
+    found = pd.DataFrame({"ID": [3, 2, 1], "Closest_um": [0.0, 4.25, 9.0], "ClosestLocation": [31, 21, 11],
+                          "ClosestRefLocation": [12, 13, 14]})
+    ref = _near_ref()
+    ref.closest = found
+    t = vq.with_near(table, ref)
+    assert _row(t, 2)["Closest_um"] == 4.25 and _row(t, 2)["ClosestLocation"] == 21 and _row(t, 3)["ClosestRank"] == 1
+    assert math.isnan(_row(t, 1)["Closest_um"]), "the reference is not near itself"
+    assert math.isnan(_row(t, 7)["Closest_um"]), "not within reach: blank"
+    near = {"source": "RC1", "id": 1, "closest": True, "closest_um": 5}
+    assert _order(vq.run_query([t], {"near": near})) == [3, 2], "c2 and c3 have no soma, and come close"
+    both = vq.run_query([t], {"near": {**near, "within_um": 100}})
+    assert _order(both) == [], "every meaning asked must hold: no soma, no soma distance"
+    assert math.isnan(_row(vq.with_near(table, _near_ref()), 3)["Closest_um"]), "not asked: blank"
+
+
+def test_the_service_asks_viking_around_the_reference_and_keeps_the_answer():
+    fake = FakeViking()
+    tables, _ = _near_tables(fake)
+    near = {"source": "RC1", "id": 1, "soma": False, "closest": True, "closest_um": 3}
+    result, abouts = tables.query(["RC1"], {"near": near, "types": []})
+    assert _order(result) == [5, 7, 3], "the wide vessel disc, then c7 and c3; c6 too far; c1's synapse no cell"
+    rows = result.rows.set_index("ID")
+    assert (rows.loc[5, "Closest_um"], rows.loc[5, "ClosestRefLocation"]) == (2.0, 1001) and rows.loc[7, "Closest_um"] == 2.5 and rows.loc[3, "Closest_um"] == 2.6
+    assert (rows.loc[7, "ClosestLocation"], rows.loc[7, "ClosestRefLocation"]) == (7001, 1001)
+    assert _order(tables.query(["RC1"], {"near": near})[0]) == [7, 3], "cells only by default"
+    asked = [a for a, _ in fake.asked if a in ("fetch_locations", "boxes")]
+    assert asked == ["fetch_locations", "boxes", "boxes"], "asked once, kept for the second query"
+    fake.print["locations"] += 1      # someone traces near it: the volume's fingerprint moves
+    fake.asked.clear()
+    tables.query(["RC1"], {"near": near})
+    assert ("fetch_locations", [1]) in fake.asked, "asked again"
+    in3d, _ = tables.query(["RC1"], {"near": {**near, "in": "3d", "closest_um": 1}})
+    assert _order(in3d) == []
+    with pytest.raises(vq.QueryError, match="no annotations"):
+        tables.query(["RC1"], {"near": {**near, "id": 4}})
+
+
+def test_a_closest_approach_job_says_what_it_asked_in_its_answer_and_files(client, monkeypatch):
+    svc = client.app.state.service
+    tables, _ = _near_tables(FakeViking())
+    monkeypatch.setattr(svc, "volume_tables", tables)
+    job_id, result = _done(client, client.post("/api/volume-query-job", json={
+        "sources": ["RC1"], "query": {"near": {"source": "RC1", "id": 1, "soma": False, "closest": True, "closest_um": 3}}}))
+    rows = [dict(zip(result["keys"], r, strict=True)) for r in result["rows"]]
+    assert [(r["ID"], r["Closest_um"], r["ClosestLocation"]) for r in rows] == [(7, 2.5, 7001), (3, 2.6, 3001)]
+    said = result["volumes"][0]["near"]["closest"]
+    assert (said["structures"], said["within_um"], said["in_3d"], said["kept"]) == (3, 3.0, False, False)
+    about = pd.read_excel(io.BytesIO(client.get(f"/api/volume-query-files/{job_id}/xlsx").content), sheet_name="About")
+    assert about["Value"].astype(str).str.contains("within 3 µm of c1's").any()
+
+
+def test_one_soma_threshold_for_every_card():
+    """Completeness, Synapse density, Mosaic and Advanced Find place a cell by its soma under one
+    rule (2.191.0; each kept its own copy of 5 µm before): defined once, in analysis/soma.py."""
+    from pathlib import Path
+
+    from sbfsem.analysis import completeness, density, mosaic, soma
+
+    assert completeness.MIN_SOMA_UM is density.MIN_SOMA_UM is mosaic.MIN_SOMA_UM is vq.MIN_SOMA_UM is soma.MIN_SOMA_UM
+    src = Path(soma.__file__).parents[2]
+    defined = [p.relative_to(src).as_posix() for p in src.rglob("*.py")
+               if any(line.startswith("MIN_SOMA_UM =") for line in p.read_text(encoding="utf-8").splitlines())]
+    assert defined == ["sbfsem/analysis/soma.py"]
+
+
+def test_viking_is_asked_three_boxes_a_query_each_annotation_once_and_fewer_on_refusal(monkeypatch):
+    from sbfsem.io.odata import ODataClient, ODataError, TooManyRows
+
+    monkeypatch.setattr(ODataClient, "base_url", property(lambda self: "https://viking/OData/"))
+    client = object.__new__(ODataClient)
+    asked = []
+
+    def collection(url, **_):
+        n = url.count("VolumeX ge")
+        asked.append(n)
+        if n > limit[0]:
+            raise ODataError("too many nodes", status=400)
+        return [{"ID": 1, "ParentID": 7}, {"ID": 2 + len(asked), "ParentID": 8}]
+
+    monkeypatch.setattr(client, "get_collection", collection, raising=False)
+    limit = [3]
+    boxes = [(0, 1, 0, 1, 0, 1)] * 7
+    rows = client.locations_in_boxes(boxes, min_radius=5)
+    assert asked == [3, 3, 1] and sorted(r["ID"] for r in rows) == [1, 3, 4, 5], "each annotation once"
+    asked.clear()
+    limit[0] = 1     # a stricter Viking: halved until it answers
+    client.locations_in_boxes(boxes[:3])
+    assert asked == [3, 1, 2, 1, 1]
+    limit[0] = 0
+    with pytest.raises(ODataError):
+        client.locations_in_boxes(boxes[:1])
+    limit[0] = 3
+    asked.clear()
+    with pytest.raises(TooManyRows) as many:
+        client.locations_in_boxes(boxes, max_rows=2)
+    assert (many.value.count, many.value.limit) == (3, 2) and asked == [3, 3], "stops after the query that went past it"
+
+
+def test_a_closest_approach_too_big_to_hold_is_refused_in_words(monkeypatch):
+    from sbfsem.service import volume_query as svq
+
+    viking = FakeViking()
+    tables, _ = _near_tables(viking)
+    monkeypatch.setattr(svq, "CLOSEST_MAX_ANNOTATIONS", 2)
+    with pytest.raises(vq.QueryError, match=r"c1 has more than 2 annotations of other cells within 30 µm across "
+                                            r"the retina, .*: measure in 3-D, or ask a smaller distance"):
+        tables.query(["RC1"], {"near": {"source": "RC1", "id": 1, "soma": False, "closest": True, "closest_um": 30}})

@@ -57,7 +57,7 @@ import logging
 import re
 import threading
 import urllib.parse
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
@@ -105,6 +105,8 @@ QUERY_POLICIES: dict[str, str] = {
     "survey_links": "live", "survey_end_marks": "live", "survey_annotators": "live",
     "survey_wide_annotations": "live", "survey_children": "live", "survey_partners": "live",
     "survey_fingerprint": "live",
+    # live: every annotation in a box, Advanced Find's closest approach (2.191.0)
+    "locations_in_boxes": "live",
     # checked: a cell's own rows, kept and checked against Viking before use
     "get_structure": "checked", "fetch_locations": "checked",
     "fetch_location_links": "checked", "fetch_children": "checked",
@@ -122,6 +124,14 @@ class OldAnswer(NamedTuple):
 
     url: str
     stored_at: float | None
+
+
+class TooManyRows(RuntimeError):
+    """A query that would bring back more rows than its caller can hold; it stopped asking."""
+
+    def __init__(self, count: int, limit: int):
+        super().__init__(f"{count:,} rows asked, more than {limit:,}")
+        self.count, self.limit = count, limit
 
 
 class ODataError(RuntimeError):
@@ -1145,6 +1155,50 @@ class ODataClient:
         )
         return {int(r["ParentID"]) for r in rows if r.get("ParentID") is not None}
 
+
+    #: How many boxes one :meth:`locations_in_boxes` query asks: Viking refuses four (HTTP 400; a box is
+    #: 11 nodes of the filter, and OData's default limit is 100 nodes; Inferior, 2026-12-17).
+    BOXES_PER_QUERY = 3
+
+    def locations_in_boxes(self, boxes: Iterable[Sequence[float]], *, min_radius: float | None = None,
+                           max_rows: int | None = None) -> list[dict[str, Any]]:
+        """Every annotation whose stored position lies in one of ``boxes``, each ``(x0, x1, y0,
+        y1, z0, z1)``: ``VolumeX`` and ``VolumeY`` in pixels, ``Z`` in sections, all inclusive;
+        :attr:`BOXES_PER_QUERY` boxes a query, asked one after another, each annotation once.
+        ``min_radius`` (pixels) keeps the wide ones only.  Rows: ``ID``, ``ParentID``, the
+        section's ``X``/``Y`` (the frame the stos transforms map), ``VolumeX``/``VolumeY``, ``Z``,
+        ``Radius`` (pixels) and ``TypeCode``.  Advanced Find's closest approach asks the boxes
+        around a reference cell's annotations; live, since other cells are traced into them
+        without it changing.  Past ``max_rows`` annotations it stops asking and raises
+        :class:`TooManyRows`, checked after each query."""
+        asked: list[Sequence[float]] = [tuple(b) for b in boxes]
+        wide = "" if min_radius is None else f"Radius ge {float(min_radius):.3f} and "
+        rows: dict[int, dict[str, Any]] = {}
+
+        def ask(group: list[Sequence[float]]) -> None:
+            part = " or ".join(
+                f"(VolumeX ge {float(x0):.0f} and VolumeX le {float(x1):.0f} and VolumeY ge {float(y0):.0f}"
+                f" and VolumeY le {float(y1):.0f} and Z ge {int(z0)} and Z le {int(z1)})"
+                for x0, x1, y0, y1, z0, z1 in group)
+            try:
+                answer = self.get_collection(f"{self.base_url}Locations?$filter={wide}({part})"
+                                             "&$select=ID,ParentID,X,Y,VolumeX,VolumeY,Z,Radius,TypeCode",
+                                             use_cache=False)
+            except ODataError as exc:
+                if exc.status != 400 or len(group) == 1:
+                    raise
+                half = len(group) // 2      # a stricter limit than ours: fewer boxes a query
+                ask(group[:half])
+                ask(group[half:])
+                return
+            for r in answer:
+                rows[int(r["ID"])] = r
+
+        for at in range(0, len(asked), self.BOXES_PER_QUERY):
+            ask(asked[at:at + self.BOXES_PER_QUERY])
+            if max_rows is not None and len(rows) > max_rows:
+                raise TooManyRows(len(rows), max_rows)
+        return list(rows.values())
 
     # -- the whole volume, grouped per structure (Settings → Volume Query, 2.183.0) ----------
     # Viking answers OData ``$apply`` groupings: a count, min, max, sum or distinct count per

@@ -55,6 +55,7 @@ import numpy as np
 import pandas as pd
 
 from .drp import EdgeCorrectedDRP, edge_corrected_drp
+from .soma import MIN_SOMA_UM  # one rule for every card (soma.py)
 
 __all__ = [
     "MAX_CELLS", "MIN_SOMA_UM", "WINDOWS", "Mosaic", "MosaicCell", "cells_frame", "drp_frame",
@@ -62,9 +63,6 @@ __all__ = [
     "summary_rows", "window_of",
 ]
 
-#: A cell whose largest annotation is narrower than this, µm, has no soma here
-#: (as :data:`sbfsem.analysis.density.MIN_SOMA_UM`).
-MIN_SOMA_UM = 5.0
 #: The most cells one mosaic takes.
 MAX_CELLS = 2000
 #: The most random points drawn over all the random patterns.

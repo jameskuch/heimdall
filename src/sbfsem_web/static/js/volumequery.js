@@ -36,7 +36,8 @@ export const CONDITION_WAYS = Object.freeze({ range: 'between', percentile: 'per
 
 /** Near a cell, empty: no reference cell. */
 export function emptyNear() {
-  return { source: '', id: '', soma: true, within_um: '', in: 'xy', field: false, field_margin_um: '' };
+  return { source: '', id: '', soma: true, within_um: '', in: 'xy', field: false, field_margin_um: '',
+    closest: false, closest_um: '' };
 }
 
 /** The form a new query starts from. */
@@ -117,8 +118,16 @@ export function nearFromForm(form) {
   if (out.soma && within != null) out.within_um = Math.max(0, within);
   const margin = number(n.field_margin_um);
   if (out.field && margin != null) out.field_margin_um = margin;
+  if (n.closest) {   // closest approach (stage 2): needs a distance, CLOSEST_DEFAULT_UM when left blank
+    out.closest = true;
+    out.closest_um = Math.min(CLOSEST_MAX_UM, Math.max(0, number(n.closest_um) ?? CLOSEST_DEFAULT_UM));
+  }
   return out;
 }
+
+/** Closest approach: the distance searched when left blank, and the most (the server's `CLOSEST_MAX_UM`). */
+export const CLOSEST_DEFAULT_UM = 10;
+export const CLOSEST_MAX_UM = 100;
 
 /**
  * The query the server runs (`sbfsem.analysis.volume_query.run_query`) from the form, with
@@ -155,8 +164,11 @@ export function queryFromForm(form, columns = []) {
   const near = nearFromForm(form);
   if (near) q.near = near;
   if (form.sort?.length) q.sort = form.sort.map((s) => ({ column: s.column, desc: !!s.desc }));
-  // Near a cell: nearest first, unless the person chose another order than the default.
-  if (near && (!form.sort?.length || form.sort[0].column === 'Score')) q.sort = [{ column: 'Distance_um', desc: false }];
+  // Near a cell: nearest first, unless the person chose another order than the default; by closest approach
+  // when the search asks for it (every cell that comes close has one, not every one a soma).
+  if (near && (!form.sort?.length || form.sort[0].column === 'Score')) {
+    q.sort = [...(near.closest ? [{ column: 'Closest_um', desc: false }] : []), { column: 'Distance_um', desc: false }];
+  }
   return q;
 }
 
@@ -313,12 +325,18 @@ export function defaultColumns(columns) {
 /** The Near cell columns shown once a search names a reference cell. */
 export const NEAR_SHOWN = Object.freeze(['Distance_um', 'InField', 'DepthFromRef_pct', 'WithRef']);
 
-/** `shown` with NEAR_SHOWN put after Label (after ID when it has none), unless one is already chosen. */
-export function withNearColumns(shown) {
+/** The closest approach columns shown once a search asks for it. */
+export const CLOSEST_SHOWN = Object.freeze(['Closest_um']);
+
+/**
+ * `shown` with NEAR_SHOWN put after Label (after ID when it has none), unless one is already chosen;
+ * with `closest`, CLOSEST_SHOWN first among them, unless already chosen.
+ */
+export function withNearColumns(shown, { closest = false } = {}) {
   const list = [...(shown || [])];
-  if (NEAR_SHOWN.some((k) => list.includes(k))) return list;
-  const at = list.indexOf('Label') >= 0 ? list.indexOf('Label') : list.indexOf('ID');
-  list.splice(at < 0 ? list.length : at + 1, 0, ...NEAR_SHOWN);
+  const at = () => (list.indexOf('Label') >= 0 ? list.indexOf('Label') : list.indexOf('ID'));
+  if (!NEAR_SHOWN.some((k) => list.includes(k))) list.splice(at() < 0 ? list.length : at() + 1, 0, ...NEAR_SHOWN);
+  if (closest && !CLOSEST_SHOWN.some((k) => list.includes(k))) list.splice(at() < 0 ? list.length : at() + 1, 0, ...CLOSEST_SHOWN);
   return list;
 }
 
@@ -328,8 +346,13 @@ export function nearText(answer) {
   if (!v) return '';
   const n = v.near;
   const left = n.no_soma ? ` ${n.no_soma.toLocaleString('en-US')} cells of ${v.volume} have no soma (no annotation `
-    + '5 µm across) and cannot be placed by it yet.' : '';
-  return `Placed against c${n.id} of ${v.volume}${n.has_soma ? '' : ', which has no soma'}; somata placed ${n.frame}.${left}`;
+    + '5 µm across): the soma distances and the field leave them out' + (n.closest ? '.' : '; closest approach does not.') : '';
+  const c = n.closest;
+  const close = c ? ` Closest approach: ${c.structures.toLocaleString('en-US')} structures within ${c.within_um} µm `
+    + `${c.in_3d ? 'in 3-D' : 'across the retina'}, from ${c.annotations.toLocaleString('en-US')} annotations around it `
+    + `(${c.seconds} s${c.kept ? ', kept from the last search' : ''}); each cell's annotations count, so cells without a soma `
+    + 'are found too.' : '';
+  return `Placed against c${n.id} of ${v.volume}${n.has_soma ? '' : ', which has no soma'}; somata placed ${n.frame}.${left}${close}`;
 }
 
 /** The rows of `answer` (arrays in its `keys` order) as `{ source, id, volume }`, in order. */
@@ -338,12 +361,18 @@ export function rowCells(answer, rows = answer?.rows || []) {
   return rows.map((r) => ({ source: r[at.Source], id: Number(r[at.ID]), volume: r[at.Volume] }));
 }
 
-/** The `n` rows nearest the reference cell (by Distance), nearest first; none without a distance. */
+/**
+ * The `n` rows nearest the reference cell, nearest first: by closest approach when the answer has
+ * one, else by the somata's Distance; none without either.
+ */
 export function nearestRows(answer, n) {
-  if (!answer?.keys?.includes('Distance_um')) return [];
-  const at = answer.keys.indexOf('Distance_um');
+  const keys = answer?.keys || [];
+  const by = ['Closest_um', 'Distance_um'].find((k) => keys.includes(k)
+    && answer.rows.some((r) => Number.isFinite(r[keys.indexOf(k)])));
+  if (!by) return [];
+  const at = keys.indexOf(by);
   const placed = answer.rows.filter((r) => Number.isFinite(r[at]));
-  return sortRows(placed, answer.keys, 'Distance_um', false).slice(0, Math.max(0, Math.floor(n) || 0));
+  return sortRows(placed, keys, by, false).slice(0, Math.max(0, Math.floor(n) || 0));
 }
 
 /** Adding to the 3D render: past ADD_CONFIRM cells it asks first, past ADD_MAX it refuses. */
@@ -504,7 +533,8 @@ export class VolumeQueryPanel {
     this.nearestCount = e('input', { type: 'number', min: '1', max: String(ADD_MAX), step: '1', class: 'af-nearest-n',
       'aria-label': 'How many of the nearest', value: '5' });
     this.nearestButton = e('button', { type: 'button', class: 'af-nearest', text: 'Load nearest',
-      title: 'Load the cells whose somata are nearest the reference cell\'s into the 3D render', onclick: () => this._loadNearest() });
+      title: 'Load the cells nearest the reference cell into the 3D render: by closest approach when the search asked for it, '
+        + 'else by their somata', onclick: () => this._loadNearest() });
     this.nearestGroup = e('span', { class: 'af-nearest-group', hidden: true }, [this.nearestButton, this.nearestCount]);
     this.mosaicButton = e('button', { type: 'button', class: 'af-mosaic', text: 'Send to Mosaic',
       title: 'Measure how these cells tile the retina: the rows ticked, or every row shown, on the Analyses tab\'s Mosaic card',
@@ -610,7 +640,7 @@ export class VolumeQueryPanel {
       placeholder: 'any', value: near.within_um, oninput: () => { near.within_um = within.value; this._changed(); },
       onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
     const way = e('select', { class: 'af-near-in', 'aria-label': 'Measured',
-      title: 'Across the retina: X and Y only, as seen from above. In 3-D: the sections\' depth too',
+      title: 'Across the retina: X and Y only, as seen from above. In 3-D: the sections\' depth too. For every distance below',
       onchange: () => { near.in = way.value; this._changed(); } },
     [e('option', { value: 'xy', text: 'across the retina' }), e('option', { value: '3d', text: 'in 3-D' })]);
     way.value = near.in === '3d' ? '3d' : 'xy';
@@ -619,19 +649,32 @@ export class VolumeQueryPanel {
     fieldBox.addEventListener('change', () => { near.field = fieldBox.checked; this._changed(); });
     const margin = e('input', { type: 'number', step: 'any', class: 'af-near-margin', 'aria-label': 'Field margin µm',
       placeholder: '0', value: near.field_margin_um, oninput: () => { near.field_margin_um = margin.value; this._changed(); } });
+    const closestBox = e('input', { type: 'checkbox', class: 'af-near-closest' });
+    closestBox.checked = !!near.closest;
+    closestBox.addEventListener('change', () => { near.closest = closestBox.checked; this._changed(); });
+    const closestUm = e('input', { type: 'number', min: '0', max: String(CLOSEST_MAX_UM), step: 'any', class: 'af-near-closest-um',
+      'aria-label': 'Closest approach within µm', placeholder: String(CLOSEST_DEFAULT_UM), value: near.closest_um,
+      oninput: () => { near.closest_um = closestUm.value; this._changed(); },
+      onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
     const clear = e('button', { type: 'button', class: 'af-near-clear', text: '✕', title: 'No reference cell',
       onclick: () => { this.form.near = { ...emptyNear(), source: near.source }; this._drawNear(); this._changed(); } });
     this.nearBox.replaceChildren(
       e('div', { class: 'af-line' }, [e('span', { class: 'vq-name', text: 'Cell' }), volume, id, useFocused, clear]),
+      e('label', { class: 'af-line' }, [e('span', { class: 'vq-name', text: 'Measured' }), way]),
       e('label', { class: 'af-line', title: 'Its soma within this distance of the reference cell\'s soma (blank: any distance; '
         + 'the Distance column is filled either way)' },
-      [somaBox, ' Soma within ', within, ' µm ', way]),
+      [somaBox, ' Soma within ', within, ' µm of its soma']),
       e('label', { class: 'af-line', title: 'Its soma inside the reference cell\'s field, the convex hull of its annotations seen '
         + 'from above, or within this many µm outside it' },
       [fieldBox, ' Soma inside its field, or within ', margin, ' µm']),
-      e('p', { class: 'af-note', text: 'A cell is placed by its soma, its widest annotation 5 µm across or more: one '
-        + 'without a soma in the volume is left out. Every result shows its distance, its depth against the '
-        + 'reference cell\'s, and their synapses.' }));
+      e('label', { class: 'af-line', title: 'Any of its annotations within this distance of any of the reference cell\'s, edge to '
+        + `edge, each a disc in its section (at most ${CLOSEST_MAX_UM} µm). Viking is asked for the annotations around the `
+        + 'reference cell: seconds for a small cell, a minute or more for a large one, kept for the next search' },
+      [closestBox, ' Comes within ', closestUm, ' µm of it (closest approach)']),
+      e('p', { class: 'af-note', text: 'The soma distances place a cell by its soma, its widest annotation 5 µm across or '
+        + 'more: one without a soma in the volume is left out of them. Closest approach measures every annotation, so it '
+        + 'finds those too. Ticked together, every meaning must hold. Every result shows its depth against the reference '
+        + 'cell\'s and their synapses.' }));
   }
 
   _drawStart() {
@@ -831,7 +874,7 @@ export class VolumeQueryPanel {
         this._drawColumns();
       }
       if (near) {
-        this.form.columns = withNearColumns(this.form.columns || defaultColumns(this.columns));
+        this.form.columns = withNearColumns(this.form.columns || defaultColumns(this.columns), { closest: !!near.closest });
         this._keep();
         this._drawColumns();
       }

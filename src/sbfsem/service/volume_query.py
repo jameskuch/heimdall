@@ -19,6 +19,13 @@ most :data:`~sbfsem.analysis.volume_query.MEASURE_MAX` a run, two at a time, and
 cell's :func:`~sbfsem.analysis.volume_query.measure_cell` under what it was measured from: its
 freshness (the row's last edit and annotation count) and the volume's registration and correction
 settings.  A measurement whose cell has changed since is not shown, and is measured again.
+
+**Near a cell** (Advanced Find, 2.190.0): every soma of the volume placed as the 3D render draws
+it (``place_somata``), and the reference cell's field (``field_of``).  **Closest approach**
+(2.191.0): the annotations of other cells around the reference cell's own, asked of Viking in the
+tiles :func:`~sbfsem.analysis.volume_query.reach_boxes` covers them with, placed the same way as
+the somata, and the nearest edge to edge (:func:`~sbfsem.analysis.volume_query.closest_approach`);
+kept while the volume's fingerprint and settings hold.
 """
 
 from __future__ import annotations
@@ -34,14 +41,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from .. import progress
 from ..analysis import volume_query as vq
-from ..analysis.completeness import MIN_SOMA_UM
+from ..analysis.soma import MIN_SOMA_UM
 from ..core.external import ExternalVolume
 from ..core.volumes import Volumes
-from ..io.odata import ODataClient, ODataError
+from ..io.odata import ODataClient, ODataError, TooManyRows
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +60,13 @@ MAX_AGE_S = 6 * 3600.0
 UPDATE_MAX = 2000
 #: The most cells' measurements kept (the oldest let go first): a few hundred bytes each.
 MEASURED_KEPT = 50_000
+#: The closest-approach answers kept (reference, distance and mode), the oldest let go first.
+CLOSEST_KEPT = 20
+
+#: The most annotations one closest approach search asks of Viking (each held as a row while it is
+#: measured, a few hundred bytes).  Inferior c1178, a large ganglion cell, within 10 µm in 3-D asks
+#: 398,825 (2026-12-17); across the retina, where every section counts, a cell that large asks more.
+CLOSEST_MAX_ANNOTATIONS = 1_000_000
 
 
 def _pid(row: Mapping[str, Any]) -> int | None:
@@ -114,6 +129,8 @@ class VolumeTables:
         #: ``source -> (built_at, settings, somata, frame)``; ``(source, id) -> (stamp, field)``.
         self._somata: dict[str, tuple[float, str, pd.DataFrame, str]] = {}
         self._fields: OrderedDict[tuple[str, int], tuple[Any, Any]] = OrderedDict()
+        #: Closest approach: ``(source, id, reach, in_3d) -> (stamp, found, about)``, the last few.
+        self._closest: OrderedDict[tuple[str, int, float, bool], tuple[Any, pd.DataFrame, dict[str, Any]]] = OrderedDict()
 
     def _lock(self, source: str) -> threading.Lock:
         with self._guard:
@@ -268,7 +285,8 @@ class VolumeTables:
                                            "has_soma": bool((ref.somata["ID"] == ref.id).any()),
                                            "has_field": ref.field_xy is not None,
                                            "no_soma": int((~table["ID"].isin(ref.somata["ID"]) & (table["TypeID"] == 1)
-                                                           & (table["ID"] != ref.id)).sum())}}
+                                                           & (table["ID"] != ref.id)).sum()),
+                                           **({"closest": ref.closest_about} if ref.closest_about else {})}}
             tables.append(table)
             abouts.append(about)
         if near:   # the volume as the tables name it ("inferior" is Inferior's key)
@@ -321,8 +339,81 @@ class VolumeTables:
             if field is None:
                 raise vq.QueryError(f"c{ref_id} of {volume.info.display_name} has fewer than three annotations: "
                                     "it has no field to search inside")
+        closest, closest_about = None, None
+        if near.get("closest"):
+            closest, closest_about = self.closest(source, ref_id, float(near["closest_um"]), in_3d=near.get("in") == "3d",
+                                      table=table)
         return vq.NearRef(source=source, id=ref_id, somata=somata, field_xy=field,
-                          partners=self._kept[source].survey.partners, frame=frame)
+                          partners=self._kept[source].survey.partners, frame=frame, closest=closest,
+                          closest_about=closest_about)
+
+    def closest(self, source: str, ref_id: int, reach_um: float, *, in_3d: bool, table: pd.DataFrame
+                ) -> tuple[pd.DataFrame, dict[str, Any]]:
+        """Every top-level structure of ``table`` that comes within ``reach_um`` of cell ``ref_id``,
+        nearest first (:func:`~sbfsem.analysis.volume_query.closest_approach`), and what was asked:
+        ``boxes``, ``annotations``, ``seconds``.  Kept while the volume's fingerprint and settings
+        hold: another cell traced near it changes the fingerprint, not the reference."""
+        kept = self._kept[source]
+        volume = self.volume(source)
+        key = (source, int(ref_id), round(float(reach_um), 3), bool(in_3d))
+        stamp = (repr(sorted(dict(kept.fingerprint).items())), repr(self._settings(volume)))
+        with self._guard:
+            held = self._closest.get(key)
+        if held and held[0] == stamp:
+            return held[1], {**held[2], "kept": True}
+        start = time.time()
+        client = self._client(volume)
+        sx, sy, sz = (float(v) / 1000.0 for v in kept.survey.scale_nm)
+        progress.report(f"asking Viking for c{ref_id}'s annotations")
+        mine = [r for r in client.fetch_locations(int(ref_id)) if r.get("VolumeX") is not None]
+        if not mine:
+            raise vq.QueryError(f"c{ref_id} of {volume.info.display_name} has no annotations to come close to")
+        xy = np.array([[float(r["VolumeX"]) * sx, float(r["VolumeY"]) * sy] for r in mine])
+        z = np.array([int(r["Z"]) for r in mine])
+        r_um = np.array([float(r.get("Radius") or 0.0) * sx for r in mine])
+        boxes, wide = vq.reach_boxes(xy, z, r_um, float(reach_um), in_3d=in_3d, z_um=sz)
+
+        def px(b):
+            return (b[0] / sx, b[1] / sx, b[2] / sy, b[3] / sy, b[4], b[5])
+
+        progress.report(f"asking Viking for the annotations within {float(reach_um):g} µm of c{ref_id} "
+                        f"({len(boxes)} tiles)")
+        try:
+            rows = client.locations_in_boxes([px(b) for b in boxes], max_rows=CLOSEST_MAX_ANNOTATIONS)
+            seen = {int(r["ID"]) for r in rows}
+            rows += [r for r in client.locations_in_boxes([px(wide)], min_radius=vq.CLOSEST_WIDE_UM / sx,
+                                                          max_rows=CLOSEST_MAX_ANNOTATIONS)
+                     if int(r["ID"]) not in seen]
+        except TooManyRows as exc:
+            raise vq.QueryError(
+                f"c{int(ref_id)} has more than {exc.limit:,} annotations of other cells within {reach_um:g} µm "
+                f"{'in 3-D' if in_3d else 'across the retina'}, more than one search may hold: "
+                + ("ask a smaller distance" if in_3d else "measure in 3-D, or ask a smaller distance")) from exc
+        top = set(table["ID"].astype(int).tolist())
+        rows = [r for r in rows if _pid(r) is not None and _pid(r) in top and _pid(r) != int(ref_id)]
+        progress.report(f"measuring how close {len({_pid(r) for r in rows}):,} cells come to c{ref_id}")
+        both = pd.DataFrame([{k: r.get(k) for k in ("ID", "X", "Y", "VolumeX", "VolumeY", "Z")} for r in mine + rows],
+                            columns=["ID", "X", "Y", "VolumeX", "VolumeY", "Z"])
+        for k in ("X", "Y", "VolumeX", "VolumeY", "Z"):
+            both[k] = pd.to_numeric(both[k], errors="coerce")
+        placed, frame = self._place_somata(volume, both, (float(kept.survey.scale_nm[0]), float(kept.survey.scale_nm[1]),
+                                                          float(kept.survey.scale_nm[2])))
+        placed = placed.reset_index(drop=True)
+        placed["R_um"] = [float(r.get("Radius") or 0.0) * sx for r in mine + rows]
+        ref = placed.iloc[:len(mine)].reset_index(drop=True)
+        others = placed.iloc[len(mine):].reset_index(drop=True)
+        others["ParentID"] = [int(_pid(r) or 0) for r in rows]
+        found = vq.closest_approach(ref, others, float(reach_um), in_3d=in_3d)
+        about = {"within_um": float(reach_um), "in_3d": bool(in_3d), "structures": int(len(found)), "boxes": len(boxes),
+                 "annotations": len(rows), "seconds": round(time.time() - start, 1), "frame": frame, "kept": False}
+        log.info("Advanced Find: closest approach to %s c%d within %g µm (%s): %d tiles, %d annotations, %d cells, "
+                 "%.1f s", source, ref_id, reach_um, "3-D" if in_3d else "XY", len(boxes), len(rows), len(found),
+                 about["seconds"])
+        with self._guard:
+            self._closest[key] = (stamp, found, about)
+            while len(self._closest) > CLOSEST_KEPT:
+                self._closest.popitem(last=False)
+        return found, about
 
     # -- Measure exactly --------------------------------------------------------------------
 
@@ -475,7 +566,13 @@ class VolumeQueryAnswer:
                 *[(f"{a['volume']} table", f"built {a['built']} UTC from Viking") for a in self.abouts],
                 *[("Near cell", f"c{a['near']['id']} of {a['volume']}; somata placed {a['near']['frame']}; "
                    f"{a['near']['no_soma']} cells of the volume have no soma and are not placed")
-                  for a in near]]
+                  for a in near],
+                *[("Closest approach", f"every annotation within {a['near']['closest']['within_um']:g} µm of c"
+                   f"{a['near']['id']}'s, edge to edge, each a disc in its section, "
+                   f"{'in 3-D' if a['near']['closest']['in_3d'] else 'across the retina'}: "
+                   f"{a['near']['closest']['annotations']} annotations asked of Viking around it, placed as the somata; "
+                   f"{a['near']['closest']['structures']} structures within it")
+                  for a in near if a["near"].get("closest")]]
         if name == "cells.csv":
             return vq.to_csv(self.result.rows, self.columns).encode("utf-8"), "text/csv", f"{stem}-cells.csv"
         if name == "labels.csv":

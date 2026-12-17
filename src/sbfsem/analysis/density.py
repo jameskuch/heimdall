@@ -53,6 +53,7 @@ import pandas as pd
 
 from . import composition as composition_analysis
 from .composition import UNIDENTIFIED
+from .soma import MIN_SOMA_UM  # one rule for every card (soma.py)
 from .synapse_distance import (
     _GRAY,
     _path_to,
@@ -79,11 +80,6 @@ DIRECTION_FROM = {
     "cell": "This cell's soma",
     "partner": "Each partner's soma (the partners must be loaded)",
 }
-#: A soma is at least this wide, µm: a partner whose largest annotation is
-#: narrower is a piece of dendrite, with no soma to measure a direction from
-#: (on c10912's 41 starburst partners in Inferior Monkey, the 7 with a soma are
-#: 7.8 to 9.6 µm across and the other 34 at most 2.0 µm).
-MIN_SOMA_UM = 5.0
 REGIONS = ("dendrite", "soma", "axon")
 #: The row and the line every synapse on the side is counted in.
 ALL = "All synapses"
@@ -716,7 +712,7 @@ def density_to_xlsx(tables: dict[str, pd.DataFrame], *, about: dict | None = Non
 
 
 __all__ = [
-    "ALL", "DIRECTION_FROM", "REGIONS", "by_depth", "by_distance", "cable_samples", "cable_totals",
+    "ALL", "DIRECTION_FROM", "MIN_SOMA_UM", "REGIONS", "by_depth", "by_distance", "cable_samples", "cable_totals",
     "cable_direction", "density", "density_maps", "density_to_csv", "density_to_xlsx",
     "direction_summary",
     "directions", "figure_bytes", "keyed_contacts", "map_plot", "polar_plot", "binned_plot",

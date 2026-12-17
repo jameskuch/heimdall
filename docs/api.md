@@ -994,6 +994,18 @@ soma distance is asked) or without a field (when the field is) is a 400. The col
 from `survey.partners`, glial contacts left out). Each volume of the answer carries
 `near: {"id", "frame", "has_soma", "has_field", "no_soma"}`.
 
+`"closest": true` with `"closest_um"` (2.191.0, 0 to 100) adds closest approach: every
+top-level structure with an annotation within `closest_um` of one of the reference's, edge to
+edge, each annotation a disc in its section (`volume_query.closest_approach`), across the retina
+or in 3-D as `in` says. The annotations are asked of Viking in tiles around the reference's own
+(`volume_query.reach_boxes`, `ODataClient.locations_in_boxes`, three boxes a query) and placed as
+the somata are; the answer is kept while the volume's fingerprint and settings hold. It fills
+`Closest_um`, `ClosestRank`, `ClosestLocation` and `ClosestRefLocation` (blank past `closest_um`),
+keeps the rows within `closest_um`, and sorts by `Closest_um`, then `Distance_um`, unless `sort`
+says otherwise; `near.closest` in each volume's answer is `{"within_um", "in_3d", "structures",
+"boxes", "annotations", "seconds", "frame", "kept"}`. A reference without annotations is a 400, and so is a search that would ask for more than
+`CLOSEST_MAX_ANNOTATIONS` (a million) annotations.
+
 A job: poll `/api/mesh-jobs/{job_id}`; its `result` once done is `{"matched",
 "total", "shown", "keys", "rows", "summary", "per_volume", "volumes",
 "score_text", "exact_score_text", "measure", "measure_run"}`: the first 5,000 rows found as

@@ -19,7 +19,7 @@ row per top-level structure.  No cell's annotations are loaded for it.
   can leave behind the live registration: the box and the edge gaps are good to within the
   registration's change, as Settings → Volume alignment's Bounds are.
 * The *soma* is the cell's widest annotation when it is at least
-  :data:`~sbfsem.analysis.completeness.MIN_SOMA_UM` across, the rule the Completeness card
+  :data:`~sbfsem.analysis.soma.MIN_SOMA_UM` across, the rule the Completeness card
   uses; its layer is measured in the IPL boundary markers' own frame (``X``/``Y``).
 * *Annotators* are ``Location.Username``, the last person to write each annotation.
 
@@ -59,7 +59,7 @@ import pandas as pd
 
 from ..core.frames import TYPECODE_CLOSED_CURVE, TYPECODE_DISC, TYPECODE_POLYGON
 from ..core.types import StructureTypes, VikingStructureTypes
-from .completeness import MIN_SOMA_UM
+from .soma import MIN_SOMA_UM
 
 __all__ = [
     "COLUMNS", "Column", "DEFAULT_COLUMNS", "QueryError", "QueryResult", "SCORE_TEXT", "Survey",
@@ -248,7 +248,21 @@ NEAR_COLUMNS: tuple[Column, ...] = (
     _C("FromRef", "From it", "int", NEAR_GROUP, help="The reference cell's outputs onto it"),
     _C("ToRef", "To it", "int", NEAR_GROUP, help="Its outputs onto the reference cell"),
     _C("GapWithRef", "Gap junctions with it", "int", NEAR_GROUP, help="Gap junctions linking the two"),
+    # Stage 2 (2.191.0): closest approach, any annotation of either cell, so a cell without a soma has one.
+    _C("Closest_um", "Closest approach", "num", NEAR_GROUP, "µm",
+       "The gap between the nearest of its annotations and the reference cell's, edge to edge (each a disc in its "
+       "section), across the retina or in 3-D as the search asked; 0 where they touch. Blank: farther than the "
+       "distance searched, or not asked"),
+    _C("ClosestRank", "Nearest by approach", "int", NEAR_GROUP,
+       help="1 for the cell that comes closest to the reference cell, by Closest approach"),
+    _C("ClosestLocation", "Its closest annotation", "int", NEAR_GROUP,
+       help="The Location ID of its annotation nearest the reference cell (in this volume)"),
+    _C("ClosestRefLocation", "Reference's closest annotation", "int", NEAR_GROUP,
+       help="The Location ID of the reference cell's annotation nearest it (in this volume)"),
 )
+#: The most a closest approach searches, µm: the annotations within it of the reference cell's
+#: box are asked of Viking in one query.
+CLOSEST_MAX_UM = 100.0
 NEAR_KEYS = tuple(c.key for c in NEAR_COLUMNS)
 COLUMNS = COLUMNS + MEASURED_COLUMNS + NEAR_COLUMNS
 _BY_KEY = {c.key: c for c in COLUMNS}
@@ -720,7 +734,10 @@ def run_query(tables: Sequence[pd.DataFrame], query: Mapping[str, Any]) -> Query
             wanted = [bool(v) if column.kind == "bool" else str(v) for v in values]
             mask &= t[key].isin(wanted)
     found = t[mask]
-    sort = query.get("sort") or ([{"column": "Distance_um", "desc": False}] if near else
+    nearest = [{"column": "Distance_um", "desc": False}]
+    if near and near.get("closest"):   # every cell that comes close has an approach; not every one a soma
+        nearest = [{"column": "Closest_um", "desc": False}, *nearest]
+    sort = query.get("sort") or (nearest if near else
                                  [{"column": "Score", "desc": True}, {"column": "Annotations", "desc": True}])
     by, ascending = [], []
     for s in sort:
@@ -815,7 +832,8 @@ def rows_json(rows: pd.DataFrame, columns: Iterable[str] | None = None) -> list[
 #: The keys a query may have.
 QUERY_KEYS = frozenset({"types", "ids", "label", "notes", "annotator", "ranges", "percentiles", "choices",
                         "edge_margin_um", "near", "sort", "limit"})
-NEAR_KEYS_ALLOWED = frozenset({"source", "id", "within_um", "in", "soma", "field", "field_margin_um"})
+NEAR_KEYS_ALLOWED = frozenset({"source", "id", "within_um", "in", "soma", "field", "field_margin_um",
+                               "closest", "closest_um"})
 
 
 def check_query(query: Mapping[str, Any]) -> None:
@@ -864,7 +882,8 @@ def check_query(query: Mapping[str, Any]) -> None:
 def check_near(near: Any) -> None:
     """Raise :class:`QueryError` for a ``near`` a query may not have."""
     if not isinstance(near, Mapping):
-        raise QueryError("near: an object {source, id, within_um, in, soma, field, field_margin_um}")
+        raise QueryError("near: an object {source, id, within_um, in, soma, field, field_margin_um, closest, "
+                         "closest_um}")
     unknown = set(near) - NEAR_KEYS_ALLOWED
     if unknown:
         raise QueryError(f"near: unknown field(s) {', '.join(sorted(unknown))}")
@@ -883,6 +902,12 @@ def check_near(near: Any) -> None:
             raise QueryError(f"near: {key} is a number of µm")
     if near.get("within_um") is not None and float(near["within_um"]) < 0:
         raise QueryError("near: within_um is 0 or more")
+    if near.get("closest"):
+        v = near.get("closest_um")
+        if v is None or isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+            raise QueryError("near: closest_um, the closest approach to search for, is a number of µm")
+        if not 0 <= float(v) <= CLOSEST_MAX_UM:
+            raise QueryError(f"near: closest_um is 0 to {CLOSEST_MAX_UM:g} µm")
 
 
 def _near_mask(t: pd.DataFrame, near: Mapping[str, Any]) -> pd.Series:
@@ -892,6 +917,8 @@ def _near_mask(t: pd.DataFrame, near: Mapping[str, Any]) -> pd.Series:
     if near.get("field"):
         gap = pd.to_numeric(t["FieldGap_um"], errors="coerce")
         mask &= gap <= float(near.get("field_margin_um") or 0.0)
+    if near.get("closest"):
+        mask &= pd.to_numeric(t["Closest_um"], errors="coerce") <= float(near["closest_um"])
     return mask
 
 
@@ -980,7 +1007,7 @@ def measure_estimate(n: int, seconds_per_cell: tuple[float, float] = MEASURE_SEC
 
 def somata_of(survey: Survey) -> pd.DataFrame:
     """Each structure's soma as :func:`survey_table` finds it (its widest annotation, at least
-    :data:`~sbfsem.analysis.completeness.MIN_SOMA_UM` across): ``ID``, the section's ``X``/``Y``
+    :data:`~sbfsem.analysis.soma.MIN_SOMA_UM` across): ``ID``, the section's ``X``/``Y``
     (pixels, the frame the section transforms map), the stored ``VolumeX``/``VolumeY`` (pixels),
     ``Z`` (section) and ``Radius`` (pixels)."""
     sx = float(survey.scale_nm[0]) / 1000.0
@@ -1015,6 +1042,10 @@ class NearRef:
     partners: Sequence[Mapping[str, Any]] = ()
     #: The frame the positions are in, in words (the answer says it).
     frame: str = ""
+    #: Closest approach (:func:`closest_approach`'s answer), or None when not asked, and what was
+    #: asked of Viking for it (cells, annotations, seconds, kept), which the answer says.
+    closest: pd.DataFrame | None = None
+    closest_about: Mapping[str, Any] | None = None
 
 
 def field_gap(points: np.ndarray, hull: np.ndarray) -> np.ndarray:
@@ -1104,7 +1135,161 @@ def with_near(table: pd.DataFrame, ref: NearRef, *, in_3d: bool = False) -> pd.D
     links = synapses_with(ref.partners, ref.id)
     for key in ("WithRef", "FromRef", "ToRef", "GapWithRef"):
         t[key] = [links.get(int(i), {}).get(key, 0) for i in ids]
+    t["Closest_um"] = np.nan
+    t["ClosestRank"] = np.nan
+    t["ClosestLocation"] = np.nan
+    t["ClosestRefLocation"] = np.nan
+    if ref.closest is not None and not ref.closest.empty:
+        found = ref.closest[ref.closest["ID"].astype(int) != ref.id].set_index("ID")
+        at = pd.Index(ids)
+        for key in ("Closest_um", "ClosestLocation", "ClosestRefLocation"):
+            t[key] = found[key].reindex(at).to_numpy(dtype=float)
+        t["ClosestRank"] = t["Closest_um"].rank(method="min")
     return t
+
+
+#: The radius classes (µm, upper bounds) :func:`closest_approach` splits annotations into, so that
+#: each pair search reaches only as far as its own widest annotations need.
+_RADIUS_CLASSES = (0.5, 1.0, 2.0, 4.0, math.inf)
+
+
+def _classes(radius: np.ndarray) -> list[np.ndarray]:
+    out, low = [], -math.inf
+    for high in _RADIUS_CLASSES:
+        at = np.flatnonzero((radius > low) & (radius <= high)) if math.isfinite(low) else np.flatnonzero(radius <= high)
+        if len(at):
+            out.append(at)
+        low = high
+    return out
+
+
+#: The tile, µm, :func:`reach_boxes` covers the ground around a reference cell's annotations with.
+CLOSEST_TILE_UM = 10.0
+#: Annotations at least this wide in radius, µm, are asked for once over the reference cell's whole
+#: box (:func:`reach_boxes`' ``wide`` box): few, and they reach farther than the tiles grow.
+CLOSEST_WIDE_UM = 2.5
+
+
+def reach_boxes(xy_um: np.ndarray, z: np.ndarray, r_um: np.ndarray, reach_um: float, *,
+                in_3d: bool, z_um: float, tile_um: float = CLOSEST_TILE_UM,
+                wide_um: float = CLOSEST_WIDE_UM) -> tuple[list[tuple[float, float, float, float, int, int]],
+                                                            tuple[float, float, float, float, int, int]]:
+    """The boxes to ask Viking for every annotation that could come within ``reach_um`` of a
+    reference cell's: ``xy_um`` its annotations' stored positions (µm), ``z`` their sections,
+    ``r_um`` their radii.
+
+    Each annotation covers the tiles within ``reach_um`` + its radius + ``wide_um`` of its
+    center; a tile's sections are its annotations' ± ``reach_um`` (in 3-D; across the retina,
+    every section, ``-1`` to ``10**9``).  Tiles in a row merge while their sections overlap.
+    Returns the boxes ``(x0, x1, y0, y1, z0, z1)`` in µm and sections, and one ``wide`` box, the
+    whole reach of the cell grown by ``reach_um`` + the widest of its radii + 50 µm, for the
+    annotations ``wide_um`` or more in radius, which the tiles' growth does not cover."""
+    pts = np.asarray(xy_um, dtype=float).reshape(-1, 2)
+    zs = np.asarray(z, dtype=int).reshape(-1)
+    rs = np.maximum(np.asarray(r_um, dtype=float).reshape(-1), 0.0)
+    if not len(pts):
+        return [], (0.0, 0.0, 0.0, 0.0, 0, 0)
+    reach = float(reach_um)
+    dz = int(math.ceil(reach / float(z_um))) if in_3d else 0
+    tiles: dict[tuple[int, int], list[int]] = {}
+    for (x, y), section, r in zip(pts, zs, rs, strict=True):
+        grow = reach + r + wide_um
+        for i in range(int(math.floor((x - grow) / tile_um)), int(math.floor((x + grow) / tile_um)) + 1):
+            for j in range(int(math.floor((y - grow) / tile_um)), int(math.floor((y + grow) / tile_um)) + 1):
+                span = tiles.setdefault((i, j), [int(section), int(section)])
+                span[0] = min(span[0], int(section))
+                span[1] = max(span[1], int(section))
+    boxes: list[tuple[float, float, float, float, int, int]] = []
+    rows: dict[int, list[tuple[int, int, int]]] = defaultdict(list)
+    for (i, j), (lo, hi) in tiles.items():
+        rows[j].append((i, lo, hi))
+    for j in sorted(rows):
+        run: list[int] | None = None
+        for i, lo, hi in sorted(rows[j]):
+            if run is not None and i == run[1] + 1 and (not in_3d or (lo <= run[3] + 2 * dz and hi >= run[2] - 2 * dz)):
+                run = [run[0], i, min(run[2], lo), max(run[3], hi)]
+                continue
+            if run is not None:
+                boxes.append(_tile_box(run, j, tile_um, dz, in_3d))
+            run = [i, i, lo, hi]
+        if run is not None:
+            boxes.append(_tile_box(run, j, tile_um, dz, in_3d))
+    grow = reach + float(rs.max()) + 50.0
+    wide = (float(pts[:, 0].min() - grow), float(pts[:, 0].max() + grow), float(pts[:, 1].min() - grow),
+            float(pts[:, 1].max() + grow), int(zs.min()) - dz if in_3d else -1, int(zs.max()) + dz if in_3d else 10 ** 9)
+    return boxes, wide
+
+
+def _tile_box(run: list[int], j: int, tile_um: float, dz: int, in_3d: bool) -> tuple[float, float, float, float, int, int]:
+    return (run[0] * tile_um, (run[1] + 1) * tile_um, j * tile_um, (j + 1) * tile_um,
+            run[2] - dz if in_3d else -1, run[3] + dz if in_3d else 10 ** 9)
+
+
+def closest_approach(ref: pd.DataFrame, others: pd.DataFrame, reach_um: float, *,
+                     in_3d: bool = False) -> pd.DataFrame:
+    """Each structure of ``others`` that comes within ``reach_um`` of the reference cell's
+    annotations ``ref``, and how close: the gap between the nearest two annotations' edges.
+
+    Both frames hold one row per annotation: ``ID`` (its Location ID), ``X_um``, ``Y_um``,
+    ``Z_um`` (one frame) and ``R_um``; ``others`` also ``ParentID``.  An annotation is a disc in
+    its section's plane (CLAUDE.md ground rule 2), so two are ``max(0, dXY − r₁ − r₂)`` apart
+    across the retina, and in 3-D that with their sections' depth apart, ``dZ``, added in
+    quadrature.  0 where they overlap.  A traced outline is the disc of its stored radius, about the
+    circle of its area: a long outline reaches past it.  Exact for every pair within ``reach_um``; a structure
+    with none is not listed (it is farther than was searched).  Returns ``ID`` (the structure),
+    ``Closest_um``, ``ClosestLocation`` (its annotation) and ``ClosestRefLocation`` (the
+    reference cell's), nearest first."""
+    from scipy.spatial import cKDTree
+
+    empty = pd.DataFrame({"ID": pd.Series(dtype=int), "Closest_um": pd.Series(dtype=float),
+                          "ClosestLocation": pd.Series(dtype=int), "ClosestRefLocation": pd.Series(dtype=int)})
+    reach = float(reach_um)
+    if ref.empty or others.empty or not math.isfinite(reach) or reach < 0:
+        return empty
+
+    def arrays(frame):
+        xyz = frame[["X_um", "Y_um", "Z_um"]].to_numpy(dtype=float)
+        r = frame["R_um"].to_numpy(dtype=float)
+        ok = np.isfinite(xyz).all(axis=1) & np.isfinite(r)
+        return xyz[ok], np.maximum(r[ok], 0.0), np.flatnonzero(ok)
+
+    a_xyz, a_r, a_rows = arrays(ref)
+    b_xyz, b_r, b_rows = arrays(others)
+    if not len(a_xyz) or not len(b_xyz):
+        return empty
+    dims = 3 if in_3d else 2
+    pair_a, pair_b, gaps = [], [], []
+    for ai in _classes(a_r):
+        tree_a = cKDTree(a_xyz[ai, :dims])
+        for bi in _classes(b_r):
+            # Two annotations within reach have centers no farther apart than this: dXY at most
+            # reach + both radii, and dZ at most reach.
+            far = reach + float(a_r[ai].max()) + float(b_r[bi].max())
+            limit = math.hypot(far, reach) if in_3d else far
+            pairs = tree_a.sparse_distance_matrix(cKDTree(b_xyz[bi, :dims]), limit, output_type="ndarray")
+            if not len(pairs):
+                continue
+            ia, ib = ai[pairs["i"]], bi[pairs["j"]]
+            d = b_xyz[ib] - a_xyz[ia]
+            edge = np.maximum(np.hypot(d[:, 0], d[:, 1]) - a_r[ia] - b_r[ib], 0.0)
+            gap = np.hypot(edge, d[:, 2]) if in_3d else edge
+            keep = gap <= reach
+            pair_a.append(ia[keep])
+            pair_b.append(ib[keep])
+            gaps.append(gap[keep])
+    if not gaps or not sum(len(g) for g in gaps):
+        return empty
+    ia, ib, gap = np.concatenate(pair_a), np.concatenate(pair_b), np.concatenate(gaps)
+    found = pd.DataFrame({
+        "ID": others["ParentID"].to_numpy()[b_rows[ib]].astype(int),
+        "Closest_um": gap,
+        "ClosestLocation": others["ID"].to_numpy()[b_rows[ib]].astype(int),
+        "ClosestRefLocation": ref["ID"].to_numpy()[a_rows[ia]].astype(int),
+    })
+    found = found.sort_values(["Closest_um", "ClosestLocation", "ClosestRefLocation"], kind="mergesort")
+    found = found.drop_duplicates("ID", keep="first").reset_index(drop=True)
+    found["Closest_um"] = found["Closest_um"].round(3)
+    return found
 
 
 def without_near(table: pd.DataFrame) -> pd.DataFrame:

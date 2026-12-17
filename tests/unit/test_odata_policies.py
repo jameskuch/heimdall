@@ -74,6 +74,7 @@ CALLS = {
     "survey_children": lambda c: c.survey_children(),
     "survey_partners": lambda c: c.survey_partners(),
     "survey_fingerprint": lambda c: c.survey_fingerprint(),
+    "locations_in_boxes": lambda c: c.locations_in_boxes([(0, 1, 0, 1, 0, 1)], min_radius=5.0),
     "get_structure": lambda c: c.get_structure(1),
     "fetch_locations": lambda c: c.fetch_locations(1),
     "fetch_location_links": lambda c: c.fetch_location_links(1),

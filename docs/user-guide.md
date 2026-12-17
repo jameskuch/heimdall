@@ -6263,16 +6263,30 @@ what it found.
 - *Near a cell* (since 2.190.0): a reference cell, by its volume and ID (or **Focused cell**, the
   cell focused in the 3D render; **✕** takes it away). A search that names one looks only in that
   cell's volume, since an ID is numbered per volume, and lists the nearest first.
-  - **Soma within … µm**, **across the retina** (X and Y, as seen from above) or **in 3-D** (the
-    sections' depth too): its soma that near the reference cell's soma. Blank: any distance, the
-    Distance column filled either way.
+  - **Measured** **across the retina** (X and Y, as seen from above) or **in 3-D** (the sections'
+    depth too), for every distance below.
+  - **Soma within … µm of its soma**: its soma that near the reference cell's soma. Blank: any
+    distance, the Distance column filled either way.
   - **Soma inside its field, or within … µm**: its soma inside the reference cell's field (the
     convex hull of its annotations seen from above), or that far outside it; a negative margin
-    asks for that far inside. Either, both or neither may be ticked; ticked, both must hold.
+    asks for that far inside.
+  - **Comes within … µm of it (closest approach)** (since 2.191.0): any of its annotations within that
+    distance of any of the reference cell's, edge to edge, each annotation a disc in its section
+    (blank: 10 µm; at most 100). It needs no soma, so it finds the cells the soma distances leave
+    out. Viking is asked for every annotation around the reference cell's own, in tiles that
+    follow it (Inferior c4283, a bipolar cell, within 3 µm: 1.6 s; c1178, a large ganglion
+    cell, within 10 µm: about 24 s); the answer is kept until something in the volume changes, so the
+    same search again is quick. Across the retina every section counts, so it asks several times
+    what a search in 3-D asks; one that would ask for more than a million annotations is refused,
+    with a word to measure in 3-D or ask a smaller distance. A traced outline counts as a disc of the radius Viking stores for it,
+    about the circle of its area: where an outline is long and thin it reaches farther than that
+    disc, so a gap measured from a traced outline (a traced soma, say) can read larger than it is,
+    by up to about half the outline's length less its radius.
+  - Any of the meanings may be ticked, or none; ticked, every one must hold.
   - A cell is placed by its **soma**: its widest annotation, when 5 µm across or more. A cell
     without one (most of a volume: 6,244 of Inferior's 7,505 cells on 2026-12-17) has no distance
-    and is left out of a distance or a field; the line under the count says how many. Closest
-    approach, the distance between any two annotations, is to come.
+    and is left out of a soma distance or a field; the line under the count says how many.
+    Closest approach places a cell by its annotations instead.
   - The somata are placed **as the 3D render draws them**: through the volume's current section
     registration where its default is live (Nasal Monkey's stored positions are a median 58 µm
     off it), at Viking's stored positions otherwise; the section correction, which Viking answers
@@ -6282,8 +6296,11 @@ what it found.
     its field** (negative inside; blank unless the field was asked for), **Depth from it** (its
     soma's IPL depth minus the reference cell's), and the **Synapses with it**, **From it** (the
     reference cell's outputs onto it), **To it** and **Gap junctions with it** (a glial contact is no
-    synapse). Any of them can be a condition, so *Synapses with it* at least 1 finds its partners
-    near it.
+    synapse); with closest approach, **Closest approach** (µm, 0 where they touch; blank farther than
+    the distance searched), **Nearest by approach**, and **Its closest annotation** and **Reference's
+    closest annotation** (the two Location IDs, to find the spot in Viking). Any of them can be a
+    condition, so *Synapses with it* at least 1 finds its partners near it. A search with closest
+    approach lists the cells that come closest first.
 - *Quick* (under *Start from…*): ready-made searches, each run at once and left in the form to change: **≥ 95 %
   closed curve**, **Looks finished** (a soma, one piece, score 80 or more), **Started, then
   left** (score under 40, at least 20 annotations, no edit for a year), **Barely started**,
@@ -6310,7 +6327,8 @@ what it found.
 - **Add to 3D render**: **+** on a row loads that cell of that volume. Tick rows (the box in the
   heading ticks them all) and **Add N to 3D render** loads them; with none ticked it loads every row
   shown. It asks first past 25 cells and takes at most 200 at once. **Load nearest N** (after a
-  Near a cell search) loads the N whose somata are nearest.
+  Near a cell search) loads the N that come closest, by closest approach when the search asked for
+  it, else by their somata.
 - **Send to Mosaic**: the rows ticked (or every row shown), three or more of one volume and at most
   500, become the cells of the Analyses tab's [Mosaic](#mosaic) card, under *Sent from Advanced
   Find*; the tab opens on the card for a cell of that volume (one loaded, else the first sent,
