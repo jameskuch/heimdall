@@ -143,6 +143,8 @@ def test_one_row_per_partner_and_partner_classes():
     assert lone["Direction"] == "pre"
     assert set(table["Volume"]) == {"NeitzInferiorMonkey"} and set(table["CellID"]) == {100}
     assert list(table.columns) == SD.TABLE_COLUMNS
+    # How each synapse's kind was reached (2026-12-17): these are all Viking's own types.
+    assert set(table["LabelDetails"]) == {"labelled"}
 
 
 @pytest.mark.parametrize(("label", "klass"), [

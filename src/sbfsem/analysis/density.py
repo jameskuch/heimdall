@@ -102,7 +102,7 @@ DENSITY_COLUMNS = ["Volume", "CellID", "Side", "Group", "Identified", "Count", "
                    "Axon", "PerUm", "Per100um", "PerUmWholeCable"]
 BIN_COLUMNS = ["Group", "From", "To", "Cable_um", "Count", "PerUm"]
 DIRECTION_COLUMNS = ["Volume", "CellID", "Side", "Group", "SynapseID", "LocationID", "SynapseType",
-                     "PartnerID", "PartnerLabel", "Region", "From", "FromID", "Angle_deg",
+                     "LabelDetails", "PartnerID", "PartnerLabel", "Region", "From", "FromID", "Angle_deg",
                      "Distance2D_um"]
 RAYLEIGH_COLUMNS = ["Group", "N", "MeanAngle_deg", "R", "Z", "P", "AngularDeviation_deg"]
 
@@ -426,6 +426,8 @@ def directions(keyed: pd.DataFrame, *, soma_xy, partner_somas: dict | None = Non
         "Volume": volume, "CellID": cell_id, "Side": rows["Side"].to_numpy(),
         "Group": rows["Group"].to_numpy(), "SynapseID": rows["SynapseID"].to_numpy(),
         "LocationID": rows["LocationID"].to_numpy(), "SynapseType": rows["SynapseType"].to_numpy(),
+        "LabelDetails": (rows["LabelDetails"].to_numpy() if "LabelDetails" in rows.columns
+                         else [""] * len(rows)),
         "PartnerID": pid.to_numpy(), "PartnerLabel": rows["PartnerLabel"].to_numpy(),
         "Region": rows["Region"].to_numpy(), "From": source, "FromID": from_id,
         "Angle_deg": angle, "Distance2D_um": np.hypot(dx, dy),

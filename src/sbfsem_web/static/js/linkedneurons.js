@@ -8,6 +8,7 @@ const COLUMNS = [
   { key: 'neuron_label', label: 'Label' },
   { key: 'synapse_type', label: 'Synapse type' },
   { key: 'tagged', label: 'Tagged?' },
+  { key: 'label_details', label: 'Label details' },
   { key: 'synapse_id', label: 'Synapse ID', numeric: true },
   { key: 'direction', label: 'Direction' },
   { key: 'x', label: 'X (µm)', numeric: true },
@@ -42,11 +43,28 @@ function tagHelp(r) {
   }
 }
 
+/** How each synapse's kind was reached, as the Label details cell says it on hover. */
+export const LABEL_DETAILS_HELP = {
+  labelled: 'Viking says what it is: its structure type, or for a postsynapse, its tags.',
+  'inferred from pre': 'Its Viking tags do not say what it is; its kind was taken from the presynaptic '
+    + 'structure every one of its links agrees on.',
+  'inferred from post': 'Its kind was taken from the postsynaptic structure it is linked to.',
+  unlabelled: 'Neither its Viking tags nor an agreeing link say what it is.',
+};
+
+function labelDetailsCell(r) {
+  const td = el('td', 'text', r.label_details || '—');
+  td.title = LABEL_DETAILS_HELP[r.label_details]
+    ? `${LABEL_DETAILS_HELP[r.label_details]}${r.tag_status === 'assumed' ? ' Counted conventional, as MATLAB assumed.' : ''}`
+    : '';
+  return td;
+}
+
 /** The postsynapses to put right in Viking, one row each, as CSV text. */
 export function worklistCsv(rows, volume, vikingOf) {
   const seen = new Set();
   const out = [['Volume', 'SynapseID', 'LocationID', 'VikingX', 'VikingY', 'VikingZ', 'TypeHere',
-    'TagStatus', 'VikingTags', 'SuggestedTag', 'PartnerID', 'PartnerLabel']];
+    'TagStatus', 'LabelDetails', 'VikingTags', 'SuggestedTag', 'PartnerID', 'PartnerLabel']];
   for (const r of rows) {
     if (!['inferred', 'untagged', 'assumed'].includes(r.tag_status) || seen.has(r.synapse_id)) continue;
     seen.add(r.synapse_id);
@@ -57,7 +75,7 @@ export function worklistCsv(rows, volume, vikingOf) {
       : r.synapse_xyz_um;
     const v = xyz && vikingOf ? vikingOf(xyz) : ['', '', ''];
     out.push([volume, r.synapse_id, r.location_id ?? '', ...v, r.synapse_type, r.tag_status,
-      r.tags, r.suggested_tag, r.neuron_id ?? '', r.neuron_label]);
+      r.label_details ?? '', r.tags, r.suggested_tag, r.neuron_id ?? '', r.neuron_label]);
   }
   const cell = (v) => {
     const text = String(v ?? '');
@@ -314,7 +332,8 @@ export async function fillLinkedNeuronsCard(card, record, {
     const needle = filter.value.trim().toLowerCase();
     let shown = rows;
     if (needle) {
-      shown = rows.filter((r) => [r.neuron_id, r.neuron_label, r.synapse_type, r.synapse_id, r.tags]
+      shown = rows.filter((r) => [r.neuron_id, r.neuron_label, r.synapse_type, r.synapse_id, r.tags,
+        r.label_details]
         .some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(needle))
         || (r.tagged && r.tagged.toLowerCase() === needle));
     }
@@ -341,6 +360,7 @@ export async function fillLinkedNeuronsCard(card, record, {
         el('td', 'text', r.neuron_label),
         el('td', 'text', r.synapse_type),
         tagged,
+        labelDetailsCell(r),
         el('td', '', String(r.synapse_id)),
         el('td', 'text', r.direction),
         el('td', '', fmt(r.x)), el('td', '', fmt(r.y)), el('td', '', fmt(r.z)),

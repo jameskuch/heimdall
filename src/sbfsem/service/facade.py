@@ -152,7 +152,13 @@ from ..network import coupling as coupling_analysis
 from ..network import motifs as motif_analysis
 from ..network import type_connectivity as type_conn
 from ..network.graph import cytoscape_elements, degree_table, network_from_links
-from ..network.links import GLIAL, all_linked_neurons, count_linked_neurons, link_report
+from ..network.links import (
+    GLIAL,
+    all_linked_neurons,
+    count_linked_neurons,
+    label_details_by_id,
+    link_report,
+)
 from ..network.metrics import adjacency_matrix
 from ..network.metrics import summary as network_summary
 from ..network.paths import (
@@ -3134,11 +3140,13 @@ class SbfsemService:
             return []
         kinds = {int(i): StructureTypes.from_str(t).value
                  for i, t in zip(synapses["ID"], synapses["LocalName"], strict=True)}
+        details = label_details_by_id(neuron)
         nodes = neuron.nodes
         rows = nodes[nodes["ParentID"].isin(list(kinds)) & nodes["Unique"].astype(bool)]
         return [
             SynapsePointDTO(synapse_id=int(r.ParentID), type=kinds[int(r.ParentID)], location_id=int(r.ID),
-                            xyz_um=[float(r.Xum), float(r.Yum), float(r.Zum)], z_section=int(r.Z))
+                            xyz_um=[float(r.Xum), float(r.Yum), float(r.Zum)], z_section=int(r.Z),
+                            label_details=details.get(int(r.ParentID), ""))
             for r in rows.sort_values("ParentID").itertuples()
         ]
 
@@ -6315,6 +6323,7 @@ class SbfsemService:
                 tags=str(row.Tags or ""),
                 tag_status=str(row.TagStatus or ""),
                 suggested_tag=str(row.SuggestedTag or ""),
+                label_details=str(row.LabelDetails or ""),
                 location_id=None if pd.isna(row.LocationID) else int(row.LocationID),
                 synapse_shift_um=shift,
                 ipl_depth_pct=None if pd.isna(row.IPLDepth_pct) else float(row.IPLDepth_pct),
@@ -7048,6 +7057,7 @@ class SbfsemService:
             location_id=int(r.LocationID), synapse_type=str(r.SynapseType),
             synapse_name=str(r.SynapseName), direction=str(r.Direction or ""),
             tag_status=str(r.TagStatus or ""),
+            label_details=str(r.LabelDetails or ""),
             partner_id=None if pd.isna(r.PartnerID) else int(r.PartnerID),
             partner_label=str(r.PartnerLabel or ""), partner_class=str(r.PartnerClass or ""),
             partners_of_synapse=int(r.PartnersOfSynapse), path_um=num(r.PathDistance_um),

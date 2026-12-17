@@ -2473,8 +2473,10 @@ which `sbfsem` never imports — it runs it in a child process.
 ### Volumes
 
 The volume menu lists **Inferior Monkey**, **Nasal Monkey**, **Temporal
-Monkey** and **Cped**, plus the four Marc lab rabbit volumes **RC1**, **RC2**,
-**RPC1** and **RPC2** (served from the same host as the Neitz volumes). The
+Monkey** and **Cped**, plus the four Marc lab volumes **RC1**, **RC2**,
+**RPC1** and **RPC2** (served from the same host as the Neitz volumes): RC1,
+RPC1 and RPC2 are rabbit retina, RC2 is mouse (the Jones lab, 2026-12-17; an
+RC2 SWC's `# CREATURE` line says `mouse` since 2.189.0). The
 monkey volume names are display names; the identifiers used in API paths,
 cache filenames and exported JSON are unchanged (`NeitzInferiorMonkey` and so
 on), so links and previously exported files keep working.
@@ -5537,8 +5539,24 @@ or *inferred*; it is blank (—) for every type whose Viking type alone decides
 postsynapses are drawn in amber and inferred ones in italics; hovering the
 cell shows the tags and what was inferred from what. The column sorts, and the
 filter keeps `N`, `Y` or `inferred` rows when that is all it holds. The
-**.csv**/**.xlsx** carry four more columns after the MATLAB ones: `Tags`,
-`TagStatus`, `SuggestedTag` and `LocationID`.
+**.csv**/**.xlsx** carry more columns after the MATLAB ones: `Tags`,
+`TagStatus`, `SuggestedTag`, `LocationID` and `LabelDetails`.
+
+**Label details** (2.189.0) says how each synapse's type was reached, in one
+of four words; every table that lists synapses has it (this card, the Synapse
+check, and the downloads of Synapse distance, Input composition, Synapse
+density and direction, and NEURON's synapse .csv), as `LabelDetails` in a file
+and `label_details` in the API:
+
+| Label details | Meaning |
+|---|---|
+| labelled | Viking says what it is: its structure type, or for a postsynapse its tags |
+| inferred from pre | an untagged postsynapse, typed from the presynaptic structure every one of its links agrees on |
+| inferred from post | a structure typed from its postsynaptic partner; nothing is inferred that way today, as a presynaptic structure's Viking type always names its kind |
+| unlabelled | neither its tags nor an agreeing link say what it is |
+
+The library's MATLAB default counts an untagged postsynapse conventional
+(`TagStatus` `assumed`); its label details still say *unlabelled*.
 
 #### Untagged postsynapses
 
@@ -5566,7 +5584,7 @@ from the linked structure, … of unknown kind*), and **Untagged PSDs (.csv)**
 downloads them, one row each, to be put right in Viking: volume, synapse ID,
 a Location ID (*Goto Location ID*) and Viking X Y Z (*Goto Location*), the
 type used here, the tag status, the tags it has, the tag an inferred one is
-missing, and the partner. Nothing is written to Viking by this tool. RC1
+missing, its label details, and the partner. Nothing is written to Viking by this tool. RC1
 c606, for instance: 1,035 of its postsynapses have no tag; 257 are linked to
 ribbons and 130 to conventional synapses; 649 are linked to nothing and need
 the images. Its I:E ratio is 131 ÷ 261 = 0.50; counted as MATLAB did, it was 1,037 ÷ 4 = 259.

@@ -39,6 +39,7 @@ import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
 
+from ..network.links import label_details_by_id
 from .composition import link_sides, side_of
 from .synapse_distance import synapse_name
 
@@ -69,7 +70,7 @@ TIP_COLUMNS = ["Volume", "CellID", "LocationID", "Kind", "Section", "X_um", "Y_u
 ATTACHMENT_COLUMNS = ["Volume", "CellID", "Side", "Synapses", "WithSoma", "WithoutSoma", "Unlinked",
                       "WithSoma_pct", "WithoutSoma_pct", "Unlinked_pct", "Partners", "PartnersWithSoma"]
 CHECK_COLUMNS = ["Volume", "CellID", "Kind", "Problem", "SynapseID", "LocationID", "SynapseType",
-                 "SynapseName", "PartnerIDs", "Value", "Section", "X_um", "Y_um", "Z_um"]
+                 "SynapseName", "LabelDetails", "PartnerIDs", "Value", "Section", "X_um", "Y_um", "Z_um"]
 
 
 # -- tips -----------------------------------------------------------------------
@@ -152,6 +153,7 @@ def attachment(neuron, links: pd.DataFrame, with_soma: set[int]) -> tuple[pd.Dat
     ``links`` is the cell's link table (:func:`~sbfsem.network.links.all_linked_neurons`),
     ``with_soma`` the partners whose largest annotation is a soma."""
     partners = _partners(links)
+    details = label_details_by_id(neuron)
     kinds = {}
     if links is not None and not links.empty:
         kinds = dict(zip(links["SynapseID"].astype(int), links["SynapseType"].astype(str), strict=False))
@@ -159,9 +161,11 @@ def attachment(neuron, links: pd.DataFrame, with_soma: set[int]) -> tuple[pd.Dat
     for sid, cells in sorted(partners.items()):
         best = "soma" if cells & with_soma else "no-soma" if cells else "none"
         per_synapse.append({"SynapseID": sid, "SynapseType": kinds.get(sid, ""),
+                            "LabelDetails": details.get(sid, ""),
                             "Side": side_of(kinds.get(sid, "")), "Attachment": best,
                             "PartnerIDs": "; ".join(str(c) for c in sorted(cells))})
-    synapses = pd.DataFrame(per_synapse, columns=["SynapseID", "SynapseType", "Side", "Attachment", "PartnerIDs"])
+    synapses = pd.DataFrame(per_synapse, columns=["SynapseID", "SynapseType", "LabelDetails", "Side",
+                                                  "Attachment", "PartnerIDs"])
     rows = []
     for side in ("input", "output", "other", "glial", "all"):
         part = synapses if side == "all" else synapses[synapses["Side"] == side]
@@ -303,6 +307,7 @@ def check_synapses(neuron, links: pd.DataFrame | None, *, min_sections: int = 2,
         for sid, kind in zip(links["SynapseID"].astype(int), links["SynapseType"].astype(str), strict=False):
             kinds.setdefault(sid, kind)
     partners = _partners(links)
+    details = label_details_by_id(neuron)
     rows: list[dict] = []
     if marks.empty:
         return SynapseCheck(str(neuron.source), int(neuron.id), 0,
@@ -318,6 +323,7 @@ def check_synapses(neuron, links: pd.DataFrame | None, *, min_sections: int = 2,
             "Volume": str(neuron.source), "CellID": int(neuron.id), "Kind": kind, "Problem": problem,
             "SynapseID": int(sid), "LocationID": int(at["ID"]), "SynapseType": kind_name,
             "SynapseName": synapse_name(kind_name) if kind_name else "",
+            "LabelDetails": details.get(int(sid), ""),
             "PartnerIDs": "; ".join(str(c) for c in sorted(partners.get(sid, ()))),
             "Value": value, "Section": int(at["Z"]), "X_um": float(at["Xum"]), "Y_um": float(at["Yum"]),
             "Z_um": float(at["Zum"]),

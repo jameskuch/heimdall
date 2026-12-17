@@ -168,10 +168,13 @@ _INFO: dict[str, VolumeInfo] = {
         aliases=("cped", "c", "neitzcped"),
         vikingxml_url="http://v2223.host.s.uw.edu/Neitz/CPED/cped.xml",
     ),
-    # The four Marc lab rabbit volumes, served from the same host as the
+    # The four Marc lab volumes, served from the same host as the
     # Neitz volumes (the Utah connectomes servers no longer resolve).  The
     # cached scales are the live OData ``Scale`` values (2026-08-31); MATLAB's
     # offline fallback of (2.18, 2.18, 90) had the wrong section thickness.
+    # RC1, RPC1 and RPC2 are rabbit; RC2 is mouse (confirmed by the Jones lab,
+    # 2026-12-17; MATLAB's getAnimal called it monkey, this port called it
+    # rabbit until then).
     "RC1": VolumeInfo(
         name="RC1",
         display_name="RC1",
@@ -193,7 +196,7 @@ _INFO: dict[str, VolumeInfo] = {
         # written (128 and 117 structures on 2026-09-11); cached in data/.
         has_boundary=True,
         abbrev=None,
-        animal="rabbit",
+        animal="mouse",
         lab="Marc",
         cached_scale=(2.176, 2.176, 70.0),
         aliases=("rc2", "marcrc2"),

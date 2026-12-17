@@ -21,7 +21,7 @@ from sbfsem.core.volumes import Volumes, validate_source
         ("Temporal Monkey", "NeitzTemporalMonkey"),
         ("Nasal Monkey", "NeitzNasalMonkey"),
         ("Cped", "NeitzCped"),
-        # The Marc lab rabbit volumes, with their MATLAB validateSource aliases.
+        # The Marc lab volumes, with their MATLAB validateSource aliases.
         ("RC1", "RC1"),
         ("rc1", "RC1"),
         ("marcrc1", "RC1"),
@@ -38,13 +38,14 @@ def test_validate_source(alias, expected):
     assert validate_source(alias) == expected
 
 
-def test_marc_rabbit_volumes():
+def test_marc_volumes():
     """The four Marc lab volumes are served from the same host as the Neitz
     volumes; their cached scales are the live OData Scale values, not MATLAB's
-    (2.18, 2.18, 90) fallback whose section thickness was wrong."""
+    (2.18, 2.18, 90) fallback whose section thickness was wrong.  RC2 is a
+    mouse volume (the Jones lab, 2026-12-17), the other three rabbit."""
     for name in ("RC1", "RC2", "RPC1", "RPC2"):
         volume = Volumes.from_str(name)
-        assert volume.animal == "rabbit"
+        assert volume.animal == ("mouse" if name == "RC2" else "rabbit")
         assert volume.cached_scale == (2.176, 2.176, 70.0)
         assert volume.is_odata
         assert volume.service_root == f"https://websvc.codepharm.net/{name}/OData/"

@@ -29,7 +29,7 @@ import pandas as pd
 
 from ..core.structure import Neuron
 from ..core.transforms import Transforms
-from ..core.types import UNTAGGED_POLICIES, StructureTypes
+from ..core.types import UNTAGGED_POLICIES, StructureTypes, label_details
 from ..core.volumes import Volumes
 
 __all__ = ["SCHEMA_VERSION", "neuron_to_dict", "write_neuron_json", "read_neuron_json"]
@@ -224,6 +224,8 @@ def _restore_synapse_kinds(neuron: Neuron, written: pd.DataFrame) -> None:
                              strict=True))
             synapses[column] = [by_id.get(int(i), old)
                                 for i, old in zip(ids, synapses[column], strict=True)]
+    if "TagStatus" in synapses.columns:
+        synapses["LabelDetails"] = [label_details(s) for s in synapses["TagStatus"]]
     neuron.synapses = synapses
 
 

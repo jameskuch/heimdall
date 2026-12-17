@@ -70,6 +70,10 @@ def test_contacts_a_dyad_twice_an_unlinked_synapse_once():
     out = C.contacts(LINKS, side="output", volume="NeitzInferiorMonkey", cell_id=100)
     assert list(out.columns) == C.CONTACT_COLUMNS
     assert list(out["SynapseID"]) == [501, 501, 502, 503]
+    # A link table without LabelDetails leaves it blank; one with it carries it through.
+    assert set(out["LabelDetails"]) == {""}
+    tagged = LINKS.assign(LabelDetails="inferred from pre")
+    assert set(C.contacts(tagged, side="output")["LabelDetails"]) == {"inferred from pre"}
     assert list(out["PartnersOfSynapse"]) == [2, 2, 1, 0]
     assert list(out["PartnerClass"]) == ["GC", "AC", C.NO_LABEL, C.NO_PARTNER]
     # Labels are kept with their spacing collapsed.

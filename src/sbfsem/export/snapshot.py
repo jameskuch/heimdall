@@ -39,7 +39,8 @@ FILES = {
                        "account names are people's, and the archive is made to be public.",
     "annotation_links.csv": "The links between annotations (ID: whose link; A, B: Location IDs).",
     "synapses.csv": "The cell's child structures (synapses, gap junctions, ...): ID, TypeID, tags, "
-                    "and the type as read here (LocalName).",
+                    "the type as read here (LocalName), and how it was reached (LabelDetails: "
+                    "labelled, inferred from pre, inferred from post or unlabelled).",
     "partners.csv": "Each synapse and the cell it is linked to (NeuronID), from Viking's "
                     "StructureLinks when the snapshot was made; a synapse linked to nothing has a "
                     "row with no NeuronID.",

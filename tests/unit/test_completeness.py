@@ -86,6 +86,7 @@ def test_each_synapse_counts_once_as_its_best_attached_partner():
 # -- the synapse check (D2) --------------------------------------------------------------
 def test_the_synapse_check_lists_each_problem_once_per_synapse():
     check = C.check_synapses(_neuron(), LINKED)
+    assert "LabelDetails" in check.rows.columns and (check.rows["LabelDetails"] != "").all()
     # Every synapse here is drawn in one section, and 503 has no partner.
     assert check.counts() == {"one-section": 4, "far": 0, "duplicate": 0, "unlinked": 1}
     assert check.flagged() == 4 and check.synapses == 4
@@ -152,6 +153,8 @@ def test_each_synapse_gets_its_section_and_place_along_it():
     tree = B.arbor(neuron)
     raw = H.synapse_sections(neuron, tree, links=LINKED)
     assert list(raw.columns) == H.SYNAPSE_COLUMNS
+    assert set(raw["LabelDetails"]) <= {"labelled", "inferred from pre", "unlabelled"}
+    assert (raw["LabelDetails"] != "").all()
     table = raw.set_index("SynapseID")
     names = H.section_names(tree)
     plus_x = names[int(tree.segments.loc[tree.segments["EndLocationID"] == 11, "SegmentID"].iloc[0])]

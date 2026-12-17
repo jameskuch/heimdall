@@ -30,19 +30,20 @@ import logging
 
 import pandas as pd
 
-from ..core.types import GLIAL_TYPE_IDS, StructureTypes
+from ..core.types import GLIAL_TYPE_IDS, StructureTypes, label_details
 
 log = logging.getLogger(__name__)
 
 __all__ = ["linked_neurons", "all_linked_neurons", "count_linked_neurons",
            "GLIAL", "glial_rows", "LINK_COLUMNS", "REPORT_COLUMNS", "LINK_ORDERS", "attach_synapse_xyz", "attach_tags",
+           "label_details_by_id",
            "sort_links", "link_report", "links_to_csv", "links_to_xlsx"]
 
 #: ``PartnerSynapseID`` is the structure at the other end of the StructureLink
 #: (the partner cell's side of the same synapse), so a synapse seen from both
 #: of its cells is one link, not two (:func:`sbfsem.network.graph.network_from_links`).
 LINK_COLUMNS = ["NeuronID", "SynapseID", "SynapseType", "NeuronLabel", "Direction",
-                "PartnerSynapseID"]
+                "PartnerSynapseID", "LabelDetails"]
 
 #: ``Direction`` of a glial contact (2.163.0): a link with a Glial Adjacency at
 #: either end (:attr:`StructureTypes.is_glial`). A glial cell's own Glial
@@ -106,6 +107,7 @@ def linked_neurons(
         return pd.DataFrame(columns=LINK_COLUMNS)
 
     wanted = {int(i) for i in synapse_ids}
+    details = label_details_by_id(neuron)
     rows: list[dict] = []
     seen_synapses: set[int] = set()
     if structure_links is None:
@@ -134,6 +136,7 @@ def linked_neurons(
                     "NeuronLabel": "",
                     "Direction": GLIAL if glial else ("pre" if is_pre else "post"),
                     "PartnerSynapseID": int(other_id) if other_id is not None else None,
+                    "LabelDetails": details.get(int(own_id), ""),
                 }
             )
 
@@ -147,6 +150,7 @@ def linked_neurons(
                     "NeuronLabel": "",
                     "Direction": GLIAL if kind.is_glial else ("pre" if kind.is_pre else "post"),
                     "PartnerSynapseID": None,
+                    "LabelDetails": details.get(int(sid), ""),
                 }
             )
 
@@ -239,9 +243,13 @@ REPORT_COLUMNS = [
     # position still finds them: whether Viking's tags say what the synapse
     # is, and where to go in Viking to make them say it.
     "Tags", "TagStatus", "SuggestedTag", "LocationID",
+    # Appended (2026-12-17): how the synapse's kind was reached, ``labelled``,
+    # ``inferred from pre`` or ``unlabelled`` (:data:`~sbfsem.core.types.LABEL_DETAILS`).
+    "LabelDetails",
 ]
 
-_TEXT_COLUMNS = ("SynapseType", "NeuronLabel", "Direction", "Tags", "TagStatus", "SuggestedTag")
+_TEXT_COLUMNS = ("SynapseType", "NeuronLabel", "Direction", "Tags", "TagStatus", "SuggestedTag",
+                 "LabelDetails")
 
 LINK_ORDERS = {
     "neuron": ["NeuronID", "SynapseType", "SynapseID"],
@@ -280,27 +288,46 @@ def attach_synapse_xyz(neuron, links: pd.DataFrame) -> pd.DataFrame:
     return table
 
 
+def label_details_by_id(neuron) -> dict[int, str]:
+    """Synapse ID -> how its kind was reached (``LabelDetails``), from the
+    neuron's synapse table; empty when it has none."""
+    synapses = getattr(neuron, "synapses", None)
+    if synapses is None or synapses.empty or "ID" not in synapses.columns:
+        return {}
+    if "LabelDetails" in synapses.columns:
+        values = synapses["LabelDetails"].fillna("").astype(str)
+    elif "TagStatus" in synapses.columns:
+        values = synapses["TagStatus"].fillna("").astype(str).map(label_details)
+    else:
+        return {}
+    return dict(zip(synapses["ID"].astype(int), values, strict=True))
+
+
 def attach_tags(neuron, links: pd.DataFrame) -> pd.DataFrame:
     """Add each synapse's Viking tags and whether they say what it is.
 
     ``TagStatus`` is ``tagged``, ``inferred``, ``untagged`` or ``assumed``
     for a postsynapse and blank for a type Viking's type alone decides;
-    ``SuggestedTag`` is the tag an inferred one is missing.
+    ``SuggestedTag`` is the tag an inferred one is missing; ``LabelDetails``
+    says how the kind was reached in the words of
+    :data:`~sbfsem.core.types.LABEL_DETAILS`.
     """
     table = links.copy()
     synapses = getattr(neuron, "synapses", None)
-    columns = ("Tags", "TagStatus", "SuggestedTag")
+    columns = ("Tags", "TagStatus", "SuggestedTag", "LabelDetails")
     if synapses is None or synapses.empty or table.empty:
         for column in columns:
             table[column] = ""
         return table
     by_id = synapses.drop_duplicates("ID").set_index("ID")
     ids = table["SynapseID"].astype(int)
-    for column in columns:
+    for column in columns[:-1]:
         if column in by_id.columns:
             table[column] = ids.map(by_id[column]).fillna("").astype(str).to_numpy()
         else:
             table[column] = ""
+    details = label_details_by_id(neuron)
+    table["LabelDetails"] = [details.get(int(i), "") for i in ids]
     return table
 
 

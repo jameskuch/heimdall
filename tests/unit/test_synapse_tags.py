@@ -12,7 +12,13 @@ import pandas as pd
 import pytest
 
 from sbfsem.core.structure import Neuron
-from sbfsem.core.types import StructureTypes, postsynapse_kind, tag_set
+from sbfsem.core.types import (
+    LABEL_DETAILS,
+    StructureTypes,
+    label_details,
+    postsynapse_kind,
+    tag_set,
+)
 from sbfsem.io.loader import NeuronLoader
 from sbfsem.network.links import link_report
 
@@ -171,6 +177,60 @@ def test_link_report_carries_tags_status_and_a_location():
     assert table.loc[203, "Tags"] == "AC"
     assert table.loc[203, "TagStatus"] == "untagged"
     assert int(table.loc[201, "LocationID"]) == 3
+
+
+def _details(neuron):
+    return dict(zip(neuron.synapses["ID"].astype(int), neuron.synapses["LabelDetails"], strict=True))
+
+
+def test_label_details_names_how_each_kind_was_reached():
+    # James Kuchenbecker, 2026-12-17: labelled, inferred from pre, inferred from post, unlabelled.
+    assert LABEL_DETAILS == ("labelled", "inferred from post", "inferred from pre", "unlabelled")
+    assert label_details("tagged") == "labelled"
+    assert label_details("") == "labelled"            # Viking's type alone says
+    assert label_details("inferred") == "inferred from pre"
+    assert label_details("untagged") == "unlabelled"
+    assert label_details("assumed") == "unlabelled"   # MATLAB's ConvPost is a guess
+    assert label_details(None) == ""
+    with pytest.raises(ValueError):
+        label_details("guessed")
+
+
+@pytest.mark.parametrize("policy, partners, expected", [
+    ("assume", {}, {200: "labelled", 201: "unlabelled", 202: "unlabelled", 203: "unlabelled",
+                    204: "labelled"}),
+    ("separate", {201: (73,)}, {200: "labelled", 201: "unlabelled", 202: "unlabelled",
+                                203: "unlabelled", 204: "labelled"}),
+    ("infer", {201: (73,), 202: (34, 73), 203: (189,)},
+     {200: "labelled", 201: "inferred from pre", 202: "unlabelled", 203: "inferred from pre",
+      204: "labelled"}),
+])
+def test_every_synapse_carries_its_label_details(policy, partners, expected):
+    neuron = _neuron(policy, partners)
+    assert _details(neuron) == expected
+    if policy == "assume":
+        # The library keeps MATLAB's kind and says the label was not Viking's.
+        assert neuron.synapses.set_index("ID").loc[201, "LocalName"] is S.ConvPost
+    assert "LabelDetails" in neuron.untagged_postsynapses().columns
+
+
+def test_link_tables_carry_label_details():
+    from sbfsem.network.links import LINK_COLUMNS, linked_neurons
+
+    neuron = _neuron("infer", {201: (73,)})
+    links = pd.DataFrame({
+        "NeuronID": [555.0, float("nan"), 777.0], "SynapseID": [201, 203, 204],
+        "SynapseType": ["RibbonPost", "UntaggedPost", "RibbonPre"], "NeuronLabel": ["CBb", "", "x"],
+        "Direction": ["post", "post", "pre"],
+    })
+    table = link_report(neuron, links).set_index("SynapseID")
+    assert table["LabelDetails"].to_dict() == {201: "inferred from pre", 203: "unlabelled",
+                                               204: "labelled"}
+    assert LINK_COLUMNS[-1] == "LabelDetails"
+    client = _Client([{"SourceID": 900, "TargetID": 201, "Source": {"TypeID": 73},
+                       "Target": {"TypeID": 35}}])
+    one = linked_neurons(neuron, "RibbonPost", client)
+    assert one.set_index("SynapseID").loc[201, "LabelDetails"] == "inferred from pre"
 
 
 def test_ie_ratio_counts_inferred_and_leaves_untagged_out():

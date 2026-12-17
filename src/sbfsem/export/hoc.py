@@ -25,10 +25,12 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ..network.links import label_details_by_id
+
 __all__ = ["SYNAPSE_COLUMNS", "hoc_text", "section_names", "synapse_sections"]
 
 SYNAPSE_COLUMNS = ["Volume", "CellID", "SynapseID", "LocationID", "SynapseType", "SynapseName",
-                   "PartnerIDs", "Section", "X", "Region", "PathDistance_um", "NeuronPath_um",
+                   "LabelDetails", "PartnerIDs", "Section", "X", "Region", "PathDistance_um", "NeuronPath_um",
                    "X_um", "Y_um", "Z_um"]
 
 
@@ -161,6 +163,7 @@ def synapse_sections(neuron, tree, *, links: pd.DataFrame | None = None,
     if syn is not None and len(syn):
         column = syn["LocalName"] if "LocalName" in syn else syn["TypeID"]
         kinds = {int(i): str(getattr(k, "value", k)) for i, k in zip(syn["ID"], column, strict=True)}
+    details = label_details_by_id(neuron)
     partners: dict[int, list[int]] = {}
     if links is not None and not links.empty:
         for sid, pid in zip(links["SynapseID"], links["NeuronID"], strict=True):
@@ -199,6 +202,7 @@ def synapse_sections(neuron, tree, *, links: pd.DataFrame | None = None,
             "Volume": str(neuron.source), "CellID": int(neuron.id), "SynapseID": sid,
             "LocationID": int(row.LocationID), "SynapseType": kind,
             "SynapseName": synapse_name(kind) if kind else "",
+            "LabelDetails": details.get(sid, ""),
             "PartnerIDs": "; ".join(str(p) for p in sorted(set(partners.get(sid, [])))),
             "Section": section, "X": x,
             "Region": "" if not section else section.split("[")[0].replace("dend", "dendrite"),

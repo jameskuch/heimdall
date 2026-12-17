@@ -370,7 +370,7 @@ def test_report_files_round_trip(tmp_path):
     lines = csv.splitlines()
     # The MATLAB columns first and in their order; the tag columns appended.
     assert lines[0] == ("NeuronID,SynapseID,SynapseType,NeuronLabel,SynapseX_um,SynapseY_um,"
-                        "SynapseZ_um,Direction,Tags,TagStatus,SuggestedTag,LocationID")
+                        "SynapseZ_um,Direction,Tags,TagStatus,SuggestedTag,LocationID,LabelDetails")
     assert lines[1].startswith("555,200,RibbonPre,ON parasol,")
     assert any(line.startswith(",200,RibbonPre,,") for line in lines)  # unlinked: blank, not nan
     back = pd.read_csv(io.StringIO(csv))

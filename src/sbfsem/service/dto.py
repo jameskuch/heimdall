@@ -392,6 +392,8 @@ class SynapsePointDTO(BaseModel):
     location_id: int
     xyz_um: list[float]
     z_section: int
+    #: How its type was reached (``LinkRowDTO.label_details``).
+    label_details: str = ""
 
 
 class EdgeDTO(BaseModel):
@@ -1779,6 +1781,9 @@ class LinkRowDTO(BaseModel):
     tag_status: str = ""
     #: For an inferred postsynapse, the tag that would say so in Viking.
     suggested_tag: str = ""
+    #: How the synapse's kind was reached: ``labelled``, ``inferred from pre``,
+    #: ``inferred from post`` or ``unlabelled`` (``sbfsem.core.types.LABEL_DETAILS``).
+    label_details: str = ""
     #: A Location ID of the synapse, for Viking's Goto Location ID.
     location_id: int | None = None
     #: How far Viking's section correction moved that annotation in X and Y,
@@ -2165,6 +2170,8 @@ class SynapseDistanceRowDTO(BaseModel):
     synapse_name: str
     direction: str = ""
     tag_status: str = ""
+    #: How the synapse's kind was reached (``LinkRowDTO.label_details``).
+    label_details: str = ""
     partner_id: int | None = None
     partner_label: str = ""
     partner_class: str = ""

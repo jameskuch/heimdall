@@ -37,6 +37,8 @@ __all__ = [
     "PARTNER_POST_KIND",
     "SUGGESTED_TAGS",
     "GLIAL_TYPE_IDS",
+    "LABEL_DETAILS",
+    "label_details",
 ]
 
 
@@ -556,3 +558,41 @@ SUGGESTED_TAGS: dict[StructureTypes, str] = {
     StructureTypes.ConvPost: "Conventional",
     StructureTypes.BipConvPost: "Bipolar;Conventional;Glutamate",
 }
+
+#: How a synapse's kind was reached, the ``LabelDetails`` column of every table
+#: that lists synapses (James Kuchenbecker, 2026-12-17):
+#:
+#: * ``labelled``: Viking says what it is, by its structure type or, for a
+#:   postsynapse, by tags that name a kind;
+#: * ``inferred from pre``: a postsynapse whose tags do not say, typed from the
+#:   presynaptic structure every one of its links agrees on
+#:   (``untagged_psd="infer"``);
+#: * ``inferred from post``: a structure typed from its postsynaptic partner.
+#:   Nothing infers in that direction yet (a presynaptic structure's Viking type
+#:   always names its kind); the value is reserved so the column's vocabulary is
+#:   whole;
+#: * ``unlabelled``: neither tags nor an agreeing link say.  The library's
+#:   default ``untagged_psd="assume"`` reports such a postsynapse as ``ConvPost``,
+#:   MATLAB's assumption, and still ``unlabelled``: the kind is a guess.
+LABEL_DETAILS = ("labelled", "inferred from post", "inferred from pre", "unlabelled")
+
+_LABEL_DETAILS_OF_STATUS = {
+    "": "labelled",
+    "tagged": "labelled",
+    "inferred": "inferred from pre",
+    "untagged": "unlabelled",
+    "assumed": "unlabelled",
+}
+
+
+def label_details(tag_status: str | None) -> str:
+    """The ``LabelDetails`` value (:data:`LABEL_DETAILS`) of a synapse's ``TagStatus``.
+
+    A blank status, a type Viking's structure type alone decides, is
+    ``labelled``.  ``None`` (no such synapse in the table) gives ``""``."""
+    if tag_status is None:
+        return ""
+    try:
+        return _LABEL_DETAILS_OF_STATUS[str(tag_status)]
+    except KeyError:
+        raise ValueError(f"unknown TagStatus {tag_status!r}") from None

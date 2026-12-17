@@ -1255,6 +1255,24 @@ def completeness(c: Chrome, r: Report, ctx):
     rows = js(c, f"{check}.querySelectorAll('.synapse-check-results tbody tr').length")
     r.check('the synapse check runs at once with the default thresholds and lists what it finds',
             ran and rows > 0 and 'to look at again' in js(c, status), [js(c, status), rows])
+    # How each synapse's type was reached (2.189.0, James's four words of 2026-12-17).
+    words = js(c, f"""(() => {{ const t = {check}.querySelector('.synapse-check-results table');
+        const heads = [...t.querySelectorAll('thead th')].map((h) => h.textContent.trim());
+        const k = heads.indexOf('Label details');
+        return {{ k, cells: [...t.querySelectorAll('tbody tr')].map((tr) => tr.children[k]?.textContent) }}; }})()""")
+    allowed = {'labelled', 'inferred from pre', 'inferred from post', 'unlabelled'}
+    r.check('the synapse check has a Label details column, each row one of the four words',
+            words['k'] >= 0 and words['cells'] and set(words['cells']) <= allowed, words)
+    links_card = "document.querySelector('#analysis-cards > .card[data-card=\"an-links\"]')"
+    js(c, "document.querySelector('#analyses-index button[data-card=\"an-links\"]').click()")
+    shown = c.wait_for(f"!!{links_card}?.querySelector('table.report tbody tr')", 90)
+    linked = js(c, f"""(() => {{ const t = {links_card}.querySelector('table.report');
+        const heads = [...t.querySelectorAll('thead th')].map((h) => h.textContent.replace(/[▲▼↑↓]/g, '').trim());
+        const k = heads.indexOf('Label details');
+        return {{ k, cells: [...new Set([...t.querySelectorAll('tbody tr')].map((tr) => tr.children[k]?.textContent))] }}; }})()""")
+    r.check('the Linked neurons card has a Label details column beside Tagged?, each row one of the four words',
+            shown and linked['k'] >= 0 and set(linked['cells']) <= allowed, linked)
+    js(c, "document.querySelector('#analyses-index button[data-card=\"an-synapsecheck\"]').click()")
     js(c, f"""(() => {{ const i = {check}.querySelector('.synapse-check-tools input'); i.value = '1';
         i.dispatchEvent(new Event('input')); {check}.querySelector('.synapse-check-tools button').click(); }})()""")
     c.wait_for(f"!/in too few sections/.test({status}) && /synapses; /.test({status})", 60)

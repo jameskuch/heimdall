@@ -47,6 +47,7 @@ from .types import (
     UNTAGGED_POLICIES,
     StructureTypes,
     VikingStructureTypes,
+    label_details,
     postsynapse_kind,
 )
 from .volumes import Volumes
@@ -494,6 +495,9 @@ class Neuron(Structure):
         self.synapses["TagStatus"] = status
         #: For an inferred postsynapse, the tag that would say so in Viking.
         self.synapses["SuggestedTag"] = suggested
+        #: How the kind was reached: ``labelled``, ``inferred from pre`` or
+        #: ``unlabelled`` (:data:`~sbfsem.core.types.LABEL_DETAILS`).
+        self.synapses["LabelDetails"] = [label_details(s) for s in status]
         # Lenient on purpose: the server-side type ontology grows (the Marc
         # volumes reached TypeID 270 while the enum stopped at 256), and one
         # unmodelled child type must not make a whole cell unloadable.
@@ -532,9 +536,10 @@ class Neuron(Structure):
         """The postsynapses whose Viking tags do not say what they are.
 
         One row per structure -- ``ID``, ``Tags``, ``TagStatus``,
-        ``LocalName``, ``SuggestedTag`` -- the list to put right in Viking.
+        ``LocalName``, ``SuggestedTag``, ``LabelDetails`` -- the list to put
+        right in Viking.
         """
-        cols = ["ID", "Tags", "TagStatus", "LocalName", "SuggestedTag"]
+        cols = ["ID", "Tags", "TagStatus", "LocalName", "SuggestedTag", "LabelDetails"]
         if self.synapses.empty or "TagStatus" not in self.synapses.columns:
             return pd.DataFrame(columns=cols)
         mask = self.synapses["TagStatus"].isin(("inferred", "untagged", "assumed"))

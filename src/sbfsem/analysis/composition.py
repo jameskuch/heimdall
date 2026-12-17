@@ -138,7 +138,7 @@ UNIDENTIFIED = (UNCLASSIFIED, NO_LABEL, NO_GROUP, OUTSIDE_IPL, NO_DEPTH, NO_PART
 #: One row per synapse and partner on a side.
 CONTACT_COLUMNS = [
     "Volume", "CellID", "Side", "SynapseID", "LocationID", "SynapseType", "SynapseName",
-    "PartnerID", "PartnerLabel", "PartnerClass", "PartnersOfSynapse",
+    "LabelDetails", "PartnerID", "PartnerLabel", "PartnerClass", "PartnersOfSynapse",
     "IPLDepth_pct", "Stratum",
 ]
 
@@ -250,6 +250,12 @@ def add_ipl_depth(table: pd.DataFrame, boundaries, method: str = "column", *,
 
 
 # -- the contacts ----------------------------------------------------------------
+def _label_details_of(row) -> str:
+    """A link row's ``LabelDetails``, blank when the table has none."""
+    value = getattr(row, "LabelDetails", "")
+    return "" if value is None or (not isinstance(value, str) and pd.isna(value)) else str(value)
+
+
 def contacts(links: pd.DataFrame, *, side: str = "input", label_map=None, groups=None,
              volume: str = "", cell_id: int | None = None) -> pd.DataFrame:
     """One row per synapse and partner on ``side`` (:data:`CONTACT_COLUMNS`).
@@ -283,6 +289,7 @@ def contacts(links: pd.DataFrame, *, side: str = "input", label_map=None, groups
                 "SynapseID": int(row.SynapseID),
                 "LocationID": pd.NA if location is None or pd.isna(location) else int(location),
                 "SynapseType": kind, "SynapseName": synapse_name(kind),
+                "LabelDetails": _label_details_of(row),
                 "PartnerID": pd.NA if pid is None else pid,
                 "PartnerLabel": label,
                 "PartnerClass": NO_PARTNER if pid is None else classify_partner(label, mapping),

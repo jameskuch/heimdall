@@ -467,6 +467,27 @@ cache on 2026-09-22:
   inferred) and 649 untagged. The rule was proposed by Rebecca Pfeiffer and
   agreed with Crystal Sigulinsky and the user (2026-09-22); nothing is
   written back to Viking.
+- **Label details** (2.189.0, James Kuchenbecker's decision of 2026-12-17:
+  the rule stands, but every result must say how each label was reached).
+  Every table that lists synapses carries `LabelDetails` (an API reply
+  `label_details`, a card's *Label details* column), one of four values,
+  `sbfsem.core.types.LABEL_DETAILS`:
+  - `labelled`: Viking says what it is, by its structure type or, for a
+    postsynapse, by tags that name a kind (`TagStatus` `tagged` or blank);
+  - `inferred from pre`: an untagged postsynapse typed from its linked
+    presynaptic structure (`inferred`);
+  - `inferred from post`: reserved. Nothing infers a kind from a
+    postsynaptic partner, because a presynaptic structure's Viking type always
+    names its kind; the value is accepted so the vocabulary is whole;
+  - `unlabelled`: neither tags nor an agreeing link say (`untagged`, and
+    `assumed`). Under the library's MATLAB default (`assume`) such a postsynapse
+    is still `ConvPost`, MATLAB's guess, and its label details say
+    `unlabelled`: the kind is reported, the guess is not dressed as a label.
+
+  The columns are added only: kinds, counts and defaults are unchanged. In the
+  MATLAB-shaped tables (the link table and the linked-neurons report) the column
+  is appended after the existing ones, so a script reading MATLAB's columns by
+  position still finds them.
 
 ### 3.14 `vikingBasis` measured its scale after translating (F229)
 
@@ -1010,12 +1031,21 @@ MATLAB accepted `RC1`, `RC2`, `RPC1` and `RPC2` in `validateSource` but could
 not actually serve them: `getServiceRoot` raised for all four (only the retired
 `websvc1.connectomes.utah.edu` host, left commented out in `getServerName.m`,
 ever knew them), `getVolumeAbbrev` raised for all but RC1, `getAnimal` called
-three of the four rabbit volumes "monkey" (its `otherwise` branch), and
+three of the four "monkey" (its `otherwise` branch), and
 `loadCachedVolumeScale` fell through to `[2.18 2.18 90]` for them. Here they
 are served from the same `websvc.codepharm.net` host as the Neitz volumes
-(verified live, 2026-08-31), all four are `animal="rabbit"`, and the offline
+(verified live, 2026-08-31), RC1, RPC1 and RPC2 are `animal="rabbit"` and RC2
+is `animal="mouse"`, and the offline
 fallback scale is the live OData `Scale` value, (2.176, 2.176, 70.0) — the
 MATLAB fallback's 90 nm section thickness was wrong.
+
+RC2's species (2026-12-17). MATLAB's `getAnimal` called RC2 "monkey" and this
+port called it "rabbit" until 2.189.0; the Jones lab confirmed it is mouse
+(Sigulinsky, Pfeiffer & Jones 2024, Table 1, says so too). `animal` is read by
+nothing that branches on it: it is the SWC header's `# CREATURE` line (MATLAB's
+`SWC.m` wrote `getAnimal` there too), the Settings tab's Volumes card and the
+volume parameters API. So an RC2 SWC now says `# CREATURE mouse`, where MATLAB
+wrote `monkey`; no geometry, analysis or default changes.
 
 ### 6.7 Closed-curve outlines are in the registered volume frame
 

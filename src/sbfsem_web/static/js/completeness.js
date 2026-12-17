@@ -277,9 +277,12 @@ export async function fillSynapseCheckCard(card, record, {
     const holder = el('div', 'report-scroll');
     holder.append(tableOf([
       ['Problem', false, ''], ['Synapse', false, 'Its Structure ID'], ['Location', false, 'Its annotation: select it'],
-      ['Type', false, ''], ['Partner', false, ''], ['Detail', false, ''], ['Section', true, ''],
+      ['Type', false, ''], ['Label details', false, 'How its type was reached: labelled in Viking, '
+        + 'inferred from pre (from the presynaptic structure its links agree on), or unlabelled'],
+      ['Partner', false, ''], ['Detail', false, ''], ['Section', true, ''],
     ], rows.slice(0, 1000).map((r) => [names[r.Kind] ?? r.Kind, String(r.SynapseID),
-      locationButton(r, select), r.SynapseName || r.SynapseType, r.PartnerIDs || '—', r.Problem,
+      locationButton(r, select), r.SynapseName || r.SynapseType, r.LabelDetails || '—',
+      r.PartnerIDs || '—', r.Problem,
       String(r.Section)])));
     results.append(holder);
     if (rows.length > 1000) results.append(el('p', 'muted', `The first 1000 of ${rows.length}; every row is in the .csv.`));

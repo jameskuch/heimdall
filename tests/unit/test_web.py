@@ -1488,7 +1488,7 @@ def test_linked_neurons_report(client, faked_viking):
     row = body["rows"][0]
     assert set(row) == {"neuron_id", "synapse_id", "synapse_type", "neuron_label",
                         "direction", "synapse_xyz_um", "tags", "tag_status",
-                        "suggested_tag", "location_id", "synapse_shift_um", "ipl_depth_pct"}
+                        "suggested_tag", "label_details", "location_id", "synapse_shift_um", "ipl_depth_pct"}
     assert row["synapse_shift_um"] is None  # no section correction on this cell
     # Inferior has IPL boundary markers: each synapse has a depth, by the method asked.
     assert body["has_depth"] is True and body["ipl_method"] == "column"
@@ -1517,7 +1517,7 @@ def test_linked_neurons_downloads(client, faked_viking):
     assert 'filename="c943-NeitzInferiorMonkey-linked-neurons.csv"' in csv.headers["content-disposition"]
     assert csv.text.splitlines()[0].startswith("NeuronID,SynapseID,SynapseType,NeuronLabel,")
     # The MATLAB columns keep their places; the depth comes last.
-    assert csv.text.splitlines()[0].endswith(",LocationID,IPLDepth_pct")
+    assert csv.text.splitlines()[0].endswith(",LocationID,LabelDetails,IPLDepth_pct")
 
     xlsx = client.get("/api/neurons/i/943/linked-neurons.xlsx?order=type")
     assert xlsx.status_code == 200

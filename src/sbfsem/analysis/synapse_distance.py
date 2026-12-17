@@ -73,7 +73,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 
-from ..core.types import StructureTypes
+from ..core.types import StructureTypes, label_details
 from ..network.links import GLIAL
 from .compare_stats import GroupComparison, about_lines, compare_groups
 
@@ -131,7 +131,7 @@ PLACEMENTS = ("annotation", "segment")
 TABLE_COLUMNS = [
     "Volume", "CellID", "CellLabel", "Reference", "ReferenceLocationID",
     "SynapseID", "LocationID", "SynapseType", "SynapseName", "Direction", "TagStatus",
-    "PartnerID", "PartnerLabel", "PartnerClass", "PartnersOfSynapse",
+    "LabelDetails", "PartnerID", "PartnerLabel", "PartnerClass", "PartnersOfSynapse",
     "PathDistance_um", "SmoothedPathDistance_um", "RadialDistance_um", "StraightDistance_um",
     "Downstream",
     "SkeletonLocationID", "OffsetFromSkeleton_um",
@@ -695,6 +695,7 @@ def synapse_distances(
             except ValueError:
                 default_dir = ""
             tag_status = str(info["TagStatus"]) if info is not None and "TagStatus" in info else ""
+            details = label_details(tag_status) if info is not None else ""
             delta = xyz[k] - ref_xyz
             common = {
                 "Volume": neuron.source, "CellID": int(neuron.id),
@@ -702,7 +703,7 @@ def synapse_distances(
                 "Reference": ref.name, "ReferenceLocationID": ref.location_id,
                 "SynapseID": sid, "LocationID": int(syn.LocationID),
                 "SynapseType": kind, "SynapseName": synapse_name(kind) if kind else "",
-                "TagStatus": tag_status,
+                "TagStatus": tag_status, "LabelDetails": details,
                 "PathDistance_um": _path_to(place, from_ref),
                 "SmoothedPathDistance_um": _path_to(place, from_ref_smooth, smooth),
                 "RadialDistance_um": float(math.hypot(delta[0], delta[1])),
