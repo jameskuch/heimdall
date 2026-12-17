@@ -13,7 +13,7 @@ import { DEFAULT_COLORMAP, depthColors, resolveColormap } from './colormaps.js';
 import {
   BEHIND_RADIUS, DASH_ON, dashCount, highlightLook, pulses, ringRadius, settleProgress, sideLiftUm, splitsAtSurface,
 } from './highlight.js';
-import { nudgedSkeleton } from './manualmoves.js';
+import { nudgedDiscs, nudgedSkeleton } from './manualmoves.js';
 import {
   CHOSEN_LEAST_PX, CHOSEN_SLACK_PX, chosenUnder, inSlice, sameAnnotation,
 } from './markers.js';
@@ -1440,9 +1440,50 @@ export class Renderer3D {
    * single color to change); opacity and depth behavior still apply.
    */
   setDiscs(key, nodes, options = {}) {
-    this.removeDiscs(key);
-    const object = this._ringMesh(key, nodes, options);
+    // Drawn again from the same annotations (a style change): the moves not yet in the
+    // surface stay drawn (nudgeDiscs).  New annotations (a load) start from where they are.
+    const prev = this.discs.get(key)?.userData;
+    const kept = prev?.nudge && prev.baseNodes === nodes ? prev.nudge : null;
+    this._drawDiscs(key, nodes, options, kept);
+  }
+
+  /**
+   * Draw a cell's rings where manual moves kept in move mode put them, before Done builds
+   * the surface again (2.180.0): `deltas`, `Map(id -> [dx, dy, dz])` um (manualmoves.js
+   * `pendingDeltas`), as `nudgeSkeleton` takes them; null or empty puts them back where the
+   * server drew them.  Drawn again only when what it draws changes; a triple click then
+   * picks each where it is drawn.
+   */
+  nudgeDiscs(key, deltas, thicknessUm) {
+    const data = this.discs.get(key)?.userData;
+    if (!data?.baseNodes) return;
+    const sig = deltas?.size ? JSON.stringify([...deltas].sort((a, b) => a[0] - b[0])) : '';
+    if ((data.nudge?.sig ?? '') === sig) return;
+    const visible = this.discs.get(key).visible;
+    // The same annotations drawn elsewhere: what is chosen on them stays chosen.
+    this._drawDiscs(key, data.baseNodes, data.baseOptions, sig ? { sig, deltas, thicknessUm } : null, { keepChosen: true });
+    const drawn = this.discs.get(key);
+    if (drawn) drawn.visible = visible;
+    // A chosen ring drawn from the old rings follows: it is drawn again from these.
+    for (const object of [...this.highlightGroup.children]) {
+      if (object.userData.key === key && object.userData.baked !== undefined) this._rehighlight(object);
+    }
+  }
+
+  /** The move the rings of `key` draw `locationId` ahead by (nudgeDiscs), or null. */
+  discNudge(key, locationId) {
+    return this.discs.get(key)?.userData.nudge?.deltas?.get(locationId) ?? null;
+  }
+
+  _drawDiscs(key, nodes, options, nudge, { keepChosen = false } = {}) {
+    this._dispose(this.discs, key, { keepChosen });
+    const moved = nudge ? nudgedDiscs(nodes, options.outlines, nudge.deltas, nudge.thicknessUm) : null;
+    const object = this._ringMesh(key, moved ? moved.nodes : nodes,
+      moved ? { ...options, outlines: moved.outlines } : options);
     if (!object) return;
+    object.userData.baseNodes = nodes;
+    object.userData.baseOptions = options;
+    object.userData.nudge = nudge;
     this._place(object, this._sourceOf(key));
     this.renderLayer.add(object);
     this.discs.set(key, object);
@@ -2429,9 +2470,20 @@ export class Renderer3D {
   /** A highlight at its cell's place, plus its slot's nudge. */
   _placeHighlight(object) {
     // The move is the slot's own annotation's, not the rest of its z-slice's; it is in the
-    // volume's frame, so a turned or scaled volume turns and scales it with it.
+    // volume's frame, so a turned or scaled volume turns and scales it with it.  Drawn from
+    // rings already carried by a move (`baked`, nudgeDiscs), only the rest of it is added.
     const nudge = object.userData.extra ? null : this._nudges.get(object.userData.slot);
-    this._place(object, this._sourceOf(object.userData.key), nudge || null);
+    const baked = object.userData.extra ? null : object.userData.baked;
+    const offset = nudge && baked ? nudge.map((v, i) => v - baked[i]) : nudge;
+    this._place(object, this._sourceOf(object.userData.key), offset && offset.some((v) => Math.abs(v) > 1e-9)
+      ? offset : null);
+  }
+
+  /** A chosen ring drawn again from its cell's rings as they are drawn now (nudgeDiscs). */
+  _rehighlight(object) {
+    const { item, slot, extra, tintKey } = object.userData;
+    if (extra) this._removeHighlight(object);
+    this._drawHighlight(item, slot, { extra, tintKey });
   }
 
   /**
@@ -3021,11 +3073,14 @@ export class Renderer3D {
     this._recomputeBounds();
   }
 
-  _dispose(map, key) {
+  _dispose(map, key, { keepChosen = false } = {}) {
     const object = map.get(key);
     if (!object) return;
-    // A highlight never outlives the layer it was drawn from.
-    if (this.selection?.key === key && this._layerOf(this.selection.kind) === map) {
+    // A highlight never outlives the layer it was drawn from -- unless the layer is drawn again
+    // at once from the same annotations (`keepChosen`: nudgeDiscs, which draws them again).
+    if (keepChosen) {
+      // nothing chosen is let go
+    } else if (this.selection?.key === key && this._layerOf(this.selection.kind) === map) {
       this.clearSelection();
     } else if (map === this.discs) {
       this._dropMarkersOf(key);
@@ -5322,9 +5377,10 @@ export class Renderer3D {
       object.userData.paths = paths;
       object.userData.umpp = umpp;
     }
-    // A manual move not yet applied draws the chosen ring where it is going.
-    const nudge = extra ? null : this._nudges.get(slot);
-    this._place(object, source, nudge || null);
+    // A manual move not yet applied draws the chosen ring where it is going, less what the
+    // rings it was drawn from already carry (nudgeDiscs).
+    if (item.kind === 'annotation') object.userData.baked = this.discNudge(item.key, item.locationId);
+    this._placeHighlight(object);
     object.visible = !this._hiddenCells.has(item.key);
     this.highlightGroup.add(object);
     if (object.userData.clipped) this._applyZHide(item.key);

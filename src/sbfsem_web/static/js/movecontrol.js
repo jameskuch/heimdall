@@ -5,6 +5,11 @@
 // and step), the moves drawn as arrows, the not-yet-applied move drawn ahead on the
 // chosen ring, applying the moves to the render, and the cell panel's list.
 //
+// Keep and Done (2.180.0, James: "'accept move' is different from 'exit manual move and
+// re-render'"): Enter keeps the set's moves and starts a fresh set, with no build; the
+// rings, skeleton and arrows show every move where it is.  Done (Shift+Enter, Esc at the
+// end, ✕) leaves move mode and builds the surface once with all of them.
+//
 // A move is kept on the cell (`record.manualMoves`) under the registration setting it
 // was made under, saved with the page's state and its saved sessions, and sent with
 // every load of the cell (api.js `setMovesProvider`); the server applies the set of
@@ -188,11 +193,14 @@ export class MoveController {
     await this.nodesFor(t.record).catch((error) => this.hooks.fail(error));
     this.update();
     this.hooks.status(`Moving annotation ${t.item.locationId}: ←/→ move along ${this._axisLabel()} · 1–7 axis `
-      + '· ⌘/Ctrl-click or b (a box) picks more · d drags · Enter applies · Esc done');
+      + '· ⌘/Ctrl-click or b (a box) picks more · d drags · Enter keeps · ⇧Enter or Esc: done, re-render');
     return true;
   }
 
-  /** Leave move mode; a move not yet in the render is applied on the way out. */
+  /**
+   * Leave move mode; the moves not yet in the surface are built into it on the way out, once
+   * (Done: re-render).
+   */
   async stop({ apply = true } = {}) {
     if (!this.active) return;
     this.renderer.cancelDrag?.();
@@ -209,9 +217,10 @@ export class MoveController {
    * The keyboard, while move mode is on (Renderer3D.onMoveKey): Left and Right move the
    * annotation along the axis (Shift ten steps, Alt a tenth), 1 to 7 choose the axis,
    * b arms a box over the view (again: lets go of it), d turns the drag on or off, Enter
-   * applies.  Esc lets go of the first of: an armed box, a drag under way (put back), the
-   * set (back to the chosen one alone); else it leaves.  `g` starts it with an annotation
-   * selected.  True when the key was this one's.
+   * keeps the set's moves and starts a fresh set (no build), Shift+Enter is Done: it leaves
+   * and builds the surface once.  Esc lets go of the first of: an armed box, a drag under
+   * way (put back), the set (back to the chosen one alone); else it is Done too.  `g`
+   * starts it with an annotation selected.  True when the key was this one's.
    */
   onKey(event) {
     if (event.metaKey || event.ctrlKey) return false;
@@ -240,7 +249,13 @@ export class MoveController {
       if (!event.repeat) this.toggleDrag();
       return true;
     }
-    if (event.key === 'Enter') { this.applyPending(); return true; }
+    if (event.key === 'Enter') {
+      if (!event.repeat) {
+        if (event.shiftKey) this.stop();
+        else this.keep();
+      }
+      return true;
+    }
     if (event.key === 'Escape') {
       if (this.renderer.boxArmed) this.renderer.disarmBox();
       else if (this._drag) this.renderer.cancelDrag?.();
@@ -481,7 +496,7 @@ export class MoveController {
     const n = d.ids.length;
     this.hooks.status(`Dragged ${n === 1 ? `annotation ${d.t.item.locationId}` : `${n} annotations`} `
       + `ΔX ${signedMove(d.moved[0])}  ΔY ${signedMove(d.moved[1])} µm · ΔZ ${signedMove(d.moved[2], 0)} · `
-      + 'Enter applies');
+      + 'Enter keeps · ⇧Enter: done, re-render');
   }
 
   /** A box let go: what it took, added or taken out. */
@@ -573,7 +588,29 @@ export class MoveController {
     this.update();
   }
 
-  /** Apply every cell's moves that are not in its render yet (Enter, Apply, leaving). */
+  /**
+   * Keep (Enter): the set's moves stay, as every step's already is (kept on the cell and saved
+   * with the page at once), and the set starts over, the chosen annotation alone, for the next
+   * one.  Nothing is built: the rings, the skeleton and the arrows show the moves where they
+   * are, and the surface waits for Done.
+   */
+  keep() {
+    const t = this.target();
+    if (!this.active || !t) return;
+    this.renderer.cancelDrag?.();
+    if (this.renderer.boxArmed) this.renderer.disarmBox?.();
+    const members = this.members(t).length;
+    this.picks = new Map();
+    this.scope = 'one';
+    this.range = null;
+    this.update();
+    const behind = this.pendingOf(t.record).length;
+    this.hooks.status(`Kept${members > 1 ? ` the ${members} annotations' moves` : ''}: `
+      + `${behind ? `c${t.record.id}'s surface is ${behind} move${behind === 1 ? '' : 's'} behind` : `c${t.record.id}'s surface is up to date`}`
+      + ' · choose the next annotation, or ⇧Enter / Esc: done, re-render');
+  }
+
+  /** Apply every cell's moves that are not in its render yet (Done, the cell panel's Apply, leaving). */
   async applyPending() {
     const records = [...this.state.neurons.values()].filter((r) => this.pendingOf(r).length);
     for (const record of records) await this.apply(record);
@@ -620,24 +657,27 @@ export class MoveController {
 
   // -- the list's actions ------------------------------------------------------------------
 
-  /** Delete `ids`' moves of `record` under its setting, and apply. */
-  async remove(record, ids) {
+  /**
+   * Delete `ids`' moves of `record` under its setting, and apply; in move mode the surface
+   * waits for Done, as a step's does.
+   */
+  async remove(record, ids, { apply = !this.active } = {}) {
     const tag = this.tagOf(record);
     if (!tag || !ids.length) return;
     record.manualMoves = deleteMoves(this.storeOf(record), tag, ids);
     this.hooks.persist();
     this.update();
-    await this.apply(record);
+    if (apply) await this.apply(record);
   }
 
-  /** Every move of `record` under its setting goes (the other settings' stay), and apply. */
-  async reset(record) {
+  /** Every move of `record` under its setting goes (the other settings' stay), and apply (as `remove`). */
+  async reset(record, { apply = !this.active } = {}) {
     const tag = this.tagOf(record);
     if (!tag) return;
     record.manualMoves = resetMoves(this.storeOf(record), tag);
     this.hooks.persist();
     this.update();
-    await this.apply(record);
+    if (apply) await this.apply(record);
   }
 
   // -- what is drawn -----------------------------------------------------------------------
@@ -708,14 +748,19 @@ export class MoveController {
     if (this.hooks.flattened?.(record)) {
       // Drawn in section coordinates, which a flattened cell does not have.
       this.renderer.nudgeSkeleton?.(record.key, null);
+      this.renderer.nudgeDiscs?.(record.key, null);
       this.renderer.removeMoveArrows?.(record.key);
       return;
     }
     const nodes = this.cachedNodes(record);
     const tag = this.tagOf(record);
     const store = this.storeOf(record);
-    this.renderer.nudgeSkeleton?.(record.key, nodes && tag
-      ? pendingDeltas(pendingMoves(store, tag, nodes), sectionUm(record)) : null);
+    const deltas = nodes && tag ? pendingDeltas(pendingMoves(store, tag, nodes), sectionUm(record)) : null;
+    // The skeleton and the rings where the moves put them, before the surface is built again.
+    this.renderer.nudgeSkeleton?.(record.key, deltas);
+    // Not while the cell's annotations are fetched again (Done's build): the rings stay where
+    // they are drawn until the moved copy's own replace them.
+    if (nodes) this.renderer.nudgeDiscs?.(record.key, deltas, sectionUm(record));
     const show = record.display?.showMoves !== false || this.active;
     if (!nodes || !tag || !show || !Object.keys(movesOf(store, tag)).length) {
       this.renderer.removeMoveArrows?.(record.key);
@@ -748,7 +793,7 @@ export class MoveController {
     this._title = el('span', 'mv-title');
     const close = el('button', 'mv-close', '✕');
     close.type = 'button';
-    close.title = 'Done moving (Esc): a move not yet in the render is applied';
+    close.title = 'Done: leave move mode and draw the surface again with every move kept (Esc)';
     close.addEventListener('click', () => { this.stop(); this._refocus(); });
     head.append(this._title, close);
 
@@ -853,10 +898,19 @@ export class MoveController {
     this._count = el('div', 'mv-count');
 
     const foot = el('div', 'mv-foot');
-    this._apply = el('button', 'mv-apply primary', 'Apply to render ⏎');
+    // Keep (Enter): many sets moved and kept, each drawn where it is; Done (⇧Enter, Esc):
+    // one build of the surface at the end.
+    this._keep = el('button', 'mv-keep', 'Keep moves ⏎');
+    this._keep.type = 'button';
+    this._keep.title = 'Keep these moves and start a new set (Enter). Nothing is built: the rings, skeleton and '
+      + 'arrows show the moves; the surface is drawn again once, at Done';
+    this._keep.addEventListener('click', () => { this.keep(); this._refocus(); });
+    this._apply = el('button', 'mv-apply primary', 'Done: re-render ⇧⏎');
     this._apply.type = 'button';
-    this._apply.title = 'Draw the cell again with its moves (Enter): the server moves its copy of the cell; Viking is not changed';
-    this._apply.addEventListener('click', () => { this.applyPending(); this._refocus(); });
+    this._apply.title = 'Leave move mode and draw the surface again with every move kept (Shift+Enter, or Esc): '
+      + 'the server moves its copy of the cell; Viking is not changed';
+    this._apply.addEventListener('click', () => { this.stop(); this._refocus(); });
+    this._behind = el('div', 'mv-behind');
     this._undo = el('button', 'mv-undo', 'Undo this move');
     this._undo.type = 'button';
     this._undo.title = 'Put this annotation back where the correction drew it';
@@ -866,8 +920,8 @@ export class MoveController {
       this._refocus();
     });
     this._kept = el('div', 'mv-kept');
-    foot.append(this._apply, this._undo);
-    host.append(head, this._where, this._moved, scope, picks, this._count, body, foot, this._kept);
+    foot.append(this._keep, this._apply, this._undo);
+    host.append(head, this._where, this._moved, scope, picks, this._count, body, foot, this._behind, this._kept);
     host.hidden = true;
   }
 
@@ -902,7 +956,7 @@ export class MoveController {
     }
     const pending = node && !sameMove(move, appliedMove(node));
     this._moved.textContent = `Moved ΔX ${signedMove(move.dx)}  ΔY ${signedMove(move.dy)} µm · ΔZ ${signedMove(move.dz, 0)}`
-      + ` section${Math.abs(move.dz) === 1 ? '' : 's'}${pending ? ' · not yet in the render' : ''}`;
+      + ` section${Math.abs(move.dz) === 1 ? '' : 's'}${pending ? ' · not yet in the surface' : ''}`;
     this._moved.classList.toggle('pending', !!pending);
     for (const [key, b] of this._axisButtons) b.classList.toggle('on', key === this.axis);
     for (const [key, b] of this._scopeButtons) b.classList.toggle('on', key === this.scope);
@@ -931,8 +985,13 @@ export class MoveController {
     this._note.textContent = `${this._axisLabel()}: ${axisNote(this.axis, this.step, {
       frame: this.renderer.viewAxes?.(record.source), shift: this._shiftOf(record, node),
     })}`;
-    const anyPending = [...this.state.neurons.values()].some((r) => this.pendingOf(r).length);
-    this._apply.disabled = !anyPending || !!this.applying;
+    // Done always leaves; it builds only what is behind.
+    this._apply.disabled = !!this.applying;
+    const behind = this.pendingOf(record).length;
+    this._behind.textContent = behind
+      ? `The surface is ${behind} move${behind === 1 ? '' : 's'} behind: Done draws ${behind === 1 ? 'it' : 'them'} (one build)`
+      : this.applying ? 'Drawing the surface again…' : 'The surface is up to date';
+    this._behind.classList.toggle('pending', behind > 0);
     const set = movesOf(store, tag);
     this._undo.disabled = !members.some((id) => set[String(id)]);
     this._undo.textContent = members.length > 1 ? `Undo these ${members.length} moves` : 'Undo this move';

@@ -486,6 +486,36 @@ export function nudgedSkeleton(skeleton, deltas) {
   return touched ? { ...skeleton, segments } : skeleton;
 }
 
+/**
+ * The cell's annotation rings (`/nodes`) and traced outlines (`/closed-curves` rows) with each
+ * moved annotation carried by its delta (`pendingDeltas`), so the rings show where the moves
+ * kept in move mode put them while the surface waits for Done (2.180.0).  A Z move puts it on
+ * another section: `z_section` follows by the delta over `thicknessUm`.  The same arrays when
+ * nothing moves; otherwise new ones, the originals left as they were.
+ */
+export function nudgedDiscs(nodes, outlines, deltas, thicknessUm) {
+  if (!deltas?.size) return { nodes, outlines };
+  const sections = (d) => (thicknessUm > 0 ? Math.round(d[2] / thicknessUm) : 0);
+  const shift = (p, d) => (p.length > 2 ? [p[0] + d[0], p[1] + d[1], p[2] + d[2]] : [p[0] + d[0], p[1] + d[1]]);
+  const movedNodes = (nodes || []).map((n) => {
+    const d = deltas.get(n.id);
+    if (!d || !Array.isArray(n.xyz_um)) return n;
+    return { ...n, xyz_um: shift(n.xyz_um, d), z_section: Number.isFinite(n.z_section) ? n.z_section + sections(d) : n.z_section };
+  });
+  const movedOutlines = (outlines || []).map((o) => {
+    const d = deltas.get(o.location_id);
+    if (!d) return o;
+    return {
+      ...o,
+      outline_um: (o.outline_um || []).map((p) => shift(p, d)),
+      cutouts_um: (o.cutouts_um || []).map((pts) => pts.map((p) => shift(p, d))),
+      z_um: Number.isFinite(o.z_um) ? o.z_um + d[2] : o.z_um,
+      z_section: Number.isFinite(o.z_section) ? o.z_section + sections(d) : o.z_section,
+    };
+  });
+  return { nodes: movedNodes, outlines: movedOutlines };
+}
+
 // -- the list ---------------------------------------------------------------------------------
 
 /**

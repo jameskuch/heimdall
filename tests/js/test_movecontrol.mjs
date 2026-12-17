@@ -43,6 +43,8 @@ class StandInRenderer {
 
   slotItem(slot) { return slot === 'primary' ? this.selection : this.markers[slot] ?? null; }
   setMoveSet(key, rings) { if (rings.length) this.moveSets.set(key, rings); else this.moveSets.delete(key); }
+  // The rings drawn ahead of the surface (nudgeDiscs): the last deltas each cell was given.
+  nudgeDiscs(key, deltas) { (this.discDeltas ??= new Map()).set(key, deltas ? new Map(deltas) : null); }
   viewAxes() { return this.frame; }
   disarmBox() { this.boxArmed = false; }
   markerColor() { return '#ffc107'; }
@@ -77,13 +79,14 @@ function setup() {
   const state = { neurons: new Map([[KEY, record]]) };
   const said = [];
   let persisted = 0;
+  const reloads = [];
   const moves = new MoveController({
     renderer, state,
     nodesFor: async () => nodes,
     cachedNodes: () => nodes,
     activeSlot: () => 'primary',
     hooks: {
-      persist: () => { persisted += 1; }, reload: async (r) => r, renderNeuronList: () => {},
+      persist: () => { persisted += 1; }, reload: async (r) => { reloads.push(r.id); return r; }, renderNeuronList: () => {},
       status: (text) => said.push(text), flare: (text) => said.push(text), fail: (e) => { throw e; },
       fly: () => {}, prepare: () => {},
     },
@@ -95,7 +98,7 @@ function setup() {
   };
   const moved = () => Object.keys(M.movesOf(record.manualMoves, TAG)).map(Number).sort((a, b) => a - b);
   const persists = () => persisted;
-  return { renderer, record, nodes, state, moves, choose, moved, said, persists };
+  return { renderer, record, nodes, state, moves, choose, moved, said, persists, reloads };
 }
 
 test('a set picked by hand is let go when the selection is cleared and another annotation chosen', async () => {
@@ -254,6 +257,78 @@ test('another annotation chosen during a drag ends it, put back', async () => {
   assert.equal(renderer.dragging, false);
   assert.equal(moves.dragOn, true, 'the drag stays on for the next one');
   assert.deepEqual(renderer.press().anchor, [6, 12, 101 * 0.09]);
+});
+
+const key = (k, more = {}) => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, ...more });
+
+test('Enter keeps: the moves stay, a new set starts, nothing is built; the rings follow', async () => {
+  // James, 2026-12-17: "'accept move' is different from 'exit manual move and re-render'".
+  const { moves, choose, moved, reloads, renderer, persists } = setup();
+  choose(1);
+  await moves.start();
+  moves.toggleMember(KEY, 2);
+  moves.nudge(1);
+  const saved = persists();
+  assert.equal(moves.onKey(key('Enter')), true);
+  assert.deepEqual(reloads, [], 'no build on Keep');
+  assert.equal(moves.active, true, 'still moving');
+  assert.deepEqual(moves.members(), [1], 'a fresh set: the chosen one alone');
+  assert.deepEqual(moved(), [1, 2], 'both moves kept');
+  assert.ok(persists() >= saved, 'kept with the page as each step was');
+  assert.deepEqual([...renderer.discDeltas.get(KEY).keys()].sort(), [1, 2], 'the rings drawn where the moves put them');
+  // Another set, kept too: still no build.
+  choose(5);
+  moves.nudge(-1);
+  moves.onKey(key('Enter'));
+  assert.deepEqual(reloads, []);
+  assert.deepEqual(moved(), [1, 2, 5]);
+  assert.equal(moves.pendingOf(moves.state.neurons.get(KEY)).length, 3, 'the surface three moves behind');
+});
+
+test('Done (Shift+Enter) leaves and builds once with every move kept', async () => {
+  const { moves, choose, reloads } = setup();
+  choose(1);
+  await moves.start();
+  moves.nudge(1);
+  moves.keep();
+  choose(4);
+  moves.nudge(1);
+  moves.keep();
+  moves.onKey(key('Enter', { shiftKey: true }));
+  await new Promise((r) => setTimeout(r, 0));
+  await moves.applying?.catch(() => {});
+  assert.equal(moves.active, false);
+  assert.deepEqual(reloads, [1178], 'one build for both');
+});
+
+test('Esc at the end is Done too; with a set it lets go of the set first', async () => {
+  const { moves, choose, reloads } = setup();
+  choose(1);
+  await moves.start();
+  moves.toggleMember(KEY, 3);
+  moves.nudge(1);
+  moves.onKey(key('Escape'));
+  assert.equal(moves.active, true, 'the set let go of first');
+  assert.deepEqual(reloads, []);
+  moves.onKey(key('Escape'));
+  await new Promise((r) => setTimeout(r, 0));
+  await moves.applying?.catch(() => {});
+  assert.equal(moves.active, false);
+  assert.deepEqual(reloads, [1178]);
+});
+
+test('Undo in move mode waits for Done; outside it, it builds as before', async () => {
+  const { moves, choose, reloads, moved, record } = setup();
+  choose(1);
+  await moves.start();
+  moves.nudge(1);
+  await moves.remove(record, [1]);
+  assert.deepEqual(moved(), []);
+  assert.deepEqual(reloads, [], 'no build in move mode');
+  moves.nudge(1);
+  await moves.stop({ apply: false });
+  await moves.remove(record, [1]);
+  assert.deepEqual(reloads, [1178], 'the cell panel\'s Delete builds');
 });
 
 let failed = 0;

@@ -39,7 +39,7 @@ transforms switch where a volume has none):
   where it was is drawn only with Original rings on (2026-10-22).
 * ``moves`` -- an annotation moved by hand (2026-10-19): ``g`` opens the move panel with the
   annotation's X, Y, Z and the viewport's axes, the arrow keys move it along the chosen axis (the
-  ring is drawn ahead, the move is kept on the cell), Enter applies it (the server's copy is named
+  ring is drawn ahead, the move is kept on the cell), Done (Shift+Enter) applies it (the server's copy is named
   by the moves, the node is moved, the selection follows), the Manual moves list shows it, a page
   reload keeps it, and Reset all puts the cell back on its plain copy.  The Apply asks for the moved
   copy's annotations and outlines while its surface builds, once each, and draws the rings with the
@@ -53,7 +53,7 @@ transforms switch where a volume has none):
   the section's yellow and keeps the selection fade off; a step recolors.
 * ``moveset`` -- moving a set by hand (2026-10-20): Its section moves every annotation of the
   section by the same step, Sections from the blue marker to the red one moves the run, a
-  ⌘/Ctrl-click adds one, Enter applies them all, and a click on a section in the list ticks
+  ⌘/Ctrl-click adds one, Done (Shift+Enter) applies them all, and a click on a section in the list ticks
   every move on it.
 * ``movepick`` -- any number at once (2.176.0), with a real mouse: a ⌘-click on the view adds the
   annotation a triple click would choose there and a second takes it out (it used to be measured from
@@ -73,6 +73,10 @@ transforms switch where a volume has none):
   and the view still; Esc mid-drag puts it back; in a view 50 degrees off the sections a drag changes
   sections and the status line says so; ``d`` again lets a drag turn the view; a click while it is on
   still lets go of the selection.
+* ``movekeep`` -- Keep and Done (2.180.0): a set of two by a real ⌘-click, moved, kept with Enter (no
+  load, no mesh job; a fresh set; the rings drawn where the moves put them; the panel says how far the
+  surface is behind); another annotation chosen and kept the same way; Shift+Enter builds once with all
+  three; one more kept, and a page reload before Done brings the cell back with every move.
 * ``regswitch`` -- a Registration switch and Update from Viking draw a new copy of the cell the way
   an Apply does (2026-10-20): its annotations and outlines are asked for once each, while its
   surface builds, and its rings are drawn with the surface.  A second switch made while the first
@@ -871,7 +875,7 @@ def s_moves(c: Chrome, r: Report, ctx):
             bool(move) and abs(move['dx'] - 0.2) < 1e-9 and move['dy'] == 0 and move['dz'] == 1, kept)
     r.check('the ring is drawn ahead of the render by the move, and the panel says it is not applied yet',
             bool(kept and kept['nudge']) and abs(kept['nudge'][0] - 0.2) < 1e-9 and kept['nudge'][2] > 0
-            and 'not yet in the render' in kept['moved'], kept)
+            and 'not yet in the surface' in kept['moved'], kept)
     # What the Apply asks for and draws, in order: the renderer's draws are timed, the requests
     # are in the resource timings, and its polls wait on the server as they do over HTTP/2.
     js(c, """(async () => { const R = window.sbfsem.renderer; window.__drawn = [];
@@ -880,7 +884,8 @@ def s_moves(c: Chrome, r: Report, ctx):
       }
       (await import('/static/js/api.js')).POLL_TIMING.wait = 1;
       performance.setResourceTimingBufferSize(2000); performance.clearResourceTimings(); })()""", wait=True)
-    c.key('Enter')
+    # Done (Shift+Enter, 2.180.0; Enter keeps): leave move mode and build the moved copy once.
+    c.key('Enter', SHIFT)
     applied = c.wait_for("(window.sbfsem.state.neurons.get(%s).summary.copy_tag || '').startsWith(%s)"
                          " && !window.sbfsem.moves.applying && window.sbfsem.renderer.meshes.has(%s)"
                          % (q, json.dumps(base + '.m'), q), 90)
@@ -911,15 +916,15 @@ def s_moves(c: Chrome, r: Report, ctx):
       const n = (await window.sbfsem.api.nodes(rec.source, rec.id)).find((x) => x.id === %d);
       return { tag: rec.summary.copy_tag, positions: rec.summary.positions, mm: rec.summary.manual_moves,
                xyz: n.xyz_um, section: n.z_section, dz: n.manual_dz, sel: R.selection && R.selection.section,
-               mesh: R.meshes.has(rec.key), arrows: R.moveArrows.has(rec.key),
-               moved: document.querySelector('#move-panel .mv-moved').textContent }; })()""" % (q, picked['id']), wait=True)
-    r.check('Enter applies: a copy named by the moves, the surface keyed on them, the cell drawn again',
+               mesh: R.meshes.has(rec.key), arrows: R.moveArrows.has(rec.key), active: window.sbfsem.moves.active,
+               pending: window.sbfsem.moves.pendingOf(rec).length }; })()""" % (q, picked['id']), wait=True)
+    r.check('Done (⇧Enter) applies: a copy named by the moves, the surface keyed on them, the cell drawn again',
             applied and bool(after) and after['mm'] and after['mm']['n_moved'] == 1
             and after['positions'].endswith('manual:' + after['mm']['token']) and after['mesh'], after)
     r.check('the annotation is 0.2 um along X and one section up, and the selection followed it',
             bool(after) and abs(after['xyz'][0] - picked['xyz'][0] - 0.2) < 1e-6
             and after['section'] == picked['section'] + 1 and after['dz'] == 1 and after['sel'] == after['section']
-            and 'not yet' not in after['moved'] and after['arrows'], after)
+            and after['pending'] == 0 and after['active'] is False and after['arrows'], after)
     js(c, "window.__openSection('Manual moves')")
     c.settle(2)
     listed = js(c, """(() => { const s = window.__section('Manual moves'); if (!s) return null;
@@ -1098,13 +1103,13 @@ def s_moveset(c: Chrome, r: Report, ctx):
             added == [plan['n3'], plan['n3'] + 1, plan['n3'], plan['n3'] + 1], added)
     js(c, "window.sbfsem.moves.setAxis('y'); window.sbfsem.moves.nudge(-1)")
     js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
-    c.key('Enter')
+    c.key('Enter', SHIFT)
     ok = c.wait_for("(window.sbfsem.state.neurons.get(%s).summary.copy_tag || '').startsWith(%s)"
                     " && !window.sbfsem.moves.applying" % (q, json.dumps(plan['tag'] + '.m')), 120)
     c.settle(3)
     got = js(c, """(() => { const rec = window.sbfsem.state.neurons.get(%s); return { mm: rec.summary.manual_moves,
       stored: Object.keys(rec.manualMoves[%s] || {}).length }; })()""" % (q, base))
-    r.check('Enter applies the whole set on the server', ok and got['mm'] and got['mm']['n_moved'] == plan['n3'] + 1
+    r.check('Done (⇧Enter) applies the whole set on the server', ok and got['mm'] and got['mm']['n_moved'] == plan['n3'] + 1
             and got['stored'] == plan['n3'] + 1, got)
     js(c, "window.sbfsem.moves.stop({ apply: false }); window.__openSection('Manual moves')")
     c.settle(2)
@@ -1243,13 +1248,25 @@ def s_movepick(c: Chrome, r: Report, ctx):
     r.check('→ moves every annotation of the set by one step, and no other',
             sorted(i for i, _ in moved) == after and all(abs(dx - 0.05) < 1e-9 for _, dx in moved), [len(moved), len(after)])
     # One at a time out of the set, after it has moved: the panel's step set to 1 um and two Shift+→
-    # (ten steps each) carry it 20 um, so a member's pale ring is drawn far from the ring the render
-    # still has where it was (at 0.05 um a step the two are a few pixels apart on c1178 seen whole,
-    # and a ⌘-click on either reaches both).
+    # (ten steps each) carry it 20 um, far from where the server drew it (at 0.05 um a step the two
+    # are a few pixels apart on c1178 seen whole, and a ⌘-click on either reaches both).  Since
+    # 2.180.0 the render's rings follow the moves (Keep, Done), so its ring is drawn under the pale
+    # one and nothing of it is left where it was.
     js(c, """(() => { const s = document.querySelector('#move-panel select.mv-size'); s.value = '1';
       s.dispatchEvent(new Event('change', { bubbles: true })); return window.sbfsem.moves.step; })()""")
     for _ in range(2):
         c.key('ArrowRight', SHIFT)
+    # Since 2.180.0 a member's own ring is drawn under its pale ring, and at c1178 seen whole every
+    # ring has a neighbor's pale ring within a ⌘-click's 3 px: zoomed in five times on the middle of
+    # the set (as a person would to pick one out of a chain), they stand apart.
+    js(c, """(() => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(%s);
+      const ids = new Set(m.members()); const at = m._positions(rec, m.cachedNodes(rec)).filter((p) => ids.has(p.id));
+      const [x, y, z] = R.toWorld(at[Math.floor(at.length / 2)].xyz, rec.source);
+      const t = R.controls.target; const cam = R.camera;
+      cam.position.set(x + (cam.position.x - t.x) * 0.2, y + (cam.position.y - t.y) * 0.2, z + (cam.position.z - t.z) * 0.2);
+      t.set(x, y, z); if (cam.isOrthographicCamera) { cam.zoom *= 5; cam.updateProjectionMatrix(); }
+      R.controls.update(); return true; })()""" % q)
+    c.settle(3)
     one_out = js(c, """(() => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves;
       const rec = window.sbfsem.state.neurons.get(%s); const nodes = m.cachedNodes(rec);
       const at = new Map(m._positions(rec, nodes).map((p) => [p.id, p.xyz]));
@@ -1258,11 +1275,11 @@ def s_movepick(c: Chrome, r: Report, ctx):
         && !(p.x >= mp.left && p.x <= mp.right && p.y >= mp.top && p.y <= mp.bottom);
       const named = (p) => R.candidatesAt(p.x, p.y, { select: true }).find((x) => x.kind === 'annotation')?.locationId ?? null;
       const tried = { far: 0, gaps: [], dx: rec.manualMoves?.[%s]?.[%d]?.dx ?? null };
-      for (const id of m.members()) {
+      for (const id of m.members()) for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         if (id === %d) continue;
         const n = nodes.find((x) => x.id === id); const c = at.get(id); const r = n.radius_um;
-        const [p0, o0] = R.screenPoints(rec.key, [{ id: 'pale', xyz: [c[0] + r, c[1], c[2]] },
-          { id: 'old', xyz: [n.xyz_um[0] + r, n.xyz_um[1], n.xyz_um[2]] }]);
+        const [p0, o0] = R.screenPoints(rec.key, [{ id: 'pale', xyz: [c[0] + ux * r, c[1] + uy * r, c[2]] },
+          { id: 'old', xyz: [n.xyz_um[0] + ux * r, n.xyz_um[1] + uy * r, n.xyz_um[2]] }]);
         if (!p0 || !o0 || p0.id !== 'pale') continue;
         // A pointer lands on whole pixels, and a chain's pale rings overlap within one.
         const pale = { x: Math.round(p0.x), y: Math.round(p0.y) };
@@ -1271,14 +1288,20 @@ def s_movepick(c: Chrome, r: Report, ctx):
         if (tried.gaps.length < 5) tried.gaps.push(Math.round(Math.hypot(pale.x - old.x, pale.y - old.y)));
         if (Math.hypot(pale.x - old.x, pale.y - old.y) < 20) continue;
         tried.far += 1;
-        // On its pale ring and no other within reach; at its old ring no pale ring, and it is named.
+        // On its pale ring and no other within reach, its own ring named there too; where it was,
+        // neither its pale ring nor its ring.
         const ring = R.moveSetAt(pale.x, pale.y);
-        if (ring?.locationId !== id || R.moveSetAt(old.x, old.y) || named(old) !== id) continue;
+        if (ring?.locationId !== id || R.moveSetAt(old.x, old.y) || named(old) === id || named(pale) !== id) continue;
+        // No other member's pale ring within a ⌘-click's reach there: once it is out, the next
+        // ⌘-click there must find its own ring, not a neighbor's (a chain's overlap within a pixel).
+        const set = R.moveSets.get(rec.key).children[0];
+        if (R._ringCandidates([[rec.key, set]], R._screenAt(pale.x, pale.y))
+          .some((x) => x.locationId !== id && x.px <= 3.5)) { tried.crowded = (tried.crowded || 0) + 1; continue; }
         return { id, pale, old, gap: Math.hypot(pale.x - old.x, pale.y - old.y), without: named(pale),
                  n: m.members().length, rings: R.moveSets.get(rec.key).children[0].userData.rings.length };
       }
       return { id: null, ...tried, n: m.members().length }; })()""" % (q, json.dumps(plan['tag']), plan['target'], plan['target']))
-    r.check('after the set moved, a member\'s pale ring sits apart from where the render draws it',
+    r.check('after the set moved 20 um, a member\'s ring is drawn under its pale ring, nothing of it where it was',
             one_out.get('id') is not None, one_out)
     if one_out.get('id') is not None:
         # What a ⌘-click there would take, read with the pointer there (the readout follows it).
@@ -1298,14 +1321,13 @@ def s_movepick(c: Chrome, r: Report, ctx):
                 set(less['members']) == before - {one_out['id']} and less['rings'] == one_out['rings'] - 1,
                 {'member': one_out['id'], 'out': sorted(before - set(less['members'])),
                  'in': sorted(set(less['members']) - before), 'under': at_pale, 'gap_px': round(one_out['gap'])})
-        _mouse(c, 'mouseMoved', one_out['old']['x'], one_out['old']['y'], 0, META)
-        c.settle(2)
-        at_old = js(c, under % (one_out['old']['x'], one_out['old']['y']))
+        # Out of the set, its move stays and its ring with it: a ⌘-click there puts it back.
+        at_old = js(c, under % (one_out['pale']['x'], one_out['pale']['y']))
         for kind, b in (('mousePressed', 1), ('mouseReleased', 0)):
-            _mouse(c, kind, one_out['old']['x'], one_out['old']['y'], b, META)
+            _mouse(c, kind, one_out['pale']['x'], one_out['pale']['y'], b, META)
         c.settle(2)
         again = set(js(c, 'window.sbfsem.moves.members()'))
-        r.check('a ⌘-click on its ring where the render draws it puts it back',
+        r.check('a second ⌘-click there, on its own ring where the move put it, puts it back',
                 again == before, {'out': sorted(before - again), 'in': sorted(again - before), 'under': at_old})
     # Its section: a ⌘-click on a member takes it out; Clear goes back to the chosen one alone.
     sect = js(c, """(() => { const m = window.sbfsem.moves; const R = window.sbfsem.renderer; m.clearPicks(); m.setScope('section');
@@ -1403,9 +1425,9 @@ def s_moveselect(c: Chrome, r: Report, ctx):
     moved = js(c, _MOVED % (q, tag))
     r.check('→ moves the set, each one step', sorted(int(i) for i in moved) == first
             and all(abs(v[0] - 0.05) < 1e-9 for v in moved.values()), [len(moved), len(first)])
-    # Apply draws the cell again, letting go of the selection and putting it back: the set stays.
-    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
-    c.key('Enter')
+    # Apply (the cell panel's, in move mode) draws the cell again, letting go of the selection and
+    # putting it back: the set stays.  Enter keeps since 2.180.0 (movekeep).
+    js(c, 'window.sbfsem.moves.applyPending(); true')
     applied = c.wait_for('!window.sbfsem.moves.applying && !window.sbfsem.moves.pendingOf(window.sbfsem.state.neurons.get(%s)).length'
                          % q, 180)
     c.settle(3)
@@ -1506,7 +1528,7 @@ def s_movedrag(c: Chrome, r: Report, ctx):
             and all(v == vals[0] for v in vals) and vals[0][2] == 0 and abs(vals[0][0]) + abs(vals[0][1]) > 0.05, [vals[:2], st])
     r.check('the chosen annotation ends under the pointer, and the view did not turn',
             p1 is not None and abs(p1[0] - b[0]) <= 1.5 and abs(p1[1] - b[1]) <= 1.5 and cam0 == cam1, [p1, b, cam0 == cam1])
-    r.check('the status line says what the drag did', st.startswith('Dragged') and 'Enter applies' in st, st)
+    r.check('the status line says what the drag did', st.startswith('Dragged') and 'Enter keeps' in st, st)
     # Esc during a drag puts it back.
     _mouse(c, 'mouseMoved', b[0], b[1], 0)
     _mouse(c, 'mousePressed', b[0], b[1], 1)
@@ -1632,7 +1654,7 @@ def s_moveplane(c: Chrome, r: Report, ctx):
       window.__watch = setInterval(() => { window.__gaps.samples += 1;
         if (!R.meshes.has(key)) window.__gaps.mesh += 1; if (!R.skeletons.has(key)) window.__gaps.skeleton += 1; }, 15);
       })()""" % q)
-    c.key('Enter')
+    c.key('Enter', SHIFT)
     applied = c.wait_for("(window.sbfsem.state.neurons.get(%s).summary.copy_tag || '').startsWith(%s)"
                          " && !window.sbfsem.moves.applying && window.sbfsem.renderer.meshes.has(%s)"
                          % (q, json.dumps(picked['tag'] + '.m'), q), 120)
@@ -1893,11 +1915,161 @@ def s_regswitch(c: Chrome, r: Report, ctx):
     js(c, "(async () => { (await import('/static/js/api.js')).POLL_TIMING.wait = 0; })()", wait=True)
 
 
+def s_movekeep(c: Chrome, r: Report, ctx):
+    r.start('movekeep: Enter keeps a set\'s moves with no build, the rings show where they are; Done (⇧Enter) builds once')
+    # James, 2026-12-17: "it would be great if there was a way to perform all of the move operations and,
+    # when completed, then re-render the cell. I think 'accept move' is different from 'exit manual move
+    # and re-render'."  He named them Keep moves (Enter) and Done: re-render (Shift+Enter, Esc, the ✕).
+    key = start(c, ctx)
+    ctx.key = key
+    q = json.dumps(key)
+    plan = _move_on(c, q)
+    r.check('move mode is on, with one annotation chosen', bool(plan) and js(c, 'window.sbfsem.moves.active'), plan)
+    if not plan:
+        return
+    tag = json.dumps(plan['tag'])
+    base = plan['tag']
+    c.settle(2)
+    # What leaves the page from here: every load of the cell and every mesh job; and what Keep and the rings cost.
+    js(c, """(() => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves; window.__keepMs = []; window.__discMs = [];
+      window.__drawn = [];
+      const keep = m.keep.bind(m); m.keep = () => { const t = performance.now(); keep(); window.__keepMs.push(performance.now() - t); };
+      const nd = R.nudgeDiscs.bind(R); R.nudgeDiscs = (...a) => { const t = performance.now(); nd(...a); window.__discMs.push(performance.now() - t); };
+      const sm = R.setMesh; R.setMesh = function (...a) { window.__drawn.push([a[0], performance.now()]); return sm.apply(this, a); };
+      performance.setResourceTimingBufferSize(4000); performance.clearResourceTimings(); return true; })()""")
+    SENT = """(() => { const res = performance.getEntriesByType('resource').map((e) => e.name);
+      return { jobs: res.filter((u) => u.includes('/mesh-job?')).length,
+               loads: res.filter((u) => /\\/api\\/neurons(\\?|$)/.test(u)).length }; })()"""
+    RINGS = """((ids) => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(%s);
+      const d = R.discs.get(rec.key); const at = new Map(m._positions(rec, m.cachedNodes(rec)).map((p) => [p.id, p.xyz]));
+      const off = (id) => { const ring = (d?.userData.rings || []).find((n) => n.id === id); const want = at.get(id);
+        return ring && want ? Math.max(...ring.xyz_um.map((v, i) => Math.abs(v - want[i]))) : null; };
+      return { off: Object.fromEntries(ids.map((id) => [id, off(id)])), nudged: d?.userData.nudge?.deltas?.size ?? 0,
+               behind: m.pendingOf(rec).length, members: m.members(), active: m.active,
+               sel: R.selection?.locationId ?? null, status: document.getElementById('status').textContent,
+               text: document.querySelector('#move-panel .mv-behind')?.textContent || '',
+               keep: document.querySelector('#move-panel .mv-keep')?.textContent || '',
+               done: document.querySelector('#move-panel .mv-apply')?.textContent || '' }; })(%s)"""
+    # Set 1: the chosen annotation and one more, by a real ⌘-click; ten steps along X (Shift+→), then Enter.
+    scr = js(c, _SCREEN % q)
+    aim = js(c, """((pts, target) => { const R = window.sbfsem.renderer;
+      for (const p of pts) { const x = Math.round(p.x); const y = Math.round(p.y);
+        const c = R.candidatesAt(x, y, { select: true }).filter((a) => a.kind === 'annotation');
+        if (c.length === 1 && c[0].locationId !== target) return { x, y, id: c[0].locationId }; }
+      return null; })(%s, %d)""" % (json.dumps(scr['pts'][:600]), plan['target']))
+    r.check('a point on the canvas names one other annotation', bool(aim), aim)
+    if not aim:
+        return
+    _click(c, aim['x'], aim['y'], 1, META)
+    set1 = js(c, 'window.sbfsem.moves.members()')
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('1')
+    c.key('ArrowRight', SHIFT)
+    c.settle(1)
+    c.key('Enter')
+    c.settle(2)
+    one = js(c, RINGS % (q, json.dumps(set1)))
+    sent1 = js(c, SENT)
+    moved1 = js(c, _MOVED % (q, tag))
+    r.check('a real ⌘-click makes a set of two, and Shift+→ moves both 0.5 um', sorted(set1) == sorted([plan['target'], aim['id']])
+            and sorted(int(i) for i in moved1) == sorted(set1) and all(abs(v[0] - 0.5) < 1e-9 for v in moved1.values()),
+            [set1, moved1])
+    r.check('Enter keeps: still in move mode, a fresh set (the chosen one alone), nothing asked of the server',
+            one['active'] and one['members'] == [plan['target']] and sent1 == {'jobs': 0, 'loads': 0}, [one, sent1])
+    r.check('the two rings are drawn where the moves put them (to 1 nm), and the panel says the surface is 2 moves behind',
+            all(v is not None and v < 1e-3 for v in one['off'].values()) and one['nudged'] == 2 and one['behind'] == 2
+            and '2 moves behind' in one['text'] and one['keep'].startswith('Keep moves') and one['done'].startswith('Done: re-render'),
+            one)
+    # Set 2: another annotation chosen by a real triple click, three steps along Y, then Enter.
+    pts = js(c, _SCREEN % q)['pts']
+    aim2 = js(c, """((pts, old) => { const R = window.sbfsem.renderer;
+      for (const p of pts) { const x = Math.round(p.x); const y = Math.round(p.y); const c = R.candidatesAt(x, y, { select: true });
+        if (c.length === 1 && c[0].kind === 'annotation' && !old.includes(c[0].locationId)) return { x, y, id: c[0].locationId }; }
+      return null; })(%s, %s)""" % (json.dumps(pts), json.dumps(set1)))
+    r.check('a point names one annotation outside the first set', bool(aim2), aim2)
+    spot = _empty_spot(c)
+    if not aim2 or not spot:
+        return
+    # A click on empty space lets go of the chosen one (a triple click beside it places a marker).
+    _click(c, spot[0], spot[1])
+    _click(c, aim2['x'], aim2['y'], 3)
+    if js(c, "!!document.getElementById('ctx-menu')"):
+        js(c, "document.querySelector('#ctx-menu .ctx-item').click(); true")
+        c.settle(3)
+    chosen = js(c, 'window.sbfsem.renderer.selection?.locationId ?? null')
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('2')
+    for _ in range(3):
+        c.key('ArrowRight')
+    c.key('Enter')
+    c.settle(2)
+    two = js(c, RINGS % (q, json.dumps(sorted(set(set1) | {chosen}))))
+    sent2 = js(c, SENT)
+    cost = js(c, """(() => { const k = window.__keepMs; const d = window.__discMs;
+      return { keep: k.map((v) => +v.toFixed(2)), discMax: d.length ? +Math.max(...d).toFixed(1) : null, discN: d.length,
+               rings: window.sbfsem.renderer.discs.get(%s)?.userData.rings.length ?? 0 }; })()""" % q)
+    r.check('the triple click chooses the next one, its three steps kept by Enter: still no build, the surface 3 moves behind',
+            chosen == aim2['id'] and two['active'] and two['members'] == [chosen] and sent2 == {'jobs': 0, 'loads': 0}
+            and two['behind'] == 3 and two['nudged'] == 3 and all(v is not None and v < 1e-3 for v in two['off'].values()),
+            [chosen, two, sent2])
+    r.check('Keep costs no more than a few ms, and drawing the rings again no more than a frame or two', bool(cost)
+            and len(cost['keep']) == 2 and max(cost['keep']) < 50 and cost['discMax'] is not None and cost['discMax'] < 100, cost)
+    # Done: Shift+Enter leaves move mode and builds the moved copy once, with all three moves.
+    t0 = js(c, 'performance.now()')
+    c.key('Enter', SHIFT)
+    done = c.wait_for("(window.sbfsem.state.neurons.get(%s).summary.copy_tag || '').startsWith(%s)"
+                      " && !window.sbfsem.moves.applying && window.sbfsem.renderer.meshes.has(%s)"
+                      % (q, json.dumps(base + '.m'), q), 180)
+    c.settle(3)
+    fin = js(c, """((t0) => { const rec = window.sbfsem.state.neurons.get(%s); const R = window.sbfsem.renderer;
+      const res = performance.getEntriesByType('resource').map((e) => e.name);
+      const drawn = window.__drawn.filter(([k, t]) => k === rec.key && t > t0).map(([, t]) => t);
+      return { mm: rec.summary.manual_moves, tag: rec.summary.copy_tag, active: window.sbfsem.moves.active,
+               jobs: res.filter((u) => u.includes('/mesh-job?')).length, nudge: R.discs.get(rec.key)?.userData.nudge ?? null,
+               behind: window.sbfsem.moves.pendingOf(rec).length,
+               ms: drawn.length ? Math.round(drawn.at(-1) - t0) : null }; })(%s)""" % (q, t0))
+    r.check('Done builds once: one mesh job for the moved copy, all three moves in it, nothing behind, move mode off',
+            done and fin['jobs'] == 1 and fin['mm'] and fin['mm']['n_moved'] == 3 and fin['behind'] == 0
+            and fin['nudge'] is None and fin['active'] is False, fin)
+    print(f"     measured: Keep {cost['keep']} ms; rings drawn again (c{plan['cell']}, {cost['rings']} rings) "
+          f"{cost['discN']} times, at most {cost['discMax']} ms; Done to the moved surface drawn {fin['ms']} ms")
+    after = js(c, RINGS % (q, json.dumps(sorted(set(set1) | {chosen}))))
+    r.check('after Done the rings are the moved copy\'s own, where the moves put them',
+            all(v is not None and v < 1e-3 for v in after['off'].values()) and after['nudged'] == 0, after)
+    # A move kept but not yet drawn is never lost: kept with the page, a reload brings the cell back with it.
+    again = js(c, """(async () => { const R = window.sbfsem.renderer; const rec = window.sbfsem.state.neurons.get(%s);
+      const n = window.sbfsem.moves.cachedNodes(rec).find((x) => x.id === %d);
+      R.select({ kind: 'annotation', key: rec.key, locationId: n.id, point: n.xyz_um, section: n.z_section, zUm: n.xyz_um[2] });
+      await window.sbfsem.moves.start(); window.sbfsem.moves.setAxis('x'); return n.id; })()""" % (q, plan['target']), wait=True)
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('ArrowLeft')
+    c.key('Enter')
+    c.settle(1)
+    kept = js(c, _MOVED % (q, tag))
+    r.check('one more step, kept with Enter: the surface 1 move behind', abs(kept.get(str(again), [0])[0] - 0.45) < 1e-9
+            and js(c, 'window.sbfsem.moves.pendingOf(window.sbfsem.state.neurons.get(%s)).length' % q) == 1, kept)
+    js(c, "sessionStorage.setItem('__keep', '1')")
+    c.ev('location.reload()')
+    c.wait_for('!!window.sbfsem', 30)
+    if c.wait_for("!document.getElementById('restore-banner').hidden", 15):
+        js(c, "document.getElementById('restore-yes').click()")
+    js(c, HELPERS)
+    back = c.wait_for("!!window.sbfsem && !!window.sbfsem.state.neurons.get(%s)?.summary?.manual_moves" % q, 90)
+    c.wait_for('window.sbfsem.renderer.meshes.has(%s)' % q, 120)
+    restored = js(c, """(() => { const rec = window.sbfsem.state.neurons.get(%s);
+      const set = rec.manualMoves?.[%s] || {}; return { n: rec.summary.manual_moves?.n_moved ?? null,
+      dx: set[%s]?.dx ?? null, kept: Object.keys(set).length }; })()""" % (q, tag, json.dumps(str(again))))
+    r.check('a reload before Done keeps every move and draws the cell with them all', back and restored['kept'] == 3
+            and restored['n'] == 3 and restored['dx'] is not None and abs(restored['dx'] - 0.45) < 1e-9, restored)
+    js(c, """(async () => { const m = window.sbfsem.moves; await m.stop({ apply: false });
+      await m.reset(window.sbfsem.state.neurons.get(%s)); })()""" % q, wait=True)
+
+
 SECTIONS = {
     'panel': s_panel, 'help': s_help, 'arrows': s_arrows, 'slice': s_slice, 'legend': s_legend,
     'rc1': s_rc1, 'compare': s_compare, 'layout': s_layout, 'focus': s_focus, 'moves': s_moves,
     'slicecolors': s_slicecolors, 'moveset': s_moveset, 'movepick': s_movepick, 'moveplane': s_moveplane,
-    'regswitch': s_regswitch, 'moveselect': s_moveselect, 'movedrag': s_movedrag,
+    'regswitch': s_regswitch, 'moveselect': s_moveselect, 'movedrag': s_movedrag, 'movekeep': s_movekeep,
 }
 
 

@@ -2908,10 +2908,12 @@ marker table shows:
 - where the annotation is, as moved: X, Y and Z in µm and its section (with
   Viking's section beside it after a Z move);
 - how far it has been moved (ΔX, ΔY in µm, ΔZ in sections), and *not yet in the
-  render* until the move is applied;
+  surface* until **Done** draws it;
 - the viewport's axes: a small drawing of the volume's X (red), Y (green) and Z
   (blue) as the screen sees them, with Xp to the right and Yp up;
-- the axis a step follows, and the step (0.01 to 1 µm, 0.05 by default).
+- the axis a step follows, and the step (0.01 to 1 µm, 0.05 by default);
+- **Keep moves ⏎** and **Done: re-render ⇧⏎**, and how many moves the surface is
+  behind (*The surface is 3 moves behind: Done draws them (one build)*).
 
 | Key, in move mode | |
 |---|---|
@@ -2920,8 +2922,9 @@ marker table shows:
 | `b` | a box: the next drag picks every annotation of the cell inside it (Alt-drag: takes them out) |
 | ⌘-click (Ctrl-click) | add an annotation to what a step moves, or take it out |
 | `d` | the drag on or off: a drag over the view moves what a step moves, in the screen's plane |
-| `Enter` | apply the moves to the render |
-| `Esc` | the first of: let go of an armed box; put back a drag under way; back to the chosen annotation alone; done (a move not yet applied is applied) |
+| `Enter` | keep the moves: the set starts over with the chosen annotation alone; nothing is built |
+| `Shift+Enter` | done: leave move mode and draw the surface again, once, with every move kept |
+| `Esc` | the first of: let go of an armed box; put back a drag under way; back to the chosen annotation alone; done (as `Shift+Enter`) |
 
 **The axes.** **X** and **Y** are the volume's. **Z** moves one section a step,
 whatever the step size: an annotation is a disc or an outline in its section's
@@ -2952,8 +2955,10 @@ Any number more can be added by hand, or taken out, whatever the scope:
   there: on a surface whose annotations are not drawn, the one the readout names. A
   ⌘-click on an annotation that Its section or Sections moves takes it out of the set.
   Once the set has moved, ⌘-click an annotation's pale ring (where its move puts it) to
-  take it out; until **Apply** its ring is still drawn where it was, and a ⌘-click there
-  puts it back. A ⌘-drag still turns the view.
+  take it out. Its move stays, and so does its own ring, drawn there under the pale one:
+  a second ⌘-click there puts it back. Where a chain's rings overlap, zoom in first: a
+  ⌘-click takes the pale ring nearest the pointer, within 3 pixels. A ⌘-drag still turns
+  the view.
 - **A box**: press `b`, or **⬚ Box** in the panel, then drag over the view. The drag
   draws a dashed rectangle in the marker's color instead of turning the view, and every
   annotation of the cell whose center is inside it joins the set: through the surface,
@@ -2967,7 +2972,7 @@ Any number more can be added by hand, or taken out, whatever the scope:
 **The set belongs to the chosen annotation.** Choose another annotation (a triple click on
 its ring), or click on empty space to let go of the selection, and the set starts over:
 the new one alone, on **This one**. The red and blue markers leave it as it is (Sections
-takes its run from them), and so does **Apply**, which draws the cell again and puts the
+takes its run from them), and so does the **Manual moves** section's **Apply**, which draws the cell again and puts the
 same annotation back. (In 2.176.0 the picks were kept per cell, so a set picked for one
 annotation moved again with the next one chosen, until the page was reloaded.)
 
@@ -2990,12 +2995,28 @@ status line says how far the screen is off the sections). A drag is held at the 
 found it. While the drag is on, a click is still a click (a triple click chooses an
 annotation, a click on empty space lets go), a drag with Shift, Ctrl, ⌘ or Alt held still
 rolls or turns the view, the right drag pans and the wheel zooms. `d` again turns it off.
-The moves are made at once, as a step's are, and applied with `Enter`.
+The moves are made at once, as a step's are, and kept with `Enter`.
 
-**Applying.** The yellow ring is drawn where the move puts it at once, and so is
-the skeleton (when it is shown): its line through a moved annotation bends to
-where the move puts it, step by step. The surface waits for `Enter` (or **Apply
-to render**, or leaving move mode). The server applies the move set to the copy
+**Keep, then Done.** Move as many annotations and sets as you like, and draw the surface
+once at the end. Each step is kept on the cell as it is made, and saved with the page at
+once. `Enter` (**Keep moves ⏎**) ends a set: its moves stay, the set starts over with the
+chosen annotation alone, and nothing is built, so choose the next annotation and go on.
+**Done: re-render ⇧⏎** (`Shift+Enter`, `Esc` once there is nothing else to let go of, the
+panel's ✕, or **Done: re-render** in the right-click menu) leaves move mode and builds the
+surface again, once, with every move kept. Until then the panel says how many moves the
+surface is behind, and so does the cell's **Manual moves** section (*3 · 3 not applied*).
+A reload of the page, or leaving the tab, loses nothing: the cell comes back drawn with
+every move kept. **Undo these moves** in move mode waits for Done too; the **Manual
+moves** section's **Delete**, **Reset all** and **Apply** build at once.
+
+**Drawn before the surface.** The annotations' rings are drawn where the moves put them
+at once, and so are the yellow ring and the skeleton (when it is shown): its line through
+a moved annotation bends to where the move puts it, step by step, and the arrows (Show
+moves) run from where the correction drew each annotation to where it was moved. A triple
+click or a ⌘-click takes an annotation where its ring is drawn now. Only the surface waits
+for Done (or the section's **Apply**). On Inferior c1178 keeping a set took 1.6 ms and
+drawing its 2,254 rings again at most 27 ms; Done drew the moved surface 0.9 s after
+`Shift+Enter`, with three moves (2.180.0). The server applies the move set to the copy
 of the cell it holds for the cell's registration setting -- no request to Viking
 -- and the cell is drawn again; the selection and the markers follow their
 annotations. While it builds, the cell stays on screen as it was, and each part
@@ -3227,7 +3248,7 @@ The MATLAB `RenderApp` keyboard navigation is preserved alongside it:
 | Key | Action |
 |---|---|
 | arrows | azimuth and elevation, 5° per press (`↑` and `↓` step the Position shift slice instead while it is on and nothing is selected; with an annotation selected they walk along its links) |
-| `g` | with an annotation selected: move it by hand ([Moving an annotation by hand](#moving-an-annotation-by-hand)); in move mode `←` `→` move it, `1`–`7` choose the axis, `b` and a drag pick every annotation in a box, `Enter` applies, `Esc` is done |
+| `g` | with an annotation selected: move it by hand ([Moving an annotation by hand](#moving-an-annotation-by-hand)); in move mode `←` `→` move it, `1`–`7` choose the axis, `b` and a drag pick every annotation in a box, `Enter` keeps a set's moves, `Shift+Enter` or `Esc` is done and draws the surface again |
 | `q` `e` | roll about the view axis, 15° (shift, or `Q` `E`: 90°) |
 | `z` / `Z` | zoom in / out |
 | `m` | reset the view (since 2.26.1 wherever the focus is, not only after a click in the render; not while typing in a box or with a dropdown focused) |

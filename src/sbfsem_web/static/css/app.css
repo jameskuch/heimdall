@@ -546,6 +546,10 @@ fieldset.groupbox legend {
 .move-box.remove { border-color: #ff6b5e; background: rgb(255 107 94 / 0.10); }
 .mv-table td.mv-secpick { cursor: pointer; text-decoration: underline dotted; }
 .mv-kept { color: rgba(207,214,222,0.6); font-size: 10px; white-space: normal; }
+/* How far the surface is behind the moves kept (Keep, Enter); Done builds them once. */
+.mv-behind { color: rgba(207,214,222,0.75); font-size: 10.5px; white-space: normal; }
+.mv-behind.pending { color: #ffd479; }
+.mv-foot { flex-wrap: wrap; }
 /* The cell panel's Manual moves list: each part the panel's whole width. */
 .section-body .mv-under, .section-body .mv-none, .section-body .mv-table-wrap,
 .section-body .mv-actions { grid-column: 1 / -1; min-width: 0; }

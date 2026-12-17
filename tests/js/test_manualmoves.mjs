@@ -411,6 +411,30 @@ test('the screen\'s tilt from the sections: 0 square to them either way, 90 edge
   assert.equal(M.tiltFromSections({ out: [0, 0, 0] }), null);
 });
 
+test('the rings and outlines follow the moves kept, a Z move to its new section; the rest untouched', () => {
+  const nodes = [
+    { id: 1, xyz_um: [1, 2, 7], z_section: 100, radius_um: 0.5 },
+    { id: 2, xyz_um: [3, 4, 7], z_section: 100, radius_um: 0.5 },
+  ];
+  const outlines = [
+    { location_id: 9, outline_um: [[0, 0], [1, 0], [1, 1]], cutouts_um: [[[0.2, 0.2], [0.4, 0.2], [0.4, 0.4]]], z_um: 7, z_section: 100 },
+    { location_id: 8, outline_um: [[5, 5], [6, 5], [6, 6]], cutouts_um: [], z_um: 7, z_section: 100 },
+  ];
+  const same = M.nudgedDiscs(nodes, outlines, new Map(), 0.07);
+  assert.equal(same.nodes, nodes, 'nothing kept: the same arrays');
+  assert.equal(same.outlines, outlines);
+  const deltas = new Map([[2, [0.5, -1, 0.14]], [9, [1, 1, 0]]]);
+  const moved = M.nudgedDiscs(nodes, outlines, deltas, 0.07);
+  assert.equal(moved.nodes[0], nodes[0], 'an annotation not moved is the same object');
+  assert.deepEqual(moved.nodes[1].xyz_um, [3.5, 3, 7.14]);
+  assert.equal(moved.nodes[1].z_section, 102, 'two sections of 0.07 um');
+  assert.deepEqual(nodes[1].xyz_um, [3, 4, 7], 'the original left as it was');
+  assert.deepEqual(moved.outlines[0].outline_um, [[1, 1], [2, 1], [2, 2]]);
+  assert.deepEqual(moved.outlines[0].cutouts_um, [[[1.2, 1.2], [1.4, 1.2], [1.4, 1.4]]]);
+  assert.equal(moved.outlines[0].z_section, 100);
+  assert.equal(moved.outlines[1], outlines[1]);
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

@@ -7770,7 +7770,10 @@ function contextMenuFor({
       }
       item(moves.dragOn ? 'Drag off: a drag turns the view (d)' : 'Drag to move (d)', () => moves.toggleDrag())
         .title = 'On, a drag over the view moves what the arrows move in the screen\'s plane (Xp, Yp; Zp held)';
-      item('Done moving (Esc)', () => moves.stop()).title = 'Leave move mode; a move not yet in the render is applied';
+      item('Keep moves, next set (Enter)', () => moves.keep()).title =
+        'Keep these moves and start a new set; nothing is built until Done';
+      item('Done: re-render (⇧Enter, Esc)', () => moves.stop()).title =
+        'Leave move mode and draw the surface again, once, with every move kept';
       return;
     }
     item(`Move annotation ${t.item.locationId} by hand… (g)`, () => moves.start()).title =
@@ -8600,7 +8603,7 @@ async function renderMarkerTable() {
       lead.append(step);
     }
     const grab = button('✥', 'mk-step mk-move', `Move the ${name} annotation by hand (g): ←/→ along an axis, `
-      + '1–7 choose the axis, Enter applies, Esc done', () => {
+      + '1–7 choose the axis, Enter keeps the moves, ⇧Enter or Esc: done, re-render', () => {
       if (slot === 'primary') yellowActive(); else markerMoved(slot);
       moves?.start();
     });
