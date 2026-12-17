@@ -232,6 +232,69 @@ test('the marks\' header has no length, and a row opens Viking at either end of 
   assert.deepEqual(opened, [39658, 39655]);
 });
 
+test('(2.179.0) the open row of a mark or a piece shows its side view, from the links the page holds', async () => {
+  forgetSkeletonCheck(record.key);
+  const near = marked({ mark: 'Terminal', reason: 'near', near_id: 39655, near_xy_gap_um: 0.265,
+    candidate_link: [39658, 39655] });
+  const loop = { kind: 'loop', fix: 'viking', z_section: 869, anchor_id: 1, xyz_um: [0, 0, 0],
+    location_ids: [1, 2, 3], links: [], length_um: 2, detail: 'a ring', extra: {} };
+  const node = (id, y, s, terminal = false) => ({ id, xyz_um: [0, y, s * 0.09], radius_um: 0.3, z_section: s, terminal });
+  const nodes = [node(39658, 0, 1108, true), node(39655, 1, 1109), node(39654, 2, 1110),
+    node(1, 5, 869), node(2, 6, 870), node(3, 5, 871)];
+  let asked = 0;
+  let refuse = false;
+  const body = new Element('div');
+  const deps = {
+    api: { skeletonCheck: async () => ({ ...result, problems: [near, loop] }),
+      morphometrics: async () => ({ length_floor_um: 1, length_floor_by_radius_um: 1 }) },
+    renderer: { select: () => {}, flyTo: async () => {}, toWorld: (p) => p },
+    nodesFor: async () => nodes,
+    adjacencyFor: async () => {
+      asked += 1;
+      if (refuse) throw new Error('annotation links… 503');
+      return new Map([[39655, [39654]], [39654, [39655]], [1, [2]], [2, [1, 3]], [3, [2]]]);
+    },
+    openLocationInViking: null,
+    rerender: () => {}, fail: (error) => { throw error; }, volumeName: (source) => source,
+  };
+  const draw = () => { body.children.length = 0; buildSkeletonCheck(body, record, deps); return body; };
+  const views = () => draw().find((e) => e.className === 'skel-view-box');
+  await draw().find((e) => e.tagName === 'button')[0].click();
+  await settle();
+  assert.equal(views().length, 0, 'nothing open, nothing drawn');
+  const rowOf = (start) => draw().find((e) => e.className.startsWith('skel-row') && e.textContent.startsWith(start))[0];
+  await rowOf('section 1108').click();
+  await settle();
+  const [box] = views();
+  assert.ok(box, 'the open row has its side view');
+  assert.match(box.innerHTML, /<svg class="skel-view"/);
+  assert.match(box.innerHTML, /data-from="39658" data-to="39655"/);
+  assert.match(box.innerHTML, /<circle class="piece marked"[^>]*data-id="39658">/);
+  assert.equal(asked, 1);
+  // Drawn again from what the entry keeps, not asked again.
+  draw();
+  assert.equal(asked, 1);
+  // A loop gets none (not in this version).
+  await rowOf('section 869').click();
+  await settle();
+  assert.equal(views().length, 0);
+  // Back to the mark: the view kept for it, not asked again.
+  await rowOf('section 1108').click();
+  await settle();
+  assert.equal(views().length, 1);
+  assert.equal(asked, 1);
+  // Check again, and links that cannot be fetched: the row stands, and says so.
+  refuse = true;
+  await draw().find((e) => e.tagName === 'button' && e.textContent === 'Check again')[0].click();
+  await settle();
+  await rowOf('section 1108').click();
+  await settle();
+  assert.equal(views().length, 0);
+  const notes = draw().find((e) => e.className === 'note' && e.textContent.startsWith('could not draw the side view'));
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].textContent, /503/);
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

@@ -7,13 +7,16 @@
 // the export to account for); a click flies to one, lights its annotations up
 // and offers Viking at that Location ID.  An unlinked piece, or a Terminal end
 // against another piece, also brings the link that most likely joins it,
-// drawn as a line, with Viking at its other end.  Nothing is edited here: an
-// annotation error is fixed at the source, once, and comes back with Update.
+// drawn as a line, with Viking at its other end, and (2.179.0) a side view of it
+// under the open row: the section up the side, X or Y across, the likely link dashed
+// green (skeletonview.js).  Nothing is edited here: an annotation error is fixed at
+// the source, once, and comes back with Update.
 //
 // The cell list is rebuilt from scratch on every change, so what the section
 // knows lives in `checks`, not in its DOM.
 
 import { dataKey } from './state.js';
+import { hasSideView, sideView, fillSideView, viewSize } from './skeletonview.js';
 
 const KIND_LABELS = {
   loop: 'Loops',
@@ -52,7 +55,7 @@ const KIND_HELP = {
   lamella: 'A traced profile at least twice as long as it is wide, or a stack of them on consecutive sections. The skeleton passes through its center; a chain along its long axis would measure its cable differently. The length shown is the change, either way; the detail says which.',
 };
 
-/** key -> { stamp, result, current, open:Set<kind>, busy, error } */
+/** key -> { stamp, result, current, open:Set<kind>, busy, error, view: { index, model, error } } */
 const checks = new Map();
 
 const fmt = (v, digits = 1) => Number(v).toLocaleString('en-US', {
@@ -93,14 +96,17 @@ export function forgetSkeletonCheck(key) {
 
 /**
  * Fill the section body.  `deps`: { api, renderer, nodesFor(record),
- * openLocationInViking(record, id) | null, rerender(), fail(error),
- * volumeName(source) }.
+ * adjacencyFor(record) (a Map of each Location ID to those linked to it; without it
+ * there is no side view), openLocationInViking(record, id) | null, rerender(),
+ * fail(error), volumeName(source) }.
  */
 export function buildSkeletonCheck(body, record, deps) {
   const entry = entryFor(record);
   const wrap = document.createElement('div');
   wrap.className = 'skel-check';
   body.append(wrap);
+  // The latest drawing of the section: the side view is laid out at its width.
+  entry.wrap = wrap;
 
   const run = document.createElement('button');
   run.type = 'button';
@@ -114,6 +120,7 @@ export function buildSkeletonCheck(body, record, deps) {
     try {
       entry.result = await deps.api.skeletonCheck(record.source, record.id);
       entry.current = -1;
+      entry.view = null;
       // The floor under the cable length takes seconds on a large cell, so it
       // follows the list rather than holding it up.
       entry.bracket = null;
@@ -266,6 +273,19 @@ export function buildSkeletonCheck(body, record, deps) {
           detail.append(there);
         }
       }
+      // Seen from the side: where to link it, at a glance.
+      const view = hasSideView(p) && entry.view?.index === index ? entry.view : null;
+      if (view?.model) {
+        const box = document.createElement('div');
+        box.className = 'skel-view-box';
+        fillSideView(box, view.model);
+        detail.append(box);
+      } else if (view?.error) {
+        const note = document.createElement('p');
+        note.className = 'note';
+        note.textContent = `could not draw the side view: ${view.error}`;
+        detail.append(note);
+      }
       wrap.append(detail);
     }
   }
@@ -302,6 +322,7 @@ async function go(record, entry, index, deps) {
   entry.current = index;
   entry.open.add(problem.kind);
   deps.rerender();
+  if (hasSideView(problem) && entry.view?.index !== index) drawView(record, entry, index, deps);
   try {
     const byId = new Map((await deps.nodesFor(record)).map((n) => [n.id, n]));
     const join = candidateLink(problem);
@@ -336,4 +357,26 @@ async function go(record, entry, index, deps) {
   } catch (error) {
     deps.fail(error);
   }
+}
+
+/**
+ * The open row's side view, from the cell's annotations and links the page already
+ * holds; kept on the entry, so the list is drawn again with it, and dropped for a
+ * newer row, a newer run or a newer copy of the cell.
+ */
+async function drawView(record, entry, index, deps) {
+  if (!deps.adjacencyFor) return;
+  const { result } = entry;
+  const current = () => checks.get(record.key) === entry && entry.result === result && entry.current === index;
+  try {
+    const [nodes, adjacency] = await Promise.all([deps.nodesFor(record), deps.adjacencyFor(record)]);
+    if (!current()) return;
+    const size = viewSize(entry.wrap?.isConnected ? entry.wrap.clientWidth : 0);
+    entry.view = { index, model: sideView({ problem: result.problems[index], problems: result.problems, nodes, adjacency, size }) };
+  } catch (error) {
+    // The row and its buttons stand without it.
+    if (!current()) return;
+    entry.view = { index, model: null, error: error?.message || String(error) };
+  }
+  deps.rerender();
 }

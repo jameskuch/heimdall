@@ -3696,7 +3696,26 @@ light up with the links between them (through the surface, whatever layers are
 shown), the pick readout takes the Location ID, and *Open in Viking* goes to
 that annotation. An unlinked piece or a Terminal end beside another piece also
 lights the annotation it most likely joins, with the link drawn, and *Open N in
-Viking* goes there. An annotation error is fixed in Viking, once, for everyone:
+Viking* goes there.
+
+**Side view** (2.179.0). The open row of an unlinked piece or a Terminal mark also
+draws the place seen from the side, so an annotator sees at a glance where to link
+in Viking: the section number up the side and X or Y across, whichever the row's
+annotations and the link's ends spread along more, looked along the other axis
+through a slab only as thick as they are (at least 8 µm), so the cell's branches
+behind them stay out. It shows twelve sections above and below the likely link (or
+the mark and its links), the annotations reached from its ends along links within
+12 µm in X–Y, and every other annotation of the cell in the same box, with the links
+between them. The row's piece is red, another unlinked piece blue, the cell gray;
+for a mark on the cell itself only the mark and what the row names with it are red.
+Annotations marked Terminal or Off Edge are filled. The likely link is dashed green
+with a ring at each end, and a piece that joins the cell through another (*after …*)
+also draws the link to make first, while the two fit in 48 sections. The link's ends
+(or the mark and its links) are named by Location ID, then up to six marked
+annotations nearest them; hover any dot for its ID, section and mark. The key under
+it names the pieces, and the line under that what it looks along. It is drawn from
+the annotations and links the page already holds, laid out at the panel's width.
+Loops, jumps, hairpins and spikes have no side view yet. An annotation error is fixed in Viking, once, for everyone:
 fix it there, *Update* the cell here, and check again — the list is forgotten
 when the cell's annotations change. [Fixing skeleton errors in
 Viking](viking-skeleton-fixes.md) gives every click of each fix, kind by kind.

@@ -42,6 +42,14 @@ list every gesture it offers there: use it to check a step on your own version.
    3D view and press `i`, or right-click it and, in the menu's *Copy* row, click
    *Location ID …*. *X Y Z* beside it copies the place as Viking's X, Y, Z and
    downsample (also `c`).
+7. Under an unlinked piece's or a Terminal mark's row, a **side view** draws the
+   place as Viking will show it section by section (since 2.179.0): the section
+   number up the side, X or Y across, the row's piece in red, another unlinked piece
+   in blue, the cell in gray, the annotations marked Terminal or Off Edge filled, and
+   the link to make dashed green with a ring at each end. A piece that waits on
+   another (*after …*) also draws the link to make first. The Location IDs to type
+   in Viking are named beside their dots; hover any dot for its ID and section. It is
+   the figure of the worked list below, drawn for every such row.
 
 Press `2` in the 3D view to show only the skeleton and the annotations; it makes
 breaks and odd links easy to see. `5` puts the surface back.
@@ -341,6 +349,11 @@ end annotation is marked *Terminal* where it should be linked instead. Two links
 put it back:
 
 ![c1178: the cut-off dendrite and the two links that join it](img/c1178-junction.png)
+
+This figure was drawn by hand for this page. Since 2.179.0 the Skeleton check draws
+the same side view under the row of the piece at 95154 (sections 1071 to 1121, both
+links dashed), and under the rows of the piece at 39658 and its Terminal mark (the
+one link to 39655).
 
 ### Unlinked pieces (do these first)
 

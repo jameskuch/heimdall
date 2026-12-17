@@ -228,6 +228,11 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
   server's answer, the marks' header has no length, an unlinked piece that waits on another says *after N* and
   the one it waits on *link first*, and a click on it lights the piece and the annotation it joins with the
   link drawn, and offers Viking at both ends.
+* ``skeletonview`` -- the side view under an open Skeleton check row (2.179.0), on ``--skeleton-cell``: the
+  piece that waits on another draws both likely links dashed (its own, then the one to make first), names
+  both ends of its own, fills the annotations marked Terminal, and fits the panel; ▶ to the next row draws
+  that row's; the Terminal mark at the end of the piece it waits on draws its one link; a mark with two links
+  draws none; and the colors follow the dark theme.
 """
 
 # ruff: noqa: UP031
@@ -11345,10 +11350,8 @@ def stopvisible(c: Chrome, r: Report, ctx):
     r.check('… and hides again', c.wait_for("%s.document.getElementById('rp-stop').hidden" % win, 5))
 
 
-def skeletoncheck(c: Chrome, r: Report, ctx):
-    """The Skeleton check's unlinked pieces and Terminal marks (2.175.0): the rows say which piece to link first,
-    and a row lights the link that most likely joins it."""
-    r.start('skeletoncheck: where an unlinked piece joins, and the Terminal marks')
+def _skeleton_checked(c: Chrome, ctx) -> list:
+    """Load ``--skeleton-cell``, open its panel's Skeleton check and run it; the server's rows."""
     cell = ctx.skeleton_cell
     boot(c, ctx.url)
     _dismiss_offer(c)
@@ -11366,7 +11369,14 @@ def skeletoncheck(c: Chrome, r: Report, ctx):
     c.wait_for("!!document.querySelector('.cell-panel .skel-kind')", 120)
     c.settle(2)
     reply = js(c, f"window.sbfsem.api.skeletonCheck({json.dumps(ctx.source)}, {cell})", wait=True) or {}
-    problems = reply.get('problems', [])
+    return reply.get('problems', [])
+
+
+def skeletoncheck(c: Chrome, r: Report, ctx):
+    """The Skeleton check's unlinked pieces and Terminal marks (2.175.0): the rows say which piece to link first,
+    and a row lights the link that most likely joins it."""
+    r.start('skeletoncheck: where an unlinked piece joins, and the Terminal marks')
+    problems = _skeleton_checked(c, ctx)
     heads = js(c, "[...document.querySelectorAll('.cell-panel .skel-kind')].map((e) => e.textContent)") or []
     marks = [p for p in problems if p['kind'] == 'terminal']
     pieces = [p for p in problems if p['kind'] == 'fragment']
@@ -11412,6 +11422,129 @@ def skeletoncheck(c: Chrome, r: Report, ctx):
             c.emulate('mac', 1440, 900, scheme)
             c.settle(3)
             (folder / f'skeletoncheck-{scheme}.png').write_bytes(c.shot())
+    js(c, "window.sbfsem.renderer.select(null)")
+
+
+_VIEW_STATE = """(() => { const box = document.querySelector('.cell-panel .skel-detail .skel-view-box');
+    const svg = box?.querySelector('svg.skel-view');
+    if (!svg) return null;
+    const panel = document.querySelector('.cell-panel').getBoundingClientRect();
+    const r = svg.getBoundingClientRect();
+    const joins = [...svg.querySelectorAll('.joins line')].map((l) => ({
+      from: +l.dataset.from, to: +l.dataset.to, own: l.classList.contains('own'),
+      dash: getComputedStyle(l).strokeDasharray, stroke: getComputedStyle(l).stroke }));
+    const look = (d) => { if (!d) return null; const s = getComputedStyle(d);
+      return { cls: d.getAttribute('class'), fill: s.fill, stroke: s.stroke, title: d.querySelector('title')?.textContent }; };
+    return { width: r.width, height: r.height, scale: r.width / svg.viewBox.baseVal.width, inside: r.left >= panel.left - 1 && r.right <= panel.right + 1,
+      joins, labels: [...svg.querySelectorAll('.labels text')].map((t) => +t.dataset.id),
+      ids: [...svg.querySelectorAll('.dots circle')].map((d) => +d.dataset.id),
+      marked: look(svg.querySelector('.dots circle.marked')),
+      plain: look(svg.querySelector('.dots circle:not(.marked)')),
+      key: [...box.querySelectorAll('.skel-key')].map((k) => k.textContent),
+      caption: box.querySelector('.skel-view-caption')?.textContent || '' }; })()"""
+
+
+def skeletonview(c: Chrome, r: Report, ctx):
+    """The side view under an open Skeleton check row (2.179.0): the likely links dashed, their ends named, the
+    marked annotations filled, inside the panel, following the row and the theme."""
+    r.start('skeletonview: the side view of an unlinked piece or a Terminal mark')
+    problems = _skeleton_checked(c, ctx)
+    pieces = [p for p in problems if p['kind'] == 'fragment']
+    waits = [p for p in pieces if p['extra'].get('join_first')]
+    target = waits[0] if waits else pieces[0]
+    link = target['extra']['candidate_link']
+    index = problems.index(target)
+
+    def open_row(i):
+        p = problems[i]
+        js(c, """(() => { const step = [...document.querySelectorAll('.cell-panel .skel-step button')];
+            const rows = [...document.querySelectorAll('.cell-panel .skel-row')];
+            const row = rows.find((e) => e.textContent.startsWith(%s) && e.title === %s);
+            if (row) row.click(); })()""" % (json.dumps(f"section {p['z_section']} · "), json.dumps(p['detail'])))
+        c.wait_for(f"window.sbfsem.renderer.selection?.locationId === {p['anchor_id']}", 20)
+
+    def view(wanted=None):
+        test = '(() => { const v = %s; return !!v && (%s); })()' % (
+            _VIEW_STATE, 'true' if wanted is None else wanted)
+        c.wait_for(test, 20)
+        return js(c, _VIEW_STATE) or {}
+
+    open_row(index)
+    v = view(f"v.joins.some((j) => j.own && j.from === {link[0]} && j.to === {link[1]})")
+    own = [j for j in v.get('joins', []) if j['own']]
+    r.check("the open piece's row draws its likely link, dashed, rim to rim",
+            [(j['from'], j['to']) for j in own] == [tuple(link)] and own[0]['dash'] not in ('', 'none'), v.get('joins'))
+    if target['extra'].get('join_first'):
+        before = next(p for p in pieces if p['anchor_id'] == target['extra']['join_first'][-1])
+        r.check('… and the link to make first, of the piece it waits on',
+                any(not j['own'] and [j['from'], j['to']] == before['extra']['candidate_link'] for j in v['joins']),
+                [v['joins'], before['extra']['candidate_link']])
+    r.check('both ends of its link are named', link[0] in v.get('labels', []) and link[1] in v.get('labels', []),
+            v.get('labels'))
+    r.check('it fills the panel\'s width without leaving it', v.get('width', 0) > 150 and v.get('inside'),
+            [v.get('width'), v.get('inside')])
+    r.check('… laid out at that width, so its labels are drawn at their size, not shrunk',
+            0.95 <= v.get('scale', 0) <= 1.05, v.get('scale'))
+    look = v.get('marked')
+    r.check('a marked annotation is filled in its piece\'s color, and names itself on hover',
+            bool(look) and look['fill'] == look['stroke'] and look['title'].startswith('Location ')
+            and 'marked ' in look['title'], look)
+    hollow = v.get('plain')
+    r.check('an unmarked one is hollow', bool(hollow) and hollow['fill'] != hollow['stroke'], hollow)
+    r.check('the key names the piece, and the caption what is looked along',
+            v.get('key', [''])[0].startswith(f"this piece, {len(target['location_ids'])} annotations")
+            and v.get('caption', '').startswith('Seen along '), [v.get('key'), v.get('caption')])
+
+    # ▶: the view follows the row.
+    js(c, """[...document.querySelectorAll('.cell-panel .skel-step button')].find((b) => b.textContent === '▶').click()""")
+    nxt = problems[(index + 1) % len(problems)]
+    c.wait_for(f"window.sbfsem.renderer.selection?.locationId === {nxt['anchor_id']}", 20)
+    c.settle(3)
+    after = js(c, _VIEW_STATE)
+    if nxt['kind'] in ('fragment', 'terminal'):
+        nlink = nxt['extra'].get('candidate_link')
+        after = view(f"v.joins.some((j) => j.own && j.from === {nlink[0]})" if nlink else 'v.joins.length === 0')
+        r.check('▶ draws the next row\'s view', (not nlink and not after['joins'])
+                or any(j['own'] and [j['from'], j['to']] == nlink for j in after['joins']), [nxt['anchor_id'], after['joins']])
+    else:
+        r.check('▶ to a row with no side view draws none', after is None, after)
+
+    # The Terminal mark at the end of the piece the target waits on: its one link.
+    near = next((p for p in problems if p['kind'] == 'terminal' and p['extra'].get('reason') == 'near'), None)
+    if near:
+        open_row(problems.index(near))
+        nl = near['extra']['candidate_link']
+        v = view(f"v.joins.length === 1 && v.joins[0].from === {nl[0]} && v.joins[0].to === {nl[1]}")
+        r.check("a Terminal end near another piece draws its one link", len(v['joins']) == 1, v['joins'])
+    linked = next((p for p in problems if p['kind'] == 'terminal' and p['extra'].get('reason') == 'linked'), None)
+    if linked:
+        open_row(problems.index(linked))
+        v = view(f"v.joins.length === 0 && v.ids.includes({linked['anchor_id']})")
+        r.check('a mark with two links draws none, the mark among the dots',
+                not v['joins'] and linked['anchor_id'] in v['ids'] and linked['anchor_id'] in v['labels'],
+                [v['joins'], v['labels']])
+
+    # The dark theme's colors.
+    open_row(index)
+    view(f"v.joins.some((j) => j.own && j.from === {link[0]})")
+    # The browser starts in the machine's theme: light first, by name.
+    c.emulate('mac', 1440, 900, 'light')
+    c.settle(3)
+    light = js(c, "getComputedStyle(document.querySelector('.cell-panel .skel-view .joins line')).stroke")
+    c.emulate('mac', 1440, 900, 'dark')
+    c.settle(3)
+    dark = js(c, "getComputedStyle(document.querySelector('.cell-panel .skel-view .joins line')).stroke")
+    r.check('the likely link is green in either theme, a lighter green in the dark',
+            light == 'rgb(26, 152, 80)' and dark == 'rgb(76, 201, 138)', [light, dark])
+    if ctx.shots:
+        folder = Path(ctx.shots)
+        folder.mkdir(parents=True, exist_ok=True)
+        js(c, "document.querySelector('.cell-panel .skel-view-box')?.scrollIntoView({block: 'center'})")
+        for scheme in ('dark', 'light'):
+            c.emulate('mac', 1440, 900, scheme)
+            c.settle(3)
+            (folder / f'skeletonview-{scheme}.png').write_bytes(c.shot())
+    c.emulate('mac', 1440, 900, 'light')
     js(c, "window.sbfsem.renderer.select(null)")
 
 
@@ -11491,6 +11624,7 @@ SECTIONS = {
     'stopvisible': stopvisible,
     'comparelayerdiff': comparelayerdiff,
     'skeletoncheck': skeletoncheck,
+    'skeletonview': skeletonview,
 }
 
 

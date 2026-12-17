@@ -9956,7 +9956,7 @@ function cellPanel(record) {
 
   section(panel, record, 'skeleton-check', 'Skeleton check', skeletonCheckSummary(record),
     (body) => buildSkeletonCheck(body, record, {
-      api, renderer, nodesFor, fail,
+      api, renderer, nodesFor, adjacencyFor, fail,
       rerender: renderNeuronList,
       volumeName: volumeLongName,
       // Only for volumes the identity server knows; the bundled demo is not one.
