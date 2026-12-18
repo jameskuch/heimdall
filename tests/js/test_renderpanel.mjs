@@ -435,6 +435,13 @@ test('Apply changes to…: the four buttons, in the user\'s order, counts after 
     { text: 'visible cells', disabled: true, title: 'No cell is shown' });
   assert.equal(rp.applyButton('selected', []).disabled, true);
 });
+test('Apply changes to…: the title words what is applied (Materials gives a finish, 2.198.0)', () => {
+  const give = (cells) => `Give ${cells} this material`;
+  assert.equal(rp.applyButton('selected', [{ id: 5 }, { id: 6 }], give).title, 'Give these 2 cells this material');
+  assert.equal(rp.applyButton('this', [{ id: 5 }], give).title, 'Give c5 this material');
+  assert.equal(rp.applyButton('this', [{ id: 5 }]).title, 'Build c5 under these settings');
+});
+
 
 for (const [name, fn] of cases) {
   try {

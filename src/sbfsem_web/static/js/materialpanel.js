@@ -10,18 +10,25 @@ import {
 // Display & context may be in a window of its own (2.110.0): its controls are looked up there too.
 const $ = byId;
 
+/** Each "Apply changes to…" button's id in Materials (2.198.0), as `APPLY_BUTTONS` in Render settings. */
+export const MATERIAL_APPLY_BUTTONS = Object.freeze({
+  this: 'mat-apply-this', all: 'mat-apply-all', selected: 'mat-apply-selected', visible: 'mat-apply-visible',
+});
+
 /**
  * @param api      the API client (library, librarySave, libraryDelete)
  * @param targets  () => records the preview and Apply act on: the selected
  *                 cells, or every cell when none is selected
  * @param allRecords () => every loaded record
+ * @param groups   () => { this, all, selected, visible }: the records each of "Apply changes to…" gives
+ *                 the material (app.js applyGroups, as Render settings' own)
  * @param preview  (records, spec) => paint an unsaved spec on those cells
  * @param applyTo  (records, name) => assign a library name to those cells
  * @param onLibraryChanged () => menus elsewhere re-list the names
  * @returns {{edit: (name: string) => void}|null} `edit` opens the editor on a material
  */
 export function bindMaterialsPanel({
-  api, targets, allRecords, preview, applyTo, onLibraryChanged,
+  api, targets, allRecords, groups = null, preview, applyTo, onLibraryChanged,
 }) {
   const select = $('mat-select');
   const fields = $('mat-fields');
@@ -189,8 +196,13 @@ export function bindMaterialsPanel({
     applyTo(records, spec.name);
     say(`Applied ${spec.name} to ${records.length} cell(s)`);
   };
-  $('mat-apply-selected').addEventListener('click', () => applyCurrent(targets()));
-  $('mat-apply-all').addEventListener('click', () => applyCurrent(allRecords()));
+  // Apply changes to… this cell, all cells, selected cells, visible cells (2.198.0).
+  for (const [kind, id] of Object.entries(MATERIAL_APPLY_BUTTONS)) {
+    $(id)?.addEventListener('click', () => {
+      if (groups) applyCurrent(groups()[kind] || []);
+      else applyCurrent(kind === 'all' ? allRecords() : targets());
+    });
+  }
 
   async function reload(keep) {
     try {

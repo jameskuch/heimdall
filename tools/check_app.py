@@ -2308,7 +2308,9 @@ def blind(c: Chrome, r: Report, ctx):
     c.settle(1)
     r.check('looking away, the view shows nothing', js(c, sees) is False)
     second = load(c, ctx.second)
-    c.settle(2)
+    # Waited for, not read two frames after the mesh landed: under load the framing came later and the step
+    # failed on a tree where it passed alone (2.198.0's full run and a run with visualizations, 2026-12-18).
+    c.wait_for(sees, 10)
     r.check('a load into a list that already held a row frames a view that showed nothing',
             js(c, sees) is True, js(c, camera))
 
@@ -6552,8 +6554,12 @@ def placement(c: Chrome, r: Report, ctx):
     c.settle(1)
 
 
-FOUR = ['Apply all appearance+render', 'Apply enabled appearance+render', 'Apply all appearance only',
-        'Apply enabled appearance only']
+# "Apply changes to…" in the look's offer (2.198.0): all, selected and visible cells, each whole or
+# appearance only; each button's aria-label (its text is the group and its count).
+SIX = ['Apply all appearance+render', 'Apply selected appearance+render', 'Apply visible appearance+render',
+       'Apply all appearance only', 'Apply selected appearance only', 'Apply visible appearance only']
+OFFER_WORDS = ("[...document.querySelectorAll('.vis-offer button')]"
+               ".map((b) => b.getAttribute('aria-label') || b.textContent)")
 
 
 def visualizations(c: Chrome, r: Report, ctx):
@@ -6602,9 +6608,9 @@ def visualizations(c: Chrome, r: Report, ctx):
             and "Save this cell's look as…" in items, items[:16])
     js(c, """[...document.querySelectorAll('#ctx-menu button')].find((b) => b.textContent.trim() === 'Emphasis · Skeleton').click()""")
     c.settle(1)
-    offer = js(c, "[...document.querySelectorAll('.vis-offer button')].map((b) => b.textContent)")
-    r.check('choosing one from it offers the four choices: all or selected, appearance+render or appearance only '
-            '(2.167.0)', (offer or [])[:4] == FOUR, offer)
+    offer = js(c, OFFER_WORDS)
+    r.check('choosing one from it offers Apply changes to…: all, selected or visible cells, appearance+render or '
+            'appearance only (2.167.0, 2.198.0)', (offer or [])[:6] == SIX, offer)
     c.wait_for("/is drawn as/.test(document.getElementById('status').textContent)", 120)
     js(c, "document.getElementById('viewport').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))")
     c.settle(1)
@@ -6649,13 +6655,14 @@ def visualizations(c: Chrome, r: Report, ctx):
     c.settle(1)
     offer = js(c, """[...document.querySelectorAll('.vis-offer button')].map((b) => [b.dataset.choice, b.disabled])""") or []
     r.check('with a cell ticked in the list, the selected pair is offered too',
-            ticked == [first] and [o[0] for o in offer][:4] == ['all-render', 'selected-render', 'all-appearance',
-                                                                'selected-appearance']
+            ticked == [first] and [o[0] for o in offer][:6] == ['all-render', 'selected-render', 'visible-render',
+                                                                'all-appearance', 'selected-appearance',
+                                                                'visible-appearance']
             and not any(o[1] for o in offer), [ticked, offer])
     before = looks()
     choose('selected-render')
     question = js(c, "document.querySelector('.vis-offer-question')?.textContent") or ''
-    r.check('Apply enabled appearance+render asks first about the enabled cell with a render of its own',
+    r.check('Apply selected appearance+render asks first about the selected cell with a render of its own',
             question.startswith('1 cell has a render of its own') and f'c{ctx.cell}' in question
             and f'c{ctx.traced}' not in question, question)
     choose('keep-theirs')
@@ -6703,7 +6710,7 @@ def visualizations(c: Chrome, r: Report, ctx):
     asked = js(c, 'window.__asked') or []
     r.check('... and builds no surface for the cells whose render it was not chosen on',
             int(ctx.cell) not in asked and int(ctx.traced) not in asked, asked)
-    # Apply enabled appearance only: the first and the cell the look is chosen on, the third left as it is.
+    # Apply selected appearance only: the first and the cell the look is chosen on, the third left as it is.
     select_only({first})
     widths = looks()
     js(c, "window.__asked = []")
@@ -6713,7 +6720,7 @@ def visualizations(c: Chrome, r: Report, ctx):
     some = c.wait_for("/^2 enabled cells are drawn with .* each in its own render/"
                       ".test(document.getElementById('status').textContent)", 180)
     now = looks()
-    r.check('Apply enabled appearance only: the enabled cells take the appearance in their own render, the rest '
+    r.check('Apply selected appearance only: the selected cells take the appearance in their own render, the rest '
             'nothing', some and now[first][4] == now[second][4] == 0.15 and now[third] == widths[third]
             and [now[k][0] for k in (first, second)] == [widths[k][0] for k in (first, second)]
             and int(ctx.cell) not in (js(c, 'window.__asked') or []), [widths, now])
@@ -6725,12 +6732,53 @@ def visualizations(c: Chrome, r: Report, ctx):
         if (!li.classList.contains('expanded')) li.querySelector('.neuron-head').click(); })()""" % json.dumps(first))
     c.settle(2)
     js(c, """[...document.querySelectorAll('.neuron-item.expanded .panel-actions-row button')]
-        .find((b) => b.textContent === 'all cells').click()""")
+        .find((b) => b.dataset.apply === 'all').click()""")
     copied = c.wait_for("/^Applied c/.test(document.getElementById('status').textContent)", 120)
     methods = js(c, "[...window.sbfsem.state.neurons.values()].map((r) => [r.id, r.render.method])")
     asked = js(c, 'window.__asked') or []
     r.check("the cell panel's Apply to all cells copies the appearance, each keeping its render, and builds nothing",
             copied and methods == before and asked == [], [methods, asked])
+    # Visible cells (2.198.0): with `third` hidden by its eye, the cell panel's Material → visible and Materials'
+    # "Apply changes to…" visible cells give the shown cells a finish, and the hidden one keeps its own.
+    js(c, """[...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s)
+        .querySelector('button.vis').click()""" % json.dumps(third))
+    c.settle(2)
+    select_only({first})   # Materials' own menu gives the selected cells a material as it is chosen
+    mats = f"Object.fromEntries([...{STATE}.neurons.values()].map((r) => [r.key, r.display.material]))"
+    js(c, """(() => { const ex = document.querySelector('.neuron-item.expanded');
+        const head = [...ex.querySelectorAll('.section-head')].find((b) => /Surface/.test(b.textContent));
+        if (!ex.querySelector('.cell-material')) head.click(); })()""")
+    c.settle(2)
+    counts = js(c, """(() => { const ex = document.querySelector('.neuron-item.expanded');
+        return { copy: [...ex.querySelectorAll('.panel-actions-row button')].map((b) => b.textContent),
+                 mat: [...document.querySelectorAll('#mat-apply button')].map((b) => b.textContent) }; })()""")
+    # A finish none of the three has: the panel's "all cells" copy above gave them all the first's (2.198.0's run).
+    had = js(c, mats) or {}
+    js(c, """(() => { const s = document.querySelector('.neuron-item.expanded .cell-material select');
+        const had = %s;
+        s.value = [...s.options].map((o) => o.value).find((v) => v && !had.includes(v));
+        window.__finish = s.value; s.dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector('.neuron-item.expanded .cell-material-actions button[data-apply="visible"]').click(); })()""" % json.dumps(list(had.values())))
+    c.settle(2)
+    given = js(c, mats) or {}
+    finish = js(c, 'window.__finish')
+    r.check("visible cells: the cell panel's Material → visible gives the shown cells its finish, not the hidden one; "
+            "the counts follow the eye (2.198.0)",
+            given.get(first) == given.get(second) == finish and given.get(third) == had.get(third) != finish
+            and counts['copy'] == ['all cells (2)', 'selected cells', 'visible cells']
+            and counts['mat'][3] == 'visible cells (2)', [had, finish, given, counts])
+    js(c, """(() => { const s = document.getElementById('mat-select');
+        const other = [...s.options].map((o) => o.value).find((v) => v && v !== %s && v !== %s);
+        window.__mat = other; s.value = other; s.dispatchEvent(new Event('change', { bubbles: true }));
+        document.getElementById('mat-apply-visible').click(); })()""" % (json.dumps(finish), json.dumps(given.get(third))))
+    c.settle(2)
+    given = js(c, mats) or {}
+    chosen = js(c, 'window.__mat')
+    r.check("Materials' Apply changes to… visible cells gives the shown cells the material, not the hidden one",
+            given.get(first) == given.get(second) == chosen and given.get(third) != chosen, [chosen, given])
+    js(c, """[...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s)
+        .querySelector('button.vis').click()""" % json.dumps(third))
+    c.settle(1)
     # Save, the manager's file and delete.
     js(c, """(() => { window.prompt = () => 'Check look'; window.confirm = () => true;
         const s = document.querySelector('.neuron-item.expanded .vis-select');
@@ -6752,7 +6800,7 @@ def visualizations(c: Chrome, r: Report, ctx):
     doc = json.loads(file) if file else {}
     r.check('the manager saves it to a file that says what the look is (only what differs from the defaults)',
             doc.get('kind') == 'sbfsem-visualizations' and doc['visualizations'][0]['name'] == 'Check look'
-            # Emphasis · Skeleton's appearance, the last given to this cell (Apply enabled appearance only).
+            # Emphasis · Skeleton's appearance, the last given to this cell (Apply selected appearance only).
             and doc['visualizations'][0]['display'].get('skeletonWidth') == 0.15, doc)
     # Version 3 (2.197.0): the file names its Tube depth even at the default, and a file from before it,
     # which named none and meant 0, opens at 0 (James's word of 2026-12-18), as the page's module reads it.
@@ -6774,9 +6822,9 @@ def visualizations(c: Chrome, r: Report, ctx):
     js(c, """(() => { const s = document.querySelector('.neuron-item.expanded .vis-select');
         s.value = 'jk-hybrid-glass-depth'; s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
     c.settle(1)
-    offer = js(c, "[...document.querySelectorAll('.vis-offer button')].map((b) => b.textContent)") or []
-    r.check("a look chosen from the row's dropdown offers the four choices and to keep the cell's render",
-            offer == [*FOUR, f"Keep c{ctx.cell}'s render"], offer)
+    offer = js(c, OFFER_WORDS) or []
+    r.check("a look chosen from the row's dropdown offers Apply changes to… and to keep the cell's render",
+            offer == [*SIX, f"Keep c{ctx.cell}'s render"], offer)
     choose('keep')
     # Its own render back and drawn: the status line's words can be gone again by the time it is read (2.166.0's
     # list says what it did there too), so the cell itself is waited on.

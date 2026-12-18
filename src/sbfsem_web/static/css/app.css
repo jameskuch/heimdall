@@ -283,11 +283,18 @@ fieldset.groupbox legend {
 .vis-offer {
   position: fixed; z-index: 60; padding: 4px; border-radius: 6px;
   background: var(--panel); border: 1px solid var(--line); box-shadow: 0 6px 18px rgb(0 0 0 / 0.3);
-  display: flex; flex-wrap: wrap; gap: 4px; max-width: min(440px, calc(100vw - 16px));
+  display: flex; flex-wrap: wrap; gap: 4px; max-width: min(540px, calc(100vw - 16px));
 }
 .vis-offer button { font-size: 12px; padding: 3px 10px; }
-/* 2.167.0: the four choices two by two (all, selected), and the override question above its answers. */
-.vis-offer button[data-choice$="-render"], .vis-offer button[data-choice$="-appearance"] { flex: 1 1 calc(50% - 4px); }
+/* 2.198.0: "Apply changes to…" as in Render settings: a row per kind (appearance + render, appearance
+   only), its cells all, selected, visible; the override question above its answers. */
+.vis-offer-apply {
+  flex: 1 1 100%; margin: 0; padding: 2px 6px 6px; border: 1px solid var(--line); border-radius: 5px;
+  display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 4px; align-items: center;
+}
+.vis-offer-apply legend { padding: 0 4px; font-size: 11px; color: var(--muted); }
+.vis-offer-group { font-size: 11px; color: var(--muted); white-space: nowrap; padding-right: 2px; }
+.vis-offer-apply button { min-width: 0; padding: 3px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vis-offer-question { flex: 1 1 100%; font-size: 12px; padding: 2px 4px 4px; }
 .vis-manager {
   position: fixed; z-index: 60; width: min(360px, calc(100vw - 16px)); max-height: min(70vh, 520px);

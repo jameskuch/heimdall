@@ -94,6 +94,14 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.198.0 — 2026-12-18
+
+- **Apply changes to…** in Materials and on a cell's look, as at the foot of Render settings (2.192.0), at James's word ("keep the concept... so it can be updated in Materials and the cell panel's look, too"):
+  - Display & context → Materials: **this cell**, **all cells**, **selected cells**, **visible cells**, each with its count and greyed out with none, in place of *Apply to enabled / all cells* (`#mat-apply`; `mat-apply-selected` and `mat-apply-all` keep their ids).
+  - A look chosen from the right-click menu or the open row's Look dropdown offers a group box of two rows, **Appearance + render** and **Appearance only**, each with all, selected and visible cells (the visible ones new); the question before overriding a cell's own render and **Keep c…'s render** are as they were.
+  - The cell panel's **Apply this cell's visualization to…** offers all, selected and visible cells, and its Material row → all, → selected and → visible; their counts follow the eyes and sel boxes without the list being rebuilt (`paintCellApply`).
+- **Rebuilt …** is held on the status line as Remember's message is (2.196.0): layers fetched ahead after a build wrote "skeleton…" and "ready" over it.
+
 ## 2.197.0 — 2026-12-18
 
 ### Tube depth µm starts at 0.33 in the app

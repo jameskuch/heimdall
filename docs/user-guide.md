@@ -919,13 +919,16 @@ shading, so every triangle shows — the way to judge a mesh's resolution).
 The eleventh, *Unlit*, draws the cell in its own color with no light or shade
 at all, a flat silhouette (the *Golgi* look below); the editor's *Unlit* box
 gives any material that.
-`→ enabled` and `→ all` beside the menu hand the finish to other cells, and
+`→ all`, `→ selected` and `→ visible` beside the menu hand the finish to every
+loaded cell, the cells whose sel box is ticked, or the cells shown (their eye open), and
 *Edit…* opens it in the editor.
 
 **The Materials group** in Display & context has a Material menu that works
 like the Map menu: choosing a material gives it to the enabled cells, or to
-every cell when none is enabled, and *Apply to enabled / all cells* beside
-it hands the current choice on. **The material editor** sits below it, under
+every cell when none is enabled, and **Apply changes to…** under it (as at the foot of
+Render settings) hands the current choice on: **this cell** (the one open in the panel),
+**all cells**, **selected cells** (sel box ticked) or **visible cells** (eye open), each
+with its count and greyed out with none. **The material editor** sits below it, under
 *Edit materials…*. Pick a material, drag its properties — roughness, metalness,
 highlight strength, clearcoat, sheen, glow, reflections, transmission,
 refraction, iridescence, the sheen and highlight colors, flat shading, unlit — and
@@ -933,7 +936,7 @@ the enabled cells (or every cell, when none is enabled) preview it as you
 go. *Save to library* stores it on the server under the name you give it;
 the library is shared, so it appears on every user's Material menu (starred)
 at once. Built-in presets cannot be overwritten or deleted, only copied;
-your own entries can. *Apply to enabled / all cells* assigns the chosen
+your own entries can. *Apply changes to…* assigns the chosen
 material without editing it.
 **Colormap** applies to cells rendered with *Color by IPL depth*: pick a map
 from the same 18 the MATLAB `RenderApp` offered, in the same order — Spectral
@@ -2755,8 +2758,8 @@ length and direction, so you can see which way each synapse faces. Real
 annotations run 0.1–0.25 µm, so switching shape also moves Size to a sensible
 thickness for it (0.5 µm round, 0.1 µm oval).
 
-At the bottom of an open cell, **Apply this cell's visualization to** **N enabled** and
-**all** copy that cell's color, opacity, depth shading and every
+At the bottom of an open cell, **Apply this cell's visualization to…** **all cells**,
+**selected cells** and **visible cells** (the eye open) copy that cell's color, opacity, depth shading and every
 per-type synapse setting onto the others — the button names the count, so it is
 always clear what is about to change. Under them, **Annotations: each cell's
 surface hue turned** (2.103.0) says how the annotations' color goes: ticked,
@@ -3194,18 +3197,20 @@ was written against.
 
 **From the render.** The right-click menu of a cell (on the render or its row) has
 the same list under **Visualizations**. Choosing one draws that cell so and, with
-more than one cell loaded, offers four choices where the menu was (2.167.0; before,
+more than one cell loaded, offers **Apply changes to…** where the menu was, as at the
+foot of Render settings: a row **Appearance + render** and a row **Appearance only**, each
+with **all cells**, **selected cells** (sel box ticked) and **visible cells** (eye open),
+with their counts (2.198.0; 2.167.0 offered all and enabled only; before it,
 **Apply "…" to all N cells** and, since 2.165.0, **Appearance only**):
 
-- **Apply all appearance+render** and **Apply enabled appearance+render** give every
-  loaded cell, or the cells whose boxes are ticked in the list, the whole look: what is
-  shown, colors, finish and opacity, and its render technique and options.
-- **Apply all appearance only** and **Apply enabled appearance only** give them the
-  look's appearance and leave each cell's render its own; the cell the look was chosen
-  on goes back to the render it had, and no other surface is built again.
+- **Appearance + render** gives those cells the whole look: what is shown, colors,
+  finish and opacity, and its render technique and options.
+- **Appearance only** gives them the look's appearance and leaves each cell's render its
+  own; the cell the look was chosen on goes back to the render it had, and no other
+  surface is built again.
 
-The cell the look was chosen on is always among the cells a choice acts on; the
-selected pair is greyed until another cell's box is ticked. An appearance+render choice
+The cell the look was chosen on is always among the cells a choice acts on, so there is
+no *this cell*; a group with no other cell in it is greyed out. An appearance+render choice
 that would change the render of cells given a render of their own (one other than their
 default, as the list marks them) asks once first, naming them: **Override** gives them
 the look's render too, **Keep their render** gives them its appearance only. Any other
@@ -3214,7 +3219,7 @@ Where the look changed that cell's render, **Keep c…'s render** gives it back 
 render with the look's appearance. The same offer, below the dropdown, follows a look
 chosen from an open row's **Look** dropdown, with one cell loaded too (Keep c…'s render
 alone). **Apply this cell's visualization to** at the foot of the cell
-panel copies an open cell's appearance to the enabled cells or all of them, each
+panel copies an open cell's appearance to all, the selected or the visible cells, each
 keeping its own render (only IPL-depth coloring goes with it, and only the cells it
 changes are built again).
 

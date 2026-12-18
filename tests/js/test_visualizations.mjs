@@ -300,11 +300,17 @@ test('one cell loaded: no choice to apply to more cells', () => {
   assert.deepEqual(V.lookChoices({ total: 1, selected: ['V/1'], key: 'V/1' }), []);
 });
 
-test('the four choices in the user\'s words and order, all before selected in each pair', () => {
-  const choices = V.lookChoices({ total: 4, selected: ['V/1', 'V/3'], key: 'V/1' });
-  assert.deepEqual(choices.map((c) => c.label), ['Apply all appearance+render', 'Apply enabled appearance+render',
-    'Apply all appearance only', 'Apply enabled appearance only']);
+test('Apply changes to…: all, selected and visible cells, each whole or appearance only (2.198.0)', () => {
+  const choices = V.lookChoices({ total: 4, selected: ['V/1', 'V/3'], visible: KEYS, key: 'V/1' });
+  assert.deepEqual(choices.map((c) => c.id), ['all-render', 'selected-render', 'visible-render',
+    'all-appearance', 'selected-appearance', 'visible-appearance']);
+  assert.deepEqual(choices.map((c) => c.label), ['Apply all appearance+render', 'Apply selected appearance+render',
+    'Apply visible appearance+render', 'Apply all appearance only', 'Apply selected appearance only',
+    'Apply visible appearance only']);
+  assert.deepEqual(choices.map((c) => c.text), ['all cells (4)', 'selected cells (2)', 'visible cells (4)',
+    'all cells (4)', 'selected cells (2)', 'visible cells (4)']);
   const c = byId(choices);
+  assert.equal(c['visible-appearance'].scope, 'visible');
   assert.equal(c['all-render'].appearanceOnly, false);
   assert.equal(c['all-appearance'].appearanceOnly, true);
   assert.equal(c['selected-render'].scope, 'selected');
@@ -318,9 +324,28 @@ test('selected is greyed until a cell other than this one is ticked', () => {
     const c = byId(V.lookChoices({ total: 4, selected, key: 'V/2' }));
     assert.equal(c['selected-render'].disabled, true, String(selected));
     assert.equal(c['selected-appearance'].disabled, true);
-    assert.match(c['selected-render'].title, /Tick the boxes/);
+    assert.match(c['selected-render'].title, /sel boxes/);
     assert.equal(c['all-render'].disabled, false);
+    assert.equal(c['visible-render'].disabled, true);
   }
+});
+
+test('visible: the shown cells with the cell the look was chosen for', () => {
+  const c = byId(V.lookChoices({ total: 4, selected: [], visible: ['V/4', 'V/2'], key: 'V/3' }));
+  assert.equal(c['visible-render'].n, 3);
+  assert.deepEqual(V.choiceTargets(c['visible-render'], { keys: KEYS, visible: ['V/4', 'V/2'], key: 'V/3' }),
+    ['V/2', 'V/3', 'V/4']);
+});
+
+test("the cell panel's Apply this cell's visualization to…: the other cells of all, selected and visible", () => {
+  const out = V.copyChoices({ key: 'V/2', keys: KEYS, selected: ['V/2', 'V/4'], visible: ['V/1', 'V/3', 'V/4'] });
+  assert.deepEqual(out.map((c) => [c.scope, c.text, c.keys, c.disabled]), [
+    ['all', 'all cells (3)', ['V/1', 'V/3', 'V/4'], false],
+    ['selected', 'selected cells', ['V/4'], false],
+    ['visible', 'visible cells (3)', ['V/1', 'V/3', 'V/4'], false],
+  ]);
+  const alone = V.copyChoices({ key: 'V/1', keys: ['V/1'], selected: ['V/1'], visible: ['V/1'] });
+  assert.ok(alone.every((c) => c.disabled && c.none));
 });
 
 test('targets: all the loaded cells, or the selected ones with the cell the look was chosen for, in list order', () => {

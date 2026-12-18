@@ -78,7 +78,7 @@ import { ViewCube } from './viewcube.js';
 import {
   isPresetMaterial, materialNames, materialSpec, resolveMaterialName, setMaterialLibrary,
 } from './materials.js';
-import { bindMaterialsPanel } from './materialpanel.js';
+import { MATERIAL_APPLY_BUTTONS, bindMaterialsPanel } from './materialpanel.js';
 import { bindGradientsPanel } from './gradientpanel.js';
 import { setGradientLibrary } from './colormaps.js';
 import { NetworkView, SYNAPSE_COLORS } from './network.js';
@@ -136,7 +136,7 @@ import { pickShiftText } from './shiftlayer.js';
 import { isOutlineType, normalizeShiftDisplay, stagePositions } from './shifts.js';
 import { MoveController } from './movecontrol.js';
 import { movesBody } from './manualmoves.js';
-import { applied as visualizationLook, lookPlacement, normalizeScene } from './visualizations.js';
+import { applied as visualizationLook, copyChoices, lookPlacement, normalizeScene } from './visualizations.js';
 import { dismissApplyAll, visualizationItems, visualizationSelect } from './vismenu.js';
 import { deleteNamed, namedRenders, renameNamed, renderChoices, saveNamed, savedForLayer } from './namedrenders.js';
 import { ServerCopy, isCopyKey } from './personalsync.js';
@@ -1295,6 +1295,7 @@ function bindEditors() {
     api,
     targets: materialTargets,
     allRecords: () => [...state.neurons.values()],
+    groups: () => applyGroups(),
     preview: (records, spec) => {
       for (const record of records) renderer.setCellMaterial(record.key, spec);
     },
@@ -3441,6 +3442,52 @@ function updateApplyButtons() {
     el.disabled = plan.disabled;
     el.title = plan.title;
   }
+  paintCellApply(groups);
+  // Materials' own "Apply changes to…" (2.198.0): the same groups, giving a finish.
+  for (const [kind, button] of Object.entries(MATERIAL_APPLY_BUTTONS)) {
+    const el = $(button);
+    if (!el) continue;
+    const plan = applyButton(kind, groups[kind], (cells) => `Give ${cells} this material`);
+    el.textContent = plan.text;
+    el.disabled = plan.disabled;
+    el.title = plan.title;
+  }
+}
+
+/** A copy button's title: what "Apply this cell's visualization to…" gives the other cells of a group. */
+function copyTitle(record, choice) {
+  if (choice.disabled) return choice.none;
+  const n = choice.keys.length;
+  return `Copy c${record?.id}'s appearance to the ${n === 1 ? 'other cell' : `${n} other cells`} of this group: `
+    + 'what is shown, colors, finish and opacity; each keeps its own render technique and options';
+}
+
+/**
+ * The open cell panel's all, selected and visible buttons (its Material row and "Apply this cell's
+ * visualization to…", 2.198.0), kept to the groups: an eye or a sel box changed does not rebuild
+ * the list, so they are painted again here.
+ */
+function paintCellApply(groups = applyGroups()) {
+  const list = document.getElementById('neuron-list');
+  if (!list) return;
+  for (const button of list.querySelectorAll('.cell-material-actions button[data-apply]')) {
+    const plan = applyButton(button.dataset.apply, groups[button.dataset.apply], (cells) => `Give ${cells} this finish`);
+    button.disabled = plan.disabled;
+    button.title = plan.title;
+  }
+  for (const row of list.querySelectorAll('.panel-actions-row')) {
+    const key = row.closest('.neuron-item')?.dataset.key;
+    if (!key) continue;
+    const choices = copyChoices({ key, keys: [...state.neurons.keys()],
+      selected: groups.selected.map((r) => r.key), visible: groups.visible.map((r) => r.key) });
+    for (const choice of choices) {
+      const button = row.querySelector(`button[data-apply="${choice.scope}"]`);
+      if (!button) continue;
+      button.textContent = choice.text;
+      button.disabled = choice.disabled;
+      button.title = copyTitle(state.neurons.get(key), choice);
+    }
+  }
 }
 
 /** Explain what the Apply buttons will do right now. */
@@ -3749,7 +3796,8 @@ async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
     : `Rebuilt ${changed.length - hidden.length} cell(s)${later ? `; ${later}` : ''}`;
   // Held from the busy line: the layers fetched ahead (skeleton, annotations) can still be
   // arriving, and each wrote its "skeleton…" and "ready" over this (a cold server, 2.158.0).
-  if (later) holdStatusLine();
+  // "Rebuilt" too since 2.198.0: it was lost the same way (check_app namedrenders, 2.196.0).
+  holdStatusLine();
 }
 
 /**
@@ -6238,6 +6286,7 @@ function visualizationContext() {
     records: () => [...state.neurons.values()],
     // The rows' boxes: the cells Apply acts on (state.selection).
     selected: () => selectedRecords().map((r) => r.key),
+    visible: () => visibleRecords().map((r) => r.key),
     // A render of its own: other than its default, as the cell list marks it.
     ownRender: (key) => { const r = state.neurons.get(key); return !!r && cellCustom(r).custom; },
     lookChanges: (key, vis) => lookChangesRender(key, vis),
@@ -9549,17 +9598,21 @@ function cellPanel(record) {
         if ($('panel-display').hidden) sidePanels?.show('display');
         materialsPanel?.edit(finish.value);
       });
-      const toSel = document.createElement('button');
-      toSel.type = 'button';
-      toSel.textContent = '→ enabled';
-      toSel.title = 'Give the enabled cells this finish';
-      toSel.addEventListener('click', () => applyMaterialTo(selectedRecords(), finish.value));
-      const toAll = document.createElement('button');
-      toAll.type = 'button';
-      toAll.textContent = '→ all';
-      toAll.title = 'Give every loaded cell this finish';
-      toAll.addEventListener('click', () => applyMaterialTo([...state.neurons.values()], finish.value));
-      matButtons.append(edit, toSel, toAll);
+      // Apply changes to… all, selected, visible cells (2.198.0, as in Render settings; this cell
+      // takes a finish as soon as it is chosen above).
+      const groups = applyGroups();
+      const toGroups = ['all', 'selected', 'visible'].map((kind) => {
+        const plan = applyButton(kind, groups[kind], (cells) => `Give ${cells} this finish`);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.apply = kind;
+        button.textContent = `→ ${kind}`;
+        button.disabled = plan.disabled;
+        button.title = plan.title;
+        button.addEventListener('click', () => applyMaterialTo(applyGroups()[kind], finish.value));
+        return button;
+      });
+      matButtons.append(edit, ...toGroups);
       matRow.append(matLabel, finish, matButtons);
       body.append(matRow);
     });
@@ -10069,35 +10122,40 @@ function cellPanel(record) {
 
   const actionsTitle = document.createElement('div');
   actionsTitle.className = 'panel-actions-title';
-  actionsTitle.textContent = "Apply this cell's visualization to";
+  actionsTitle.textContent = "Apply this cell's visualization to\u2026";
 
   const actionsRow = document.createElement('div');
   actionsRow.className = 'panel-actions-row';
 
-  const toSelected = document.createElement('button');
-  toSelected.type = 'button';
-  const others = state.selection.size - (isSelected(record.key) ? 1 : 0);
-  toSelected.textContent = others > 0 ? `${others} enabled` : 'enabled';
-  toSelected.disabled = others <= 0;
-  toSelected.title = others > 0
-    ? `Copy c${record.id}'s appearance to the other enabled cells: what is shown, colors, finish and opacity; `
-      + 'each keeps its own render technique and options'
-    : 'Tick other cells first';
   // How the annotations' color goes with the look (2.103.0): each cell's own surface hue
   // turned, or this cell's annotation color on every cell.
   const hue = applyHueFor(record, display);
   const hueChoice = () => (hue.on ? hue.deg : null);
-  toSelected.addEventListener('click', () => copyCellTo(record, selectedRecords(), { hue: hueChoice() }));
+  // All cells, selected cells, visible cells, as Render settings' "Apply changes to…" (2.198.0):
+  // the other cells of each, given this cell's appearance; each keeps its own render.
+  const copies = copyChoices({
+    key: record.key, keys: [...state.neurons.keys()],
+    selected: selectedRecords().map((r) => r.key), visible: visibleRecords().map((r) => r.key),
+  });
+  const copyButtons = copies.map((choice) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.apply = choice.scope;
+    button.textContent = choice.text;
+    button.disabled = choice.disabled;
+    button.title = copyTitle(record, choice);
+    button.addEventListener('click', () => {
+      const fresh = copyChoices({
+        key: record.key, keys: [...state.neurons.keys()],
+        selected: selectedRecords().map((r) => r.key), visible: visibleRecords().map((r) => r.key),
+      }).find((c) => c.scope === choice.scope);
+      copyCellTo(record, [record.key, ...fresh.keys].map((k) => state.neurons.get(k)).filter(Boolean),
+        { hue: hueChoice() });
+    });
+    return button;
+  });
 
-  const toAll = document.createElement('button');
-  toAll.type = 'button';
-  toAll.textContent = 'all cells';
-  toAll.disabled = state.neurons.size < 2;
-  toAll.title = `Copy c${record.id}'s appearance to every loaded cell: what is shown, colors, finish and opacity; `
-    + 'each keeps its own render technique and options';
-  toAll.addEventListener('click', () => copyCellTo(record, [...state.neurons.values()], { hue: hueChoice() }));
-
-  actionsRow.append(toSelected, toAll);
+  actionsRow.append(...copyButtons);
   const hueRow = document.createElement('div');
   hueRow.className = 'panel-actions-hue';
   const hueCheck = document.createElement('input');

@@ -146,7 +146,8 @@ export function dismissApplyAll() {
  * the cell's own render).  Nothing when there is nothing to offer.
  */
 export function offerLook(vis, record, ctx, { x, y }) {
-  const choices = lookChoices({ total: ctx.records().length, selected: ctx.selected?.() ?? [], key: record.key });
+  const choices = lookChoices({ total: ctx.records().length, selected: ctx.selected?.() ?? [],
+    visible: ctx.visible?.() ?? [], key: record.key });
   const keep = !!ctx.renderChanged?.(record);
   if (choices.length || keep) offerApplyAll(vis, record, ctx, { x, y }, { choices, keep });
 }
@@ -212,13 +213,31 @@ function offerButton(text, title, className, act, { disabled = false } = {}) {
  * only wanted to apply to the one cell").
  */
 export function offerApplyAll(vis, record, ctx, { x, y }, { choices = [], keep = false } = {}) {
-  const buttons = choices.map((choice) => {
-    const button = offerButton(choice.label, choice.title, '', () => applyChoice(vis, record, ctx, choice, { x, y }),
-      { disabled: choice.disabled });
-    button.dataset.choice = choice.id;
-    if (choice.id === 'all-render') button.classList.add('primary');
-    return button;
-  });
+  const buttons = [];
+  if (choices.length) {
+    // "Apply changes to…", as at the foot of Render settings (2.198.0): a row per kind of apply,
+    // its cells in the user's order (all, selected, visible).
+    const box = document.createElement('fieldset');
+    box.className = 'vis-offer-apply';
+    const legend = document.createElement('legend');
+    legend.textContent = 'Apply changes to\u2026';
+    box.append(legend);
+    for (const [group, words] of [['render', 'Appearance + render'], ['appearance', 'Appearance only']]) {
+      const name = document.createElement('span');
+      name.className = 'vis-offer-group';
+      name.textContent = words;
+      box.append(name);
+      for (const choice of choices.filter((c) => c.group === group)) {
+        const button = offerButton(choice.text, choice.title, '',
+          () => applyChoice(vis, record, ctx, choice, { x, y }), { disabled: choice.disabled });
+        button.dataset.choice = choice.id;
+        button.setAttribute('aria-label', choice.label);
+        if (choice.id === 'all-render') button.classList.add('primary');
+        box.append(button);
+      }
+    }
+    buttons.push(box);
+  }
   if (keep) {
     const own = offerButton(`Keep c${record.id}'s render`,
       `The look's appearance only on c${record.id}: what is shown, colors, finish and opacity, `
@@ -237,7 +256,8 @@ export function offerApplyAll(vis, record, ctx, { x, y }, { choices = [], keep =
  */
 export async function applyChoice(vis, record, ctx, choice, { x, y }) {
   const keys = ctx.records().map((r) => r.key);
-  const targets = choiceTargets(choice, { keys, selected: ctx.selected?.() ?? [], key: record.key });
+  const targets = choiceTargets(choice, { keys, selected: ctx.selected?.() ?? [], visible: ctx.visible?.() ?? [],
+    key: record.key });
   const asked = overrideAsk(choice, targets, {
     key: record.key,
     own: (k) => !!ctx.ownRender?.(k),

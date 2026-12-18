@@ -265,11 +265,19 @@
           <h4>Materials</h4>
           <label class="field">Material <select id="mat-select"></select></label>
           <p id="mat-desc" class="panel-note"></p>
-          <div class="row editor-row">
-            <span class="muted">Apply to</span>
-            <button id="mat-apply-selected" type="button">enabled</button>
-            <button id="mat-apply-all" type="button">all cells</button>
-          </div>
+          <!-- Apply changes to… as at the foot of Render settings (2.198.0, the user's four, in their
+               order; app.js updateApplyButtons names the counts and greys out an empty one). -->
+          <fieldset id="mat-apply" class="rp-apply">
+            <legend>Apply changes to&hellip;</legend>
+            <button id="mat-apply-this" type="button"
+                    data-help="Give the cell open in the panel (its row is marked in the cell list) this material.">this cell</button>
+            <button id="mat-apply-all" type="button"
+                    data-help="Give every loaded cell this material.">all cells</button>
+            <button id="mat-apply-selected" class="primary" type="button"
+                    data-help="Give the cells whose sel box is ticked in the cell list this material.">selected cells</button>
+            <button id="mat-apply-visible" type="button"
+                    data-help="Give the cells shown in the 3D render (their eye is open in the cell list) this material.">visible cells</button>
+          </fieldset>
           <details id="mat-editor" class="editor">
             <summary data-help-delay="2000" data-help-side="right"
                      data-help="Choosing a material gives it to the enabled cells, or to every cell when none is enabled; a cell's own Surface section can override it. Changes made here preview on the enabled cells as you drag. The library is shared: a material saved here is on every user's menu.">Edit materials…</summary>

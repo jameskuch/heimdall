@@ -477,39 +477,65 @@ export function fileName(list) {
 // assigned a specific render type".
 
 /**
- * The offer after a look is chosen for one cell: `[{ id, label, scope, appearanceOnly, n,
- * disabled, title }]`.  `total` is the loaded cells, `selected` the keys ticked in the list,
- * `key` the cell the look was chosen for.  The all pair needs another cell loaded; the selected
- * pair is shown with them and greyed until a cell other than this one is ticked.  The cell the
- * look was chosen for is always among the cells a choice acts on.
+ * The offer after a look is chosen for one cell: `[{ id, label, text, group, scope, appearanceOnly, n,
+ * disabled, title }]`, in "Apply changes to…"'s groups (2.198.0, the user's word: "keep the concept"
+ * of the render panel's box): all cells, selected cells (the sel boxes, once "enabled") and visible
+ * cells (the eyes), each whole (appearance+render) or its appearance alone.  "This cell" is the one
+ * the look was just chosen for, so it is not offered again; it is among every choice's cells.
+ * `total` is the loaded cells, `selected` and `visible` keys, `key` the cell the look was chosen
+ * for.  The group of cells beside this one alone is greyed out.
  */
-export function lookChoices({ total, selected = [], key }) {
+export function lookChoices({ total, selected = [], visible = [], key }) {
   if (total < 2) return [];
-  const others = [...new Set(selected)].filter((k) => k !== key).length;
-  const sel = others + 1;
-  const none = 'Tick the boxes of cells in the list to enable them';
+  const count = (keys) => [...new Set(keys)].filter((k) => k !== key).length;
   const whole = 'what is shown, colors, finish and opacity, and its render technique and options';
   const looks = 'what is shown, colors, finish and opacity only: each cell keeps its own render technique '
     + 'and options, so no surface is built again';
-  return [
-    { id: 'all-render', label: 'Apply all appearance+render', scope: 'all', appearanceOnly: false, n: total,
-      disabled: false, title: `The whole look on all ${total} cells: ${whole}` },
-    { id: 'selected-render', label: 'Apply enabled appearance+render', scope: 'selected', appearanceOnly: false,
-      n: sel, disabled: !others,
-      title: others ? `The whole look on the ${sel} enabled cells (this one with them): ${whole}` : none },
-    { id: 'all-appearance', label: 'Apply all appearance only', scope: 'all', appearanceOnly: true, n: total,
-      disabled: false, title: `The look on all ${total} cells, ${looks}` },
-    { id: 'selected-appearance', label: 'Apply enabled appearance only', scope: 'selected',
-      appearanceOnly: true, n: sel, disabled: !others,
-      title: others ? `The look on the ${sel} enabled cells (this one with them), ${looks}` : none },
+  const scopes = [
+    { scope: 'all', word: 'all', words: 'all cells', others: total - 1, none: '' },
+    { scope: 'selected', word: 'selected', words: 'selected cells', others: count(selected),
+      none: 'Tick the sel boxes of other cells in the list to select them' },
+    { scope: 'visible', word: 'visible', words: 'visible cells', others: count(visible),
+      none: 'No other cell is shown (its eye open in the list)' },
   ];
+  const out = [];
+  for (const [group, appearanceOnly, what, tail] of [
+    ['render', false, whole, 'appearance+render'], ['appearance', true, looks, 'appearance only']]) {
+    for (const { scope, word, words, others, none } of scopes) {
+      const n = others + 1;
+      const whom = scope === 'all' ? `all ${n} cells` : `the ${n} ${words} (this one with them)`;
+      out.push({
+        id: `${scope}-${group}`, label: `Apply ${word} ${tail}`, text: n > 1 ? `${words} (${n})` : words,
+        group, scope, appearanceOnly, n, disabled: !others,
+        title: others ? `The ${appearanceOnly ? 'look' : 'whole look'} on ${whom}: ${what}` : none,
+      });
+    }
+  }
+  return out;
 }
 
-/** The keys a choice acts on, in the list's order: every loaded cell, or the selected and `key`. */
-export function choiceTargets(choice, { keys, selected = [], key }) {
+/** The keys a choice acts on, in the list's order: every loaded cell, or the selected or visible and `key`. */
+export function choiceTargets(choice, { keys, selected = [], visible = [], key }) {
   if (choice.scope === 'all') return [...keys];
-  const chosen = new Set([...selected, key]);
+  const chosen = new Set([...(choice.scope === 'visible' ? visible : selected), key]);
   return [...keys].filter((k) => chosen.has(k));
+}
+
+/**
+ * The cell panel's "Apply this cell's visualization to" (2.198.0): all cells, selected cells,
+ * visible cells, each the other cells of that group, `[{ scope, text, keys, disabled }]`.  Its
+ * appearance is copied; each keeps its own render.
+ */
+export function copyChoices({ key, keys, selected = [], visible = [] }) {
+  const of = (list) => { const set = new Set(list); return keys.filter((k) => k !== key && set.has(k)); };
+  return [
+    ['all', 'all cells', keys.filter((k) => k !== key), 'No other cell is loaded'],
+    ['selected', 'selected cells', of(selected), 'Tick the sel boxes of other cells first'],
+    ['visible', 'visible cells', of(visible), 'No other cell is shown (its eye open in the list)'],
+  ].map(([scope, words, others, none]) => ({
+    scope, keys: others, disabled: !others.length, none,
+    text: others.length > 1 ? `${words} (${others.length})` : words,
+  }));
 }
 
 /**
