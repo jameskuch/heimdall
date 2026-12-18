@@ -331,6 +331,125 @@ test('Undo in move mode waits for Done; outside it, it builds as before', async 
   assert.deepEqual(reloads, [1178], 'the cell panel\'s Delete builds');
 });
 
+// -- Straighten (2.204.0) ----------------------------------------------------------------------
+
+/** A zigzag of 11 annotations, one a section, linked 1-2-...-11, X off by ±0.15 um alternately. */
+function zigSetup() {
+  const ctx = setup();
+  const nodes = Array.from({ length: 11 }, (_, k) => ({
+    id: k + 1, z_section: 200 + k, radius_um: 0.3, xyz_um: [1 + (k % 2 ? 0.15 : -0.15), 2, (200 + k) * 0.09],
+  }));
+  ctx.nodes.splice(0, ctx.nodes.length, ...nodes);
+  const adjacency = new Map(nodes.map((n) => [n.id, [n.id - 1, n.id + 1].filter((i) => i >= 1 && i <= 11)]));
+  ctx.moves.adjacencyFor = async () => adjacency;
+  return ctx;
+}
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+test('s straightens what a step moves: anchors stay, Z stays, the moves are ordinary moves', async () => {
+  const { moves, choose, record, moved, said } = zigSetup();
+  choose(6);
+  await moves.start();
+  moves.setRange(202, 208);                      // 3 to 9: 2 and 10 the anchors
+  assert.equal(moves.onKey(key('s')), true);
+  await settle();
+  assert.deepEqual(moved(), [3, 4, 5, 6, 7, 8, 9]);
+  const set = M.movesOf(record.manualMoves, TAG);
+  for (const m of Object.values(set)) {
+    assert.equal(m.dz, 0, 'never a section');
+    assert.ok(Math.hypot(m.dx, m.dy) < 0.36);
+  }
+  assert.ok(Object.values(set).some((m) => Math.hypot(m.dx, m.dy) > 0.2), 'the far side moves about the swing');
+  assert.match(said.at(-1), /^Straightened 7 annotations in 1 run: .* Strength 100 % · Enter keeps · Esc puts it back/);
+  assert.equal(moves.pendingOf(record).length, 7, 'drawn ahead of the surface, not built');
+});
+
+test('Strength does it again from where it began; 0 % moves nothing', async () => {
+  const { moves, choose, record } = zigSetup();
+  choose(6);
+  await moves.start();
+  moves.setRange(202, 208);
+  await moves.straighten();
+  const full = M.movesOf(record.manualMoves, TAG)['5'].dx;
+  moves.setStrength(0.5);
+  assert.ok(Math.abs(M.movesOf(record.manualMoves, TAG)['5'].dx - full / 2) < 2e-4, 'half, not half of the full');
+  moves.setStrength(0);
+  assert.deepEqual(Object.keys(M.movesOf(record.manualMoves, TAG)), [], 'nothing moved');
+  moves.setStrength(1);
+  assert.ok(Math.abs(M.movesOf(record.manualMoves, TAG)['5'].dx - full) < 2e-4);
+  await moves.straighten();                     // again on the same set: the same, not twice
+  assert.ok(Math.abs(M.movesOf(record.manualMoves, TAG)['5'].dx - full) < 2e-4);
+});
+
+test('Esc puts a straightening back, earlier moves kept; then Esc lets go of the set', async () => {
+  const { moves, choose, record, moved } = zigSetup();
+  choose(6);
+  await moves.start();
+  moves.nudge(1);                               // 6 moved by a step first
+  const before = M.movesOf(record.manualMoves, TAG)['6'];
+  moves.setRange(202, 208);
+  await moves.straighten();
+  assert.equal(moved().length, 7);
+  moves.onKey(key('Escape'));
+  assert.deepEqual(moved(), [6]);
+  assert.deepEqual(M.movesOf(record.manualMoves, TAG)['6'], before);
+  assert.equal(moves.active, true);
+  assert.equal(moves.scope, 'range', 'the set stays for the next Esc');
+  moves.onKey(key('Escape'));
+  assert.equal(moves.scope, 'one');
+});
+
+test('Enter keeps a straightening: Esc then no longer puts it back; Done builds it once', async () => {
+  const { moves, choose, moved, reloads } = zigSetup();
+  choose(6);
+  await moves.start();
+  moves.setRange(202, 208);
+  await moves.straighten();
+  moves.onKey(key('Enter'));
+  assert.equal(moves._straight, null);
+  moves.onKey(key('Escape'));                   // nothing to let go of: Done
+  await settle();
+  assert.equal(moves.active, false);
+  assert.deepEqual(moved(), [3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(reloads, [1178]);
+});
+
+test('a step, a box or another annotation chosen keeps the straightening and closes it', async () => {
+  const { moves, choose, moved } = zigSetup();
+  choose(6);
+  await moves.start();
+  moves.setRange(202, 208);
+  await moves.straighten();
+  moves.nudge(1);
+  assert.equal(moves._straight, null);
+  assert.deepEqual(moved(), [3, 4, 5, 6, 7, 8, 9]);
+  await moves.straighten();
+  choose(1);
+  assert.equal(moves._straight, null);
+  assert.deepEqual(moved(), [3, 4, 5, 6, 7, 8, 9]);
+});
+
+test('Undo these moves after a straightening takes them all back', async () => {
+  const { moves, choose, moved } = zigSetup();
+  choose(6);
+  await moves.start();
+  moves.setRange(202, 208);
+  await moves.straighten();
+  await moves.remove(moves.target().record, moves.members());
+  assert.deepEqual(moved(), []);
+  assert.equal(moves._straight, null);
+});
+
+test('one annotation at a tip, or nothing linked, straightens nothing and says why', async () => {
+  const { moves, choose, moved, said } = zigSetup();
+  choose(11);
+  await moves.start();
+  await moves.straighten();
+  assert.deepEqual(moved(), []);
+  assert.match(said.at(-1), /^Nothing to straighten \(held: 1 tip\)/);
+  assert.equal(moves._straight, null);
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

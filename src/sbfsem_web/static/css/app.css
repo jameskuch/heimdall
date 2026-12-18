@@ -588,6 +588,12 @@ fieldset.groupbox legend {
 }
 .mv-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
 .mv-count { color: rgba(207,214,222,0.85); font-size: 10.5px; }
+/* Straighten's Strength, shown while a straightening can still be done again or put back. */
+.mv-straighten { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 10.5px; }
+.mv-straighten[hidden] { display: none; }
+.mv-strength-label { display: inline-flex; align-items: center; gap: 4px; color: rgba(207,214,222,0.85); }
+.move-panel input.mv-strength { width: 9em; accent-color: var(--mv, #ffc107); }
+.mv-strength-out { color: rgba(207,214,222,0.85); font-variant-numeric: tabular-nums; }
 /* A box over the view (b, or Box): armed, the pointer is a crosshair; drawn, a dashed
    rectangle in the moved marker's color, red-tinted while Alt takes annotations out.
    Over the canvas, not drawn into it. */

@@ -987,6 +987,7 @@ async function boot() {
     renderer,
     state,
     nodesFor,
+    adjacencyFor,
     cachedNodes: (record) => nodesCache.get(record.key),
     shiftPair: (record) => {
       const layer = shifts?.layerOf(record);
@@ -7919,6 +7920,9 @@ function contextMenuFor({
       }
       item(moves.dragOn ? 'Drag off: a drag turns the view (d)' : 'Drag to move (d)', () => moves.toggleDrag())
         .title = 'On, a drag over the view moves what the arrows move in the screen\'s plane (Xp, Yp; Zp held)';
+      item('Straighten these (s)', () => moves.straighten()).title =
+        'Move what the arrows move toward a smooth curve through its neighbors along the skeleton, in X and Y on '
+        + 'each one\'s own section; Esc puts it back';
       item('Keep moves, next set (Enter)', () => moves.keep()).title =
         'Keep these moves and start a new set; nothing is built until Done';
       item('Done: re-render (⇧Enter, Esc)', () => moves.stop()).title =

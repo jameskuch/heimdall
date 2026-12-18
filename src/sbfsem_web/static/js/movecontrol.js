@@ -5,6 +5,11 @@
 // and step), the moves drawn as arrows, the not-yet-applied move drawn ahead on the
 // chosen ring, applying the moves to the render, and the cell panel's list.
 //
+// Straighten (2.204.0, James, 2026-12-18: "Build Straighten"): s, or the panel's 〰 Straighten,
+// moves what a step moves toward a smooth curve through its neighbors along the skeleton
+// (straighten.js), as ordinary moves drawn ahead of the surface; the panel's Strength redoes it
+// from where it began, Esc puts it back, Enter keeps it.
+//
 // Keep and Done (2.180.0, James: "'accept move' is different from 'exit manual move and
 // re-render'"): Enter keeps the set's moves and starts a fresh set, with no build; the
 // rings, skeleton and arrows show every move where it is.  Done (Shift+Enter, Esc at the
@@ -21,9 +26,10 @@
 import {
   AXES, AXIS_KEYS, MAX_MOVE_SECTIONS, MAX_MOVE_UM, STEPS, STEP_DEFAULT, axisNote, baseTag, boxFrom, deleteMoves,
   dragSet, editPick, idsInBox, membersOf, moveCounts, moveRows, movesOf, normalizeStore, pendingDeltas, resetMoves,
-  signedMove, stepSet, tagWords, tiltFromSections,
+  setMoves, signedMove, stepSet, tagWords, tiltFromSections,
 } from './manualmoves.js';
 import { correctedXyz, pairEnds } from './shifts.js';
+import { STRENGTH_DEFAULT, straightenSet, straightenWords } from './straighten.js';
 
 const SLOTS = ['primary', 'above', 'below'];
 const SLOT_WORDS = { primary: 'yellow', above: 'red', below: 'blue' };
@@ -109,9 +115,15 @@ export class MoveController {
    * `prepare(record)` (have the server keep the cell's grid for Apply: `api.gridJob`),
    * `unmovable(record)` (why its annotations cannot be moved, or '': a cell traced from
    * webKnossos, 2.118.0); `dom`: `{ panel }`, the panel's host over the render.
+   * `adjacencyFor(record)`: the cell's links, Map(id -> [linked ids]) (app.js), for Straighten.
    */
-  constructor({ renderer, state, nodesFor, cachedNodes, shiftPair = () => null, activeSlot, hooks, dom }) {
-    Object.assign(this, { renderer, state, nodesFor, cachedNodes, shiftPair, activeSlot, hooks, dom });
+  constructor({
+    renderer, state, nodesFor, cachedNodes, shiftPair = () => null, activeSlot, hooks, dom,
+    adjacencyFor = async () => new Map(),
+  }) {
+    Object.assign(this, {
+      renderer, state, nodesFor, cachedNodes, shiftPair, activeSlot, hooks, dom, adjacencyFor,
+    });
     this.active = false;
     this.axis = 'x';
     this.step = STEP_DEFAULT;
@@ -129,6 +141,11 @@ export class MoveController {
     this.dragOn = false;
     this._drag = null;          // a drag under way: { t, tag, ids, base, had, moved, held }
     this._redrawing = 0;        // Applies under way (apply)
+    // Straighten: how far toward the curve (0 to 1), and a straightening the Strength can still
+    // redo or Esc put back: { t, tag, ids, base, had, result } (from `straighten`), or null.
+    this.strength = STRENGTH_DEFAULT;
+    this._straight = null;
+    this._links = new Map();    // cell key -> [[a, b]]: its links, once fetched
     this._build();
     // The panel's gizmo follows the camera while move mode is on.
     renderer.controls?.addEventListener?.('change', () => { if (this.active) this._drawGizmo(); });
@@ -191,9 +208,10 @@ export class MoveController {
     // only the blocks its moves touch (asked once, quietly: nothing waits on it).
     this.hooks.prepare?.(t.record);
     await this.nodesFor(t.record).catch((error) => this.hooks.fail(error));
+    this._fetchLinks(t.record);
     this.update();
     this.hooks.status(`Moving annotation ${t.item.locationId}: ←/→ move along ${this._axisLabel()} · 1–7 axis `
-      + '· ⌘/Ctrl-click or b (a box) picks more · d drags · Enter keeps · ⇧Enter or Esc: done, re-render');
+      + '· ⌘/Ctrl-click or b (a box) picks more · d drags · s straightens · Enter keeps · ⇧Enter or Esc: done, re-render');
     return true;
   }
 
@@ -204,6 +222,7 @@ export class MoveController {
   async stop({ apply = true } = {}) {
     if (!this.active) return;
     this.renderer.cancelDrag?.();
+    this._straight = null;
     this.active = false;
     this.renderer.disarmBox?.();
     this.dragOn = false;
@@ -216,10 +235,12 @@ export class MoveController {
   /**
    * The keyboard, while move mode is on (Renderer3D.onMoveKey): Left and Right move the
    * annotation along the axis (Shift ten steps, Alt a tenth), 1 to 7 choose the axis,
-   * b arms a box over the view (again: lets go of it), d turns the drag on or off, Enter
+   * b arms a box over the view (again: lets go of it), d turns the drag on or off, s straightens
+   * what a step moves (`straighten`), Enter
    * keeps the set's moves and starts a fresh set (no build), Shift+Enter is Done: it leaves
    * and builds the surface once.  Esc lets go of the first of: an armed box, a drag under
-   * way (put back), the set (back to the chosen one alone); else it is Done too.  `g`
+   * way (put back), a straightening (put back), the set (back to the chosen one alone); else it
+   * is Done too.  `g`
    * starts it with an annotation selected.  True when the key was this one's.
    */
   onKey(event) {
@@ -249,6 +270,10 @@ export class MoveController {
       if (!event.repeat) this.toggleDrag();
       return true;
     }
+    if ((event.key === 's' || event.key === 'S') && !event.altKey) {
+      if (!event.repeat) this.straighten();
+      return true;
+    }
     if (event.key === 'Enter') {
       if (!event.repeat) {
         if (event.shiftKey) this.stop();
@@ -259,6 +284,7 @@ export class MoveController {
     if (event.key === 'Escape') {
       if (this.renderer.boxArmed) this.renderer.disarmBox();
       else if (this._drag) this.renderer.cancelDrag?.();
+      else if (this._straight) this.putBackStraighten();
       else if (this.hasSet()) {
         this.clearPicks();
         const t = this.target();
@@ -370,6 +396,7 @@ export class MoveController {
    * hand goes, and the scope is This one again.
    */
   clearPicks() {
+    this._straight = null;
     this.picks = new Map();
     this.scope = 'one';
     this.range = null;
@@ -388,6 +415,7 @@ export class MoveController {
     if (owner === this._owner) return;
     this._owner = owner;
     this.renderer.cancelDrag?.();
+    this._straight = null;
     this.picks = new Map();
     this.scope = 'one';
     this.range = null;
@@ -455,6 +483,7 @@ export class MoveController {
     if (!t || !nodes || !tag) return null;
     const anchor = this._positions(t.record, nodes).find((p) => p.id === t.item.locationId)?.xyz;
     if (!anchor) return null;
+    this._straight = null;
     this._drag = {
       t, tag, ids: this.members(t), base: this.storeOf(t.record), had: t.record.manualMoves, moved: [0, 0, 0], held: false,
     };
@@ -515,21 +544,115 @@ export class MoveController {
       this.update();
       return;
     }
+    this._straight = null;
     const { added, removed } = this._edit(t, ids, remove ? 'remove' : 'add');
     const n = this.members(t).length;
     const changed = remove ? `${removed} taken out` : `${added} added`;
     this.hooks.status(`Box held ${ids.length}: ${changed}, moving ${n} · ←/→ moves them`);
   }
 
-  /** Each annotation where its move puts it (applied or not), `[{ id, xyz }]` in the volume's um. */
-  _positions(record, nodes) {
-    const set = movesOf(this.storeOf(record), this.tagOf(record));
+  /**
+   * Each annotation where its move puts it (applied or not), `[{ id, xyz }]` in the volume's um:
+   * the moves of `store` (the cell's own by default).
+   */
+  _positions(record, nodes, store = this.storeOf(record)) {
+    const set = movesOf(store, this.tagOf(record));
     const thickness = sectionUm(record);
     return nodes.map((node) => {
       const from = correctedXyz(node);
       const m = set[String(node.id)] ?? { dx: 0, dy: 0, dz: 0 };
       return { id: node.id, xyz: [from[0] + m.dx, from[1] + m.dy, from[2] + m.dz * thickness] };
     });
+  }
+
+  /** The cell's links as pairs, fetched once (the hook `adjacencyFor`); resolves them. */
+  async _fetchLinks(record) {
+    if (this._links.has(record.key)) return this._links.get(record.key);
+    try {
+      const adjacency = await this.adjacencyFor(record);
+      const links = [];
+      for (const [a, list] of adjacency || []) for (const b of list) if (a < b) links.push([a, b]);
+      this._links.set(record.key, links);
+      return links;
+    } catch (error) {
+      this.hooks.fail(error);
+      return null;
+    }
+  }
+
+  /**
+   * Straighten (s, 〰 Straighten): what a step moves, taken toward a smooth curve through its
+   * neighbors along the skeleton (straighten.js), each in X and Y on its own section, by
+   * `strength`.  The moves are ordinary moves, drawn ahead of the surface as any is; until
+   * something else is done, the Strength redoes it from where it began and Esc puts it back.
+   * Pressed again on the same set, it straightens from where the set began.
+   */
+  async straighten() {
+    const t = this.active ? this.target() : null;
+    if (!t) return;
+    const nodes = this.cachedNodes(t.record);
+    const tag = this.tagOf(t.record);
+    if (!nodes || !tag) return;
+    if (!this._links.has(t.record.key)) {
+      this.hooks.status(`Fetching c${t.record.id}'s links…`);
+      if (!await this._fetchLinks(t.record)) return;
+    }
+    const ids = this.members(t);
+    const same = this._straight && this._straight.t.item.key === t.item.key
+      && this._straight.ids.length === ids.length && this._straight.ids.every((id, i) => id === ids[i]);
+    if (!same) {
+      this.renderer.cancelDrag?.();
+      this._straight = { t, tag, ids, base: this.storeOf(t.record), had: t.record.manualMoves, result: null };
+    }
+    this._redoStraighten();
+  }
+
+  /** The straightening done again from where it began, at the Strength now. */
+  _redoStraighten() {
+    const s = this._straight;
+    if (!s) return;
+    const nodes = this.cachedNodes(s.t.record);
+    const links = this._links.get(s.t.record.key) ?? [];
+    const positions = new Map(this._positions(s.t.record, nodes, s.base).map((p) => [p.id, p.xyz]));
+    const { store, result, over } = straightenSet(s.base, s.tag, positions, links, s.ids, this.strength, {
+      setMoves, maxUm: MAX_MOVE_UM,
+    });
+    s.result = result;
+    if (over.length) {
+      this.hooks.flare(`A manual move is at most ${MAX_MOVE_UM} µm in X and Y: straightening would take `
+        + `${over.length} past it`);
+      return;
+    }
+    if (!result.moves.size) {
+      this._straight = null;
+      this.hooks.flare(straightenWords(result));
+      this.update();
+      return;
+    }
+    s.t.record.manualMoves = store;
+    this.hooks.persist();
+    this.update();
+    this.hooks.status(`${straightenWords(result)} · Strength ${Math.round(this.strength * 100)} % · `
+      + 'Enter keeps · Esc puts it back · ⇧Enter: done, re-render');
+  }
+
+  /** How far toward the curve, 0 to 1: the straightening still open is done again. */
+  setStrength(value) {
+    if (!Number.isFinite(value)) return;
+    this.strength = Math.min(1, Math.max(0, value));
+    if (this._straight) this._redoStraighten();
+    else this.update();
+  }
+
+  /** The straightening put back (Esc): the moves as they were before it. */
+  putBackStraighten() {
+    const s = this._straight;
+    if (!s) return;
+    this._straight = null;
+    s.t.record.manualMoves = s.had;
+    this.hooks.persist();
+    this.update();
+    this.hooks.status('Straightening put back');
   }
 
   /** The Location IDs a step moves now (manualmoves.js `membersOf`). */
@@ -583,6 +706,7 @@ export class MoveController {
         + (ids.length > 1 ? ` (${over.length} of the ${ids.length} would go past it)` : ''));
       return;
     }
+    this._straight = null;
     t.record.manualMoves = store;
     this.hooks.persist();
     this.update();
@@ -599,6 +723,7 @@ export class MoveController {
     if (!this.active || !t) return;
     this.renderer.cancelDrag?.();
     if (this.renderer.boxArmed) this.renderer.disarmBox?.();
+    this._straight = null;
     const members = this.members(t).length;
     this.picks = new Map();
     this.scope = 'one';
@@ -664,6 +789,7 @@ export class MoveController {
   async remove(record, ids, { apply = !this.active } = {}) {
     const tag = this.tagOf(record);
     if (!tag || !ids.length) return;
+    this._straight = null;
     record.manualMoves = deleteMoves(this.storeOf(record), tag, ids);
     this.hooks.persist();
     this.update();
@@ -674,6 +800,7 @@ export class MoveController {
   async reset(record, { apply = !this.active } = {}) {
     const tag = this.tagOf(record);
     if (!tag) return;
+    this._straight = null;
     record.manualMoves = resetMoves(this.storeOf(record), tag);
     this.hooks.persist();
     this.update();
@@ -894,7 +1021,35 @@ export class MoveController {
       + 'instead of turning it. Square the view to the sections first (the view cube\'s +Z or −Z face) to keep them on '
       + 'their sections. Esc during a drag puts it back (d)';
     this._dragButton.addEventListener('click', () => { this.toggleDrag(); this._refocus(); });
-    picks.append(this._boxButton, this._dragButton, this._clear);
+    this._straightButton = el('button', 'mv-scope-btn mv-straighten-btn', '〰 Straighten');
+    this._straightButton.type = 'button';
+    this._straightButton.title = 'Move what the arrows move toward a smooth curve through its neighbors along the '
+      + 'skeleton: a zigzag between neighboring annotations goes, the process\'s own curve stays. Each moves in X '
+      + 'and Y on its own section; branch points and the ends at a tip stay put, as do the annotations around the '
+      + 'stretch. Pick the stretch first (a box, ⌘-click, Its section, Sections). Then Strength sets how far, '
+      + 'Enter keeps, Esc puts it back (s)';
+    this._straightButton.addEventListener('click', () => { this.straighten(); this._refocus(); });
+    picks.append(this._boxButton, this._dragButton, this._straightButton, this._clear);
+    // The Strength of a straightening, shown while it can still be done again.
+    this._straightRow = el('div', 'mv-straighten');
+    const strengthLabel = el('label', 'mv-strength-label', 'Strength');
+    this._strength = el('input', 'mv-strength');
+    this._strength.type = 'range';
+    this._strength.min = '0';
+    this._strength.max = '100';
+    this._strength.step = '5';
+    this._strength.setAttribute('aria-label', 'Straighten strength, percent');
+    this._strength.title = 'How far toward the smooth curve: 0 % moves nothing, 100 % all the way. The straightening '
+      + 'is done again from where it began';
+    this._strengthOut = el('span', 'mv-strength-out');
+    this._strength.addEventListener('input', () => this.setStrength(Number(this._strength.value) / 100));
+    this._strength.addEventListener('change', () => this._refocus());
+    strengthLabel.append(this._strength);
+    this._putBack = el('button', 'mv-scope-btn', 'Put back (Esc)');
+    this._putBack.type = 'button';
+    this._putBack.title = 'Undo the straightening: the annotations go back where they were before it';
+    this._putBack.addEventListener('click', () => { this.putBackStraighten(); this._refocus(); });
+    this._straightRow.append(strengthLabel, this._strengthOut, this._putBack);
     this._count = el('div', 'mv-count');
 
     const foot = el('div', 'mv-foot');
@@ -921,7 +1076,8 @@ export class MoveController {
     });
     this._kept = el('div', 'mv-kept');
     foot.append(this._keep, this._apply, this._undo);
-    host.append(head, this._where, this._moved, scope, picks, this._count, body, foot, this._behind, this._kept);
+    host.append(head, this._where, this._moved, scope, picks, this._straightRow, this._count, body, foot, this._behind,
+      this._kept);
     host.hidden = true;
   }
 
@@ -980,6 +1136,11 @@ export class MoveController {
       + `${this.hasSet() ? ' · Esc: this one alone' : ''}`;
     this._boxButton.classList.toggle('on', !!this.renderer.boxArmed);
     this._dragButton.classList.toggle('on', this.dragOn);
+    this._straightButton.classList.toggle('on', !!this._straight);
+    this._straightRow.hidden = !this._straight;
+    if (document.activeElement !== this._strength) this._strength.value = String(Math.round(this.strength * 100));
+    this._strengthOut.textContent = `${Math.round(this.strength * 100)} %${this._straight?.result
+      ? ` · ${this._straight.result.moves.size} straightened` : ''}`;
     this._clear.disabled = !this.hasSet();
     if (document.activeElement !== this._stepSelect) this._stepSelect.value = String(this.step);
     this._note.textContent = `${this._axisLabel()}: ${axisNote(this.axis, this.step, {

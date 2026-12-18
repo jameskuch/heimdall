@@ -77,6 +77,12 @@ transforms switch where a volume has none):
   load, no mesh job; a fresh set; the rings drawn where the moves put them; the panel says how far the
   surface is behind); another annotation chosen and kept the same way; Shift+Enter builds once with all
   three; one more kept, and a page reload before Done brings the cell back with every move.
+* ``movestraighten`` -- Straighten (2.204.0), on Nasal Monkey c8: its most zigzagging stretch of 11 (links
+  under 2 um) seen side on, a real box takes the inner nine and not the ends; ``s`` moves them in X and Y
+  only, the ends not at all, and the mean offset from the neighbors' line falls by more than two thirds; a
+  real click halfway along Strength halves each move from the start; Esc puts it back; ``s`` and Enter keep
+  it.  Then the section farthest off its neighbors (James's c8: 1420, 32 um), by a real click on Its section
+  and ``s``: back to under 1 um, nothing else moved.  Shift+Enter builds the moved copy with every move.
 * ``regswitch`` -- a Registration switch and Update from Viking draw a new copy of the cell the way
   an Apply does (2026-10-20): its annotations and outlines are asked for once each, while its
   surface builds, and its rings are drawn with the surface.  A second switch made while the first
@@ -96,6 +102,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -2065,11 +2072,212 @@ def s_movekeep(c: Chrome, r: Report, ctx):
       await m.reset(window.sbfsem.state.neurons.get(%s)); })()""" % q, wait=True)
 
 
+# The most zigzagging stretch of 11 unbranched annotations of the cell, every link under 2 um: each a
+# little to one side of the line through its neighbors, then to the other.  Its middle one chosen, move
+# mode on This one.
+_ZIGZAG = """(async () => { const R = window.sbfsem.renderer; const rec = window.sbfsem.state.neurons.get(%s);
+  const nodes = await window.sbfsem.api.nodes(rec.source, rec.id); const edges = await window.sbfsem.api.edges(rec.source, rec.id);
+  const at = new Map(nodes.map((n) => [n.id, n])); const adj = new Map(nodes.map((n) => [n.id, new Set()]));
+  for (const { a, b } of edges) if (a !== b && adj.has(a) && adj.has(b)) { adj.get(a).add(b); adj.get(b).add(a); }
+  const off = (a, b, c) => { const p = (i) => at.get(i).xyz_um; const h1 = Math.hypot(...p(a).map((v, k) => v - p(b)[k]));
+    const h2 = Math.hypot(...p(b).map((v, k) => v - p(c)[k])); const f = h1 / Math.max(h1 + h2, 1e-9);
+    return Math.hypot(p(b)[0] - (p(a)[0] + f * (p(c)[0] - p(a)[0])), p(b)[1] - (p(a)[1] + f * (p(c)[1] - p(a)[1]))); };
+  const turn = (a, b, c) => { const p = (i) => at.get(i).xyz_um;
+    return (p(b)[0] - p(a)[0]) * (p(c)[1] - p(b)[1]) - (p(b)[1] - p(a)[1]) * (p(c)[0] - p(b)[0]); };
+  let best = null; const seen = new Set();
+  for (const [s, ns] of adj) { if (ns.size === 2) continue; for (const u of ns) { if (seen.has(s + ':' + u)) continue;
+    const ch = [s, u]; while (adj.get(ch.at(-1)).size === 2) ch.push([...adj.get(ch.at(-1))].find((w) => w !== ch.at(-2)));
+    seen.add(ch.at(-1) + ':' + ch.at(-2));
+    for (let i = 0; i + 11 <= ch.length; i += 1) { const w = ch.slice(i, i + 11); let alt = 0; let sum = 0;
+      // A zigzag, not a jump: every link under 2 um (a misregistered section is the second part's).
+      if (w.some((v, k) => k && Math.hypot(...at.get(v).xyz_um.map((x, j) => x - at.get(w[k - 1]).xyz_um[j])) > 2)) continue;
+      for (let k = 0; k + 2 < w.length; k += 1) { sum += off(w[k], w[k + 1], w[k + 2]);
+        if (k + 3 < w.length && turn(w[k], w[k + 1], w[k + 2]) * turn(w[k + 1], w[k + 2], w[k + 3]) < 0) alt += 1; }
+      const score = (alt / 8) * (sum / 9); if (!best || score > best.score) best = { score, w }; } } }
+  const y = at.get(best.w[5]);
+  R.select({ kind: 'annotation', key: rec.key, locationId: y.id, point: y.xyz_um, section: y.z_section, zUm: y.xyz_um[2] });
+  // Close on the stretch, seen side on with the stretch up the screen, so a box can take its inner nine
+  // and leave the two ends beyond them.
+  const world = (p) => R.toWorld(p, rec.source);
+  const mid = world([0, 1, 2].map((k) => best.w.reduce((t, i) => t + at.get(i).xyz_um[k], 0) / 11));
+  const e0 = world(at.get(best.w[0]).xyz_um); const e1 = world(at.get(best.w[10]).xyz_um);
+  const d = e1.map((v, k) => v - e0[k]); const dn = Math.hypot(...d) || 1; const up = d.map((v) => v / dn);
+  const cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  let dir = cross(up, [0, 0, 1]); if (Math.hypot(...dir) < 0.2) dir = cross(up, [1, 0, 0]);
+  const span = Math.max(...best.w.map((i) => Math.hypot(...world(at.get(i).xyz_um).map((v, k) => v - mid[k]))));
+  R.flyTo(mid, { duration: 0, distance: Math.max(7 * span, 3) });
+  await new Promise((r) => setTimeout(r, 100));
+  await R.turnTo(dir, up, { duration: 0 });
+  const m = window.sbfsem.moves; await m.start(); m.setScope('one');
+  return { w: best.w, target: y.id, score: best.score, tag: rec.summary.copy_tag, cell: rec.id }; })()"""
+
+# Each annotation's place as move mode draws it, and the mean offset of a window's inner nine.
+_WINDOW = """((w) => { const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(%s);
+  const p = new Map(m._positions(rec, m.cachedNodes(rec)).map((x) => [x.id, x.xyz])); let sum = 0;
+  for (let k = 0; k + 2 < w.length; k += 1) { const [a, b, c] = [p.get(w[k]), p.get(w[k + 1]), p.get(w[k + 2])];
+    const h1 = Math.hypot(...a.map((v, i) => v - b[i])); const h2 = Math.hypot(...b.map((v, i) => v - c[i])); const f = h1 / (h1 + h2);
+    sum += Math.hypot(b[0] - (a[0] + f * (c[0] - a[0])), b[1] - (a[1] + f * (c[1] - a[1]))); }
+  return { off: sum / (w.length - 2), xyz: Object.fromEntries(w.map((i) => [i, p.get(i)])) }; })(%s)"""
+
+
+def s_movestraighten(c: Chrome, r: Report, ctx):
+    r.start('movestraighten: a box picks a zigzag, s straightens it, Strength, Esc, Enter keeps, Done builds')
+    # James, 2026-12-18, on Nasal Monkey c8's skeleton zigzagging between neighboring annotations: "Build Straighten".
+    key = start(c, ctx, cell=8, source='NeitzNasalMonkey')
+    ctx.key = key
+    q = json.dumps(key)
+    plan = js(c, _ZIGZAG % q, wait=True)
+    r.check('move mode is on, at the middle of the cell\'s most zigzagging stretch of 11',
+            bool(plan) and js(c, 'window.sbfsem.moves.active') and plan['score'] > 0.02, plan)
+    if not plan:
+        return
+    tag = json.dumps(plan['tag'])
+    w = plan['w']
+    inner = w[1:-1]
+    c.settle(3)
+    pts = js(c, """((ids) => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(%s);
+      return R.screenPoints(rec.key, m._positions(rec, m.cachedNodes(rec))).filter((p) => ids.includes(p.id)); })(%s)"""
+                % (q, json.dumps(inner)))
+    xs = [p['x'] for p in pts]
+    ys = [p['y'] for p in pts]
+    a = (round(min(xs)) - 3, round(min(ys)) - 3)
+    b = (round(max(xs)) + 3, round(max(ys)) + 3)
+    # On the canvas and off the move panel, so the press starts the box.
+    ends = js(c, """((a, b) => { const box = (e) => e.getBoundingClientRect();
+      const cv = box(window.sbfsem.renderer.webgl.domElement); const mp = box(document.getElementById('move-panel'));
+      const inside = (r, p) => p[0] >= r.left && p[0] <= r.right && p[1] >= r.top && p[1] <= r.bottom;
+      return [a, b].every((p) => inside(cv, p) && !inside(mp, p)); })(%s, %s)""" % (json.dumps(a), json.dumps(b)))
+    r.check('the box\'s corners are on the canvas, off the move panel', ends, [a, b])
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('b')
+    _drag(c, a, b)
+    members = js(c, 'window.sbfsem.moves.members()')
+    r.check('a real box takes the stretch\'s nine inner annotations', len(pts) == 9 and set(inner) <= set(members),
+            [len(pts), len(members), a, b])
+    r.check('the stretch\'s two ends, beyond the box, stay out of the set (the anchors)',
+            w[0] not in members and w[-1] not in members, [w[0], w[-1], members])
+    before = js(c, _WINDOW % (q, json.dumps(w)))
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('s')
+    c.wait_for('!!window.sbfsem.moves._straight', 20)
+    c.settle(2)
+    after = js(c, _WINDOW % (q, json.dumps(w)))
+    moved = js(c, _MOVED % (q, tag))
+    panel = js(c, """({ row: !document.querySelector('#move-panel .mv-straighten').hidden,
+      out: document.querySelector('#move-panel .mv-strength-out').textContent,
+      on: document.querySelector('#move-panel .mv-straighten-btn').classList.contains('on'),
+      status: document.getElementById('status').textContent,
+      behind: window.sbfsem.moves.pendingOf(window.sbfsem.state.neurons.get(%s)).length })""" % q)
+    dist = [math.hypot(*moved[str(i)][:2]) for i in inner if str(i) in moved]
+    r.check('s straightens the nine: each moved in X and Y only, the anchors at both ends not at all',
+            all(str(i) in moved for i in inner) and all(moved[str(i)][2] == 0 for i in inner)
+            and str(w[0]) not in moved and str(w[-1]) not in moved
+            and all(abs(after['xyz'][str(i)][2] - before['xyz'][str(i)][2]) < 1e-9 for i in w), [moved, w])
+    r.check('the zigzag goes: the mean offset from the neighbors\' line falls by more than two thirds',
+            after['off'] < before['off'] / 3, [before['off'], after['off']])
+    r.check('the panel shows Strength 100 %, Straighten lit; the status line says what moved; drawn ahead of the surface',
+            panel['row'] and panel['out'].startswith('100 %') and panel['on'] and panel['status'].startswith('Straightened ')
+            and panel['behind'] == len(moved), panel)
+    print(f"     measured: c{plan['cell']} stretch {w[0]}..{w[-1]}: mean offset {before['off']:.3f} -> {after['off']:.3f} um; "
+          f"moved {sum(dist) / max(1, len(dist)):.3f} um on average, {max(dist or [0]):.3f} at most")
+    # Strength: a real click halfway along the slider straightens again from where it began, half way.
+    sl = rect(c, '#move-panel .mv-strength')
+    _click(c, round((sl[0] + sl[2]) / 2), round((sl[1] + sl[3]) / 2))
+    c.settle(2)
+    half = js(c, _MOVED % (q, tag))
+    strength = js(c, 'window.sbfsem.moves.strength')
+    ratio = [half[str(i)][0] / moved[str(i)][0] for i in inner if abs(moved[str(i)][0]) > 0.01]
+    r.check('a click halfway along Strength: about half, each move scaled from the start, not from the last',
+            0.4 <= strength <= 0.6 and ratio and all(abs(x - strength) < 0.01 for x in ratio), [strength, ratio])
+    # Esc puts it back; s again straightens; Enter keeps it; then Esc no longer puts it back.
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('Escape')
+    c.settle(1)
+    gone = js(c, _MOVED % (q, tag))
+    r.check('Esc puts the straightening back: no move left, move mode on, the box\'s set kept',
+            gone == {} and js(c, 'window.sbfsem.moves.active') and len(js(c, 'window.sbfsem.moves.members()')) == len(members),
+            gone)
+    js(c, 'window.sbfsem.moves.setStrength(1); true')
+    c.key('s')
+    c.wait_for('!!window.sbfsem.moves._straight', 20)
+    c.key('Enter')
+    c.settle(1)
+    kept = js(c, _MOVED % (q, tag))
+    r.check('s again, then Enter keeps it: the moves stay, the set starts over, the Strength row goes',
+            len(kept) == len(moved) and js(c, 'window.sbfsem.moves._straight === null')
+            and js(c, "document.querySelector('#move-panel .mv-straighten').hidden")
+            and js(c, 'window.sbfsem.moves.members()') == [plan['target']], len(kept))
+    # The misregistered section (James's c8: section 1420 drawn 32 um off its neighbors): an annotation
+    # on the section farthest off its neighbors chosen, a real click on Its section, and s.
+    bad = js(c, """(async () => { const R = window.sbfsem.renderer; const rec = window.sbfsem.state.neurons.get(%s);
+      const m = window.sbfsem.moves; const nodes = m.cachedNodes(rec); const at = new Map(nodes.map((n) => [n.id, n]));
+      const adj = await window.sbfsem.moves.adjacencyFor(rec); const per = new Map();
+      for (const n of nodes) { const nb = (adj.get(n.id) || []).map((j) => at.get(j)).filter((o) => o && o.z_section !== n.z_section);
+        if (!nb.length) continue; const mx = nb.reduce((t, o) => t + o.xyz_um[0], 0) / nb.length;
+        const my = nb.reduce((t, o) => t + o.xyz_um[1], 0) / nb.length;
+        if (!per.has(n.z_section)) per.set(n.z_section, []); per.get(n.z_section).push([n.id, Math.hypot(n.xyz_um[0] - mx, n.xyz_um[1] - my)]); }
+      const med = (v) => { const s = [...v].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+      let best = null; for (const [sec, v] of per) { const o = med(v.map((x) => x[1])); if (v.length >= 3 && (!best || o > best.off)) best = { sec, off: o, ids: v.map((x) => x[0]) }; }
+      const y = at.get(best.ids[0]);
+      R.select({ kind: 'annotation', key: rec.key, locationId: y.id, point: y.xyz_um, section: y.z_section, zUm: y.xyz_um[2] });
+      return { sec: best.sec, off: best.off, n: best.ids.length, target: y.id }; })()""" % q, wait=True)
+    OFF = """((sec) => { const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(%s); const nodes = m.cachedNodes(rec);
+      const p = new Map(m._positions(rec, nodes).map((x) => [x.id, x.xyz])); const at = new Map(nodes.map((n) => [n.id, n]));
+      const adj = window.__adj; const out = [];
+      for (const n of nodes) { if (n.z_section !== sec) continue; const nb = (adj.get(n.id) || []).filter((j) => at.get(j)?.z_section !== sec);
+        if (!nb.length) continue; const mx = nb.reduce((t, j) => t + p.get(j)[0], 0) / nb.length; const my = nb.reduce((t, j) => t + p.get(j)[1], 0) / nb.length;
+        out.push(Math.hypot(p.get(n.id)[0] - mx, p.get(n.id)[1] - my)); }
+      out.sort((a, b) => a - b); return out[Math.floor(out.length / 2)]; })(%s)"""
+    js(c, "(async () => { window.__adj = await window.sbfsem.moves.adjacencyFor(window.sbfsem.state.neurons.get(%s)); return true; })()" % q,
+       wait=True)
+    c.settle(2)
+    r.check('c8 has a section drawn far off its neighbors (more than 10 um), one of its annotations chosen',
+            bool(bad) and bad['off'] > 10 and js(c, 'window.sbfsem.moves.target()?.item.locationId') == bad['target'], bad)
+    sec_btn = js(c, """(() => { const b = [...document.querySelectorAll('#move-panel .mv-scope-btn')].find((e) => e.textContent === 'Its section');
+      const r = b.getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()""")
+    _click(c, sec_btn[0], sec_btn[1])
+    scope = js(c, 'window.sbfsem.moves.scope')
+    off0 = js(c, OFF % (q, bad['sec']))
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('s')
+    c.wait_for('!!window.sbfsem.moves._straight', 20)
+    c.settle(2)
+    off1 = js(c, OFF % (q, bad['sec']))
+    secmoves = js(c, """((sec) => { const rec = window.sbfsem.state.neurons.get(%s); const set = rec.manualMoves?.[%s] || {};
+      const nodes = window.sbfsem.moves.cachedNodes(rec); const ids = new Set(nodes.filter((n) => n.z_section === sec).map((n) => String(n.id)));
+      const others = Object.entries(set).filter(([id]) => !ids.has(id));
+      return { moved: Object.keys(set).filter((id) => ids.has(id)).length, dz: Object.values(set).every((m) => m.dz === 0),
+               othersSince: others.filter(([id]) => !(id in %s)).length }; })(%s)""" % (q, tag, json.dumps(kept), bad['sec']))
+    r.check('a real click on Its section and s bring the section back: its annotations a median under 1 um off their '
+            'neighbors, Z unchanged, nothing off the section moved',
+            scope == 'section' and off1 is not None and off1 < 1.0 and secmoves['dz'] and secmoves['othersSince'] == 0
+            and secmoves['moved'] >= bad['n'] // 2, [scope, off0, off1, secmoves])
+    print(f"     measured: c{plan['cell']} section {bad['sec']}: {bad['n']} annotations a median {off0:.2f} um off their "
+          f"neighbors -> {off1:.2f} um after Straighten ({secmoves['moved']} moved)")
+    c.key('Enter')
+    c.settle(1)
+    total = len(js(c, _MOVED % (q, tag)))
+    # Done: Shift+Enter builds the moved copy once, with every straightened move.
+    c.key('Enter', SHIFT)
+    done = c.wait_for("(window.sbfsem.state.neurons.get(%s).summary.copy_tag || '').startsWith(%s)"
+                      " && !window.sbfsem.moves.applying && window.sbfsem.renderer.meshes.has(%s)"
+                      % (q, json.dumps(plan['tag'] + '.m'), q), 240)
+    c.settle(3)
+    fin = js(c, """(() => { const rec = window.sbfsem.state.neurons.get(%s); const m = window.sbfsem.moves;
+      return { n: rec.summary.manual_moves?.n_moved ?? null, behind: m.pendingOf(rec).length, active: m.active,
+               summary: m.summary(rec) }; })()""" % q)
+    r.check('Done: re-render builds them: the moved copy holds every straightened move, nothing behind, listed in Manual moves',
+            done and fin['n'] == total and fin['behind'] == 0 and not fin['active'] and fin['summary'] == str(total), [total, fin])
+    js(c, """(async () => { const m = window.sbfsem.moves; await m.reset(window.sbfsem.state.neurons.get(%s)); })()""" % q,
+       wait=True)
+
+
 SECTIONS = {
     'panel': s_panel, 'help': s_help, 'arrows': s_arrows, 'slice': s_slice, 'legend': s_legend,
     'rc1': s_rc1, 'compare': s_compare, 'layout': s_layout, 'focus': s_focus, 'moves': s_moves,
     'slicecolors': s_slicecolors, 'moveset': s_moveset, 'movepick': s_movepick, 'moveplane': s_moveplane,
     'regswitch': s_regswitch, 'moveselect': s_moveselect, 'movedrag': s_movedrag, 'movekeep': s_movekeep,
+    'movestraighten': s_movestraighten,
 }
 
 

@@ -3025,9 +3025,10 @@ marker table shows:
 | `b` | a box: the next drag picks every annotation of the cell inside it (Alt-drag: takes them out) |
 | ⌘-click (Ctrl-click) | add an annotation to what a step moves, or take it out |
 | `d` | the drag on or off: a drag over the view moves what a step moves, in the screen's plane |
+| `s` | straighten what a step moves: toward a smooth curve through its neighbors along the skeleton |
 | `Enter` | keep the moves: the set starts over with the chosen annotation alone; nothing is built |
 | `Shift+Enter` | done: leave move mode and draw the surface again, once, with every move kept |
-| `Esc` | the first of: let go of an armed box; put back a drag under way; back to the chosen annotation alone; done (as `Shift+Enter`) |
+| `Esc` | the first of: let go of an armed box; put back a drag under way; put back a straightening; back to the chosen annotation alone; done (as `Shift+Enter`) |
 
 **The axes.** **X** and **Y** are the volume's. **Z** moves one section a step,
 whatever the step size: an annotation is a disc or an outline in its section's
@@ -3099,6 +3100,36 @@ found it. While the drag is on, a click is still a click (a triple click chooses
 annotation, a click on empty space lets go), a drag with Shift, Ctrl, ⌘ or Alt held still
 rolls or turns the view, the right drag pans and the wheel zooms. `d` again turns it off.
 The moves are made at once, as a step's are, and kept with `Enter`.
+
+**Straightening a zigzag.** Where the skeleton zigzags from one annotation to the next
+(each a little to one side of the process, then to the other), pick the stretch (a box, ⌘-clicks,
+**Its section** or **Sections**) and press `s`, or **〰 Straighten** in the panel (or **Straighten
+these** in the right-click menu). Each picked annotation moves toward a smooth curve through its
+neighbors along the skeleton, in X and Y on its own section; Z never changes. What stays put:
+
+- the annotations just outside the stretch at each end (its *anchors*): the curve runs through
+  them, and leaves each along the skeleton beyond it, so the stretch joins the rest smoothly;
+- a picked branch point (three or more links): it splits the pick into runs, each straightened
+  on its own;
+- the end of a run that is a tip of the skeleton, and a picked annotation with no links.
+
+The curve keeps bends longer than about two links (twice the stretch's typical distance from
+one annotation to the next) and takes out shorter ones, so a dendrite's own curve survives even
+a long pick while a zigzag goes. An annotation far off the others (a section drawn out of place,
+a link that jumps) is believed less and less as the curve is fitted again, so it is brought back
+instead of bending the curve toward it; the same holds for an anchor on such a section, and up
+to three annotations beyond each anchor along the skeleton help place the curve. So a section
+drawn out of place is fixed by choosing one of its annotations, **Its section**, then `s`.
+On Nasal Monkey c8 as the app draws it (live registration), stretches of nine annotations that
+zigzag went from 0.15–0.20 µm off the line between their neighbors, on average, to
+0.01–0.02 µm, each annotation moving about 0.1 µm (at most 0.4 µm); section 1420, drawn 32 µm
+off its neighbors, came back to 0.05 µm off them (27 of its 31 annotations moved). **Strength** (shown once you straighten) sets how far: 100 % all the way
+to the curve, 50 % half way, 0 % not at all; moving it straightens again from where the
+annotations were before. `Esc` (or **Put back**) undoes the straightening, and anything else (a
+step, a drag, a box, `Enter`, another annotation chosen) keeps it. The moves are ordinary
+manual moves: drawn before the surface, listed in **Manual moves**, taken back by **Undo these
+moves**, built at **Done**. The status line says how many moved, in how many runs, how far, and
+what was held (*Straightened 9 annotations in 1 run: 0.141 µm on average, 0.432 µm at most*).
 
 **Keep, then Done.** Move as many annotations and sets as you like, and draw the surface
 once at the end. Each step is kept on the cell as it is made, and saved with the page at
