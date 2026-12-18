@@ -32,7 +32,7 @@ import { keptPlacement, readPlacement } from './placement.js';
 export const STORE_KEY = 'sbfsem.visualizations.v1';
 /** What an exported file says it is. */
 export const FILE_KIND = 'sbfsem-visualizations';
-export const FILE_VERSION = 2;
+export const FILE_VERSION = 3;
 /**
  * The display defaults a file of an older version was written against, where they differ
  * from today's: a file holds only what differs from the defaults of its day, so a look
@@ -42,6 +42,18 @@ export const FILE_VERSION = 2;
 const OLDER_DISPLAY_DEFAULTS = Object.freeze({
   1: Object.freeze({ discStroke: 0.1, discThrough: true }),
 });
+/**
+ * The render defaults a file of an older version was written against, where they differ
+ * from today's (the same rule as the display's above). Version 3 (2.197.0): the app's
+ * Tube depth is 0.33 um; a file saved before it named no Tube depth and meant 0, and
+ * opens at 0 (James's word of 2026-12-18, "Open them at 0").
+ */
+const OLDER_RENDER_DEFAULTS = Object.freeze({
+  1: Object.freeze({ tube_depth_um: 0 }),
+  2: Object.freeze({ tube_depth_um: 0 }),
+});
+/** Render keys a file names even at the default, so its look does not move when the default does. */
+const ALWAYS_NAMED_RENDER = Object.freeze(['tube_depth_um']);
 /** The display keys that are the cell's own, never a look's. */
 export const CELL_ONLY_DISPLAY = Object.freeze(['zMin', 'zMax']);
 /** The page's view settings a look may set too, as a saved session names Display's boxes. */
@@ -389,7 +401,7 @@ export function toFile(list, now = new Date()) {
       name: clean.name,
       ...(clean.by ? { by: clean.by } : {}),
       ...(clean.note ? { note: clean.note } : {}),
-      render: diff(clean.render, normalizeRender({})),
+      render: diff(clean.render, normalizeRender({}), ALWAYS_NAMED_RENDER),
       display: diff(clean.display, lookDisplay(DEFAULT_DISPLAY)),
       opacity: clean.opacity,
       ...(clean.scene ? { scene: clean.scene } : {}),
@@ -401,10 +413,10 @@ export function toFile(list, now = new Date()) {
   }, null, 2)}\n`;
 }
 
-function diff(values, defaults) {
+function diff(values, defaults, always = []) {
   const out = {};
   for (const [k, v] of Object.entries(values)) {
-    if (JSON.stringify(v) !== JSON.stringify(defaults[k])) out[k] = v;
+    if (always.includes(k) || JSON.stringify(v) !== JSON.stringify(defaults[k])) out[k] = v;
   }
   return out;
 }
@@ -432,12 +444,19 @@ export function fromFile(text) {
   } else if (doc && typeof doc === 'object' && doc.name && (doc.render || doc.display)) raw = [doc];
   else throw new Error('not a visualization file: it names no visualization');
   const older = OLDER_DISPLAY_DEFAULTS[version] || null;
+  const olderRender = OLDER_RENDER_DEFAULTS[version] || null;
   const items = [];
   let skipped = 0;
   for (const item of raw) {
-    const display = item && typeof item.display === 'object' && !Array.isArray(item.display) ? item.display : null;
-    const vis = normalizeVisualization(older && item && typeof item === 'object'
-      ? { ...item, display: { ...older, ...(display || {}) } } : item);
+    const isItem = item && typeof item === 'object' && !Array.isArray(item);
+    const display = isItem && typeof item.display === 'object' && !Array.isArray(item.display) ? item.display : null;
+    const render = isItem && typeof item.render === 'object' && !Array.isArray(item.render) ? item.render : null;
+    const vis = normalizeVisualization(isItem && (older || olderRender)
+      ? {
+        ...item,
+        ...(older ? { display: { ...older, ...(display || {}) } } : {}),
+        ...(olderRender ? { render: { ...olderRender, ...(render || {}) } } : {}),
+      } : item);
     if (vis) items.push(vis); else skipped += 1;
   }
   if (!items.length) throw new Error('the file holds no visualization this page can read');

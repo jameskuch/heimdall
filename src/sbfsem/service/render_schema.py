@@ -312,7 +312,7 @@ _HELP: dict[str, str] = {
         "Why it is not the default: annotators draw a disc at a process's width (0.85 of the traced half-width at every tilt, measured at 212 places where a traced outline links to a disc), so a tube exact to its discs is about 0.72 of a round process's traced cross-section, and the round cones' extra lands near the traced size on average. Exact tubes are closer to the annotations, not necessarily to the cell."
     ),
     "tube_depth_um": (
-        "How far a tube between two linked discs may reach above and below its own axis, in µm. A disc says how wide a process is, never how deep, and each technique has guessed the depth its own way (below). Above 0 they draw the same tube: as wide as its discs, at most this deep, never thinner than the discs themselves. A process no wider than twice this stays round; a wider one keeps near its stacked discs. No annotation moves. 0, the default, leaves each technique as it was.\n"
+        "How far a tube between two linked discs may reach above and below its own axis, in µm. A disc says how wide a process is, never how deep, and each technique has guessed the depth its own way (below). Above 0 they draw the same tube: as wide as its discs, at most this deep, never thinner than the discs themselves. A process no wider than twice this stays round; a wider one keeps near its stacked discs. No annotation moves. 0 leaves each technique as it was. The app starts at 0.33 µm (since 2.197.0); the library and the API keep 0.\n"
         "\n"
         "What it cannot know: annotators draw a disc at a process's width, and a round process crossing the sections at a slant is longer in each section than it is wide. A depth under a process's radius draws it flatter than a round process would be. Beside Inferior c1178's left process its traced outlines measure 6.7 × 4.3 µm, the shape a round process 4.3 µm wide makes crossing the sections at about 40°; there the round tube is the closer of the two. The mean distance from the annotations cannot settle it either: it is measured to each disc in its own section plane, so it scores any depth as surface no annotation drew."
     ),
@@ -809,9 +809,11 @@ FIELDS: tuple[Field, ...] = (
         inert=_NO_PATHWAY,
     ),
     # 2026-11-24: the user's c1178 report (Hybrid ballooned a fat slanted process,
-    # Closed curve flattened the shallow ones).  Off by default in every method.
+    # Closed curve flattened the shallow ones).  Off in the library and the API;
+    # the app starts at 0.33 µm (James, 2026-12-17: "tube depth make 0.33").
     Field(
         "tube_depth_um", "float", "Tube depth µm", 0.0, help=_HELP["tube_depth_um"], help_by=_HELP_BY["tube_depth_um"],
+        app_default=0.33,
         min=0, max=5, step=0.1, slot="strip", tune=True, wire=_GEOMETRY,
         ids=_ids("tube-depth-field", "tube-depth"),
         inert=({"when": {"method": ("cylinder", "curvemesh", "hybrid"),

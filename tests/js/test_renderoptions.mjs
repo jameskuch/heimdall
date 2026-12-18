@@ -53,8 +53,10 @@ const BASELINE_KEYS = [
 // (cf4ebfd0...), and Tube depth after that (2.49.0: 855d7559...), and Screened Poisson's
 // Detail, Fit and Face cap (2.55.0), and when the app kept six techniques and read the rest
 // as Voxel remesh (2.57.0: only method and pathway changed, on 4,308 of the 5,000 inputs),
-// and when Closed curve's Outline blur joined the keys (2.74.0: 84a37bb9...; 41c91434... before it).
-const GOLDEN = '84a37bb93c8890916dd0eef11add266081928fbb237e2f7ccac0022984b704ac';
+// and when Closed curve's Outline blur joined the keys (2.74.0: 84a37bb9...; 41c91434... before it),
+// and when the app's Tube depth became 0.33 um (2.197.0: 29126076...; only the inputs that leave
+// tube_depth_um out or give it junk read 0.33 where they read 0).
+const GOLDEN = '29126076e1812d3ae4587c4ad635ca56868253837ff97592a377b2347600e1ac';
 
 function mulberry32(a) {
   return () => {
@@ -119,15 +121,18 @@ test('DEFAULT_RENDER has the old 29 keys in the old order with the six closed-cu
   assert.deepEqual(Object.keys(normalizeRender({ stale: 1 })), [...BASELINE_KEYS, 'stale']);
 });
 
-test('the app default differs from the API default only in the pathway, Join bodies and IPL depth', () => {
+test('the app default differs from the API default only in the pathway, Tube depth, Join bodies and IPL depth', () => {
   assert.equal(DEFAULT_RENDER.pathway, 'voxel2');
   assert.equal(DEFAULT_RENDER.curve_tie_um, 5);
+  // James, 2026-12-17: "tube depth make 0.33"; the API keeps 0.
+  assert.equal(DEFAULT_RENDER.tube_depth_um, 0.33);
+  assert.equal(ro.FIELD_BY_KEY.tube_depth_um.default, 0);
   // The IPL depth method is the page's (Settings), never a cell's render: in no record's defaults.
   assert.deepEqual(RENDER_FIELDS.filter((f) => f.hasAppDefault).map((f) => f.key),
-    ['pathway', 'curve_tie_um', 'ipl_method']);
+    ['pathway', 'tube_depth_um', 'curve_tie_um', 'ipl_method']);
   assert.ok(!('ipl_method' in DEFAULT_RENDER));
   for (const f of RENDER_FIELDS) {
-    if (!f.inRender || f.key === 'pathway' || f.key === 'curve_tie_um') continue;
+    if (!f.inRender || f.hasAppDefault) continue;
     assert.deepEqual(DEFAULT_RENDER[f.key], f.default === null ? undefined : f.default, f.key);
   }
 });
@@ -312,14 +317,16 @@ test('effectiveSignature: an option the technique ignores is not a difference', 
 
 test('knobSummary names the parameters of the technique in use, and only those', () => {
   const { knobSummary } = ro;
-  const v2 = ['Envelope σ 0.5', 'Join gaps µm 20', 'Detail µm auto', 'Face cap 400000', 'Junction fillet 0'];
+  // The app's Tube depth is on (0.33 um since 2.197.0), so a default summary names it.
+  const v2 = ['Envelope σ 0.5', 'Join gaps µm 20', 'Detail µm auto', 'Face cap 400000', 'Junction fillet 0',
+    'Tube depth µm 0.33'];
   // A retired technique is summarized as the Voxel remesh it is built as (2.57.0).
   assert.deepEqual(knobSummary({ pathway: 'voxel' }), v2);
   assert.deepEqual(knobSummary({ pathway: 'voxel2' }), v2);
-  assert.deepEqual(knobSummary({ pathway: 'voxel2', exact_tube_deg: 35 }).at(-1), 'Exact tubes ° 35');
+  assert.deepEqual(knobSummary({ pathway: 'voxel2', exact_tube_deg: 35 }).at(-2), 'Exact tubes ° 35');
   // Tube depth only when it is on, under any method that reads it.
   assert.deepEqual(knobSummary({ pathway: 'voxel2', tube_depth_um: 0.6 }).at(-1), 'Tube depth µm 0.6');
-  assert.ok(!knobSummary({ pathway: 'voxel2' }).some((p) => p.startsWith('Tube depth')));
+  assert.ok(!knobSummary({ pathway: 'voxel2', tube_depth_um: 0 }).some((p) => p.startsWith('Tube depth')));
   assert.ok(knobSummary({ method: 'closedcurve', tube_depth_um: 0.6 }).includes('Tube depth µm 0.6'));
   assert.deepEqual(knobSummary({ pathway: 'original', tube_depth_um: 0.6 }), []);
   assert.deepEqual(knobSummary({ pathway: 'wrap', wrap_spacing_um: 0.6 }), v2);
@@ -329,16 +336,17 @@ test('knobSummary names the parameters of the technique in use, and only those',
   // The closed-curve methods report their voxel size, their averaging, the curved links,
   // the joined bodies and the bridges (Hybrid's outlines only: its discs are the pathway's);
   // the closed-curve method reads no pathway.
+  const depth = 'Tube depth µm 0.33';
   const reaches = ['Curve links µm 0', 'Join gaps µm 5', 'Bridge skips µm 1', 'Follow links µm 5'];
   assert.deepEqual(knobSummary({ method: 'closedcurve', pathway: 'voxel2', pixel_size_um: 0.25 }),
-    ['Outline detail 0.25', 'Smooth discs ×r 0', 'Smooth outlines µm 0', ...reaches]);
+    [depth, 'Outline detail 0.25', 'Smooth discs ×r 0', 'Smooth outlines µm 0', ...reaches]);
   assert.deepEqual(knobSummary({ method: 'closedcurve', pixel_size_um: 0.1, curve_avg_discs: 0.5, curve_avg_paths: 0.25 }),
-    ['Outline detail 0.1', 'Smooth discs ×r 0.5', 'Smooth outlines µm 0.25', ...reaches]);
+    [depth, 'Outline detail 0.1', 'Smooth discs ×r 0.5', 'Smooth outlines µm 0.25', ...reaches]);
   // Outline blur (2.74.0) only away from the box.
   assert.deepEqual(knobSummary({ method: 'closedcurve', pixel_size_um: 0.1, curve_blur: 'none' }),
-    ['Outline detail 0.1', 'Outline blur none', 'Smooth discs ×r 0', 'Smooth outlines µm 0', ...reaches]);
+    [depth, 'Outline detail 0.1', 'Outline blur none', 'Smooth discs ×r 0', 'Smooth outlines µm 0', ...reaches]);
   assert.deepEqual(knobSummary({ method: 'closedcurve', pixel_size_um: 0.1, curve_links_um: 1, curve_tie_um: 2 }),
-    ['Outline detail 0.1', 'Smooth discs ×r 0', 'Smooth outlines µm 0', 'Curve links µm 1', 'Join gaps µm 2',
+    [depth, 'Outline detail 0.1', 'Smooth discs ×r 0', 'Smooth outlines µm 0', 'Curve links µm 1', 'Join gaps µm 2',
       'Bridge skips µm 1', 'Follow links µm 5']);
   // Hybrid is the one field under any pathway it was saved with (2.57.0).
   assert.deepEqual(knobSummary({ method: 'hybrid', pathway: 'voxel', pixel_size_um: 0.1 }),

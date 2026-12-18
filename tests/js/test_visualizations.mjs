@@ -142,13 +142,14 @@ test('a file to share: only what differs from the defaults, read back the same; 
   const text = V.toFile(list, new Date('2026-10-19T12:00:00Z'));
   const doc = JSON.parse(text);
   assert.equal(doc.kind, V.FILE_KIND);
-  assert.equal(doc.version, 2);
+  assert.equal(doc.version, 3);
   assert.equal(doc.saved_at, '2026-10-19T12:00:00.000Z');
   assert.deepEqual(doc.visualizations[0].display, {
     showSurface: false, showSkeleton: true, showDiscs: true, discColor: '#edec4f', discOpacity: 1,
     discStroke: 0.1, discThrough: true,
   }, 'only the keys that differ (width 0 is the default; stroke 0.1 and Through were until version 2)');
-  assert.deepEqual(doc.visualizations[1].render, {});
+  // Tube depth is named even at the default (version 3), so the look does not move when the default does.
+  assert.deepEqual(doc.visualizations[1].render, { tube_depth_um: 0.33 });
   const { items, skipped } = V.fromFile(text);
   assert.equal(skipped, 0);
   assert.equal(items.length, 2);
@@ -191,6 +192,34 @@ test('a file of version 1 keeps its annotations: 0.1 um and through the surface,
   const fresh = V.fromFile(v2).items[0];
   assert.equal(fresh.display.discStroke, DEFAULT_DISPLAY.discStroke);
   assert.equal(fresh.display.discThrough, false);
+});
+
+test('a file from before version 3 opens with Tube depth 0, the default it was written against; one from now on names its own', () => {
+  const old = (version) => JSON.stringify({
+    kind: V.FILE_KIND, version, visualizations: [
+      { name: 'Plain', render: {} },
+      { name: 'No render', display: { showSkeleton: true } },
+      { name: 'Deep', render: { tube_depth_um: 0.8 } },
+    ],
+  });
+  for (const version of [1, 2]) {
+    const [plain, none, deep] = V.fromFile(old(version)).items;
+    assert.equal(plain.render.tube_depth_um, 0, `version ${version}: a render naming no Tube depth meant 0`);
+    assert.equal(none.render.tube_depth_um, 0, `version ${version}: so did a look with no render`);
+    assert.equal(deep.render.tube_depth_um, 0.8, `version ${version}: what the file names is kept`);
+  }
+  // A look alone or a plain list carries no version: it was written before version 3 too.
+  assert.equal(V.fromFile(JSON.stringify({ name: 'One', render: {} })).items[0].render.tube_depth_um, 0);
+  assert.equal(V.fromFile(JSON.stringify([{ name: 'A', render: {} }])).items[0].render.tube_depth_um, 0);
+  // Version 3 leaves it to today's default when it names none, and names it when it saves.
+  const v3 = JSON.stringify({ kind: V.FILE_KIND, version: 3, visualizations: [{ name: 'New', render: {} }] });
+  assert.equal(V.fromFile(v3).items[0].render.tube_depth_um, 0.33);
+  for (const depth of [0, 0.33, 1.2]) {
+    const mine = V.normalizeVisualization({ name: 'Mine', render: { tube_depth_um: depth } });
+    const doc = JSON.parse(V.toFile([mine]));
+    assert.equal(doc.visualizations[0].render.tube_depth_um, depth, 'the file names its own Tube depth');
+    assert.equal(V.fromFile(V.toFile([mine])).items[0].render.tube_depth_um, depth, 'and reads it back');
+  }
 });
 
 test('Golgi: MATLAB\'s golgi.m as a look -- the surface alone, solid and unlit, and the view it is seen in', () => {

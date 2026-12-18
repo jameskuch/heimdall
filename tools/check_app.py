@@ -6754,6 +6754,16 @@ def visualizations(c: Chrome, r: Report, ctx):
             doc.get('kind') == 'sbfsem-visualizations' and doc['visualizations'][0]['name'] == 'Check look'
             # Emphasis · Skeleton's appearance, the last given to this cell (Apply enabled appearance only).
             and doc['visualizations'][0]['display'].get('skeletonWidth') == 0.15, doc)
+    # Version 3 (2.197.0): the file names its Tube depth even at the default, and a file from before it,
+    # which named none and meant 0, opens at 0 (James's word of 2026-12-18), as the page's module reads it.
+    old = js(c, """(async () => { const V = await import('/static/js/visualizations.js');
+        const text = (version) => JSON.stringify({ kind: 'sbfsem-visualizations', version,
+          visualizations: [{ name: 'Old', render: {} }] });
+        return [V.fromFile(text(2)).items[0].render.tube_depth_um, V.fromFile(text(3)).items[0].render.tube_depth_um];
+        })()""", wait=True)
+    r.check('the file is version 3 and names its Tube depth; a file from before opens at Tube depth 0',
+            doc.get('version') == 3 and 'tube_depth_um' in doc['visualizations'][0].get('render', {})
+            and old == [0, 0.33], [doc.get('version'), doc['visualizations'][0].get('render'), old])
     js(c, "window.sbfsem.serverCopy.settled()", wait=True)
     server = js(c, "fetch('/api/personal').then((r) => r.json()).then((d) => d.items.looks.value.map((v) => v.name))",
                 wait=True)
