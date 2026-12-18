@@ -531,7 +531,7 @@ def check_skeleton(
         soma_id = int(neuron.get_soma_id())
     except (ValueError, KeyError):
         soma_id = next(iter(components[0])) if components else -1
-    main = next((c for c in components if soma_id in c), components[0] if components else set())
+    main: set[int] = next((c for c in components if soma_id in c), components[0] if components else set())
     marks = _marks(nodes)
     pieces = [main] + [c for c in components if c is not main]
     piece_of = {i: k for k, piece in enumerate(pieces) for i in piece}

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sbfsem-pytools"
-version = "2.201.0"
+version = "2.202.0"
 description = "Python port of SBFSEM-tools: serial block-face EM connectomics analysis and rendering"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -81,6 +81,9 @@ sbfsem_web = ["static/**/*", "templates/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The checkout on sys.path, so a test can import another's helpers as tests.unit.<module>
+# under a bare `pytest` (CI) as under `python -m pytest` (which adds the working directory).
+pythonpath = ["."]
 filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.ruff]

@@ -183,7 +183,11 @@ def _plan(vertices: np.ndarray, faces: np.ndarray, span: float,
 
 def _assign(vertices: np.ndarray, faces: np.ndarray, axis: int, planes: np.ndarray) -> np.ndarray:
     """Each triangle's chunk: how many cut ``planes`` (along ``axis``) its centroid's slab is above."""
-    centroid = sum(vertices[faces[:, corner], axis] for corner in range(3)) / 3.0
+    # Written out, not sum(): the same bits (sum() starts from 0, and 0 + a is a), and a type
+    # mypy can read on every numpy (sum() of arrays is "int | array" to its stubs).
+    centroid = (
+        vertices[faces[:, 0], axis] + vertices[faces[:, 1], axis] + vertices[faces[:, 2], axis]
+    ) / 3.0
     return np.searchsorted(planes, centroid, side="right").astype(np.int32)
 
 
