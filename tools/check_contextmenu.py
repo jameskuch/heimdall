@@ -1191,11 +1191,12 @@ def markers(c: Chrome, r: Report, ctx):
     r.check('each row is in its marker\'s color', [row['color'] for row in t] == colors, (colors, [row['color'] for row in t]))
     if slots == ['above', 'primary', 'below']:
         red, yellow, blue = t
+        # Since 2.196.0 a Vol column follows Cell, so the columns after it moved one right.
         r.check('each row names its own annotation, section, and the Z from the yellow one',
-                red['cells'][2] == str(plan['up']) and red['cells'][4] == str(plan['upSec'])
-                and red['cells'][5] == f"+{plan['upSec'] - plan['sec']}"
-                and blue['cells'][2] == str(plan['down']) and blue['cells'][5] == f"\u2212{plan['sec'] - plan['downSec']}"
-                and yellow['cells'][5] == '\u2014' and float(red['cells'][7]) > 0, t)
+                red['cells'][3] == str(plan['up']) and red['cells'][5] == str(plan['upSec'])
+                and red['cells'][6] == f"+{plan['upSec'] - plan['sec']}"
+                and blue['cells'][3] == str(plan['down']) and blue['cells'][6] == f"\u2212{plan['sec'] - plan['downSec']}"
+                and yellow['cells'][6] == '\u2014' and float(red['cells'][8]) > 0, t)
     r.check('the readout over the render names the one chosen last (the blue one), not the yellow one',
             f"Location ID {plan['down']} " in js(c, "document.getElementById('pick-location').textContent"),
             js(c, "document.getElementById('pick-location').textContent"))
@@ -1366,7 +1367,7 @@ def zslice(c: Chrome, r: Report, ctx):
             and sorted(int(x.split('#')[1]) for x in p['slice']['ids']) == sorted(plan['ids'])
             and p['extra'] == len(plan['ids']) - 1 and p['colors'] == [p['own']], p)
     t = js(c, TABLE) or []
-    r.check('the table\'s Z says how many', bool(t) and t[0]['cells'][4] == f"{plan['section']} ×{len(plan['ids'])}",
+    r.check('the table\'s Z says how many', bool(t) and t[0]['cells'][5] == f"{plan['section']} ×{len(plan['ids'])}",
             t[0]['cells'] if t else t)
     items = menu_at(rim)
     r.check('the menu ticks the one in force', ('✓ ' + want_cell) in items,

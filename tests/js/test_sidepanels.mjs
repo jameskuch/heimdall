@@ -67,6 +67,12 @@ test('see-through whenever docked, at every size (2.192.0); 10 % opaque, 95 % un
   assert.equal(m.SEE_THROUGH_HOVER, 0.95);
 });
 
+test('the docked column is 10 % opaque over the render, 95 % under the pointer, 50 % anywhere else', () => {
+  assert.equal(m.seeThroughOpacity('render'), 0.1);
+  assert.equal(m.seeThroughOpacity('column'), 0.95);
+  for (const where of ['list', 'bar', 'tabs', 'outside', null]) assert.equal(m.seeThroughOpacity(where), 0.5);
+});
+
 test('the body\'s classes: over or see-through, and none with nothing shown', () => {
   const none = { display: false, render: false };
   const one = { display: true, render: false };
@@ -204,6 +210,34 @@ function page({ store = memory(), tier = 'regular', displayOut = false } = {}) {
   const press = (target) => docListeners.pointerdown({ target });
   return { sp, el, shown, calls, body, press, store };
 }
+
+test('docked, off the 3D render tab the column folds away and comes back as it was (2026-12-17)', () => {
+  const { sp, el, shown, body } = page();
+  sp.setDocked(true);                          // docking shows both
+  const before = { ...shown };
+  assert.deepEqual(before, { display: true, render: true });
+  sp.setAway(true);
+  assert.equal(body.classList.contains('panels-away'), true);
+  assert.deepEqual(shown, before);            // nothing closed: only hidden
+  assert.equal(sp.docked, true);
+  sp.setAway(false);
+  assert.equal(body.classList.contains('panels-away'), false);
+  assert.deepEqual(shown, before);
+  // A half pressed on another tab goes back to the 3D render and shows the panel there.
+  let back = 0;
+  sp.onAwayPress = () => { back += 1; sp.setAway(false); };
+  el['half-display'].click();                  // on the render tab: hides it, as before
+  assert.equal(shown.display, false);
+  sp.setAway(true);
+  el['half-display'].click();
+  assert.equal(back, 1);
+  assert.equal(shown.display, true);
+  assert.equal(body.classList.contains('panels-away'), false);
+  // Over the list (not docked), the tabs change nothing here.
+  sp.setDocked(false);
+  sp.setAway(true);
+  assert.equal(body.classList.contains('panels-away'), false);
+});
 
 test('a half opens its panel over the list, the other closing it; a second click folds it', () => {
   const { sp, el, shown, body } = page();

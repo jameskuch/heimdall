@@ -18,7 +18,7 @@ const jsDir = process.env.SBFSEM_JS_DIR
     'src', 'sbfsem_web', 'static', 'js');
 const {
   FACES, REGIONS, HALF, PERSPECTIVE, STAGE, regionKind, volumeLabel, buttonFor, regionView, cubeMatrix,
-  faceMatrix, cssMatrix, project, hitRegion, behindCube, faceCells, faceOn, quarterTurn, tripod,
+  faceMatrix, cssMatrix, project, hitRegion, behindCube, faceCells, faceOn, quarterTurn, tripod, faceTurn,
 } = await import(pathToFileURL(path.join(jsDir, 'viewcube.js')).href);
 
 const cases = [];
@@ -323,6 +323,28 @@ test('the axis letters and the cube stay on the stage from every direction and r
 
 // -- run ----------------------------------------------------------------------------
 let failed = 0;
+test('a face double-clicked turns to it keeping the roll, and again squares it (2026-12-17)', () => {
+  // Looking down +Z rolled 20 degrees, then tipped 30 degrees toward +X.
+  const rolled = turned(frameOf([0, 0, 1], [0, 1, 0]), [0, 0, 1], 20);
+  const from = turned(rolled, [0, 1, 0], 30);
+  const first = faceTurn([0, 0, 1], from);
+  near(first.dir, [0, 0, 1]);
+  near(dot(first.up, [0, 0, 1]), 0);
+  // The roll is kept: 20 degrees off +Y, not squared.
+  near(Math.acos(Math.min(1, dot(unit(first.up), [0, 1, 0]))) * 180 / Math.PI, 20, 1e-6);
+  // Again, facing it now: squared to the nearest axis.
+  const second = faceTurn([0, 0, 1], frameOf(first.dir, first.up));
+  near(second.dir, [0, 0, 1]);
+  near(second.up, [0, 1, 0]);
+  // The opposite face keeps the screen's up.
+  const back = faceTurn([0, 0, -1], rolled);
+  near(back.dir, [0, 0, -1]);
+  near(dot(back.up, rolled.up), 1, 1e-9);
+  // An edge or a corner is unchanged.
+  near(faceTurn([1, 0, 1], from).up, regionView([1, 0, 1]).up);
+  near(faceTurn([1, -1, 1], from).dir, regionView([1, -1, 1]).dir);
+});
+
 for (const [name, fn] of cases) {
   try {
     await fn();

@@ -114,6 +114,47 @@ export function regionView(d) {
   return { dir: clean(dir), up: clean(up) };
 }
 
+/** Within this of a face (degrees) a double-click on it squares the view instead of turning to it. */
+export const SQUARE_DEGREES = 0.5;
+
+/**
+ * Where a double-click on region `d` turns the view from `frame` (the camera's `up` and `back`):
+ * on a face, the first double-click brings the face to the front by the smallest turn, so the
+ * picture keeps the roll it had; a second one on the same face, the view already facing it,
+ * squares it (the screen's up snapped to the nearest axis, as `faceOn` reads it).  The user's
+ * words of 2026-12-17.  An edge or a corner turns as `regionView` says.
+ */
+export function faceTurn(d, frame) {
+  const square = regionView(d);
+  if (d.filter((x) => x).length !== 1 || !frame) return square;
+  const dir = square.dir;
+  const back = unit(frame.back);
+  const along = dot(back, dir);
+  if (along >= Math.cos((SQUARE_DEGREES * Math.PI) / 180)) {
+    const snapped = faceOn(frame, SQUARE_DEGREES + 0.01);
+    return snapped ? { dir, up: snapped.up } : square;
+  }
+  // The smallest turn from back to dir (Rodrigues), carrying the screen's up with it.
+  let axis = cross(back, dir);
+  let s = Math.hypot(...axis);
+  if (s < 1e-9) {
+    // Facing the opposite face: half a turn about the screen's up keeps up where it is.
+    axis = unit(frame.up);
+    s = 0;
+  } else axis = axis.map((x) => x / s);
+  const angle = Math.atan2(s, along);
+  const up = frame.up;
+  const c = Math.cos(angle);
+  const sn = Math.sin(angle);
+  const k = cross(axis, up);
+  const kd = dot(axis, up) * (1 - c);
+  let turned = [0, 1, 2].map((i) => up[i] * c + k[i] * sn + axis[i] * kd);
+  // Across the view only, so it is exact for turnTo.
+  turned = turned.map((x, i) => x - dot(turned, dir) * dir[i]);
+  if (Math.hypot(...turned) < 1e-6) return square;
+  return { dir, up: clean(unit(turned).map((x) => (Math.abs(x) < 1e-12 ? 0 : x))) };
+}
+
 /**
  * The cube's CSS transform for a view: the camera's `right`, `up` and `back`
  * (toward the viewer) in the scene's frame.  CSS's screen has y down, so a
@@ -491,7 +532,8 @@ export class ViewCube {
       e.preventDefault();
       if (this._lastDragged) return;
       const region = hitRegion(this._frame(), ...at(e));
-      if (region) this._turn(regionView(region));
+      // A face: first the smallest turn, keeping the roll; again on it, squared (faceTurn).
+      if (region) this._turn(faceTurn(region, this._frame()));
     }, { signal });
     // The browser's own menu has nothing for the cube.
     stage.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });

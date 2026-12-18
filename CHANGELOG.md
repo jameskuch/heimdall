@@ -94,6 +94,15 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.196.0 — 2026-12-18
+
+### The docked column clears the readout, half opaque away from the render; the marker table names the volume; the view cube's first double-click keeps the roll
+
+- Docked over the render, the left column no longer covers the readout, its marker table or the move panel: they start just past the column's right edge, so the readout's ↗ to Viking and the copies stay in reach (`sidepanels.js` `clearReadout`, `--sp-clear`).
+- Off the 3D render tab the docked column folds away, so it covers nothing on Render compare, Advanced Find or the other tabs; back on the 3D render it comes back as it was, the panels and the divider where they were. A press on a panel's name in the bar on another tab goes back to the 3D render and shows it there (`SidePanels.setAway`, `body.panels-away`).
+- The docked column is 50 % opaque with the pointer on the cell list, the bar, the tabs or out of the window (another monitor); 10 % over the render and 95 % under the pointer, as before (`seeThroughOpacity`).
+- The marker table (the yellow, red and blue rows) has a **Vol** column after the cell: the volume's tag as the cell list writes it, its full name on hover, before the Location ID.
+- The view cube: a first double-click on a face turns the view the least way that brings it to the front, keeping the picture's roll; a second double-click on the same face squares it (`viewcube.js` `faceTurn`). Edges and corners turn as before.
 ## 2.195.0 — 2026-12-17
 
 ### The Skeleton check opens the illustrated Viking tutorial, served by the site

@@ -3370,6 +3370,9 @@ function rememberRenders(records) {
   statusEl.textContent = `${describeCells(records)} will load with ${records.length === 1 ? 'its' : 'their'} `
     + `current render ${serverCopy.on ? 'on any computer you sign in on' : 'in this browser'}`;
   statusEl.className = 'status';
+  // Held: a request still in flight (the cell's skeleton) wrote "skeleton…" and then "ready"
+  // over it within milliseconds (check_app remembered on the 2.195.0 tree, 2026-12-18).
+  holdStatusLine();
   renderNeuronListWhenIdle();
   updateScopeNote();
 }
@@ -8487,6 +8490,8 @@ const MARKER_COLUMNS = [
     + 'dot is the one ↑ and ↓ act on next: on the yellow row they start a marker from it, red with ↑ and blue '
     + 'with ↓. A click on a yellow, red or blue ring in the render chooses it the same way.'],
   ['Cell', 'The cell the annotation belongs to.'],
+  ['Vol', 'The cell\'s volume, as the cell list tags it (im Inferior Monkey, rc1 RC1, …): a cell or a Location '
+    + 'ID is numbered per volume. Hover it for the volume\'s full name.'],
   ['Location ID', 'Viking\'s ID of the annotation, in this volume (an ID means nothing in another). '
     + 'Click: copy it, for Viking → Annotation → Goto Location ID.'],
   ['Viking X Y Z', 'Where Viking has the annotation: X and Y in the volume\'s pixels, Z its section. ↗ shows it in Viking. '
@@ -8674,6 +8679,10 @@ async function renderMarkerTable() {
     tr.append(lead);
 
     tr.append(cell(f?.record ? `c${f.record.id}` : '—', 'mk-cell'));
+    // Its volume next, before the Location ID (2.196.0, the user's words of 2026-12-17).
+    const vol = cell(volumeAbbrev(source), 'mk-vol');
+    vol.title = where;
+    tr.append(vol);
     tr.title = `${name[0].toUpperCase()}${name.slice(1)}: ${describeCandidate(item)}`;
 
     const traced = tracedSourceName(source);
@@ -10691,6 +10700,9 @@ function activateView(view, { cell = null } = {}) {
   for (const panel of document.querySelectorAll('.view')) {
     panel.classList.toggle('active', panel.id === `view-${view}`);
   }
+  // The docked column is the 3D render's: away from it, it folds; back on it, as it was (2.196.0).
+  // After the view is shown, so the readout's clearance measures the 3D view.
+  sidePanels?.setAway(view !== 'render');
   if (view === 'stats' && analysesWanted()) renderAnalyses();
   if (view === 'compare') fillCompareCells();
   if (view === 'network') { fillNetworkSources(); network.fit(); }
@@ -10887,7 +10899,10 @@ function initSidePanels() {
         pop: () => renderDock.popOut(),
       },
     },
+    // A half pressed on another tab, docked: back to the 3D render, where the column is.
+    onAwayPress: () => activateView('render'),
   });
+  sidePanels.setAway(state.view !== 'render');
   // Over the list they start folded, whatever a page before left open there; docked, both show.
   // The render options' window refused as the page loaded (`dockNote`) leaves them open over the
   // list instead, as before, kept as in their window for the next page.

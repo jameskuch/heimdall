@@ -41,9 +41,21 @@ export const LABELS = Object.freeze({ display: 'Display & context', render: 'Ren
 export const SPLIT = Object.freeze({ initial: 0.5, min: 0.12, max: 0.88 });
 /** Neither docked panel is dragged smaller than this, in CSS px. */
 export const MIN_PANE_PX = 72;
-/** How see-through the docked column is away from the pointer, and under it (2.192.0: 10 % and 95 %). */
+/**
+ * How opaque the docked column is: with the pointer over the render 10 %, under the pointer 95 %
+ * (2.192.0), and with the pointer anywhere else -- the cell list, the bar, the tabs, or out of the
+ * window, on another monitor -- 50 % (2.196.0, the user's words of 2026-12-17).
+ */
 export const SEE_THROUGH_OPACITY = 0.1;
 export const SEE_THROUGH_HOVER = 0.95;
+export const SEE_THROUGH_AWAY = 0.5;
+
+/** The docked column's opacity for where the pointer is: 'column', 'render', or anywhere else. */
+export function seeThroughOpacity(where) {
+  if (where === 'column') return SEE_THROUGH_HOVER;
+  if (where === 'render') return SEE_THROUGH_OPACITY;
+  return SEE_THROUGH_AWAY;
+}
 
 /** A share kept in range; anything unreadable is the default. */
 export function clampSplit(value) {
@@ -216,12 +228,13 @@ export class SidePanels {
     doc = globalThis.document, store = globalThis.localStorage, tier = 'regular',
     root, slots, divider, bar, halves, pops, dockButton, layout, sidebar, content, views, viewport = null,
     keep = null, scroller = null, head = null, outline = null,
-    panels, onChange = () => {},
+    panels, onChange = () => {}, onAwayPress = null,
   }) {
     Object.assign(this, {
       doc, store, tier, root, slots, divider, bar, halves, pops, dockButton,
-      layout, sidebar, content, views, viewport, keep, scroller, head, outline, panels, onChange,
+      layout, sidebar, content, views, viewport, keep, scroller, head, outline, panels, onChange, onAwayPress,
     });
+    this.away = false;
     const kept = readPrefs(store);
     this.docked = kept.docked;
     this.split = kept.split;
@@ -238,6 +251,18 @@ export class SidePanels {
     // A press off the panel open over the list folds it (capture: before anything under it
     // stops the press).  Docked, nothing folds.
     doc.addEventListener('pointerdown', (event) => this.pressed(event), true);
+    // Where the pointer is sets how see-through the docked column is (seeThroughOpacity): the
+    // body's `sp-pointer-render` while it is over the render, not on the column.
+    const pointerAt = (event) => {
+      const t = event.target;
+      const inRender = !!(views && t && views.contains(t) && !root.contains(t));
+      doc.body?.classList.toggle('sp-pointer-render', inRender);
+    };
+    doc.addEventListener('pointerover', pointerAt, { passive: true });
+    // Out of the window (another monitor, the browser's own bars): anywhere else.
+    doc.addEventListener('pointerout', (event) => {
+      if (!event.relatedTarget) doc.body?.classList.remove('sp-pointer-render');
+    }, { passive: true });
     this.bindDivider();
     const win = doc.defaultView;
     win?.addEventListener('resize', () => this.place());
@@ -250,9 +275,28 @@ export class SidePanels {
     this.applySplit();
   }
 
+  /**
+   * Off the 3D render tab the docked column folds away, and comes back as it was on the way
+   * back (2.196.0, the user's words of 2026-12-17: "When switching tabs, the second column
+   * should auto-collapse. When switching back to 3D render, remember last state and restore").
+   * Only the docked column: its state, the panels shown and the divider are kept as they are.
+   */
+  setAway(away) {
+    this.away = !!away;
+    this.doc.body?.classList.toggle('panels-away', this.away && this.docked);
+    this.place();
+  }
+
   /** A half's name: show its panel (over the list, the other folded), hide it, or front its window. */
   toggle(id) {
     const panel = this.panels[id];
+    // Docked, off the 3D render tab: the panels are its, so go back to it and show this one there.
+    if (this.away && this.docked && !panel.out() && this.onAwayPress) {
+      this.onAwayPress();
+      if (!panel.shown()) this.show(id);
+      this.sync();
+      return;
+    }
     if (panel.out()) { panel.pop(); return; }
     if (panel.shown()) panel.close();
     else this.show(id);
@@ -376,6 +420,7 @@ export class SidePanels {
       const classes = classesFor({ docked: this.docked, tier: this.tier, shown });
       const body = this.doc.body;
       for (const [name, on] of Object.entries(classes)) body.classList.toggle(name, on);
+      body.classList.toggle('panels-away', !!this.away && this.docked);
       this.root.hidden = !PANELS.some((id) => shown[id]);
       for (const id of PANELS) this.slots[id].hidden = !shown[id];
       this.divider.hidden = !(this.docked && shown.display && shown.render);
@@ -428,7 +473,8 @@ export class SidePanels {
     const body = this.doc.body;
     const rect = (el) => el?.getBoundingClientRect?.();
     const layout = rect(this.layout);
-    if (!layout || this.root.hidden) {
+    if (!layout || this.root.hidden || this.away) {
+      this.clearReadout(null);
       this.drawOutline();
       return;
     }
@@ -451,6 +497,7 @@ export class SidePanels {
     }
     if (!box) {
       for (const p of ['left', 'top', 'width', 'height', 'bottom', 'max-height']) s.removeProperty(p);
+      this.clearReadout(null);
       this.drawOutline();
       return;
     }
@@ -470,7 +517,26 @@ export class SidePanels {
     }
     if (box.width) s.width = `${box.width}px`;
     else s.removeProperty('width');
+    this.clearReadout(body.classList.contains('panels-see-through') ? rect(this.root) : null);
     this.drawOutline();
+  }
+
+  /**
+   * Docked over the render, the column would cover the readout, its marker table and the move
+   * panel at the render's top left (2.196.0, the user's words of 2026-12-17: "It needs to move
+   * to the right if there are two columns"): `--sp-clear` is how far the column reaches into
+   * the render, and the overlay starts past it.  `column` null: nothing over the render.
+   */
+  clearReadout(column) {
+    const root = this.doc.documentElement;
+    const view = this.viewport?.getBoundingClientRect?.();
+    // Past the column's right edge, wherever it starts (at Compact the cell list floats there too).
+    const over = column && view && column.width > 0 && column.left < view.right && column.right > view.left
+      ? Math.max(0, Math.min(column.right, view.right) - view.left) : 0;
+    const value = over > 0 ? `${Math.round(over)}px` : '';
+    if (root.style.getPropertyValue('--sp-clear') === value) return;
+    if (value) root.style.setProperty('--sp-clear', value);
+    else root.style.removeProperty('--sp-clear');
   }
 
   /** The outline of the panel open over the list and its half, as one shape (`outlinePath`). */

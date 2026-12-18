@@ -6812,9 +6812,12 @@ def namedrenders(c: Chrome, r: Report, ctx):
         js(c, """(() => { const s = %s; s.value = %s; s.dispatchEvent(new Event('change', { bubbles: true })); })()"""
            % (sel, json.dumps(value)))
 
-    def rebuilt(voxel: float) -> bool:
+    def rebuilt(voxel: float, said: bool = False) -> bool:
+        # The status line's "Rebuilt" can be written over by a layer fetched ahead ("skeleton…",
+        # "ready") before the poll sees it, so where only the drawing matters it is not asked.
+        status = " && /^Rebuilt|already use/.test(document.getElementById('status').textContent)" if said else ""
         return bool(c.wait_for(f"{rec}.render.voxel2_um === {voxel} && window.sbfsem.renderer.meshes.has({json.dumps(key)})"
-                               " && /^Rebuilt|already use/.test(document.getElementById('status').textContent)", 240))
+                               + status, 240))
 
     # Drawn with another Detail: its own, and the list says unsaved.
     set_control(c, 'voxel2-um', '0.2')
@@ -6839,7 +6842,7 @@ def namedrenders(c: Chrome, r: Report, ctx):
             and '@rename' in row['values'] and '@delete' in row['values'], row)
     # Default, then the named one again, from the list.
     pick('default')
-    r.check('Default draws the cell with its default again', rebuilt(0),
+    r.check('Default draws the cell with its default again', rebuilt(0, said=False),
             js(c, f"[{rec}.render.voxel2_um, window.sbfsem.renderer.meshes.has({json.dumps(key)}),"
                   " document.getElementById('status').textContent]"))
     c.settle(2)
@@ -8286,10 +8289,25 @@ def viewcube(c: Chrome, r: Report, ctx):
     r.check('a single click on a face turns nothing', same(js(c, f'{renderer}.cameraState()'), before))
 
     count = steps()
+    # The view rolled first, so the first double-click has a roll to keep (the user's words of 2026-12-17).
+    js(c, f"""(() => {{ const R = {renderer}; const f = R.viewFrame(); const t = 25 * Math.PI / 180;
+        const up = f.up.map((u, i) => u * Math.cos(t) + f.right[i] * Math.sin(t));
+        return R.turnTo(f.back, up); }})()""", wait=True)
+    time.sleep(0.6)
+    rolled = frame()
     double(*at([0, 0, 1]))
-    r.check('a double-click on +Z looks down Z, Y up', arrived([0, 0, 1], [0, 1, 0]), frame())
-    c.wait_for('window.sbfsem.history().undo.length > %d' % count, 5)
-    r.check('and is an undo step', steps() == count + 1, f'{count} -> {steps()}')
+    end = time.time() + 3
+    while time.time() < end and not near(frame()['back'], [0, 0, 1]):
+        time.sleep(0.05)
+    time.sleep(0.5)
+    first = frame()
+    squared = near(first['up'], [0, 1, 0], 1e-3)
+    r.check('a first double-click on +Z looks down Z and keeps the roll it had, not squared',
+            near(first['back'], [0, 0, 1]) and not squared and abs(first['up'][2]) < 1e-6, [rolled, first])
+    double(*at([0, 0, 1]))
+    r.check('a second double-click on +Z squares it: Y up', arrived([0, 0, 1], [0, 1, 0]), frame())
+    c.wait_for('window.sbfsem.history().undo.length > %d' % (count + 2), 5)
+    r.check('and each is an undo step', steps() >= count + 2, f'{count} -> {steps()}')
     cube = js(c, f'{renderer}.cameraState()')
     js(c, "document.querySelector('[data-viewpoint=\"xy1\"]').click()")
     c.settle(2)
@@ -8440,8 +8458,16 @@ def comparecube(c: Chrome, r: Report, ctx):
         return False
 
     h = 2 ** -0.5
+    # Since 2.196.0 the first double-click on a face keeps the roll and a second one squares
+    # the view, so look down +Z first, then double-click again for XY1.
     double(*at([0, 0, 1]))
-    r.check('with Sync cameras, a double-click on +Z turns both panes to XY1', all_at([0, 0, 1], [0, 1, 0]), frames())
+    end = time.time() + 3.0
+    while time.time() < end and not all(near(f['back'], [0, 0, 1]) for f in frames()):
+        time.sleep(0.05)
+    c.settle(10)
+    double(*at([0, 0, 1]))
+    r.check('with Sync cameras, a double-click on +Z (twice: the second squares it) turns both panes to XY1',
+            all_at([0, 0, 1], [0, 1, 0]), frames())
 
     js(c, "document.getElementById('compare-sync').click()")
     js(c, """(() => { const r = %s.panes[0].renderer; r.controls.target.x += 5; r.camera.position.x += 5;
@@ -12178,7 +12204,7 @@ def sidepanels(c: Chrome, r: Report, ctx):
     c.settle(4)
     vp = before['viewport']
     c.move(vp['right'] - 40, vp['top'] + vp['height'] * 0.5)
-    time.sleep(0.4)
+    c.wait_for("Math.abs(Number(getComputedStyle(document.getElementById('side-panels')).opacity) - 0.1) < 0.02", 2)
     s = js(c, SIDE)
     r.check('⇥ docks both in a column of their own just right of the list, stacked, the divider between',
             s['display'] and s['render'] and s['body'] == ['panels-see-through'] and s['root']
@@ -12188,12 +12214,49 @@ def sidepanels(c: Chrome, r: Report, ctx):
     r.check('the render keeps its width and goes on behind the column, 10 % opaque with the pointer off it',
             abs(s['viewport']['width'] - before['viewport']['width']) <= 2
             and s['root']['left'] >= s['viewport']['left'] - 1 and s['root']['right'] < s['viewport']['right']
-            and abs(s['opacity'] - 0.1) < 0.02, [before['viewport'], s['viewport'], s['root'], s['opacity']])
+            and abs(s['opacity'] - 0.1) < 0.02, [before['viewport'], s['viewport'], s['root'], s['opacity'],
+                                                 js(c, 'document.body.className'),
+                                                 js(c, "document.elementFromPoint(%f, %f)?.outerHTML.slice(0, 80)"
+                                                    % (vp['right'] - 40, vp['top'] + vp['height'] * 0.5))])
     _side_shot(c, ctx, 'light-4a-docked-away')
     root = s['root']
     c.move(root['left'] + root['width'] / 2, root['top'] + 60)
     time.sleep(0.4)
     r.check('… 95 % opaque under the pointer', abs(js(c, SIDE)['opacity'] - 0.95) < 0.02, js(c, SIDE)['opacity'])
+    # 2.196.0 (the user's words of 2026-12-17): 50 % with the pointer on the list, the tabs or out of the
+    # window; and the readout's row starts past the column, so its ↗ and copies stay in reach.
+    side = s['sidebar']
+    c.move(side['left'] + side['width'] / 2, side['top'] + side['height'] * 0.4)
+    time.sleep(0.4)
+    on_list = js(c, SIDE)['opacity']
+    tabs = js(c, "(() => { const b = document.querySelector('.content > .tabs').getBoundingClientRect();"
+                 " return [b.left + b.width * 0.6, b.top + b.height / 2]; })()")
+    c.move(*tabs)
+    time.sleep(0.4)
+    on_tabs = js(c, SIDE)['opacity']
+    c.send('Input.dispatchMouseEvent', type='mouseMoved', x=-5, y=-5)
+    js(c, "document.documentElement.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: null }))")
+    time.sleep(0.4)
+    away = js(c, SIDE)['opacity']
+    r.check('… 50 % opaque with the pointer on the cell list, on the tabs, or out of the window',
+            all(abs(o - 0.5) < 0.02 for o in (on_list, on_tabs, away)), [on_list, on_tabs, away])
+    overlay = js(c, "(() => { const b = document.querySelector('#view-3d .viewport-overlay, .viewport-overlay')"
+                    ".getBoundingClientRect(); return { left: b.left, right: b.right }; })()")
+    r.check('the readout and its marker table start past the docked column, in reach',
+            overlay['left'] >= root['right'] - 1, [overlay, root])
+    # Another tab folds the docked column away; the 3D render brings it back as it was (2.196.0).
+    split_before = js(c, "document.getElementById('sp-divider').getBoundingClientRect().top")
+    real_click(c, "document.querySelector('.tab[data-view=\"advfind\"]')")
+    c.settle(3)
+    gone = js(c, "[getComputedStyle(document.getElementById('side-panels')).display,"
+                 " document.body.classList.contains('panels-away')]")
+    real_click(c, "document.querySelector('.tab[data-view=\"render\"]')")
+    c.settle(3)
+    back = js(c, SIDE)
+    r.check('another tab folds the docked column away, and the 3D render brings it back as it was',
+            gone == ['none', True] and back['display'] and back['render'] and back['divider']
+            and abs(back['divider']['top'] - split_before) <= 1 and back['body'] == ['panels-see-through'],
+            [gone, split_before, back['divider'], back['body']])
     c.click(vp['right'] - 60, s['viewport']['top'] + s['viewport']['height'] * 0.5)
     r.check('docked, a press off them folds nothing', js(c, SIDE)['display'] and js(c, SIDE)['render'])
     d = s['divider']

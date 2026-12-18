@@ -123,7 +123,9 @@ left it:
 
 - the **controls hint** over the 3D view, to its **?**;
 - the **marker table** under the pick readout, to *Markers* with a dot of each marker's
-  color, the one the arrows move next outlined (folded at Compact only);
+  color, the one the arrows move next outlined (folded at Compact only). Each row names the
+  cell, then its volume as the cell list tags it (*im*, *rc1*, …; hover for the full name,
+  since 2.196.0), then the Location ID, Viking's place and the rest;
 - Render compare's **Position shift** row, to the pair it draws;
 - the Network's **Link types** legend, to how many types are drawn and left out;
 - Connectivity's **Intermediate nodes**, to a strip down the right edge, and **Paths**, to
@@ -523,10 +525,16 @@ left, **Render settings** (the render options) on the right, each with its **⧉
   browser.
 - **The docked column floats over the render**, which keeps its width and goes on behind
   it (at every size since 2.192.0; on a small screen alone before): it sits over the
-  render's left edge, under the tab row and above the toolbar, **nearly transparent
-  (10 % opaque)** so the cells show through it. With the pointer over it, it turns **95 %
-  opaque** in about 120 ms, and fades again when the pointer leaves, except while a field
-  or a dropdown in it has the focus or the divider is being dragged.
+  render's left edge, under the tab row and above the toolbar. With the pointer over the
+  render it is **nearly transparent (10 % opaque)** so the cells show through it; with the
+  pointer over it, it turns **95 % opaque** in about 120 ms; with the pointer anywhere else
+  (the cell list, the bar under it, the tabs, or out of the window, on another monitor) it is
+  **half opaque (50 %)** (since 2.196.0). It stays opaque while a field or a dropdown in it
+  has the focus or the divider is being dragged. The readout, its marker table and the move
+  panel start just past the column's right edge, so their buttons (the readout's ↗ to
+  Viking among them) stay in reach. The column is the 3D render's: on any other tab it folds
+  away, and back on the 3D render it returns as it was, both panels and the divider where they
+  were. On another tab, a press on a panel's name in the bar goes back to the 3D render.
 - The bar is the one way to them: the 3D view's toolbar had **▸ Display & context**,
   **▸ Render options**, their ⧉ and a technique list too, until 2.192.0, when they were taken
   out at the user's word. The render options' own **Technique** sets the technique, for Apply.
@@ -833,9 +841,12 @@ colors runs from the corner nearest the volume's origin. **View cube** in the
 toolbar, beside Axes, shows or hides it, here and in Render compare (on by
 default; kept with the session).
 
-- **Double-click a face** to look straight down that axis. The six faces are
-  the six viewpoint buttons exactly, with the same up: +Z is XY1, −Z XY2, −Y
-  XZ1, +Y XZ2, +X YZ1, −X YZ2.
+- **Double-click a face** to look straight down that axis. The first double-click
+  turns the view the least way that brings the face to the front, so the picture
+  keeps the roll it had; **a second double-click on the same face squares it**, its
+  up snapped to the nearest axis (since 2.196.0). Squared, the six faces are the
+  six viewpoint buttons exactly, with the same up: +Z is XY1, −Z XY2, −Y XZ1, +Y
+  XZ2, +X YZ1, −X YZ2.
 - **Double-click an edge** for the 45° view between its two faces, and **a
   corner** for the view between three (the isometric view: 45° round,
   35.3° up).
@@ -3025,8 +3036,8 @@ takes the whole set back.
 in the right-click menu), and a drag over the view moves what a step moves, instead of
 turning the view: the chosen annotation follows the pointer in the screen's plane (Xp and
 Yp; Zp held), and the rest of the set by the same amount. It works in any orientation, so
-first square the view to the sections: double-click the view cube's **+Z** or **−Z** face (the
-viewpoints XY1 and XY2); seen
+first square the view to the sections: double-click the view cube's **+Z** or **−Z** face twice
+(the viewpoints XY1 and XY2); seen
 straight down Z the set stays on its sections. In a tilted view the screen's plane crosses
 the sections, and a drag carries the set onto other ones, rounded to whole sections (the
 status line says how far the screen is off the sections). A drag is held at the limits
