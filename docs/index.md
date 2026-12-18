@@ -4,6 +4,8 @@ A Python port of [SBFSEM-tools](https://github.com/sarastokes/SBFSEM-tools), the
 MATLAB connectomics toolbox for serial block-face electron microscopy
 annotations from the [Viking](https://connectomes.utah.edu/) OData service.
 
+- **[Tutorials](tutorials/index.md)** — the web app step by step, with pictures, in three levels:
+  Basics, Intermediate and Advanced
 - **[Installation](installation.md)** — get it running
 - **[User guide](user-guide.md)** — the web interface, tab by tab
 - **[Backend guide](backend.md)** — using `sbfsem` from Python

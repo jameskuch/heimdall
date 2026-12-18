@@ -1363,9 +1363,12 @@ LAYOUT = """(() => {
     rail: box(document.getElementById('cells-edge')),
     content: box(document.querySelector('.content')),
     tabs: box(document.querySelector('.tabs')),
-    tabTops: [...document.querySelectorAll('.tabs .tab, .tabs .tab-more')].filter((t) => t.getClientRects().length)
+    tabTops: [...document.querySelectorAll('.tabs .tab, .tabs .tab-link, .tabs .tab-more')].filter((t) => t.getClientRects().length)
       .map((t) => Math.round(t.getBoundingClientRect().top)),
-    folded: [...document.querySelectorAll('.tabs .tab-folded')].map((t) => t.dataset.view),
+    folded: [...document.querySelectorAll('.tabs .tab-folded')].map((t) => t.dataset.view || t.id),
+    guide: (() => { const a = document.getElementById('tutorials-guide');
+      return a ? { href: a.getAttribute('href'), target: a.target, inTabs: !!a.closest('.tabs'),
+                   shown: a.getClientRects().length > 0, folded: a.classList.contains('tab-folded') } : null; })(),
     more: !document.querySelector('.tab-more').hidden,
     page: document.documentElement.scrollHeight - innerHeight,
     chart: box(svg), chartBox: box(document.getElementById('strata-chart')),
@@ -1802,6 +1805,13 @@ def layout(c: Chrome, r: Report, ctx):
         r.check(f'{width} x {height}: every toolbar\'s controls are one row, nothing cut off', all(
             t is not None and t['spread'] < 8 and t['over'] <= 0 and (t['line'] or t['height'] <= 50)
             for t in rows.values()), rows)
+        # 2.200.0: Tutorials / Guide ends the tab row, after Settings (James: "End of the tab row"), or is
+        # in its » menu where there is no room; a link to the site in a new tab, not a tab.
+        guide = js(c, LAYOUT)['guide']
+        r.check(f'{width} x {height}: Tutorials / Guide ends the tab row or is folded into its », and opens the '
+                'tutorials site in a new tab', bool(guide) and guide['inTabs'] and guide['target'] == '_blank'
+                and guide['href'] == 'https://jameskuch.github.io/heimdall/' and guide['shown'] != guide['folded'],
+                guide)
     js(c, "document.querySelector('.tab[data-view=\"strata\"]').click()")
     c.emulate('mac', 1190, 620, scheme='dark')
     c.settle(4)
@@ -1824,16 +1834,24 @@ def layout(c: Chrome, r: Report, ctx):
     c.emulate('mac', 1104, 620, scheme='dark')
     c.settle(4)
     m = js(c, LAYOUT)
-    r.check('the pin docks it beside the view, kept, and at 1104 px the row folds Advanced Find and Settings '
-            'into the » menu, and only them',
-            not m['overlay'] and m['sidebar'] is not None and m['more'] and m['folded'] == ['advfind', 'settings']
+    # Since 2.200.0 Tutorials / Guide after Settings takes its room too, and folds right after Settings.
+    r.check('the pin docks it beside the view, kept, and at 1104 px the row folds Advanced Find, Settings and '
+            'Tutorials / Guide into the » menu, and only them',
+            not m['overlay'] and m['sidebar'] is not None and m['more']
+            and m['folded'] == ['advfind', 'settings', 'tutorials-guide']
             and js(c, "localStorage.getItem('sbfsem:cell-list-mode')") == 'docked'
             and js(c, "document.getElementById('cells-pin').getAttribute('aria-pressed')") == 'true',
             {k: m[k] for k in ('overlay', 'folded', 'sidebar')})
     js(c, "document.querySelector('.tab-more').click()")
     c.settle(2)
-    items = js(c, "[...document.querySelectorAll('.tab-menu button')].map((b) => b.textContent.trim())")
-    r.check('the » menu lists the folded tabs', items == ['Advanced Find', 'Settings'], items)
+    items = js(c, "[...document.querySelectorAll('.tab-menu [role=menuitem]')].map((b) => b.textContent.trim())")
+    r.check('the » menu lists the folded tabs', items == ['Advanced Find', 'Settings', 'Tutorials / Guide ↗'], items)
+    link = js(c, """(() => { const a = [...document.querySelectorAll('.tab-menu [role=menuitem]')]
+        .find((b) => b.textContent.trim().startsWith('Tutorials'));
+        return a && { tag: a.tagName, href: a.getAttribute('href'), target: a.target, rel: a.rel }; })()""")
+    r.check('... Tutorials / Guide in it is a link to the site in a new tab, not a tab',
+            link == {'tag': 'A', 'href': 'https://jameskuch.github.io/heimdall/', 'target': '_blank', 'rel': 'noopener'},
+            link)
     js(c, "[...document.querySelectorAll('.tab-menu button')].find((b) => b.textContent.trim() === 'Settings').click()")
     c.settle(3)
     m = js(c, LAYOUT)

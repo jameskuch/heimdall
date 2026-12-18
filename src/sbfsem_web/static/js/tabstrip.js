@@ -56,7 +56,9 @@ export class TabStrip {
   constructor(nav) {
     this.nav = nav;
     const doc = nav.ownerDocument;
-    this.units = [...nav.children].filter((el) => el.matches('.tab'));
+    // A unit is a tab, or a link that reads as one (Tutorials / Guide, 2.200.0): it folds with
+    // the tabs, and in the menu it is a link again, opening where it would in the row.
+    this.units = [...nav.children].filter((el) => el.matches('.tab, .tab-link'));
     this.more = doc.createElement('button');
     Object.assign(this.more, { type: 'button', className: 'tab-more', textContent: '»', hidden: true });
     this.more.title = 'The tabs that do not fit in this row';
@@ -77,6 +79,7 @@ export class TabStrip {
       this.setMenu(this.menu.hidden);
     });
     this.menu.addEventListener('click', (event) => {
+      if (event.target.closest('a[href]')) { this.setMenu(false); return; }
       const item = event.target.closest('button');
       if (!item) return;
       this.setMenu(false);
@@ -135,8 +138,15 @@ export class TabStrip {
     const doc = this.nav.ownerDocument;
     this.menu.replaceChildren(...tabs.flatMap((tab, index) => {
       if (!tab.classList.contains('tab-folded') && !tab.closest('.tab-folded')) return [];
-      const item = doc.createElement('button');
-      item.type = 'button';
+      const link = tab.matches('a[href]');
+      const item = doc.createElement(link ? 'a' : 'button');
+      if (link) {
+        for (const name of ['href', 'target', 'rel']) {
+          if (tab.hasAttribute(name)) item.setAttribute(name, tab.getAttribute(name));
+        }
+      } else {
+        item.type = 'button';
+      }
       item.setAttribute('role', 'menuitem');
       item.dataset.index = String(index);
       item.textContent = tab.textContent.trim();

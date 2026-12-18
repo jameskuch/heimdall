@@ -399,6 +399,14 @@ fieldset.groupbox legend {
 .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* Settings sits apart from the work tabs, at the far end of the row. */
 .tab.tab-end { margin-left: auto; }
+/* Tutorials / Guide (2.200.0) after Settings: a link that reads as a tab, opening the site in a new tab. */
+.tab-link {
+  border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0;
+  padding: 6px 12px; color: var(--muted); text-decoration: none;
+}
+.tab-link:hover { color: var(--ink); border-color: var(--accent); }
+.tab-link:focus { outline: none; }
+.tab-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .views { flex: 1; position: relative; min-height: 0; }
 .view { position: absolute; inset: 0; display: none; flex-direction: column; }
@@ -2300,6 +2308,11 @@ table.files-table tr.empty:hover { background: none; }
   padding: 5px 8px; border-radius: 5px;
 }
 .menu-pop button:hover { background: var(--bg); }
+/* A link in a menu (the » menu's Tutorials / Guide) reads as its buttons do. */
+.menu-pop a[role="menuitem"] {
+  padding: 5px 8px; border-radius: 5px; color: var(--ink); text-decoration: none;
+}
+.menu-pop a[role="menuitem"]:hover { background: var(--bg); }
 .menu-pop hr {
   border: none; border-top: 1px solid var(--line); margin: 2px 0; width: 100%;
 }

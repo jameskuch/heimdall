@@ -539,6 +539,11 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
               data-help="Find cells across whole volumes by how they were annotated, how complete they look, where they lie, how large they are, what they connect to, and how near they lie to a cell you name; then add them to the 3D render, download them or send them to the Mosaic card.">Advanced Find</button>
       <button class="tab tab-end" data-view="settings" role="tab" aria-selected="false"
               title="Debug tools: what this page and the server have loaded, clearing caches, restarting the server">Settings</button>
+      <!-- The tutorials site (2.200.0): a link, not a tab (no data-view, so choosing it switches
+           nothing), folded into the » menu with the tabs (tabstrip.js).  Basics, Intermediate and
+           Advanced, published with the public copy on GitHub Pages (docs/tutorials/, tools/build_site.sh). -->
+      <a id="tutorials-guide" class="tab-link" href="https://jameskuch.github.io/heimdall/" target="_blank" rel="noopener"
+         data-help="Tutorials and a guide to this program, in a new tab: Basics (the page, loading a cell, the cell list, the 3D render), Intermediate (selecting an annotation, links, the network, connectivity) and Advanced (the Skeleton check and fixing it in Viking, synapse analyses, dendrites, statistics), each step with pictures of the app.">Tutorials / Guide ↗</a>
     </nav>
 
     <div class="views">

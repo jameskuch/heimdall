@@ -1,0 +1,50 @@
+# Publishes the documentation site (the tutorials, the user guide and the rest of docs/) to GitHub
+# Pages, at https://jameskuch.github.io/heimdall/. It runs on the public copy, which
+# tools/publish_public.py publishes from the private repository at each release, so each release
+# updates the site, and the site is built from the copy already cleaned of what is private
+# (.public-exclude, .public-scrub). tools/build_site.sh does the build; it fails on a broken link or a
+# missing picture in the tutorials.
+#
+# Pages must be set to deploy from GitHub Actions once, in the repository's Settings → Pages
+# (Source: GitHub Actions); until then the deploy job fails and nothing else does.
+name: Pages
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time; a newer release's run replaces one still waiting.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository == 'jameskuch/heimdall'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "mkdocs-material>=9.5,<10"
+      - run: tools/build_site.sh site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

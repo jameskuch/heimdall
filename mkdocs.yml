@@ -1,7 +1,18 @@
-site_name: SBFSEM-pytools
-site_description: Connectomics analysis and rendering for serial block-face EM annotations
-repo_url: https://github.com/sarastokes/SBFSEM-tools
+site_name: Heimdall
+site_description: Tutorials and guide for Heimdall, connectomics rendering and analysis for serial-section EM annotations
+# Published on GitHub Pages from the public copy (.github/workflows/pages.yml, tools/build_site.sh).
+site_url: https://jameskuch.github.io/heimdall/
+repo_url: https://github.com/jameskuch/heimdall
 docs_dir: docs
+# Pages as name.html, not name/index.html: the illustrated Viking page copied in beside them
+# (tools/build_site.sh) is linked by plain relative paths, which only a flat layout keeps.
+use_directory_urls: false
+# Never published: the private session notes (left out of the public copy too, .public-exclude)
+# and the PDFs, which the site has no page for.
+exclude_docs: |
+  context/
+  creating new users
+  *.pdf
 # docs/deviations.md is a symlink to the canonical DEVIATIONS.md at the repo
 # root, which the plan asks to publish as a first-class document.
 theme:
@@ -18,6 +29,23 @@ theme:
       toggle: { icon: material/weather-sunny, name: Light mode }
 nav:
   - Home: index.md
+  - Tutorials:
+      - Start here: tutorials/index.md
+      - Basics:
+          - The page at a glance: tutorials/basics/the-page.md
+          - Choose a volume and load a cell: tutorials/basics/load-a-cell.md
+          - The cell list: tutorials/basics/cell-list.md
+          - What the 3D render shows: tutorials/basics/3d-render.md
+      - Intermediate:
+          - Choose an annotation: tutorials/intermediate/select-annotation.md
+          - Links between annotations: tutorials/intermediate/links.md
+          - The Network tab: tutorials/intermediate/network.md
+          - The Connectivity tab: tutorials/intermediate/connectivity.md
+      - Advanced:
+          - Check a cell's skeleton: tutorials/advanced/skeleton-check.md
+          - Synapse analyses: tutorials/advanced/synapse-analyses.md
+          - Dendritic length and branching: tutorials/advanced/dendrites.md
+          - Compare groups of cells: tutorials/advanced/statistics.md
   - Installation: installation.md
   - User guide: user-guide.md
   - Fixing skeleton errors in Viking: viking-skeleton-fixes.md
@@ -30,6 +58,8 @@ nav:
   - Deviations: deviations.md
 markdown_extensions:
   - admonition
+  - attr_list
+  - md_in_html
   - tables
   - toc: { permalink: true }
   - pymdownx.superfences

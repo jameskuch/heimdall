@@ -6442,6 +6442,11 @@ every tab (since 2.85.0), the row stays one line and the tabs that do not fit go
 **»** menu at its end: Settings first, then the work tabs from the last one back. The tab
 being shown, and 3D render, are never in it.
 
+After Settings, **Tutorials / Guide ↗** (since 2.200.0) opens the [tutorials](tutorials/index.md)
+in a new tab: Basics, Intermediate and Advanced, published with the public copy on GitHub
+Pages. It is a link, not a tab: choosing it changes nothing on the page. Where the row has no
+room it folds into the **»** menu right after Settings.
+
 Since 2.86.0 the tab is in sections that fold to their title and a line saying what is in
 them: **This server** at the top right (first, where the tab is narrow), **Your settings**
 and **This browser** beside it, **Volumes**, **Render speeds** (since 2.97.0), the **Correction log** under them (**Volume Query**, there from 2.183.0, is the [Advanced Find](#advanced-find) tab since 2.190.0), and for a
