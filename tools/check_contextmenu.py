@@ -1681,7 +1681,7 @@ def loadrender(c: Chrome, r: Report, ctx):
     r.check('the open cell and the enabled cells are as they were',
             after['focus'] == before['focus'] and after['enabled'] == before['enabled'],
             {'before': (before['focus'], before['enabled']), 'after': (after['focus'], after['enabled'])})
-    r.check('the status line names the cell and the enabled cell Apply draws with it',
+    r.check('the status line names the cell and the selected cell Apply draws with it',
             f'c{ctx.second}' in after['status'] and f'(c{ctx.cell})' in after['status'], after['status'])
     # Apply puts that render, every option of it, on the enabled cell.
     real_click(c, "document.getElementById('apply-selected')")

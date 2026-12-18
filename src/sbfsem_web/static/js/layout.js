@@ -18,7 +18,7 @@ export const TIER_LABELS = Object.freeze({ compact: 'Compact', regular: 'Regular
 /**
  * The cell list's width until a person drags its edge, at Regular and Spacious (CSS px; app.css's
  * `--list-default-w` is the one the page uses, 300 at Compact).  350 since 2.194.0, James's choice
- * of 2026-12-17 over shorter words: the five buttons above the list (Enable all, Enable none, ↻,
+ * of 2026-12-17 over shorter words: the five buttons above the list (Select all, Select none, ↻,
  * More, Clear all cells) need 306 px, and the list is 29 px wider than its inside.  The drag's
  * floor stays 300 (app.js `SIDEBAR_MIN_PX`).
  */

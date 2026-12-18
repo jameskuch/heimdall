@@ -27,7 +27,7 @@ through it but on its buttons. While the page has nothing to say (*ready*) it is
 - Pointed at (or with its history open), the line shows the **size tier** the page is laid
   out for and **Full screen** just under its right end, without moving anything on it.
 
-The count of enabled cells (*2 of 2 enabled*) stays at the foot of the cell list.
+The count of selected cells (*2 of 2 selected*) stays at the foot of the cell list.
 
 **Panels in windows of their own** (2.109.0). Every panel that folds to a bar can move into a
 window of its own: its **⧉**, at the right of its bar. That is Render
@@ -267,7 +267,7 @@ tab in the background asks nothing, and asks at once when shown again if a minut
 has passed. A check that fails says nothing and is tried again a minute later.
 
 **Check Viking**, after the count under the list
-(`9 loaded, none enabled · Check Viking`), asks again now (since 2.153.0): the
+(`9 loaded, none selected · Check Viking`), asks again now (since 2.153.0): the
 same one request per volume, with nothing fetched again or rebuilt. Edited cells
 are marked as above and named on the status line ("2 of 9 cells edited in
 Viking since loaded: c943, c1178 (asked Viking at 11:02 AM); ↻ on a row fetches
@@ -697,9 +697,9 @@ named render, choose it, then **Remember**.
 its surface in the 3D render) has **Load render settings**: the render that cell is
 drawn with now, its technique and every option, goes into the Render settings panel,
 which opens (or, in its own window, comes to the front). Nothing is built, and the cell
-open in the list and the ticked (enabled) cells stay as they were, so **Apply** then
-draws the enabled cells with that render; the status line names the cell and the cells
-Apply would draw, or says to enable some. It is the one-click form of opening a cell in
+open in the list and the ticked (selected) cells stay as they were, so **Apply** then
+draws the selected cells with that render; the status line names the cell and the cells
+Apply would draw, or says to select some. It is the one-click form of opening a cell in
 the list, which also writes its render into the panel. What goes in is what the cell
 is drawn with: a cell marked *auto* gives the render it fell back to (the status line
 says its asked render failed), a cell marked ◆ its remembered render unless it was
@@ -924,15 +924,15 @@ loaded cell, the cells whose sel box is ticked, or the cells shown (their eye op
 *Edit…* opens it in the editor.
 
 **The Materials group** in Display & context has a Material menu that works
-like the Map menu: choosing a material gives it to the enabled cells, or to
-every cell when none is enabled, and **Apply changes to…** under it (as at the foot of
+like the Map menu: choosing a material gives it to the selected cells, or to
+every cell when none is selected, and **Apply changes to…** under it (as at the foot of
 Render settings) hands the current choice on: **this cell** (the one open in the panel),
 **all cells**, **selected cells** (sel box ticked) or **visible cells** (eye open), each
 with its count and greyed out with none. **The material editor** sits below it, under
 *Edit materials…*. Pick a material, drag its properties — roughness, metalness,
 highlight strength, clearcoat, sheen, glow, reflections, transmission,
 refraction, iridescence, the sheen and highlight colors, flat shading, unlit — and
-the enabled cells (or every cell, when none is enabled) preview it as you
+the selected cells (or every cell, when none is selected) preview it as you
 go. *Save to library* stores it on the server under the name you give it;
 the library is shared, so it appears on every user's Material menu (starred)
 at once. Built-in presets cannot be overwritten or deleted, only copied;
@@ -1071,9 +1071,9 @@ Flip Z draws one: a scale of −1 along Z draws what Flip Z draws.
 
 **Side by side** lines the volumes up along X as they are turned and scaled,
 centered on the first in Y and Z, with a gap of 15 % of the widest volume (at
-least 5 µm); the first volume stays put. **Align enabled somas** moves every
-other volume so the soma of its enabled cell sits on the soma of the first
-enabled cell, for overlaying cells of one type from different retinas.
+least 5 µm); the first volume stays put. **Align selected somas** moves every
+other volume so the soma of its selected cell sits on the soma of the first
+selected cell, for overlaying cells of one type from different retinas.
 **Reset** forgets your placements, so every volume in view goes back to its
 own placement; ↺ beside a volume's name forgets yours for that one.
 
@@ -1101,7 +1101,7 @@ Reviewers keep its other defaults in Settings → Volumes. For anyone else the
 volume's block is a single line,
 with no boxes, saying where it is drawn (its placement for everyone, or its
 own frame), and a note under the blocks says why; **Side by side** and
-**Align enabled somas** show only when you may place every volume in view,
+**Align selected somas** show only when you may place every volume in view,
 and the Volumes group is not shown at all when you may place none and none
 is placed. A session, a visualization or a Render compare file that places a
 volume you may not place leaves it where it is, and the status line says so
@@ -1195,8 +1195,8 @@ adds a second line with the volume spelled out, the technique the cell is
 rendered with, and its label. The accent rail follows the tree: it runs
 beside the open row's header, steps in beside the section heads, and steps
 in again beside an open section's controls. Beside the **Loaded** heading
-(or just under it, in a narrow sidebar): **Enable all**, **Enable none**,
-**More ▸** (the quick picks, under *Showing and enabling cells*), the ↻ button (**Refresh all cached renders** — re-fetch every loaded cell from
+(or just under it, in a narrow sidebar): **Select all**, **Select none**,
+**More ▸** (the quick picks, under *Showing and selecting cells*), the ↻ button (**Refresh all cached renders** — re-fetch every loaded cell from
 Viking and rebuild it), and **Clear all cells** (unload everything; Undo
 brings them back). The heading and these controls stay at the top of the
 sidebar while a long list scrolls under them. The selection count sits
@@ -1217,7 +1217,7 @@ exactly and stays the default of the Python library and the bare mesh API, so
 the port remains parity-first.
 
 **Defaults are per technique.** Each technique has its own best parameters,
-so "Defaults to enabled/all" (in the **More ▾** menu at the end of the
+so "Defaults to selected/all" (in the **More ▾** menu at the end of the
 strip) keeps the Method + Pathway you are on and resets only its knobs — to
 your own saved values for that technique if you have any, to the recommended
 ones otherwise. **Save technique defaults** remembers the current parameters
@@ -1229,8 +1229,8 @@ Two further levels of preference stack on top. **Set as startup default**
 makes the current technique *and* parameters what this browser opens with —
 and therefore what newly loaded cells start from — instead of the app
 default (Voxel remesh); **Clear startup default** reverts. That preference
-lives in the browser. **Attach render to enabled cell(s)** goes one step
-further and saves each enabled cell's current render settings to that cell
+lives in the browser. **Attach render to selected cell(s)** goes one step
+further and saves each selected cell's current render settings to that cell
 *on the server*: from then on, loading the cell — in any browser, by anyone
 — starts it with its attached settings (re-attach any time to update them,
 **Remove attached render** to detach). When both exist, a cell's attached
@@ -1650,7 +1650,7 @@ you are showing several at once.
 fits a tangent frame per annotation and aligns each ring by Nelder-Mead, which
 is roughly 25× the work of Tube: 17 s against 0.6 s for an 11,000-annotation
 cell locally, and about five times that on the server. The panel estimates the
-build time for the enabled cells and warns when it runs long.
+build time for the selected cells and warns when it runs long.
 
 **Outline detail** appears for the closed-curve method and sets the rasterization
 resolution. 0.05 µm is the default and is already finer than the 0.07-0.09 µm
@@ -1689,7 +1689,7 @@ beside it (the arrow): anything from 0.005 µm (the native pixel of the Temporal
 and Nasal volumes, MATLAB's own was 0.01) to 1 µm; Enter or leaving the box sets
 it, Escape or anything it cannot read puts the size back, and ArrowUp and
 ArrowDown step through the named sizes. As the size changes, the cost chip at the
-end of the row shows the server's estimate for the enabled cells before anything
+end of the row shows the server's estimate for the selected cells before anything
 is built — "≈ 9.6 M tri · 3.6 GB · 1 min 14 s" is RPC1 c2628 at 0.025 µm:
 triangles, the server's memory (the build plus sending it) and the production
 server's seconds; the reasoning, cell by cell, is in its hover. It turns amber
@@ -1706,7 +1706,7 @@ Chrome parses, which the page has not read since it began collecting meshes as
 binary (2.15.0). Apply,
 loading a cell and Render compare build each cell at the finest size that fits
 *that* cell, so a small cell keeps a size a large one cannot, and a notice names
-each cell and its size; when every enabled cell ends at one size the box shows
+each cell and its size; when every selected cell ends at one size the box shows
 it. The estimate is made from the outlines without building (`docs/api.md`,
 `render-estimate`): the voxels exactly, the faces from one raster of the cell at
 0.1 µm (or its last build) scaled as 1 / size in the planes and 1 / size² between
@@ -1735,13 +1735,13 @@ Since 2.18.0 the render panel says so before Apply. The controls to change turn
 black with red text, and a row at the top of the panel says why, cell by cell, and
 lists what to change, best first. Each fix is a button that puts its settings into
 the controls; nothing is built until Apply, and Apply as set still builds (see the
-row's last line). The server answers it from the enabled cells' estimates
+row's last line). The server answers it from the selected cells' estimates
 (`render-estimate`, `docs/api.md`), worked out the way the build works them out,
 without building:
 
 - **Closed curve and Hybrid: an Outline detail past a limit** (the raster's voxels, its
   voxel faces, the server's memory, the browser's memory). **Outline detail** is marked; the first
-  fix is the finest size that fits every enabled cell (each cell's own is named).
+  fix is the finest size that fits every selected cell (each cell's own is named).
   When the limit is the server's memory and **Join gaps** or the smoothing (Smooth
   discs, Smooth outlines) is on, each of which only adds memory, it is marked too, and
   the fix with it off names the finer size that then fits. Applied as set, each cell
@@ -1815,7 +1815,7 @@ panes as set either way.
 
 **Leave it unbuilt and mark its settings: settings are built as set**, even when a cell cannot be built with them. The
 cell is left without a surface and the banner says so; while the render panel holds
-those settings for the enabled cell, the controls to change are marked black with red
+those settings for the selected cell, the controls to change are marked black with red
 text, under any technique, and the row at the top of the panel lists the same ways to
 fix it, best first: the technique (**Method**, **Pathway**) for a build that came back
 empty or broke, **Outline detail** for an outline raster refused or out of memory, **Detail µm**
@@ -2384,7 +2384,7 @@ What to read in it:
 Closed curve cell is one body unless its pieces are farther apart than that; set it
 to 0 to see the bodies as the grid makes them. The library and the API keep 0, as
 MATLAB drew them (CLAUDE.md ground rule 1). A cell whose render was saved with Join
-bodies at 0 keeps that setting; *Defaults to enabled* (or *to all*) in the render
+bodies at 0 keeps that setting; *Defaults to selected* (or *to all*) in the render
 panel's menu gives it the 5 µm, unless you saved Closed curve technique defaults of
 your own, which then win.
 Other methods ignore the option, and it is left out of their cache keys, so their
@@ -2620,28 +2620,28 @@ load. Two hundred cells per request is the cap. Built
 meshes are kept on the server's disk, so loading the same cells again, or
 restoring a session after a redeploy, skips the build entirely.
 
-### Showing and enabling cells
+### Showing and selecting cells
 
 Each row carries two controls, at opposite ends so they are never confused:
 
 - the **eye** on the left (the **show** column) toggles visibility in the render, and nothing else;
-- the box on the right (the **on** column) **enables** the cell: Apply and the other
-  many-cell actions act on the enabled cells. Shift-click extends from the last one you
-  ticked; **Enable all** and **Enable none** sit over the list. Newly loaded cells arrive
-  enabled. (Until 2.170.0 the list said *select*: *sel*, *Select all*, *2 of 2 selected*;
-  until 2.171.0 the buttons that act on these cells did too, as in **Apply to selected** and
-  **Align selected somas**. *Selected* now means only an annotation chosen in the 3D view,
-  and Find's **Add selected** the ticked rows of its table.)
+- the box on the right (the **on** column) **selects** the cell: Apply and the other
+  many-cell actions act on the selected cells. Shift-click extends from the last one you
+  ticked; **Select all** and **Select none** sit over the list. Newly loaded cells arrive
+  selected. (From 2.170.0 to 2.198.0 the list said *enable*: *Enable all*, *2 of 2 enabled*,
+  **Apply to enabled**, **Align enabled somas**; since 2.199.0 it says *selected* again, the
+  user's word. An annotation chosen in the 3D view is still called *chosen* or *selected
+  annotation*, and Find's **Add selected** means the ticked rows of its table.)
 
-**Quick picks for many cells** (since 2.166.0). **More ▸** beside **Enable all**
+**Quick picks for many cells** (since 2.166.0). **More ▸** beside **Select all**
 opens them; they stay folded until then, and the browser keeps whether they are
-open. **Change: Visible | Enabled** says ("Shown" until 2.182.0) which of the two controls above they set:
+open. **Change: Visible | Selected** says ("Shown" until 2.182.0; "Enabled" until 2.199.0) which of the two controls above they set:
 the eyes or the boxes. A pick sets only that one, so hiding every cell never
-changes what an Apply acts on, and enabling a volume never hides anything.
+changes what an Apply acts on, and selecting a volume never hides anything.
 
 - **All**, **None** and **Invert** (every cell on goes off, every cell off goes on).
 - **Isolate c…**: only the cell open in the list. Each cell's right-click menu (its
-  row, its rail chip, its surface) has **Isolate ▸ Show only c…** and **Enable only c…**.
+  row, its rail chip, its surface) has **Isolate ▸ Show only c…** and **Select only c…**.
 - **Volume**: one of the volumes of the loaded cells. A cell is its volume and its
   ID, so c476 of RC1 and c476 of RC2 are never mixed up.
 - **Label**: a term found anywhere in a cell's label, ignoring case, as Find and
@@ -2651,13 +2651,13 @@ changes what an Apply acts on, and enabling a volume never hides anything.
 - Volume and Label each have **Only** (those cells, and no other), **+** (those
   cells too) and **−** (not those cells).
 
-The status line says how many cells are now shown or enabled, and Undo takes a
+The status line says how many cells are now shown or selected, and Undo takes a
 pick back. With the list over the view (Compact), the picks are in the open
 list, and the rail's chips follow.
 
 **Clicking the row itself only opens or closes it** — it never changes which
-cells are enabled. That separation is the point: to copy cell B's settings onto A and
-C, tick A and C, then open B and press Apply. Opening B leaves the enabled cells
+cells are selected. That separation is the point: to copy cell B's settings onto A and
+C, tick A and C, then open B and press Apply. Opening B leaves the selected cells
 alone. One cell is open at a time; opening another closes the previous one,
 since the panels are tall.
 
@@ -3200,7 +3200,7 @@ the same list under **Visualizations**. Choosing one draws that cell so and, wit
 more than one cell loaded, offers **Apply changes to…** where the menu was, as at the
 foot of Render settings: a row **Appearance + render** and a row **Appearance only**, each
 with **all cells**, **selected cells** (sel box ticked) and **visible cells** (eye open),
-with their counts (2.198.0; 2.167.0 offered all and enabled only; before it,
+with their counts (2.198.0; 2.167.0 offered all and enabled (selected) only; before it,
 **Apply "…" to all N cells** and, since 2.165.0, **Appearance only**):
 
 - **Appearance + render** gives those cells the whole look: what is shown, colors,
@@ -3254,7 +3254,7 @@ happens when you ask for it:
 - **loading a neuron** gives it whatever the panel currently says;
 - **Apply changes to… this cell** rebuilds the cell open in the panel;
 - **… selected cells** rebuilds the cells whose sel box is ticked (called the
-  enabled cells before 2.192.0, when the buttons were *Apply to enabled* and
+  enabled cells from 2.170.0 until 2.192.0, when the buttons were *Apply to enabled* and
   *Apply to all*);
 - **… visible cells** rebuilds the cells shown in the render (their eye open);
 - **… all cells** rebuilds every loaded neuron;
@@ -4118,7 +4118,7 @@ against each other where they overlap. Up to four per pane.
   Inferior Monkey cell in the next, or both in one pane, each volume moved, turned
   and scaled as the 3D render draws it. Two volumes' cells usually sit hundreds of
   µm apart, and with **Sync cameras** on every pane shares one view: place them
-  near each other first (**Side by side** or **Align enabled somas**), or untick
+  near each other first (**Side by side** or **Align selected somas**), or untick
   Sync cameras to frame each pane on its own cell. Choosing another cell takes off what the
   layer drew, and Compare builds the new one; a cell unloaded since says so on the
   layer. A Difference measures two renderings of the compared cell only, and says

@@ -292,23 +292,23 @@ test('the constants are what the docs say', () => {
 
 // -- Load render settings -------------------------------------------------------------
 
-test('Load render settings names the cell, its technique and the enabled cells Apply then draws', () => {
+test('Load render settings names the cell, its technique and the selected cells Apply then draws', () => {
   const note = loadRenderNote({ cell: 'c1178', technique: 'Voxel remesh', enabled: ['c943', 'c476'] });
   assert.equal(note, "c1178's render (Voxel remesh) is in Render settings: "
-    + 'Apply draws the enabled cells (c943, c476) with it');
+    + 'Apply draws the selected cells (c943, c476) with it');
   assert.match(loadRenderNote({ cell: 'c1178', technique: 'Tube', enabled: ['c943'] }),
-    /Apply draws the enabled cell \(c943\) with it$/);
+    /Apply draws the selected cell \(c943\) with it$/);
 });
 
-test('the cell itself enabled is named first; alone, the panel is what it is drawn with', () => {
+test('the cell itself selected is named first; alone, the panel is what it is drawn with', () => {
   assert.match(loadRenderNote({ cell: 'c1', technique: 'Tube', enabled: ['c2', 'c1'] }),
-    /enabled cells \(c1, c2\)/);
+    /selected cells \(c1, c2\)/);
   assert.match(loadRenderNote({ cell: 'c1', technique: 'Tube', enabled: ['c1'] }),
     /: it is what c1 is drawn with$/);
 });
 
-test('no cell enabled says to enable some; many are shortened; a fallback says so', () => {
-  assert.match(loadRenderNote({ cell: 'c1', technique: 'Tube' }), /enable cells in the list/);
+test('no cell selected says to select some; many are shortened; a fallback says so', () => {
+  assert.match(loadRenderNote({ cell: 'c1', technique: 'Tube' }), /select cells in the list/);
   const many = loadRenderNote({ cell: 'c0', technique: 'Tube', enabled: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'] });
   assert.match(many, /\(c1, c2, c3, c4 and 2 more\)/);
   assert.match(loadRenderNote({ cell: 'c9', technique: 'Voxel remesh', fallback: 'Tube', enabled: ['c9'] }),

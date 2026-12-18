@@ -212,10 +212,10 @@ export function placeInside({ x, y }, { width, height }, view, margin = 8) {
 
 /**
  * What the status line says after a cell's right-click **Load render settings** put the
- * render it is drawn with into the Render settings panel.  The panel is the enabled
+ * render it is drawn with into the Render settings panel.  The panel is the selected
  * cells' editor, so Apply then draws those cells with it: the note names them, or says
- * none is enabled.  `cell` is how the cell is named (`c1178`), `technique` the render's
- * technique as the panel names it, `enabled` the enabled cells' names, `fallback` the
+ * none is selected.  `cell` is how the cell is named (`c1178`), `technique` the render's
+ * technique as the panel names it, `enabled` the selected cells' names, `fallback` the
  * text of a render drawn because the asked one failed (*auto*), empty otherwise.
  */
 export function loadRenderNote({ cell, technique, enabled = [], fallback = '' }) {
@@ -224,11 +224,11 @@ export function loadRenderNote({ cell, technique, enabled = [], fallback = '' })
     : `${cell}'s render (${technique})`;
   const others = enabled.filter((name) => name !== cell);
   let then;
-  if (!enabled.length) then = 'enable cells in the list, then Apply draws them with it';
+  if (!enabled.length) then = 'select cells in the list, then Apply draws them with it';
   else if (!others.length) then = `it is what ${cell} is drawn with`;
   else {
     const shown = others.length > 4 ? `${others.slice(0, 4).join(', ')} and ${others.length - 4} more` : others.join(', ');
-    then = `Apply draws the enabled ${enabled.length === 1 ? 'cell' : 'cells'} (${
+    then = `Apply draws the selected ${enabled.length === 1 ? 'cell' : 'cells'} (${
       enabled.includes(cell) ? `${cell}, ${shown}` : shown}) with it`;
   }
   return `${what} is in Render settings: ${then}`;

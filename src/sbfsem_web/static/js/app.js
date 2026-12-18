@@ -2864,7 +2864,7 @@ function showEstimateChip(chip, targets, options) {
     chip.hidden = false;
     chip.textContent = '≈ …';
     chip.classList.remove('warn', 'over');
-    chip.dataset.help = 'Asking the server what building the enabled cells at this Outline detail would '
+    chip.dataset.help = 'Asking the server what building the selected cells at this Outline detail would '
       + 'cost (it answers in about a second, a few the first time for a cell never built with outlines).';
     chip.title = '';
     return true;
@@ -3502,7 +3502,7 @@ function updateScopeNote() {
   updateApplyButtons();
 
   if (!chosen.length) {
-    note.textContent = 'nothing enabled';
+    note.textContent = 'nothing selected';
     note.dataset.help = 'These settings seed the next cell you load. '
       + 'Tick cells in the Loaded list to apply them to existing ones.';
     note.classList.remove('pending');
@@ -3516,8 +3516,8 @@ function updateScopeNote() {
     ? (chosen.length === 1 ? `matches c${chosen[0].id}` : `matches all ${chosen.length}`)
     : `${differing.length} of ${chosen.length} differ`;
   note.dataset.help = differing.length === 0
-    ? 'The controls match what the enabled cells are already rendered with.'
-    : `${differing.length} of the ${chosen.length} enabled cells are rendered with `
+    ? 'The controls match what the selected cells are already rendered with.'
+    : `${differing.length} of the ${chosen.length} selected cells are rendered with `
       + 'different settings. Apply rebuilds them.';
   note.classList.toggle('pending', differing.length > 0);
 }
@@ -3697,7 +3697,7 @@ async function applyDefaultsTo(records) {
  */
 async function applyRenderTo(records, { fitPixel = false, askIn = null } = {}) {
   if (!records.length) {
-    statusEl.textContent = 'Enable one or more cells first';
+    statusEl.textContent = 'Select one or more cells first';
     statusEl.className = 'status error';
     return;
   }
@@ -6013,8 +6013,8 @@ function neuronRow(record) {
   select.type = 'checkbox';
   select.className = 'sel';
   select.checked = isSelected(record.key);
-  select.title = 'Enabled: Apply and the other many-cell actions act on it';
-  select.setAttribute('aria-label', `Enable c${record.id}`);
+  select.title = 'Selected: Apply and the other many-cell actions act on it';
+  select.setAttribute('aria-label', `Select c${record.id}`);
   select.addEventListener('click', (event) => {
     event.stopPropagation();
     if (event.shiftKey && selectionAnchor && selectionAnchor !== record.key) {
@@ -6187,8 +6187,8 @@ function updateSelectionUi() {
   if (count) {
     // One centered line under the buttons; a second only when Viking moved on.
     const lines = [total === 0 ? 'No cells loaded'
-      : n === 0 ? `${total} loaded, none enabled`
-      : `${n} of ${total} enabled`];
+      : n === 0 ? `${total} loaded, none selected`
+      : `${n} of ${total} selected`];
     if (stale) lines.push(`${stale} edited in Viking`);
     count.replaceChildren(...lines.flatMap((line, i) => (
       i ? [document.createElement('br'), document.createTextNode(line)]
@@ -6513,7 +6513,7 @@ async function applyLookTo(record, vis, { whole = [], appearance = [] }, choice 
     const live = state.neurons.get(r.key);
     if (live) await drawLook(live, build.has(live.key));
   }
-  const which = choice?.scope === 'selected' ? ' enabled' : '';
+  const which = choice?.scope === 'selected' ? ' selected' : '';
   statusEl.textContent = !wholeKeys.size
     ? `${n}${which} cells are drawn with ${what}, each in its own render${placed}`
     : `${n}${which} cells are drawn as "${vis.name}"`
@@ -7020,7 +7020,7 @@ function drawCellRail() {
 
 /**
  * The list's quick picks (2.166.0, cellpick.js): folded under More in the list's heading.
- * Each pick changes either the eyes (Shown) or the boxes (Enabled), as the switch beside
+ * Each pick changes either the eyes (Shown) or the boxes (Selected), as the switch beside
  * them says, and never both; Isolate is also each cell's right-click menu (`isolateCell`).
  */
 let cellPick = null;
@@ -7104,7 +7104,7 @@ function drawCellPick() {
     return option;
   }));
   if (volumes.some((v) => v.source === was)) select.value = was;
-  const verb = target === 'shown' ? 'Show' : 'Enable';
+  const verb = target === 'shown' ? 'Show' : 'Select';
   const focus = selectedRecord();
   const say = (id, text, title) => {
     const b = $(id);
@@ -7113,10 +7113,10 @@ function drawCellPick() {
     b.disabled = none;
   };
   say('pick-all', 'All', `${verb} every cell`);
-  say('pick-none', 'None', target === 'shown' ? 'Hide every cell' : 'Enable no cell');
+  say('pick-none', 'None', target === 'shown' ? 'Hide every cell' : 'Select no cell');
   say('pick-invert', 'Invert', target === 'shown'
     ? 'Show the hidden cells and hide the shown ones'
-    : 'Enable the cells not enabled, and not the ones that are');
+    : 'Select the cells not selected, and not the ones that are');
   say('pick-isolate', focus ? `Isolate c${focus.id}` : 'Isolate',
     focus ? `${verb} only c${focus.id} (${volumeLongName(focus.source)}), the cell open in the list; `
       + `every other cell not. Also in each cell's right-click menu` : 'Open a cell in the list first');
@@ -7886,11 +7886,11 @@ function contextMenuFor({
 
   item('Update', () => updateCell(record));
   item('Remove', () => unloadCell(record));
-  // Only this cell shown, or only this cell enabled (2.166.0; 'Enabled' since 2.170.0): two things, never tied.
+  // Only this cell shown, or only this cell selected (2.166.0; 'Enabled' 2.170.0, 'Selected' since 2.199.0): two things, never tied.
   if (!pane && state.neurons.size > 1) {
     submenu('Isolate', [
       [`Show only c${record.id}`, () => isolateCell(record.key, 'shown')],
-      [`Enable only c${record.id}`, () => isolateCell(record.key, 'selected')],
+      [`Select only c${record.id}`, () => isolateCell(record.key, 'selected')],
     ]);
   }
   item('Change Color', () => {
@@ -7913,7 +7913,7 @@ function contextMenuFor({
   submenu('Visualizations', visualizationItems(record, visualizationContext(), { x: clientX, y: clientY }));
   // Its default, remembered and named renders, as the open row's Render list (2.114.0).
   submenu('Renders', renderItems(record, renderMenuContext()));
-  // The render this cell is drawn with, into the Render settings panel (2.185.0): the enabled
+  // The render this cell is drawn with, into the Render settings panel (2.185.0): the selected
   // cells' editor, so Apply then draws them with it.  Focus and the boxes stay as they are.
   // Not in a Render compare pane, whose layers have options panels of their own.
   if (!pane) {
@@ -7933,7 +7933,7 @@ function contextMenuFor({
       });
       statusEl.className = 'status';
     }).title = `Put the render c${record.id} is drawn with now (its technique and every option) into `
-      + 'Render settings and open them; Apply then draws the enabled cells with it';
+      + 'Render settings and open them; Apply then draws the selected cells with it';
   }
   // What every cell shows of its surface, annotations and skeleton, as keys 1 to 5 (2.126.0).
   submenu('Show, every cell', showPresetItems());

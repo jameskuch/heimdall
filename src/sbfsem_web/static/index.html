@@ -167,18 +167,18 @@
           <h2>Loaded <span id="loaded-count" class="pill">0</span></h2>
           <div class="list-actions">
             <button id="select-all" class="linkish" type="button"
-                    title="Enable every cell: Apply and the other many-cell actions act on the enabled cells">Enable all</button>
-            <button id="select-none" class="linkish" type="button" title="Enable no cell">Enable none</button>
+                    title="Select every cell: Apply and the other many-cell actions act on the selected cells">Select all</button>
+            <button id="select-none" class="linkish" type="button" title="Select no cell">Select none</button>
             <button id="refresh-all" class="icon-btn refresh-all" type="button"
                     title="Refresh all cached renders" aria-label="Refresh all cached renders">&#8635;</button>
             <button id="cell-pick-toggle" class="linkish cell-pick-toggle" type="button" aria-controls="cell-pick"
-                    aria-expanded="false" title="More ways to show or enable many cells: invert, by volume, by label, isolate">More&nbsp;&#9656;&#xFE0E;</button>
+                    aria-expanded="false" title="More ways to show or select many cells: invert, by volume, by label, isolate">More&nbsp;&#9656;&#xFE0E;</button>
             <button id="clear-all" class="linkish clear-all" type="button"
                     title="Unload every loaded cell (Undo brings them back)">Clear all cells</button>
           </div>
         </div>
         <!-- Quick picks (2.166.0, cellpick.js): folded until More opens them.  Each changes
-             either the eyes (Shown) or the boxes (Enabled), as the switch says, never both. -->
+             either the eyes (Shown) or the boxes (Selected), as the switch says, never both. -->
         <div id="cell-pick" class="cell-pick" hidden>
           <div class="cell-pick-row" role="group" aria-label="What the picks change">
             <span class="cell-pick-label">Change</span>
@@ -186,7 +186,7 @@
               <button type="button" data-target="shown" aria-pressed="true"
                       title="The picks make cells visible or hidden in the render (the eyes)">Visible</button>
               <button type="button" data-target="selected" aria-pressed="false"
-                      title="The picks enable cells for Apply and the other many-cell actions (the boxes)">Enabled</button>
+                      title="The picks select cells for Apply and the other many-cell actions (the boxes)">Selected</button>
             </span>
           </div>
           <div class="cell-pick-row">
@@ -280,7 +280,7 @@
           </fieldset>
           <details id="mat-editor" class="editor">
             <summary data-help-delay="2000" data-help-side="right"
-                     data-help="Choosing a material gives it to the enabled cells, or to every cell when none is enabled; a cell's own Surface section can override it. Changes made here preview on the enabled cells as you drag. The library is shared: a material saved here is on every user's menu.">Edit materials…</summary>
+                     data-help="Choosing a material gives it to the selected cells, or to every cell when none is selected; a cell's own Surface section can override it. Changes made here preview on the selected cells as you drag. The library is shared: a material saved here is on every user's menu.">Edit materials…</summary>
             <div id="mat-fields" class="editor-fields"></div>
             <label class="field">Name <input id="mat-name" type="text" maxlength="63" placeholder="Name to save as"></label>
             <label class="field">Notes <input id="mat-desc-input" type="text" maxlength="200" placeholder="What it is for"></label>
@@ -353,7 +353,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <p class="panel-note" id="vol-right" hidden></p>
           <div class="vol-actions">
             <button type="button" id="vol-arrange" data-help="Line the loaded volumes up along X, centered on the first in Y and Z, with a gap between them; the first volume stays put.">Side by side</button>
-            <button type="button" id="vol-align" data-help="Move every other volume so the soma of its enabled cell lands on the soma of the first enabled cell.">Align enabled somas</button>
+            <button type="button" id="vol-align" data-help="Move every other volume so the soma of its selected cell lands on the soma of the first selected cell.">Align selected somas</button>
             <button type="button" id="vol-reset" data-help="Put every volume in view back to its own placement: its own frame, unless one was set for everyone.">Reset</button>
           </div>
         </div>
@@ -468,7 +468,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
                 <div id="speed-tiers" class="menu-group" role="group" aria-label="Render speed"></div>
                 <hr>
                 <button id="defaults-selected"
-                        data-help="Reset the enabled cells to THIS technique's default parameters — your saved defaults for it if you have any, the recommended values otherwise. The technique itself is kept; only its knobs reset. Per-cell display choices (color, opacity, depth coloring, wireframe, skeleton, synapses) are left alone.">Defaults to enabled</button>
+                        data-help="Reset the selected cells to THIS technique's default parameters — your saved defaults for it if you have any, the recommended values otherwise. The technique itself is kept; only its knobs reset. Per-cell display choices (color, opacity, depth coloring, wireframe, skeleton, synapses) are left alone.">Defaults to selected</button>
                 <button id="defaults-all"
                         data-help="Reset every loaded cell to THIS technique's default parameters — your saved defaults for it if you have any, the recommended values otherwise. The technique itself is kept; only its knobs reset. Per-cell display choices (color, opacity, depth coloring, wireframe, skeleton, synapses) are left alone.">Defaults to all</button>
                 <hr>
@@ -483,9 +483,9 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
                         data-help="Forget the startup default and go back to the app default (Voxel remesh).">Clear startup default</button>
                 <hr>
                 <button id="attach-render"
-                        data-help="Save each ENABLED cell's current render settings to that cell on the server. From then on, loading the cell — in any browser, by anyone — starts it with these settings. Re-attach any time to update them.">Attach render to enabled cell(s)</button>
+                        data-help="Save each SELECTED cell's current render settings to that cell on the server. From then on, loading the cell — in any browser, by anyone — starts it with these settings. Re-attach any time to update them.">Attach render to selected cell(s)</button>
                 <button id="detach-render"
-                        data-help="Remove the render settings attached to the enabled cell(s) on the server; future loads go back to the defaults.">Remove attached render</button>
+                        data-help="Remove the render settings attached to the selected cell(s) on the server; future loads go back to the defaults.">Remove attached render</button>
                 <hr>
                 <button id="rebuild"
                         data-help="Re-fetch every loaded cell from the server under its own per-cell settings. Unlike Apply to all, this changes no settings — use it to refresh geometry after a server update while keeping each cell's rendering.">Rebuild all</button>
