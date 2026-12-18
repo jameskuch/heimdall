@@ -421,6 +421,21 @@ test('the Annotations step offers a traced cell its outlines as outlines or as d
 });
 
 let failed = 0;
+test('Apply changes to…: the four buttons, in the user\'s order, counts after a group, greyed with none', () => {
+  assert.deepEqual(Object.keys(rp.APPLY_BUTTONS), ['this', 'all', 'selected', 'visible']);
+  assert.equal(rp.APPLY_BUTTONS.selected, 'apply-selected');
+  const c = (...ids) => ids.map((id) => ({ id }));
+  assert.deepEqual(rp.applyButton('this', c(3481)),
+    { text: 'this cell', disabled: false, title: 'Build c3481 under these settings' });
+  assert.equal(rp.applyButton('this', []).disabled, true);
+  assert.equal(rp.applyButton('all', c(1, 2, 3)).text, 'all cells (3)');
+  assert.equal(rp.applyButton('selected', c(7)).text, 'selected cells');
+  assert.equal(rp.applyButton('selected', c(7)).title, 'Build c7 under these settings');
+  assert.deepEqual(rp.applyButton('visible', []),
+    { text: 'visible cells', disabled: true, title: 'No cell is shown' });
+  assert.equal(rp.applyButton('selected', []).disabled, true);
+});
+
 for (const [name, fn] of cases) {
   try {
     await fn();

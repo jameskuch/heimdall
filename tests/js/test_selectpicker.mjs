@@ -188,7 +188,7 @@ for (const width of [900, 1140, 1440, 1920]) {
     });
 
     test(`placement ${width}x${height}: flips above the bottom toolbar and stays in the viewport`, () => {
-      const a = rect(300, height - 44, 180, 28);   // the quick-technique select
+      const a = rect(300, height - 44, 180, 28);   // a select in a bottom toolbar
       const spot = placement(a, vp, 240, { width: 180 });
       assert.equal(spot.flip, true);
       assert.equal(spot.height, 240);

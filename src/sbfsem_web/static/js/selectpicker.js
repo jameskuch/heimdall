@@ -317,16 +317,27 @@ function bindBox() {
   box.addEventListener('change', () => setMode(box.checked ? 'page' : 'native'));
 }
 
+// The panels' windows (renderdock.js, popout.js) are documents of their own whose elements
+// are not instances of this window's classes, so elements are told by their node type and
+// tag, and the list is built and placed in its select's own document (2.192.0).
+const isElement = (node) => node?.nodeType === 1;
+const isSelect = (node) => isElement(node) && node.tagName === 'SELECT';
+const docOf = (node) => node?.ownerDocument ?? document;
+const winOf = (node) => docOf(node).defaultView ?? window;
+// The document a list is in: the active element is that document's.
+const activeIn = (node) => docOf(node).activeElement;
+
 /** Would we open a list for this select, right now? */
 function eligible(select) {
   return currentMode() === 'page'
-    && select instanceof HTMLSelectElement
+    && isSelect(select)
     && !select.matches(':disabled')
     && !select.multiple
     && select.size <= 1;
 }
 
-const el = (tag, className) => Object.assign(document.createElement(tag), { className });
+let building = null;             // the document `el` makes nodes in: the select's (build)
+const el = (tag, className) => Object.assign((building ?? document).createElement(tag), { className });
 
 /** The list's accessible name: the select's own, else its label's own text (not its options'). */
 function nameOf(select) {
@@ -370,6 +381,7 @@ function fillRows(pop, rows, select, id) {
 function build(select) {
   const rows = rowsOf(select);
   if (!rows.some((r) => !r.heading)) return null;
+  building = docOf(select);
   const id = `sel-pop-${++seq}`;
   const pop = el('div', 'sel-pop');
   pop.id = id;
@@ -388,7 +400,7 @@ function build(select) {
   // `pointermove`, not `pointerover`: a list scrolling under a still pointer
   // must not take the highlight from the keyboard.
   pop.addEventListener('pointermove', (event) => {
-    const node = event.target instanceof Element ? event.target.closest('.sel-opt') : null;
+    const node = isElement(event.target) ? event.target.closest('.sel-opt') : null;
     if (!node || node.hasAttribute('aria-disabled') || !open || open.pop !== pop) return;
     open.hovered = node;
     setActive(Number(node.dataset.i), false);
@@ -396,7 +408,7 @@ function build(select) {
   // Press on the select, drag to a row, release: as the browser's list does.
   // A press that began on the scrollbar or the padding and drifted onto a row picks nothing.
   pop.addEventListener('pointerup', (event) => {
-    const node = event.target instanceof Element ? event.target.closest('.sel-opt') : null;
+    const node = isElement(event.target) ? event.target.closest('.sel-opt') : null;
     if (event.button !== 0 || !node || node.hasAttribute('aria-disabled')) return;
     if (!open || open.pop !== pop || !open.armed) return;
     choose(Number(node.dataset.i), true);
@@ -414,7 +426,7 @@ function position(list) {
   pop.style.height = '';
   const want = pop.scrollHeight + 2;           // + the two borders
   const width = pop.getBoundingClientRect().width;
-  const root = document.documentElement;
+  const root = docOf(select).documentElement;
   const spot = placement(anchor, { width: root.clientWidth, height: root.clientHeight }, want, { width });
   pop.style.top = `${spot.top}px`;
   pop.style.left = `${spot.left}px`;
@@ -463,16 +475,16 @@ function present(list, armed = false) {
   // Inside the select's own modal <dialog> when it has one: a modal makes the
   // rest of the page inert.  No Popover API: its top layer would paint over
   // the help panel, which shows an option's description beside the list.
-  (select.closest('dialog') || document.body).append(pop, live);
-  const style = getComputedStyle(select);
+  (select.closest('dialog') || docOf(select).body).append(pop, live);
+  const style = winOf(select).getComputedStyle(select);
   pop.style.fontSize = style.fontSize;
   pop.style.fontFamily = style.fontFamily;
   position(list);
   select.setAttribute('aria-expanded', 'true');
   select.setAttribute('aria-controls', list.id);
-  list.focused = document.activeElement === select;
+  list.focused = activeIn(select) === select;
   setActive(startRow(list), 'center');
-  list.raf = requestAnimationFrame(watch);
+  list.raf = winOf(select).requestAnimationFrame(watch);
 }
 
 /** Runs each frame while a list is open: close or rebuild it when the page changes under it. */
@@ -483,13 +495,13 @@ function watch() {
   const r = select.getBoundingClientRect();
   const moved = Math.abs(r.top - list.rect.top) + Math.abs(r.left - list.rect.left) > 1;
   if (!select.isConnected || select.matches(':disabled') || !r.width || !r.height || moved
-      || (list.focused && document.activeElement !== select)) {
+      || (list.focused && activeIn(select) !== select)) {
     close();
     return;
   }
   const sig = optionSignature(select);
   if (sig !== list.sig) rebuild(sig);
-  if (open === list) list.raf = requestAnimationFrame(watch);
+  if (open === list) list.raf = winOf(select).requestAnimationFrame(watch);
 }
 
 /** The options changed while the list was open: redraw it, keeping the highlight by value. */
@@ -516,7 +528,7 @@ function close() {
   const list = open;
   if (!list) return;
   open = null;
-  cancelAnimationFrame(list.raf);
+  winOf(list.select).cancelAnimationFrame(list.raf);
   const { select, pop, live, hovered } = list;
   // The row under the pointer is about to vanish without a `pointerout`; tell
   // the help panel (app.js bindHelp) the pointer left, or its text stays.
@@ -541,7 +553,7 @@ function choose(i, fromPointer = false) {
   const { select } = list;
   const row = list.rows[i];
   close();
-  if (fromPointer) swallowClick({ released: true });
+  if (fromPointer) swallowClick({ released: true, win: winOf(select) });
   if (select.isConnected) select.focus({ preventScroll: true });
   commitSelection(select, row);
 }
@@ -554,7 +566,8 @@ function choose(i, fromPointer = false) {
  * removed one task after the release (Chrome dispatches the click in the same
  * task as the release), or at once by `pointercancel` or a window blur.
  */
-function swallowClick({ released = false } = {}) {
+function swallowClick({ released = false, win = window } = {}) {
+  const window = win;            // the window the gesture is in (a panel's window, or this one)
   const eat = (event) => { event.preventDefault(); event.stopPropagation(); off(); };
   const later = () => setTimeout(off, 0);
   function off() {
@@ -598,7 +611,7 @@ function openFor(select, event) {
 function onPointerDown(event) {
   pointerType = event.pointerType || 'mouse';
   if (!open) return;
-  const target = event.target instanceof Element ? event.target : null;
+  const target = isElement(event.target) ? event.target : null;
   if (target && open.pop.contains(target)) { open.armed = !!target.closest('.sel-opt'); return; }
   if (target && open.select.contains(target)) { open.armed = true; return; }
   if (!target) return;
@@ -609,12 +622,12 @@ function onPointerDown(event) {
   if (event.button !== 0 || target.closest(INTERACTIVE)) return;
   event.preventDefault();
   event.stopPropagation();
-  swallowClick();
+  swallowClick({ win: winOf(target) });
 }
 
 function onMouseDown(event) {
   if (event.button !== 0 || pointerType === 'touch') return;   // touch keeps the system picker
-  const target = event.target instanceof Element ? event.target : null;
+  const target = isElement(event.target) ? event.target : null;
   const select = target?.closest('select');
   if (!select || !eligible(select)) return;
   if (open?.select === select) {       // a press on the open select closes it
@@ -673,10 +686,10 @@ function onKeyDown(event) {
   if (open) {
     // The list owns the keys only while its select has the focus; if the
     // focus went elsewhere (a script moved it) the list is stale.
-    if (document.activeElement === open.select) { keyWhileOpen(event); return; }
+    if (activeIn(open.select) === open.select) { keyWhileOpen(event); return; }
     close();
   }
-  const select = event.target instanceof HTMLSelectElement ? event.target : null;
+  const select = isSelect(event.target) ? event.target : null;
   if (!select || !eligible(select)) return;
   const typing = lastPrintable.el === select && event.timeStamp - lastPrintable.at < CHROME_TYPE_MS;
   if (opensList(event, { mac: macPlatform(env.platform), typing })) {
@@ -703,18 +716,40 @@ export function installSelectPicker() {
   if (installed) return;
   installed = true;
   currentMode();
-  document.addEventListener('pointerdown', onPointerDown, true);
-  document.addEventListener('mousedown', onMouseDown, true);
-  document.addEventListener('keydown', onKeyDown, true);
-  window.addEventListener('blur', close);
-  window.addEventListener('resize', close);
-  // Scrolling or zooming the page behind the list ends it, as it does the browser's own.
-  document.addEventListener('wheel', (event) => {
-    if (open && !open.pop.contains(event.target)) close();
-  }, { capture: true, passive: true });
+  listenIn(window);
   window.addEventListener('storage', (event) => {
     if (event.key === null || event.key === STORAGE_KEY) refreshMode();
   });
   try { window.matchMedia('(any-pointer: fine)').addEventListener('change', refreshMode); } catch { /* old browser */ }
   bindBox();
+}
+
+/** The listeners that open, steer and close a list, in one window. */
+function listenIn(win) {
+  const doc = win.document;
+  doc.addEventListener('pointerdown', onPointerDown, true);
+  doc.addEventListener('mousedown', onMouseDown, true);
+  doc.addEventListener('keydown', onKeyDown, true);
+  win.addEventListener('blur', close);
+  win.addEventListener('resize', close);
+  // Scrolling or zooming the page behind the list ends it, as it does the browser's own.
+  doc.addEventListener('wheel', (event) => {
+    if (open && !open.pop.contains(event.target)) close();
+  }, { capture: true, passive: true });
+}
+
+// By document, not window: a panel's window that reloads keeps its window object and gets a
+// new document, which has none of the listeners.
+const documentsIn = new WeakSet();
+
+/**
+ * The same lists in a window this page opened for one of its panels (2.192.0: before, a
+ * panel moved into its window got the browser's own lists, whatever Display said).  The
+ * window's own page loads app.css, which styles them.  Idempotent per window.
+ */
+export function installSelectPickerIn(win) {
+  if (!win || win === window || !win.document || documentsIn.has(win.document)) return;
+  installSelectPicker();
+  documentsIn.add(win.document);
+  listenIn(win);
 }

@@ -89,7 +89,7 @@ def requests(c: Chrome) -> list[dict]:
 
 def type_into(c: Chrome, element_id: str, text: str) -> None:
     """Click a number box, select what is in it and type: a real click, then real key events."""
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
     c.settle(2)
     x, y, *_ = c.center('#' + element_id)
     c.click(x, y)
@@ -195,7 +195,7 @@ def apply_closed_curve(c: Chrome, key: str, pixel: float) -> None:
     """Pick the Closed curve technique and the raster for the selected cell, as a person does."""
     js(c, """(() => { const s = window.sbfsem.state;
         if (!s.selection.has(%s)) %s.click(); })()""" % (json.dumps(key), row(key, '.sel')))
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
     set_method(c, 'closedcurve')
     # The Voxel box takes a typed size (2026-10-16): a change on it sets what it holds.
     js(c, """(() => { const b = document.getElementById('pixel-size');
@@ -291,10 +291,10 @@ def shots(c: Chrome, r: Report, ctx):
     for scheme in ('dark', 'light'):
         c.scheme(scheme)
         if scheme == 'light':
-            js(c, "document.getElementById('toggle-display').click()")
+            js(c, "document.getElementById('bar-display').click()")
             c.settle(1)
             js(c, """(() => { const b = document.getElementById('opt-invert'); if (!b.checked) b.click(); })()""")
-            js(c, "document.getElementById('toggle-display').click()")
+            js(c, "document.getElementById('bar-display').click()")
         for label, discs, paths in (('off', 0, 0), ('on', ctx.discs, ctx.paths)):
             type_into(c, 'curve-avg-discs', str(discs))
             if ctx.paths or paths:

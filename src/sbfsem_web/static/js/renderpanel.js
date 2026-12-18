@@ -519,3 +519,36 @@ export function techniqueWords(set) {
   const o = normalizeRender({ ...DEFAULT_RENDER, ...set });
   return matchPreset(o)?.label ?? `${o.method} / ${o.pathway}`;
 }
+
+// -- Apply changes to… (2.192.0) ----------------------------------------------------------
+// The render panel's foot: which cells take its settings and build, in the user's words and
+// order (this cell, all cells, selected cells, visible cells).  "Selected" is the cell list's
+// sel box (the cells once called enabled); "visible" its eye; "this cell" the one open.
+
+/** Each choice's button id. */
+export const APPLY_BUTTONS = Object.freeze({
+  this: 'apply-this', all: 'apply-all', selected: 'apply-selected', visible: 'apply-visible',
+});
+
+const APPLY_WORDS = { this: 'this cell', all: 'all cells', selected: 'selected cells', visible: 'visible cells' };
+
+/**
+ * A choice's button for the cells it would build (`records`, each with an `id`): its text
+ * (the count after a group's name once it is more than one), greyed out with none, and a title.
+ */
+export function applyButton(kind, records) {
+  const n = records.length;
+  const words = APPLY_WORDS[kind];
+  if (kind === 'this') {
+    return n ? { text: words, disabled: false, title: `Build c${records[0].id} under these settings` }
+      : { text: words, disabled: true, title: 'No cell is open in the panel' };
+  }
+  const text = n > 1 ? `${words} (${n})` : words;
+  if (!n) {
+    const none = { all: 'No cell is loaded', selected: 'No cell is selected (its sel box ticked)',
+      visible: 'No cell is shown' }[kind];
+    return { text, disabled: true, title: none };
+  }
+  return { text, disabled: false, title: `Build ${n === 1 ? `c${records[0].id}` : `these ${n} cells`} under these settings` };
+}
+

@@ -58,31 +58,38 @@ test('the divider: the pointer\'s share of the column, each panel kept 72 px or 
   assert.equal(m.splitAt(10, 0, 0), 0.5);
 });
 
-test('see-through only docked, at Compact', () => {
+test('see-through whenever docked, at every size (2.192.0); 10 % opaque, 95 % under the pointer', () => {
   assert.equal(m.seeThrough({ docked: true, tier: 'compact' }), true);
-  assert.equal(m.seeThrough({ docked: true, tier: 'regular' }), false);
+  assert.equal(m.seeThrough({ docked: true, tier: 'regular' }), true);
+  assert.equal(m.seeThrough({ docked: true, tier: 'spacious' }), true);
   assert.equal(m.seeThrough({ docked: false, tier: 'compact' }), false);
+  assert.equal(m.SEE_THROUGH_OPACITY, 0.1);
+  assert.equal(m.SEE_THROUGH_HOVER, 0.95);
 });
 
-test('the body\'s classes: one of over, docked or see-through, and none with nothing shown', () => {
+test('the body\'s classes: over or see-through, and none with nothing shown', () => {
   const none = { display: false, render: false };
   const one = { display: true, render: false };
   assert.deepEqual(m.classesFor({ docked: false, tier: 'regular', shown: none }),
-    { 'panels-docked': false, 'panels-see-through': false, 'panels-over': false });
+    { 'panels-see-through': false, 'panels-over': false });
   assert.deepEqual(m.classesFor({ docked: false, tier: 'compact', shown: one }),
-    { 'panels-docked': false, 'panels-see-through': false, 'panels-over': true });
+    { 'panels-see-through': false, 'panels-over': true });
   assert.deepEqual(m.classesFor({ docked: true, tier: 'regular', shown: one }),
-    { 'panels-docked': true, 'panels-see-through': false, 'panels-over': false });
+    { 'panels-see-through': true, 'panels-over': false });
   assert.deepEqual(m.classesFor({ docked: true, tier: 'compact', shown: one }),
-    { 'panels-docked': false, 'panels-see-through': true, 'panels-over': false });
+    { 'panels-see-through': true, 'panels-over': false });
+  assert.deepEqual(m.classesFor({ docked: true, tier: 'regular', shown: none }),
+    { 'panels-see-through': false, 'panels-over': false });
 });
 
 test('a press in what a panel opened in the body leaves it open', () => {
   const at = (selectors) => ({ closest: (s) => (selectors.some((x) => s.split(', ').includes(x)) ? {} : null) });
-  for (const s of ['.sel-pop', '.help-pop', 'dialog', '.menu-pop', '.color-pop', '#toggle-render', '#pop-display']) {
+  for (const s of ['.sel-pop', '.help-pop', 'dialog', '.menu-pop', '.color-pop']) {
     assert.equal(m.keepsOpen(at([s])), true, s);
   }
   assert.equal(m.keepsOpen(at(['canvas'])), false);
+  // The toolbar's buttons for the panels went in 2.1XX.0: a press there is a press off the panel.
+  assert.equal(m.keepsOpen(at(['#toggle-render'])), false);
   assert.equal(m.keepsOpen(null), false);
 });
 
@@ -100,6 +107,26 @@ test('over the list: its top to the bar; with the list hidden, at the content\'s
     listShown: false, listWidth: 340 }), { left: 16, top: 40, width: 340, height: 760 });
   // A 220 px list (narrow windows) still gets a panel 280 px wide.
   assert.equal(m.overBox({ layout, sidebar: rect(0, 50, 220, 800), bar, content, views, listShown: true }).width, 280);
+  // Under the Volume row, which stays in sight (2.1XX.0); one scrolled away is no limit.
+  assert.deepEqual(m.overBox({ layout, sidebar, bar, content, views, listShown: true, keep: rect(0, 50, 320, 52) }),
+    { left: 0, top: 52, width: 320, height: 720 });
+  assert.equal(m.overBox({ layout, sidebar, bar, content, views, listShown: true, keep: rect(0, -20, 320, 52) }).top, 0);
+});
+
+test('the outline: the panel and its half of the bar as one shape, the panel alone when apart', () => {
+  const panel = rect(0, 100, 300, 500);
+  // Display & context's half, flush left: the left side runs straight down to the half's foot.
+  const left = m.outlinePath(panel, rect(3, 602, 140, 24));
+  assert.equal(left.joined, true);
+  assert.equal(left.d, 'M0.75 100.75H299.25V599.25H142.25V625.25H0.75Z');
+  // Render settings' half, in from both sides (⇥ after it): a tab under the panel.
+  const right = m.outlinePath(panel, rect(146, 602, 128, 24));
+  assert.equal(right.d, 'M0.75 100.75H299.25V599.25H273.25V625.25H146.75V599.25H0.75Z');
+  // The list hidden, the panel elsewhere: its box alone.
+  assert.deepEqual(m.outlinePath(panel, rect(3, 700, 140, 24)),
+    { d: 'M0.75 100.75H299.25V599.25H0.75Z', joined: false });
+  assert.deepEqual(m.outlinePath(panel, null).joined, false);
+  assert.deepEqual(m.outlinePath(null, rect(3, 602, 140, 24)), { d: '', joined: false });
 });
 
 test('the see-through column: at the content\'s left, under the tab row', () => {
@@ -119,7 +146,7 @@ function element(id) {
   const classes = new Set();
   const attrs = {};
   return {
-    id, hidden: false, title: '', textContent: '', listeners, attrs,
+    id, hidden: false, title: '', textContent: '', listeners, attrs, dataset: {}, scrollTop: 0,
     style: { props: {}, setProperty(k, v) { this.props[k] = v; }, removeProperty(k) { delete this[k]; } },
     classList: {
       toggle: (c, on) => { if (on ?? !classes.has(c)) classes.add(c); else classes.delete(c); },
@@ -127,6 +154,8 @@ function element(id) {
     },
     setAttribute: (k, v) => { attrs[k] = v; },
     getAttribute: (k) => attrs[k],
+    removeAttribute: (k) => { delete attrs[k]; },
+    toggleAttribute: (k, on) => { if (on) attrs[k] = ''; else delete attrs[k]; },
     addEventListener: (type, fn) => { listeners[type] = fn; },
     querySelector: () => null,
     contains: (t) => t === id || t?.inside === id,
@@ -152,13 +181,24 @@ function page({ store = memory(), tier = 'regular', displayOut = false } = {}) {
     pop: () => { calls.push(`pop ${id}`); },
   });
   const ids = ['root', 'display-slot', 'render-slot', 'divider', 'bar', 'half-display', 'half-render',
-    'pop-display', 'pop-render', 'dock', 'layout', 'sidebar', 'content', 'views'];
+    'pop-display', 'pop-render', 'dock', 'layout', 'sidebar', 'content', 'views', 'keep', 'scroller',
+    'head', 'head-label', 'collapse', 'svg', 'path-display', 'path-render', 'grad-display', 'grad-render',
+    'span-display', 'span-render'];
   const el = Object.fromEntries(ids.map((id) => [id, element(id)]));
+  // Each half's name sits in its span with its ⧉: the outline goes round the span.
+  el['half-display'].parentElement = el['span-display'];
+  el['half-render'].parentElement = el['span-render'];
   const sp = new m.SidePanels({
     doc, store, tier, root: el.root, slots: { display: el['display-slot'], render: el['render-slot'] },
     divider: el.divider, bar: el.bar, halves: { display: el['half-display'], render: el['half-render'] },
     pops: { display: el['pop-display'], render: el['pop-render'] }, dockButton: el.dock,
     layout: el.layout, sidebar: el.sidebar, content: el.content, views: el.views,
+    keep: el.keep, scroller: el.scroller,
+    head: { bar: el.head, label: el['head-label'], button: el.collapse },
+    outline: {
+      svg: el.svg, paths: { display: el['path-display'], render: el['path-render'] },
+      gradients: { display: el['grad-display'], render: el['grad-render'] },
+    },
     panels: { display: hook('display'), render: hook('render') },
   });
   const press = (target) => docListeners.pointerdown({ target });
@@ -182,6 +222,53 @@ test('a half opens its panel over the list, the other closing it; a second click
   assert.equal(sp.open, false);
 });
 
+test('over the list: a bar at its top names it, and its ▾ folds it; docked, no bar', () => {
+  const { sp, el, shown } = page();
+  sp.sync();
+  assert.equal(el.head.hidden, true);
+  el['half-render'].click();
+  assert.equal(el.head.hidden, false);
+  assert.equal(el['head-label'].textContent, 'Render settings');
+  assert.equal(el.root.dataset.panel, 'render');
+  el['half-display'].click();
+  assert.equal(el['head-label'].textContent, 'Display & context');
+  el.collapse.click();
+  assert.deepEqual(shown, { display: false, render: false });
+  assert.equal(el.head.hidden, true);
+  sp.setDocked(true);
+  assert.equal(el.head.hidden, true);
+  assert.equal(el.root.dataset.panel, 'docked');
+});
+
+test('over the list: the list goes to its top so the Volume row shows, and back when it folds', () => {
+  const { el } = page();
+  el.scroller.scrollTop = 240;
+  el['half-display'].click();
+  assert.equal(el.scroller.scrollTop, 0);
+  el['half-render'].click();          // the other panel: still at the top, still to go back to 240
+  assert.equal(el.scroller.scrollTop, 0);
+  el['half-render'].click();
+  assert.equal(el.scroller.scrollTop, 240);
+});
+
+test('the outline: drawn round the panel open over the list and its half, in its own gradient', () => {
+  const { sp, el } = page();
+  el.layout.getBoundingClientRect = () => rect(0, 0, 1400, 900);
+  el.sidebar.offsetParent = {};
+  el.root.getBoundingClientRect = () => rect(0, 52, 300, 820);
+  el['span-display'].getBoundingClientRect = () => rect(3, 874, 140, 24);
+  el['half-display'].click();
+  assert.equal(el['path-display'].getAttribute('d'), 'M0.75 52.75H299.25V871.25H142.25V897.25H0.75Z');
+  assert.equal(el['path-render'].style.display, 'none');
+  assert.equal(el.svg.getAttribute('hidden'), undefined);
+  assert.equal(el['span-display'].classList.contains('joined'), true);
+  assert.equal(el['grad-display'].getAttribute('y2'), '898');
+  el.collapse.click();
+  assert.equal(el.svg.getAttribute('hidden'), '');
+  assert.equal(el['span-display'].classList.contains('joined'), false);
+  sp.sync();
+});
+
 test('a press off the panel folds it; on it, on the bar or in a list it opened does not', () => {
   const { el, shown, press } = page();
   el['half-render'].click();
@@ -197,7 +284,7 @@ test('docked: both show, a press off them folds nothing, the halves show or hide
   const { sp, el, shown, press, body, store } = page();
   el.dock.click();
   assert.deepEqual(shown, { display: true, render: true });
-  assert.equal(body.classList.contains('panels-docked'), true);
+  assert.equal(body.classList.contains('panels-see-through'), true);
   assert.equal(el.divider.hidden, false);
   assert.equal(el.dock.getAttribute('aria-pressed'), 'true');
   assert.equal(m.readPrefs(store).docked, true);
@@ -213,14 +300,25 @@ test('docked: both show, a press off them folds nothing, the halves show or hide
   assert.equal(m.readPrefs(store).docked, false);
 });
 
-test('docked at Compact is see-through, not a column of the grid', () => {
+test('docked is see-through at every tier, never a column of the grid', () => {
   const { sp, body } = page({ tier: 'compact' });
   sp.setDocked(true);
   assert.equal(body.classList.contains('panels-see-through'), true);
+  sp.setTier('spacious');
+  assert.equal(body.classList.contains('panels-see-through'), true);
   assert.equal(body.classList.contains('panels-docked'), false);
-  sp.setTier('regular');
-  assert.equal(body.classList.contains('panels-docked'), true);
-  assert.equal(body.classList.contains('panels-see-through'), false);
+});
+
+test('the divider\'s share is kept for the next page, docked again', () => {
+  const store = memory();
+  const first = page({ store });
+  first.sp.setDocked(true);
+  first.el.divider.listeners.keydown({ key: 'ArrowUp', preventDefault() {} });
+  first.el.divider.listeners.keydown({ key: 'ArrowUp', preventDefault() {} });
+  const next = page({ store });
+  assert.equal(next.sp.docked, true);
+  assert.ok(Math.abs(next.sp.split - 0.4) < 1e-9, next.sp.split);
+  assert.equal(next.el.root.style.props['--sp-split'], '40.00%');
 });
 
 test('a panel in its own window: its half fronts the window, its ⧉ is outlined, docking leaves it there', () => {

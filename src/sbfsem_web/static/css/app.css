@@ -532,7 +532,7 @@ fieldset.groupbox legend {
 .mv-count { color: rgba(207,214,222,0.85); font-size: 10.5px; }
 /* A box over the view (b, or Box): armed, the pointer is a crosshair; drawn, a dashed
    rectangle in the moved marker's color, red-tinted while Alt takes annotations out.
-   Over the canvas, so never in a snapshot or a video. */
+   Over the canvas, not drawn into it. */
 /* The drag (d, or Drag): on, the pointer is a move cross over the view, a closed hand while
    dragging.  An armed box's crosshair wins. */
 .drag-armed canvas { cursor: move; }
@@ -639,7 +639,7 @@ kbd {
   padding: 8px 12px; background: var(--panel); border-top: 1px solid var(--line);
 }
 /* The render toolbar is a fixed row of view actions -- toggles, undo, named
-   viewpoints, snapshot, video -- so it stays one line on a normal display no
+   viewpoints -- so it stays one line on a normal display no
    matter how many render parameters exist (those live in the panels above). */
 #view-render .viewport-tools {
   flex-wrap: wrap; gap: 8px 10px; row-gap: 8px;
@@ -1615,18 +1615,73 @@ body.cells-overlay.cells-hidden .layout { grid-template-columns: var(--cells-rai
 
 /* -- Display & context and Render settings in the left column (2.187.0; sidepanels.js) -----
    The bar at the foot of the cell list, split in half, each half a name and its ⧉, ⇥ docking
-   both.  Over: the open panel covers the list down to the bar (placed by sidepanels.js
-   `overBox`), one at a time.  Docked: a column of its own after the list's handle, both
-   panels stacked, each scrolling, the divider between them dragging their share
-   (--sp-split).  See-through: docked at Compact, the column floats over the render at 15 %
-   and is opaque under the pointer, while a field or a list in it has the focus, or while
-   the divider is dragged (.held). */
+   both.  Over: the open panel covers the list from under the Volume row down to the bar,
+   as tall as its controls (placed by sidepanels.js `overBox`, `place`), one at a time.
+   Docked (see-through): a column just right of the list floating over the render, which
+   keeps its width (2.192.0; at Compact alone before), both panels stacked, each scrolling,
+   the divider between them dragging their share (--sp-split); 10 % opaque, 95 % under the
+   pointer, while a field or a list in it has the focus, or while the divider is dragged (.held). */
 :root { --side-bar-h: 28px; --dock-w: 310px; }
-.side-bar {
-  flex: none; display: flex; align-items: stretch; height: var(--side-bar-h);
-  border-top: 1px solid var(--line); background: var(--panel);
+/* Each panel's two colors (2.192.0, the user's design): a thin line fading from the first to
+   the second around its half of the bar, around the panel and its half as one shape while it
+   is open over the list (the SVG #sp-outline, sidepanels.js `drawOutline`), around its slot
+   while docked, and around the inner edge of its window. */
+/* 2.192.0 (the user's word): the colors nearer a darker gray so they stand out less, the
+   rose kept; on the light theme the opposite, nearer a lighter gray.  A third pair goes
+   round the left column itself. */
+:root {
+  --sp-display-a: #7fc9c0; --sp-display-b: #a3a5dc;
+  --sp-render-a: #dcbd7c; --sp-render-b: #e11d48;
+  --sp-list-a: #b4abd6; --sp-list-b: #8fb3cc;
+  --sp-ring: 1.5px;
 }
-.side-half { flex: 1 1 0; min-width: 0; display: flex; border-right: 1px solid var(--line); }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sp-display-a: #2a8c82; --sp-display-b: #575ba6;
+    --sp-render-a: #a8813a; --sp-render-b: #e11d48;
+    --sp-list-a: #6f6499; --sp-list-b: #4a7290;
+  }
+}
+.sidebar { --ring-a: var(--sp-list-a); --ring-b: var(--sp-list-b); }
+.side-half[data-panel="display"], #sp-display, .side-panels[data-panel="display"],
+body.panel-window[data-panel="display"] { --ring-a: var(--sp-display-a); --ring-b: var(--sp-display-b); }
+.side-half[data-panel="render"], #sp-render, .side-panels[data-panel="render"],
+body.rp-window { --ring-a: var(--sp-render-a); --ring-b: var(--sp-render-b); }
+/* The ring: a gradient border, drawn by a masked layer over the element's edge. */
+.side-half::before, .sidebar::after,
+body.panels-see-through .sp-slot::before,
+body.rp-window::after, body.panel-window[data-panel="display"]::after {
+  content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  border-radius: 3px; padding: var(--sp-ring);
+  background: linear-gradient(135deg, var(--ring-a), color-mix(in srgb, var(--ring-b) 70%, transparent));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* The left column's ring, over what it holds but under the panels and the bar's rings. */
+.sidebar { position: relative; }
+.sidebar::after { z-index: 20; border-radius: 0; }
+/* Open over the list, the SVG draws its half with the panel. */
+.side-half.joined::before { display: none; }
+body.rp-window::after, body.panel-window[data-panel="display"]::after { position: fixed; z-index: 60; border-radius: 0; padding: 2px; }
+.sp-stop-display-a { stop-color: var(--sp-display-a); }
+.sp-stop-display-b { stop-color: var(--sp-display-b); stop-opacity: 0.7; }
+.sp-stop-render-a { stop-color: var(--sp-render-a); }
+.sp-stop-render-b { stop-color: var(--sp-render-b); stop-opacity: 0.7; }
+.sp-outline {
+  position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 33;
+  pointer-events: none; overflow: visible;
+}
+.sp-outline[hidden] { display: none; }
+.sp-path { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+#sp-path-display { filter: drop-shadow(0 0 2px color-mix(in srgb, var(--sp-display-a) 45%, transparent)); }
+#sp-path-render { filter: drop-shadow(0 0 2px color-mix(in srgb, var(--sp-render-a) 45%, transparent)); }
+
+.side-bar {
+  flex: none; display: flex; align-items: stretch; gap: 3px; height: var(--side-bar-h);
+  padding: 2px 3px; border-top: 1px solid var(--line); background: var(--panel);
+}
+.side-half { position: relative; flex: 1 1 0; min-width: 0; display: flex; border-radius: 3px; }
 .side-bar button {
   margin: 0; border: none; border-radius: 0; background: transparent; color: var(--muted);
   font-size: 11px; line-height: 1; padding: 0 4px; cursor: pointer;
@@ -1651,7 +1706,7 @@ body.cells-overlay.cells-hidden .layout { grid-template-columns: var(--cells-rai
   background: var(--panel); --sp-split: 50%;
 }
 .side-panels[hidden] { display: none; }
-.sp-slot { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.sp-slot { position: relative; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .sp-slot[hidden] { display: none; }
 /* Each panel fills its slot and scrolls on its own: Display & context as a whole, the
    render options between their header and their foot (.rp-body). */
@@ -1662,20 +1717,26 @@ body.cells-overlay.cells-hidden .layout { grid-template-columns: var(--cells-rai
 .sp-slot > .tool-panel { overflow-y: auto; overscroll-behavior: contain; }
 .sp-slot > .tool-panel[hidden], .sp-slot > .render-panel[hidden] { display: none; }
 
-/* Over the cell list (or, with the list hidden, where it would be). */
+/* Over the cell list (or, with the list hidden, where it would be), under the Volume row,
+   outlined by the SVG, with a bar of its own at the top whose ▾ folds it. */
 body.panels-over .side-panels {
   position: absolute; z-index: 32;
-  border-right: 1px solid var(--line); box-shadow: 4px 0 18px rgb(0 0 0 / 0.22);
+  box-shadow: 4px 0 18px rgb(0 0 0 / 0.22);
 }
+.sp-head { flex: none; display: flex; border-bottom: 1px solid var(--line);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ring-a) 16%, var(--panel)),
+    color-mix(in srgb, var(--ring-b) 8%, var(--panel))); }
+.sp-head[hidden] { display: none; }
+.sp-collapse {
+  flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0;
+  padding: 4px 10px; border: none; border-radius: 0; background: transparent; color: var(--ink);
+  font-size: 11.5px; line-height: 1.2; text-align: center; cursor: pointer;
+}
+.sp-collapse .caret { font-size: 9px; line-height: 1; color: var(--ring-a); }
+.sp-collapse:hover { background: color-mix(in srgb, var(--ring-a) 12%, transparent); }
+.sp-collapse:focus-visible { outline: 2px solid var(--ring-a); outline-offset: -2px; }
 
-/* Docked: a column of the grid, after the list's handle. */
-body.panels-docked .layout { grid-template-columns: var(--sidebar-w, 300px) 6px var(--dock-w) 1fr; }
-body.panels-docked.cells-hidden .layout { grid-template-columns: var(--cells-edge-w) var(--dock-w) 1fr; }
-body.panels-docked.cells-overlay .layout,
-body.panels-docked.cells-overlay.cells-hidden .layout { grid-template-columns: var(--cells-rail-w) var(--dock-w) 1fr; }
-body.panels-docked.cells-overlay .side-panels { grid-column: 2; grid-row: 1; }
-body.panels-docked.cells-overlay .content { grid-column: 3; }
-body.panels-docked .side-panels { border-right: 1px solid var(--line); }
+/* Docked: a column over the render, just right of the list (see-through, below). */
 .side-panels.both > #sp-display { flex: 0 0 var(--sp-split); }
 .side-panels.both > #sp-render { flex: 1 1 0; }
 .side-panels:not(.both) > .sp-slot { flex: 1 1 auto; }
@@ -1696,12 +1757,12 @@ body.panels-docked .side-panels { border-right: 1px solid var(--line); }
 /* See-through (docked at Compact): over the render, not beside it. */
 body.panels-see-through .side-panels {
   position: absolute; z-index: 25; width: var(--dock-w);
-  border-right: 1px solid var(--line); box-shadow: 4px 0 18px rgb(0 0 0 / 0.22);
-  opacity: 0.15; transition: opacity 120ms ease-out;
+  box-shadow: 4px 0 18px rgb(0 0 0 / 0.22);
+  opacity: 0.1; transition: opacity 120ms ease-out;
 }
 body.panels-see-through .side-panels:is(:hover, .held,
   :has(:is(select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"])):focus)) {
-  opacity: 1;
+  opacity: 0.95;
 }
 @media (prefers-reduced-motion: reduce) {
   body.panels-see-through .side-panels { transition: none; }
@@ -1732,15 +1793,11 @@ body.panels-see-through .side-panels:is(:hover, .held,
      and the two children fill the two columns. */
   .layout { grid-template-columns: 220px 1fr; }
   .sidebar-resizer { display: none; }
-  /* Docked (a tier chosen by hand, Regular or Spacious): the column after the 220 px list. */
-  body.panels-docked .layout { grid-template-columns: 220px var(--dock-w) 1fr; }
 }
 @media (max-width: 480px) {
   .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   /* Without the cell list, the edge strip and the content share the one row. */
   body.cells-hidden .layout { grid-template-rows: 1fr; }
-  /* Docked by a tier chosen by hand: the column above the view with the list. */
-  body.panels-docked .layout { grid-template-columns: 1fr; }
   /* Over the view, the list keeps the whole height and leaves a margin of the view showing. */
   body.cells-overlay .sidebar { max-height: none; border-bottom: none; }
   .sidebar {
@@ -2273,26 +2330,6 @@ table.files-table tr.empty:hover { background: none; }
   width: 100%; min-width: 0; font-size: 11px; padding: 2px 4px;
   font-variant-numeric: tabular-nums;
 }
-.panel-toggle { font-size: 12px; white-space: nowrap; }
-.panel-toggle.open { border-color: var(--accent); color: var(--accent); }
-/* Render options, its window button and the technique picker, ganged so they
-   read as one control: the button opens the detail, ⧉ puts it in a window of its
-   own, the box is the setting.  Each is Display & context's button but for the
-   corners they share, and a shared edge is drawn once. */
-.quick-render, .quick-display { display: inline-flex; }
-.quick-render .panel-toggle, .quick-display .panel-toggle { border-radius: 0; margin-right: -1px; }
-.quick-render .panel-toggle:first-child, .quick-display .panel-toggle:first-child { border-radius: 6px 0 0 6px; }
-.quick-display .panel-toggle:last-child { border-radius: 0 6px 6px 0; margin-right: 0; }
-.quick-render .panel-toggle:hover, .quick-render .panel-toggle.open,
-.quick-display .panel-toggle:hover, .quick-display .panel-toggle.open { position: relative; z-index: 1; }
-.quick-render .pop-toggle, .quick-display .pop-toggle { padding-left: 6px; padding-right: 6px; }
-/* Either ⧉ is outlined (.open) while its panel is in a window of its own, and brings that
-   window to the front (renderdock.js markWindowButton; Display & context's since 2.161.0). */
-.quick-render select {
-  border-radius: 0 6px 6px 0; font-size: 12px; padding: 5px 6px;
-  max-width: 168px;
-}
-.quick-render select:hover { border-color: var(--accent); position: relative; z-index: 1; }
 
 /* Named viewpoints, ganged so they read as one control. */
 .view-presets { display: inline-flex; }
@@ -2346,29 +2383,6 @@ table.files-table tr.empty:hover { background: none; }
   font-size: 9.5px; font-family: var(--mono); color: #dfe5ec;
 }
 #viewport.inverted .cbar-labels { color: #16191d; }
-.rec-indicator {
-  position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 8px;
-  padding: 5px 10px; border-radius: 999px;
-  background: rgb(0 0 0 / 0.6); color: #fff; font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.rec-indicator[hidden] { display: none; }
-.rec-dot {
-  width: 9px; height: 9px; border-radius: 50%; background: #e0483a;
-  animation: rec-pulse 1.2s ease-in-out infinite;
-}
-.rec-indicator button {
-  padding: 2px 8px; font-size: 11px; background: transparent; color: #fff;
-  border-color: rgb(255 255 255 / 0.5);
-}
-/* Below the hint line, which the recording chip is short enough to clear. */
-.rec-indicator.ready { top: 48px; background: rgb(0 0 0 / 0.8); }
-.rec-indicator.ready button.primary {
-  background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
-}
-@keyframes rec-pulse { 50% { opacity: 0.25; } }
-@media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }
 
 /* -- The view cube (viewcube.js) ------------------------------------------------
    Top right of the 3D view, as in Fusion 360: a cube that turns with the view.
@@ -3800,6 +3814,13 @@ select[aria-expanded="true"] { border-color: var(--accent); }
 .rp-foot button { font-size: 11.5px; padding: 3px 9px; }
 .rp-foot .render-conflict { flex: none; }
 .rp-foot .scope-inline { white-space: normal; }
+/* Apply changes to… (2.192.0): a group box at the foot, its four choices two by two. */
+.rp-apply {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 2px 0 0; padding: 4px 6px 6px;
+  border: 1px solid var(--line); border-radius: 6px; min-width: 0;
+}
+.rp-apply legend { padding: 0 4px; font-size: 11px; color: var(--muted); }
+.rp-apply button { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A Render compare layer's options (2.68.0): the render panel's look, as a window
    over the page (compareoptions.js places it by what opened it, and its header drags
    it).  Over the panes, their popovers, banners and toolbar; under the hover help,

@@ -272,10 +272,22 @@ function wireChoice(b) {
       settle();
     }
   });
-  const pick = () => {
+  // The list names what the box shows, never a size of its own: brought into step before it
+  // opens (a press reaches the list before the in-page list's own document listener, and a
+  // key opens it only once it has the focus), so a pick is never taken for the one already
+  // chosen while the box says another (2.192.0: the box kept 0.25 while the list said 0.05).
+  const follow = () => {
+    menu.value = choiceFor(field, parseChoice(field, box.value) ?? b.committed);
+  };
+  menu.addEventListener('pointerdown', follow);
+  menu.addEventListener('focus', follow);
+  const pick = (event) => {
     if (menu.value === '') return;
-    b.committed = Number(menu.value);
-    box.value = numberText(b.committed);
+    // The box takes the size as if typed and settled: one `change` from the box, which is
+    // what the panel listens to, in the page, beside the list or in a window of its own.
+    event.stopPropagation();
+    box.value = numberText(Number(menu.value));
+    settle();
   };
   // The list says `input` then `change`, like a select; the box takes the size on the first.
   menu.addEventListener('input', pick);
@@ -338,7 +350,8 @@ function writeOne(b, o) {
     const typing = editing(control, b.committed);
     b.committed = Number(value);
     if (!typing) control.value = numberText(value);
-    b.menu.value = choiceFor(field, value);
+    // The list names what the box shows: the text being typed, while it is kept.
+    b.menu.value = choiceFor(field, typing ? (parseChoice(field, control.value) ?? value) : value);
   } else if (field.kind === 'optfloat') {
     control.value = value === undefined || value === null ? '' : value;
     if (b.side) b.side.value = o.keep_above ? 'above' : 'below';

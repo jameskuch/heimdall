@@ -127,8 +127,8 @@ class Popup:
 TOGGLES = """(() => { const t = (id) => { const b = document.getElementById(id);
     return [b.querySelector('.caret')?.textContent, b.getAttribute('aria-expanded'), b.classList.contains('open')]; };
   return { render: !document.getElementById('panel-render')?.hidden, display: !document.getElementById('panel-display').hidden,
-           renderButton: t('toggle-render'), displayButton: t('toggle-display'),
-           window: document.getElementById('pop-render').classList.contains('open') }; })()"""
+           renderButton: t('bar-render'), displayButton: t('bar-display'),
+           window: document.getElementById('bar-pop-render').classList.contains('open') }; })()"""
 SHUT = ['▸', 'false', False]
 OPEN = ['▾', 'true', True]
 
@@ -140,22 +140,24 @@ def beside(c: Chrome, r: Report, ctx) -> None:
             not first['render'] and first['renderButton'] == SHUT and first['displayButton'] == SHUT, first)
     look = js(c, """(() => { const s = (id) => { const c = getComputedStyle(document.getElementById(id));
         return [c.fontSize, c.paddingTop, c.paddingLeft, c.lineHeight, c.height, c.borderTopWidth]; };
-        return [s('toggle-render'), s('toggle-display'), document.getElementById('toggle-render').textContent.trim()]; })()""")
-    r.check('Render options is Display & context\'s button: its size, padding and dot',
-            look[0] == look[1] and look[2] == '▸ Render options', look)
-    x, y, *_ = c.center('#toggle-render')
+        return [s('bar-render'), s('bar-display'), document.getElementById('bar-render').textContent.trim()]; })()""")
+    r.check('Render settings is Display & context\'s button: its size, padding and dot',
+            look[0] == look[1] and look[2] == '▸ Render settings', look)
+    x, y, *_ = c.center('#bar-render')
     c.click(x, y)
     c.settle(1)
-    # Since 2.187.0 in the left column, over the cell list down to its bar (sidepanels.js);
-    # from 2.61.0 they rose from the toolbar just right of the list.
-    place = js(c, """(() => { const box = document.getElementById('panel-render').getBoundingClientRect();
-        const list = document.querySelector('.sidebar').getBoundingClientRect();
+    # Since 2.187.0 in the left column, over the cell list down to its bar (sidepanels.js), and
+    # since 2.192.0 under the Volume row and a bar of its own; from 2.61.0 they rose from the
+    # toolbar just right of the list.
+    place = js(c, """(() => { const box = document.getElementById('side-panels').getBoundingClientRect();
+        const list = document.getElementById('volume-panel').getBoundingClientRect();
         const bar = document.getElementById('side-bar').getBoundingClientRect();
-        return { left: box.left, listLeft: list.left, listTop: list.top, bottom: box.bottom, bar: bar.top,
+        return { left: box.left, listLeft: list.left, listTop: list.bottom, bottom: box.bottom, bar: bar.top,
                  top: box.top, height: box.height,
                  home: !!document.getElementById('panel-render').closest('#side-panels') }; })()""")
-    r.check('Render options opens them over the cell list, from its top down to the bar',
-            place['home'] and abs(place['left'] - place['listLeft']) <= 1 and abs(place['top'] - place['listTop']) <= 1
+    # 2.19X.0: as tall as its controls, standing on the bar, never above the Volume row.
+    r.check('Render settings opens them over the cell list, on the bar, no higher than under the Volume row',
+            place['home'] and abs(place['left'] - place['listLeft']) <= 1 and place['top'] >= place['listTop'] - 1
             and abs(place['bottom'] - place['bar']) <= 2 and place['height'] > 160, place)
     state = js(c, TOGGLES)
     r.check('Render options shows ▾ and is lit while they are open', state['renderButton'] == OPEN, state)
@@ -188,13 +190,13 @@ def beside(c: Chrome, r: Report, ctx) -> None:
     c.wait_for("document.querySelector('.status').textContent.startsWith('Rebuilt') "
                "|| document.querySelector('.status').textContent.includes('already')", 120)
     # One panel at a time, both ways.
-    x, y, *_ = c.center('#toggle-display')
+    x, y, *_ = c.center('#bar-display')
     c.click(x, y)
     state = js(c, TOGGLES)
     r.check('Display & context opening puts the render options away',
             state['display'] and not state['render'] and state['displayButton'] == OPEN
             and state['renderButton'] == SHUT, state)
-    x, y, *_ = c.center('#toggle-render')
+    x, y, *_ = c.center('#bar-render')
     c.click(x, y)
     state = js(c, TOGGLES)
     r.check('… and Render options opening puts Display & context away',
@@ -207,13 +209,13 @@ def beside(c: Chrome, r: Report, ctx) -> None:
     state = js(c, TOGGLES)
     r.check('✕ puts it away, and Render options shows ▸ again', not state['render'] and state['renderButton'] == SHUT,
             state)
-    x, y, *_ = c.center('#toggle-render')
+    x, y, *_ = c.center('#bar-render')
     c.click(x, y)
     r.check('Render options brings it back', js(c, "!document.getElementById('panel-render').hidden"))
-    x, y, *_ = c.center('#toggle-render')
+    x, y, *_ = c.center('#bar-render')
     c.click(x, y)
     r.check('and a second click puts it away', js(c, "document.getElementById('panel-render').hidden"))
-    x, y, *_ = c.center('#toggle-render')
+    x, y, *_ = c.center('#bar-render')
     c.click(x, y)
     # The More menu opens inside the window.
     x, y, *_ = c.center('#defaults-menu-btn')
@@ -234,13 +236,13 @@ def beside(c: Chrome, r: Report, ctx) -> None:
 
 def popped(c: Chrome, r: Report, ctx) -> None:
     r.start('in a window of its own')
-    # The toolbar's ⧉, beside Render options, with the options put away.
+    # The bar's ⧉, beside Render settings, with the options put away.
     if js(c, "!document.getElementById('panel-render').hidden"):
         js(c, "document.getElementById('rp-close').click()")
-    x, y, *_ = c.center('#pop-render')
+    x, y, *_ = c.center('#bar-pop-render')
     c.click(x, y)
     # The window's page loads before the panel moves in.
-    r.check('⧉ in the toolbar moves the panel out of the page',
+    r.check('⧉ in the bar moves the panel out of the page',
             c.wait_for("document.getElementById('panel-render') === null", 10))
     inside = js(c, f"(() => {{ const w = {WINDOW}; return !!w.document.getElementById('panel-render'); }})()")
     r.check('… into the window', inside)
@@ -258,45 +260,40 @@ def popped(c: Chrome, r: Report, ctx) -> None:
         r.check('the window is titled with the cell',
                 win.ev('document.title').startswith(f'Render · c{ctx.cell}'), win.ev('document.title'))
         state = js(c, TOGGLES)
-        r.check('the toolbar\'s ⧉ is lit and says the options are in their own window; Render options shows ▸',
-                state['window'] and 'own window' in js(c, "document.getElementById('pop-render').title")
+        r.check('the bar\'s ⧉ is lit and says the options are in their own window; Render settings shows ▸',
+                state['window'] and 'own window' in js(c, "document.getElementById('bar-pop-render').title")
                 and state['renderButton'] == SHUT, state)
         # ⧉ again while they are out: their window to the front and focused, not a second one.
         js(c, f"""(() => {{ const w = {WINDOW}; w.__fronted = 0; const f = w.focus.bind(w);
             w.focus = () => {{ w.__fronted += 1; f(); }}; }})()""")
-        x, y, *_ = c.center('#pop-render')
+        x, y, *_ = c.center('#bar-pop-render')
         c.click(x, y)
         time.sleep(0.3)
         again = js(c, f"""(() => {{ const w = {WINDOW}; return {{ fronted: w.__fronted,
-            here: !!w.document.getElementById('panel-render'), lit: document.getElementById('pop-render').classList.contains('open') }}; }})()""")
+            here: !!w.document.getElementById('panel-render'), lit: document.getElementById('bar-pop-render').classList.contains('open') }}; }})()""")
         r.check('⧉ pressed again brings their window to the front and gives it the focus, and stays lit',
                 again['fronted'] == 1 and again['here'] and again['lit'], again)
         # Display & context opens in the page, and the window stays.
-        x, y, *_ = c.center('#toggle-display')
+        x, y, *_ = c.center('#bar-display')
         c.click(x, y)
         r.check('Display & context opens with the window open, and the window keeps the options',
                 js(c, "!document.getElementById('panel-display').hidden")
                 and win.ev("!!document.getElementById('panel-render')"))
-        x, y, *_ = c.center('#toggle-display')
+        x, y, *_ = c.center('#bar-display')
         c.click(x, y)
         # The window's level buttons are the panel's.
         win.click('[data-level-pick="2"]')
         r.check('a level picked in the window is the panel\'s',
                 js(c, "localStorage.getItem('sbfsem:render-level')") == '2'
                 and win.ev("!document.querySelector('#rp-body [data-key=\"voxel2_blend_um\"]').hidden"))
-        # The page's technique picker writes the window's controls, and the window's the page's.
-        js(c, """(() => { const q = document.getElementById('quick-technique'); q.value = 'voxel2';
-            q.dispatchEvent(new Event('change', { bubbles: true })); })()""")
-        time.sleep(0.5)
-        r.check('the toolbar picker writes the window\'s controls',
-                win.ev("document.getElementById('render-method').value") == 'cylinder'
-                and win.ev("document.getElementById('pathway').value") == 'voxel2')
-        c.wait_for("!document.querySelector('.status').textContent.startsWith('Rebuilding')", 180)
+        # The window's technique picker writes its controls and says the technique (the toolbar's
+        # own picker went in 2.192.0).
         win.ev("""(() => { const s = document.getElementById('rp-technique'); s.value = 'closedcurve';
             s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
         time.sleep(0.4)
-        r.check('the window\'s picker sets the page\'s toolbar',
-                js(c, "document.getElementById('quick-technique').value") == 'closedcurve')
+        r.check('the window\'s picker sets its controls to the technique, and keeps naming it',
+                win.ev("document.getElementById('rp-technique').value") == 'closedcurve'
+                and win.ev("document.getElementById('render-method').value") == 'closedcurve')
         r.check('the scope note in the window says the cell differs',
                 'differ' in win.ev("document.getElementById('render-scope').textContent"))
         # Help in the window.
@@ -336,7 +333,7 @@ def popped(c: Chrome, r: Report, ctx) -> None:
         if ctx.shots:
             (ctx.shots / 'window.png').write_bytes(win.shot())
         # Back in the page by its own button, with Display & context open: one at a time.
-        js(c, "document.getElementById('toggle-display').click()")
+        js(c, "document.getElementById('bar-display').click()")
         win.click('#rp-pop')
     finally:
         win.detach()
@@ -346,29 +343,29 @@ def popped(c: Chrome, r: Report, ctx) -> None:
             state['render'] and not state['display'] and state['renderButton'] == OPEN and not state['window']
             and js(c, "document.getElementById('panel-render').parentElement.id === 'sp-render'"),
             state)
-    # Render options brings them back from the window too.
+    # Out in their window, Render settings on the bar fronts the window, and leaves them there
+    # (the toolbar's Render options brought them back, until 2.192.0; ⇤ in the window does).
     x, y, *_ = c.center('#rp-pop')
     c.click(x, y)
     if c.wait_for("document.getElementById('panel-render') === null", 10):
-        x, y, *_ = c.center('#toggle-render')
+        js(c, f"""(() => {{ const w = {WINDOW}; w.__fronted = 0; const f = w.focus.bind(w);
+            w.focus = () => {{ w.__fronted += 1; f(); }}; }})()""")
+        x, y, *_ = c.center('#bar-render')
         c.click(x, y)
         time.sleep(0.4)
         state = js(c, TOGGLES)
-        r.check('Render options brings them back from the window, open beside the list',
-                state['render'] and state['renderButton'] == OPEN and not state['window']
-                and js(c, "document.getElementById('panel-render').ownerDocument === document"), state)
+        r.check('Render settings on the bar brings their window to the front, the options left in it',
+                state['window'] and js(c, f"!document.getElementById('panel-render') && {WINDOW}.__fronted === 1"),
+                state)
     else:
-        r.check('Render options brings them back from the window, open beside the list', False)
+        r.check('Render settings on the bar brings their window to the front, the options left in it', False)
     # Closed by the person: put away.
-    x, y, *_ = c.center('#rp-pop')
-    c.click(x, y)
-    c.wait_for("document.getElementById('panel-render') === null", 10)
     js(c, f'{WINDOW}.close()')
     r.check('closing the window puts the options away, and ⧉ is no longer lit',
             c.wait_for("!!document.getElementById('panel-render') && "
                        "document.getElementById('panel-render').hidden", 4)
             and js(c, TOGGLES)['renderButton'] == SHUT and not js(c, TOGGLES)['window'], js(c, TOGGLES))
-    x, y, *_ = c.center('#toggle-render')
+    x, y, *_ = c.center('#bar-render')
     c.click(x, y)
     r.check('…Render options opens them again, and the controls still work there',
             js(c, """(() => { const b = document.getElementById('rp-technique'); b.value = 'poisson';
@@ -433,7 +430,7 @@ def reloaded(c: Chrome, r: Report, ctx) -> None:
     try:
         k.emulate('mac')
         k.goto(ctx.url.rstrip('/') + '/')
-        x, y, *_ = k.center('#pop-render')
+        x, y, *_ = k.center('#bar-pop-render')
         k.click(x, y)
         if not k.wait_for("document.getElementById('panel-render') === null", 10):
             r.check('the options move into their window', False)
@@ -536,7 +533,7 @@ def zoomed(c: Chrome, r: Report, ctx) -> None:
         z.goto(ctx.url.rstrip('/') + '/', extra_script=CLEAR)
         load(z, ctx.cell, ctx.source)
         page = js(z, 'devicePixelRatio')
-        x, y, *_ = z.center('#pop-render')
+        x, y, *_ = z.center('#bar-pop-render')
         z.click(x, y)
         if not z.wait_for("document.getElementById('panel-render') === null", 10):
             r.check('the options move into their window', False)
@@ -673,7 +670,7 @@ def pictures(c: Chrome, r: Report, ctx) -> None:
     r.check(f'every movie\'s picture is served ({movies[0]} files)', movies[0] > 0 and not movies[1], movies[1])
     # Docked: the panel beside the cell list, at Expert so every control shows.
     if js(c, "document.getElementById('panel-render')?.hidden !== false"):
-        x, y, *_ = c.center('#toggle-render')
+        x, y, *_ = c.center('#bar-render')
         c.click(x, y)
         c.settle(2)
     js(c, "document.querySelector('[data-level-pick=\"3\"]').click()")
@@ -686,7 +683,7 @@ def pictures(c: Chrome, r: Report, ctx) -> None:
                 rows and not bad, bad)
     # In its own window.
     js(c, "document.getElementById('rp-close')?.click()")
-    x, y, *_ = c.center('#pop-render')
+    x, y, *_ = c.center('#bar-pop-render')
     c.click(x, y)
     if not c.wait_for("document.getElementById('panel-render') === null", 10):
         r.check('the options moved into their own window', False)

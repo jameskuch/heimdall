@@ -33,6 +33,7 @@
 // window to the front, as the render options' ⧉ does, and they never had one there.
 
 import { bindHelp, hideHelp } from './helphover.js';
+import { installSelectPickerIn } from './selectpicker.js';
 import { storedGeometry, windowFeatures, windowGeometry } from './renderdock.js';
 import { addFinder } from './windowlookup.js';
 
@@ -331,6 +332,8 @@ export class PanelWindows {
     }
     doc.title = `${title} · SBFSEM-pytools`;
     doc.body.className = 'panel-window';
+    // Which panel: Display & context's window is outlined in its colors (app.css, 2.192.0).
+    doc.body.dataset.panel = id;
     const head = doc.createElement('header');
     head.className = 'panel-window-head';
     const h = doc.createElement('h2');
@@ -347,6 +350,8 @@ export class PanelWindows {
     doc.body.append(head, node);
     entry.onMount?.(node);
     bindHelp(win);
+    // Its dropdowns open in the page as the main page's do (Display → In-page dropdowns).
+    installSelectPickerIn(win);
     // A window taken back after a reload waits no longer (panel-window.html).
     try { win.pwAdopted?.(); } catch { /* its page is older than 2.109.0 */ }
     // Out of the window before its document shuts down (Chrome strips the listeners).

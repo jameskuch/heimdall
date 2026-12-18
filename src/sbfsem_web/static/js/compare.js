@@ -1221,11 +1221,6 @@ export class CompareView {
       pane.renderer.resetView();
       this._syncFrom(pane);
     });
-    const snap = textButton('Save picture', '', 'Save this pane’s view as a PNG file.');
-    snap.addEventListener('click', () => {
-      this._closePop({ focus: true });
-      pane.renderer.snapshot?.(`sbfsem-compare-pane-${pane.index + 1}.png`);
-    });
     pane.maximizeItem = textButton('Maximize', '', 'Make this pane fill the whole grid; the others '
       + 'keep their layers and wait. Double-clicking its number does the same, and so does '
       + 'this again.');
@@ -1257,7 +1252,7 @@ export class CompareView {
       this.setZRange(pane, '', '');
     });
     zRow.append(zText, pane.zMin, document.createTextNode('–'), pane.zMax, clear);
-    menu.append(reset, snap, pane.maximizeItem, zRow);
+    menu.append(reset, pane.maximizeItem, zRow);
     return menu;
   }
 

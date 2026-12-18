@@ -1219,7 +1219,7 @@ def undo(c: Chrome, r: Report, cell: int):
     step('redo-btn')
     r.check('redo applies it again', zhide() != 'null', zhide())
 
-    js(c, "document.getElementById('toggle-display').click()")
+    js(c, "document.getElementById('bar-display').click()")
     time.sleep(0.5)
     js(c, """(() => { const b = document.getElementById('lim-hold'); b.checked = true;
         b.dispatchEvent(new Event('change')); document.getElementById('lim-apply').click(); })()""")

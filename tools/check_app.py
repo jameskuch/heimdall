@@ -1823,16 +1823,16 @@ def layout(c: Chrome, r: Report, ctx):
     c.emulate('mac', 1104, 620, scheme='dark')
     c.settle(4)
     m = js(c, LAYOUT)
-    r.check('the pin docks it beside the view, kept, and at 1104 px the row folds Settings into the » menu, '
-            'and only it',
-            not m['overlay'] and m['sidebar'] is not None and m['more'] and m['folded'] == ['settings']
+    r.check('the pin docks it beside the view, kept, and at 1104 px the row folds Advanced Find and Settings '
+            'into the » menu, and only them',
+            not m['overlay'] and m['sidebar'] is not None and m['more'] and m['folded'] == ['advfind', 'settings']
             and js(c, "localStorage.getItem('sbfsem:cell-list-mode')") == 'docked'
             and js(c, "document.getElementById('cells-pin').getAttribute('aria-pressed')") == 'true',
             {k: m[k] for k in ('overlay', 'folded', 'sidebar')})
     js(c, "document.querySelector('.tab-more').click()")
     c.settle(2)
     items = js(c, "[...document.querySelectorAll('.tab-menu button')].map((b) => b.textContent.trim())")
-    r.check('the » menu lists the folded tabs', items == ['Settings'], items)
+    r.check('the » menu lists the folded tabs', items == ['Advanced Find', 'Settings'], items)
     js(c, "[...document.querySelectorAll('.tab-menu button')].find((b) => b.textContent.trim() === 'Settings').click()")
     c.settle(3)
     m = js(c, LAYOUT)
@@ -1943,18 +1943,24 @@ def layout(c: Chrome, r: Report, ctx):
     docked = back   # the pinned list's measures, for the overlay at the section's end
 
     # 2.90.0: the 3D render's ⋯ holds what does not fit; it opens upward, a button in it acts and closes it.
+    # Since 2.192.0 (the panels' buttons, the technique list, Snapshot and Video taken out) the toolbar fits
+    # whole at 1190 px beside the list: 900 px makes it fold.
+    c.emulate('mac', 900, 620, scheme='dark')
+    c.settle(3)
     real_click(c, "document.querySelector('#render-tools .tool-more')")
     c.settle(1)
     menu = js(c, """(() => { const m = [...document.querySelectorAll('.tool-menu')].find((x) => !x.hidden);
         if (!m) return null; const b = m.getBoundingClientRect();
         const t = document.getElementById('render-tools').getBoundingClientRect();
         return { items: [...m.children].map((e) => e.id || e.className), bottom: b.bottom, toolsTop: t.top }; })()""")
-    r.check('at 1190 x 620 the 3D render\'s ⋯ opens above the toolbar with the viewpoints in it',
+    r.check('at 900 x 620 the 3D render\'s ⋯ opens above the toolbar with the viewpoints in it',
             menu is not None and 'view-presets' in ' '.join(menu['items']) and menu['bottom'] <= menu['toolsTop'], menu)
     real_click(c, "document.querySelector('.tool-menu [data-viewpoint=\"xy1\"]')")
     c.settle(1)
     r.check('XY1 in it turns the view and closes the menu',
             js(c, "[...document.querySelectorAll('.tool-menu')].every((m) => m.hidden)") is True)
+    c.emulate('mac', 1190, 620, scheme='dark')
+    c.settle(3)
     # The hint starts as its ? below Spacious.
     hint = js(c, """({ open: document.getElementById('nav-hint').classList.contains('open'),
         shown: document.getElementById('nav-hint').getClientRects().length > 0,
@@ -2122,7 +2128,7 @@ def twod(c: Chrome, r: Report, ctx):
 
     boot(c, ctx.url)
     load(c, ctx.cell)
-    js(c, "document.getElementById('toggle-display').click(); document.getElementById('opt-2d').click()")
+    js(c, "document.getElementById('bar-display').click(); document.getElementById('opt-2d').click()")
     c.settle(3)
     saved = state()
     r.check('ticking 2D turns the view: orthographic, along Z', saved['box'] and saved['ortho'], saved)
@@ -2157,7 +2163,7 @@ def sheets(c: Chrome, r: Report, ctx):
     r.start('sheets: Undo of a context sheet reaches the stored session')
     boot(c, ctx.url)
     load(c, ctx.cell)
-    js(c, "document.getElementById('toggle-display').click()")
+    js(c, "document.getElementById('bar-display').click()")
     js(c, """(() => { const b = document.getElementById('ctx-gcl'); b.checked = true;
         b.dispatchEvent(new Event('change', { bubbles: true })); })()""")
     if not c.wait_for('window.sbfsem.renderer.context && window.sbfsem.renderer.context.size > 0', 60):
@@ -2179,7 +2185,7 @@ def sheets(c: Chrome, r: Report, ctx):
 def volume(c: Chrome, r: Report, ctx):
     r.start('volume: leaving a volume leaves its sheets behind')
     boot(c, ctx.url)
-    js(c, "document.getElementById('toggle-display').click()")
+    js(c, "document.getElementById('bar-display').click()")
     js(c, """(() => { const b = document.getElementById('ctx-inl'); b.checked = true;
         b.dispatchEvent(new Event('change', { bubbles: true })); })()""")
     if not c.wait_for('window.sbfsem.renderer.context && window.sbfsem.renderer.context.size > 0', 60):
@@ -2225,7 +2231,7 @@ def hold(c: Chrome, r: Report, ctx):
     # annotation points of a slow build are first framed.  (loadCells once read the
     # settings template where it meant the Display panel, so Hold was never seen.)
     boot(c, ctx.url)
-    js(c, """(() => { document.getElementById('toggle-display').click();
+    js(c, """(() => { document.getElementById('bar-display').click();
         const box = document.getElementById('lim-hold'); box.checked = true;
         box.dispatchEvent(new Event('change', { bubbles: true })); })()""")
     c.settle(2)
@@ -2318,7 +2324,7 @@ def blind(c: Chrome, r: Report, ctx):
             (before, js(c, camera)))
 
     # Held (Display): a view that shows nothing stays so.
-    js(c, """(() => { document.getElementById('toggle-display').click();
+    js(c, """(() => { document.getElementById('bar-display').click();
         const box = document.getElementById('lim-hold'); box.checked = true;
         box.dispatchEvent(new Event('change', { bubbles: true })); })()""")
     js(c, f"{row(second, '.unload')}.click()")
@@ -2330,7 +2336,7 @@ def blind(c: Chrome, r: Report, ctx):
     r.check('Hold keeps even a view that shows nothing', js(c, sees) is False)
     js(c, """(() => { const box = document.getElementById('lim-hold'); box.checked = false;
         box.dispatchEvent(new Event('change', { bubbles: true }));
-        document.getElementById('toggle-display').click(); })()""")
+        document.getElementById('bar-display').click(); })()""")
     c.settle(1)
 
     # m, with the focus on the Load button rather than in the canvas, a real key.
@@ -2439,14 +2445,14 @@ def blind(c: Chrome, r: Report, ctx):
         js(c, f"{row(key, '.vis')}.click()")
     c.settle(1)
 
-    js(c, """(() => { document.getElementById('toggle-display').click();
+    js(c, """(() => { document.getElementById('bar-display').click();
         const box = document.getElementById('lim-hold'); box.checked = true;
         box.dispatchEvent(new Event('change', { bubbles: true })); })()""")
     load_empty(third)
     r.check('Hold keeps a view that shows nothing when a build is empty too', js(c, sees) is False)
     js(c, """(() => { const box = document.getElementById('lim-hold'); box.checked = false;
         box.dispatchEvent(new Event('change', { bubbles: true }));
-        document.getElementById('toggle-display').click();
+        document.getElementById('bar-display').click();
         window.__empty.clear(); window.sbfsem.api.mesh = window.sbfsem.api.__beforeEmpty; })()""")
 
 
@@ -3063,7 +3069,7 @@ def voxel(c: Chrome, r: Report, ctx):
     js(c, VOXEL_SPY)
     small = load(c, ctx.cell)
     select_only(c, [small])
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
     set_control(c, 'render-method', 'closedcurve')
     chip = chip_settled(c)
     r.check('the chip shows the server\'s estimate for an outline method',
@@ -3145,7 +3151,7 @@ def voxel(c: Chrome, r: Report, ctx):
     big = load(c, ctx.big, ctx.big_source)
     js(c, 'window.__holdIds.add(%d)' % ctx.big)
     select_only(c, [big])
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
     set_control(c, 'render-method', 'closedcurve')
     type_into(c, BOX, '0.012')
     press_key(c, BOX, 'Enter')
@@ -3236,7 +3242,7 @@ def race(c: Chrome, r: Report, ctx):
           basis: { kind: 'reference', pixel_um: 0.1 }, approximate: false };
       };
     })()""")
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
     set_control(c, 'render-method', 'closedcurve')
     type_into(c, BOX, '0.005')
     press_key(c, BOX, 'Enter')
@@ -3269,7 +3275,7 @@ def fine(c: Chrome, r: Report, ctx):
     boot(c, ctx.url)
     key = load(c, ctx.cell)
     select_only(c, [key])
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
     set_control(c, 'render-method', 'cylinder')
     set_control(c, 'pathway', 'voxel2')
     set_control(c, 'voxel2-um', '0.01')
@@ -3294,7 +3300,7 @@ def conflicts(c: Chrome, r: Report, ctx):
     boot(c, ctx.url)
     key = load(c, ctx.cell)
     select_only(c, [key])
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
     set_control(c, 'render-method', 'cylinder')
     set_control(c, 'pathway', 'voxel2')
     r.check('settings that build as set mark nothing', c.wait_for(f'{CONFLICT}.hidden', 30)
@@ -5536,7 +5542,7 @@ def _movie_state(c: Chrome):
 def helpmovie(c: Chrome, r: Report, ctx):
     r.start('helpmovie: a render option\'s help plays real renders at a sweep of its values')
     boot(c, ctx.url)
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
     ok = c.wait_for("(() => { try { return !!window.sbfsem && document.querySelector('label[data-key=\"voxel_smooth_um\"]') "
                     "&& !document.querySelector('label[data-key=\"voxel_smooth_um\"]').hidden; } catch (e) { return false; } })()", 10)
     manifest = js(c, "fetch('/static/help/movies.json').then((r) => r.ok ? r.json() : null)", wait=True)
@@ -5924,17 +5930,17 @@ def panelcards(c: Chrome, r: Report, ctx):
     # 2.161.0 the ⧉ stays outlined while it is out, as the render options' does, and the
     # status line has no button for it.
     disp = PANEL_WIN % 'display'
-    real_click(c, "document.getElementById('pop-display')")
-    out = c.wait_for("!document.getElementById('opt-invert') && document.getElementById('pop-display').classList.contains('open')", 15)
+    real_click(c, "document.getElementById('bar-pop-display')")
+    out = c.wait_for("!document.getElementById('opt-invert') && document.getElementById('bar-pop-display').classList.contains('open')", 15)
     # Its style sheet comes a moment after its content: until then the panel is as `hidden` leaves it.
     c.wait_for(f"""(() => {{ const w = {disp}; const p = w.document.getElementById('panel-display');
         return !!p && w.getComputedStyle(p).display === 'flex'; }})()""", 15)
     inside = js(c, f"""(() => {{ const w = {disp}; const p = w.document.getElementById('panel-display');
         return {{ head: w.document.querySelector('.panel-window-head h2')?.textContent,
                  shown: !!p && p.getClientRects().length > 0 && w.getComputedStyle(p).display !== 'none',
-                 pressed: document.getElementById('pop-display').getAttribute('aria-pressed'),
-                 border: getComputedStyle(document.getElementById('pop-display')).borderTopColor,
-                 color: getComputedStyle(document.getElementById('pop-display')).color,
+                 pressed: document.getElementById('bar-pop-display').getAttribute('aria-pressed'),
+                 border: getComputedStyle(document.getElementById('bar-pop-display')).borderTopColor,
+                 color: getComputedStyle(document.getElementById('bar-pop-display')).color,
                  listed: !!document.querySelector('#taskbar [data-panel="display"]') }}; }})()""")
     r.check('⧉ beside Display & context moves the panel into a window of its own, shown there; '
             '⧉ stays outlined and the status line has no button for it',
@@ -5952,30 +5958,30 @@ def panelcards(c: Chrome, r: Report, ctx):
     # Each brings the window to the front (its `focus`, counted here) and leaves the panel in it.
     js(c, f"""(() => {{ const w = {disp}; w.__fronted = 0; const f = w.focus.bind(w);
         w.focus = () => {{ w.__fronted += 1; f(); }}; }})()""")
-    js(c, "document.getElementById('toggle-display').click()")
+    js(c, "document.getElementById('bar-display').click()")
     c.settle(1)
     r.check('Display & context in the toolbar leaves it in its window (it brings the window to the front)',
             js(c, f"!document.getElementById('panel-display') && !{disp}.closed && {disp}.__fronted === 1"),
             js(c, f"{disp}.__fronted"))
-    real_click(c, "document.getElementById('pop-display')")
+    real_click(c, "document.getElementById('bar-pop-display')")
     c.settle(1)
     again = js(c, f"""(() => {{ const w = {disp}; return {{ fronted: w.__fronted,
         windows: !!w.document.getElementById('panel-display') && !document.getElementById('panel-display'),
-        lit: document.getElementById('pop-display').classList.contains('open') }}; }})()""")
+        lit: document.getElementById('bar-pop-display').classList.contains('open') }}; }})()""")
     r.check('⧉ pressed again brings its window to the front and gives it the focus, and stays outlined',
             again['fronted'] == 2 and again['windows'] and again['lit'], again)
     js(c, f"{disp}.document.querySelector('.panel-window-back').click()")
     home = c.wait_for("!!document.querySelector('#sp-display > #panel-display')", 10)
     r.check('↩ Back to the page in its window puts it back in its place, closed as it was, and ⧉ is plain again',
             bool(home) and js(c, "document.getElementById('panel-display').hidden")
-            and js(c, "!document.getElementById('pop-display').classList.contains('open')"
-                      " && document.getElementById('pop-display').getAttribute('aria-pressed') === 'false'"))
+            and js(c, "!document.getElementById('bar-pop-display').classList.contains('open')"
+                      " && document.getElementById('bar-pop-display').getAttribute('aria-pressed') === 'false'"))
     # Closed by its own ✕: back in the page too, ⧉ plain.
-    real_click(c, "document.getElementById('pop-display')")
+    real_click(c, "document.getElementById('bar-pop-display')")
     c.wait_for(f"!document.getElementById('panel-display') && !!{disp}.document.getElementById('panel-display')", 15)
     js(c, f"{disp}.close()")
     shut = c.wait_for("!!document.querySelector('#sp-display > #panel-display')"
-                      " && !document.getElementById('pop-display').classList.contains('open')", 10)
+                      " && !document.getElementById('bar-pop-display').classList.contains('open')", 10)
     r.check('closing its window puts it back too, and ⧉ is plain again', bool(shut))
 
     # The readout: it follows the pointer in its window.
@@ -6070,7 +6076,7 @@ def panelcards(c: Chrome, r: Report, ctx):
         boot(a, ctx.url)
         _dismiss_offer(a)
         load(a, ctx.cell, mesh=False)
-        real_click(a, "document.getElementById('pop-display')")
+        real_click(a, "document.getElementById('bar-pop-display')")
         a.wait_for("!document.getElementById('opt-invert')", 15)
         js(a, "document.querySelector('[data-view=stats]').click()")
         a.wait_for(f"!!{card} && !{card}.classList.contains('queued')", 90)
@@ -6088,7 +6094,7 @@ def panelcards(c: Chrome, r: Report, ctx):
         again = a.wait_for(f"""(() => {{ const n = {win}.document.querySelector('.card[data-card="an-morphology"]');
             return !!n && n.dataset.title.includes('c{ctx.cell}') && n.querySelectorAll('tr').length >= 5
               && document.querySelectorAll('#taskbar [data-panel]').length === 1
-              && document.getElementById('pop-display').classList.contains('open'); }})()""", 120)
+              && document.getElementById('bar-pop-display').classList.contains('open'); }})()""", 120)
         r.check('after a reload both windows are taken back, the card\'s with a note while no cell is loaded',
                 bool(waiting) and 'the card is made for the cell' in note, note)
         r.check('and once the cells are restored the card is made for the cell in its window', bool(again),
@@ -6272,7 +6278,7 @@ def damaged(c: Chrome, r: Report, ctx):
     r.check('a fresh page: unticked, nothing asked for and nothing drawn',
             off == {'checked': False, 'calls': 0, 'drawn': 0}, off)
 
-    js(c, f"(() => {{ document.getElementById('toggle-display').click(); {box}.click(); }})()")
+    js(c, f"(() => {{ document.getElementById('bar-display').click(); {box}.click(); }})()")
     drawn = c.wait_for('window.sbfsem.renderer.damaged.has(%s)' % json.dumps(key), 60)
     answer = js(c, 'window.sbfsem.damaged().answers[%s]' % json.dumps(key)) or {}
     sections = {s['z']: s for s in answer.get('sections', [])}
@@ -6369,7 +6375,7 @@ def placement(c: Chrome, r: Report, ctx):
     first = load(c, ctx.cell)
     other = load(c, ctx.other, ctx.other_source)
     src = ctx.other_source
-    js(c, "document.getElementById('toggle-display').click()")
+    js(c, "document.getElementById('bar-display').click()")
     c.settle(2)
     blocks = js(c, "[...document.querySelectorAll('#vol-offsets .vol-block')].map((b) => b.dataset.source)")
     r.check('Display & context lists a block for each volume in view', sorted(blocks) == sorted([ctx.source, src]), blocks)
@@ -6598,9 +6604,15 @@ def visualizations(c: Chrome, r: Report, ctx):
 
     def select_only(keys):
         for k in (first, second, third):
-            if bool(js(c, f'({box % json.dumps(k)}).checked')) != (k in keys):
+            # A tick redraws the list: a press one frame after the last tick can land on a row being
+            # replaced. Wait for each tick to take, and press again if it was lost (2.19X.0).
+            for _ in range(3):
+                if bool(js(c, f'({box % json.dumps(k)}).checked')) == (k in keys):
+                    break
                 real_click(c, box % json.dumps(k))
-                c.settle(1)
+                c.wait_for(f"({box % json.dumps(k)}).checked === {json.dumps(k in keys)}"
+                           f" && {STATE}.selection.has({json.dumps(k)}) === {json.dumps(k in keys)}", 3)
+                c.settle(2)
         return sorted(js(c, f'[...{STATE}.selection]') or [])
 
     def choose(choice):
@@ -6806,7 +6818,9 @@ def namedrenders(c: Chrome, r: Report, ctx):
             and '@rename' in row['values'] and '@delete' in row['values'], row)
     # Default, then the named one again, from the list.
     pick('default')
-    r.check('Default draws the cell with its default again', rebuilt(0))
+    r.check('Default draws the cell with its default again', rebuilt(0),
+            js(c, f"[{rec}.render.voxel2_um, window.sbfsem.renderer.meshes.has({json.dumps(key)}),"
+                  " document.getElementById('status').textContent]"))
     c.settle(2)
     r.check('and the list says Default', (shown() or {}).get('shown') == 'Default', shown())
     pick('named:0')
@@ -7316,7 +7330,7 @@ def outlinechoice(c: Chrome, r: Report, ctx):
     boot(c, ctx.url)
     js(c, "localStorage.removeItem('sbfsem:cell-renders')")
     key = load(c, 1178, source='NeitzInferiorMonkey', mesh=False)
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click())")
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click())")
     # The panel takes the cell's render (Hybrid, seeded for its annotations) once its load has read them.
     c.wait_for("document.getElementById('rp-technique').value === 'hybrid'", 90)
     c.settle(2)
@@ -8822,8 +8836,12 @@ def auditbugs(c: Chrome, r: Report, ctx):
     c.wait_for(f'{R}.meshes.has({k})', 240)
     c.settle(2)
     back = js(c, fell)
+    # The row is drawn again once the restored cell's state settles, which can be a moment after its
+    # mesh: wait for the mark rather than read it two frames after the mesh (2.192.0).
+    t0 = time.monotonic()
+    marked = c.wait_for(mark, 10)
     r.check('after a reload and Restore it is still drawn with them, marked auto, and asks for its own',
-            bool(first) and back == first and js(c, mark) is True, (back, first))
+            bool(first) and back == first and bool(marked), (back, first, round(time.monotonic() - t0, 2)))
 
     # Synapse markers: a redraw for another layer used to ask for every shown type again.
     count = 'window.__synapseAsks'
@@ -8930,7 +8948,7 @@ def flatten(c: Chrome, r: Report, ctx):
             const b = s && s.querySelector('input[type=checkbox]'); if (b && !b.checked) b.click(); })()"""
            % json.dumps(name))
         time.sleep(0.6)
-    js(c, "document.getElementById('toggle-display').click()")
+    js(c, "document.getElementById('bar-display').click()")
     tick('ctx-inl', True)
     tick('ctx-gcl', True)
     ready = c.wait_for(f"{R}.discs.has({k}) && {R}.skeletons.has({k}) && !!{R}.context"
@@ -9837,7 +9855,7 @@ def accurate(c: Chrome, r: Report, ctx):
     k = json.dumps(key)
     select_only(c, [key])
     button = "document.getElementById('rp-accurate')"
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), "
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click(), "
           "document.querySelector('[data-level-pick]').click())")
     c.settle(1)
     r.check('at Simple the button is not there', js(c, f'{button}.hidden') is True)
@@ -9846,7 +9864,9 @@ def accurate(c: Chrome, r: Report, ctx):
     shown = js(c, f"""(() => {{ const b = {button}; const box = b.getBoundingClientRect();
         const reset = document.getElementById('rp-reset');
         const panel = document.getElementById('panel-render').getBoundingClientRect();
-        const foot = [...document.querySelectorAll('#panel-render .rp-foot button')].filter((x) => x.offsetParent);
+        // Since 2.19X.0 the Apply changes to… group sits under the row and More ▾ ends it: the row's own buttons.
+        const foot = [...document.querySelectorAll('#panel-render .rp-foot button')]
+          .filter((x) => x.offsetParent && !x.closest('#rp-apply, .menu'));
         return {{ hidden: b.hidden, disabled: b.disabled, text: b.textContent, help: b.dataset.help || '',
                   row: b.parentElement === reset.parentElement && foot.at(-1) === b
                     && box.top >= reset.getBoundingClientRect().top - 2,
@@ -9896,7 +9916,7 @@ def blur(c: Chrome, r: Report, ctx):
     k = json.dumps(key)
     select_only(c, [key])
     field = "document.getElementById('curve-blur-field')"
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), "
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click(), "
           "document.querySelectorAll('[data-level-pick]')[2].click())")
     set_control(c, 'render-method', 'closedcurve')
     set_control(c, 'pixel-size', '0.25')
@@ -11225,7 +11245,7 @@ def _apply_slow(c: Chrome, key: str, faces: int) -> None:
     """Screened Poisson at Face cap `faces` (unique per run: the server keeps built surfaces on disk), applied to
     the slow cell alone, as a person does it in the render options."""
     select_only(c, [key])
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), "
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click(), "
           "document.querySelector('[data-level-pick=\"1\"]').click())")
     set_control(c, 'render-method', 'poisson')
     set_control(c, 'poisson-faces', str(faces))
@@ -11350,7 +11370,7 @@ def stopvisible(c: Chrome, r: Report, ctx):
     # The render options in their own window: their Stop goes with them.
     if js(c, "!document.getElementById('panel-render').hidden"):
         js(c, "document.getElementById('rp-close').click()")
-    x, y, *_ = c.center('#pop-render')
+    x, y, *_ = c.center('#bar-pop-render')
     c.click(x, y)
     moved = c.wait_for("document.getElementById('panel-render') === null", 10)
     r.check('the render options move into their window', moved)
@@ -11940,6 +11960,15 @@ SIDE = """(() => { const b = (el) => { if (!el || !el.getClientRects().length) r
     expanded: [g('bar-display').getAttribute('aria-expanded'), g('bar-render').getAttribute('aria-expanded')],
     popped: [g('bar-pop-display').classList.contains('open'), g('bar-pop-render').classList.contains('open')],
     opacity: Number(getComputedStyle(g('side-panels')).opacity),
+    volume: b(g('volume-panel')), head: b(g('sp-head')), headLabel: g('sp-head-label')?.textContent,
+    outline: g('sp-outline').hasAttribute('hidden') ? null
+      : { display: g('sp-path-display').getAttribute('d'), render: g('sp-path-render').getAttribute('d'),
+          shown: ['display', 'render'].filter((id) => getComputedStyle(g('sp-path-' + id)).display !== 'none'),
+          stroke: getComputedStyle(g('sp-path-display')).stroke },
+    joined: [...document.querySelectorAll('.side-half.joined')].map((h) => h.dataset.panel),
+    ring: getComputedStyle(g('bar-display').parentElement, '::before').backgroundImage,
+    listRing: getComputedStyle(g('sidebar'), '::after').backgroundImage,
+    carets: [...document.querySelectorAll('#sp-collapse .caret')].map((e) => e.textContent),
     kept: localStorage.getItem('sbfsem:side-panels') }; })()"""
 
 
@@ -11980,6 +12009,14 @@ def sidepanels(c: Chrome, r: Report, ctx):
             s['bar'] and abs(s['bar']['bottom'] - s['sidebar']['bottom']) <= 2 and halves[0] and halves[1]
             and abs(halves[0]['width'] - halves[1]['width']) <= 2 and halves[0]['right'] <= halves[1]['left'] + 1
             and not s['display'] and not s['render'] and s['root'] is None and s['body'] == [], s)
+    gone = js(c, """['toggle-display', 'pop-display', 'toggle-render', 'pop-render', 'quick-technique', 'snapshot',
+        'video-btn', 'video-dialog', 'rec-indicator'].filter((id) => document.getElementById(id))""")
+    r.check("the 3D render's toolbar has no Display & context, Render options, technique list, Snapshot or "
+            "Video any more (2.192.0)", gone == [], gone)
+    r.check('each half is outlined in its own two colors, a gradient',
+            'linear-gradient' in (s['ring'] or '') and s['outline'] is None, s['ring'])
+    r.check('… and the left column in a third pair', 'linear-gradient' in (s['listRing'] or '')
+            and s['listRing'] != s['ring'], s['listRing'])
     r.check('its halves say Display & context and Render settings, whole',
             js(c, "[document.getElementById('bar-display').textContent.trim(), "
                   "document.getElementById('bar-render').textContent.trim()]") == ['▸ Display & context', '▸ Render settings']
@@ -11988,15 +12025,55 @@ def sidepanels(c: Chrome, r: Report, ctx):
 
     real_click(c, "document.getElementById('bar-display')")
     s = js(c, SIDE)
-    r.check('Display & context opens over the cell list, from its top down to the bar, the render untouched',
+    r.check('Display & context opens over the cell list, from under the Volume row down to the bar, the render untouched',
             s['display'] and not s['render'] and s['body'] == ['panels-over'] and s['root']
-            and abs(s['root']['left'] - s['sidebar']['left']) <= 1 and abs(s['root']['top'] - s['sidebar']['top']) <= 1
+            and abs(s['root']['left'] - s['sidebar']['left']) <= 1 and abs(s['root']['top'] - s['volume']['bottom']) <= 1
+            and s['volume']['top'] >= s['sidebar']['top'] - 1
             and abs(s['root']['bottom'] - s['bar']['top']) <= 1 and s['root']['width'] >= s['sidebar']['width'] - 1
             and s['expanded'] == ['true', 'false'], s)
+    r.check('a bar at its top names it, centered, a ▼ on each side', s['head'] and abs(s['head']['top'] - s['root']['top']) <= 2
+            and s['headLabel'] == 'Display & context' and s['carets'] == ['▼', '▼']
+            and js(c, """(() => { const h = document.getElementById('sp-head').getBoundingClientRect();
+                const l = document.getElementById('sp-head-label').getBoundingClientRect();
+                return Math.abs((l.left + l.right) / 2 - (h.left + h.right) / 2) <= 2; })()"""), s)
+    r.check('one outline goes round the panel and its half of the bar, in its own colors',
+            s['outline'] and s['outline']['shown'] == ['display'] and s['joined'] == ['display']
+            and 'url(' in s['outline']['stroke'], s['outline'])
     real_click(c, "document.getElementById('bar-render')")
     s = js(c, SIDE)
     r.check('Render settings opening folds Display & context: one at a time', s['render'] and not s['display']
-            and s['expanded'] == ['false', 'true'], s)
+            and s['expanded'] == ['false', 'true'] and s['headLabel'] == 'Render settings'
+            and s['outline'] and s['outline']['shown'] == ['render'] and s['joined'] == ['render'], s)
+    # As tall as its controls (2.192.0): short at Simple, taller at Expert, its foot on the bar either way.
+    heights = []
+    for level in ('0', '3'):
+        js(c, f"document.querySelector('[data-level-pick=\"{level}\"]').click()")
+        c.settle(3)
+        t = js(c, SIDE)
+        heights.append([round(t['root']['height']), round(t['root']['bottom'] - t['bar']['top']),
+                        round(t['root']['top'] - t['volume']['bottom'])])
+    if ctx.shots:
+        js(c, "document.querySelector('[data-level-pick=\"0\"]').click()")
+        _side_shot(c, ctx, 'light-3a-render-simple')
+    r.check('the panel is as tall as its controls: shorter at Simple than at Expert, its foot on the bar, '
+            'never above the Volume row', heights[0][0] < heights[1][0] - 40 and abs(heights[0][1]) <= 1
+            and abs(heights[1][1]) <= 1 and heights[0][2] > 40 and heights[1][2] >= -1, heights)
+    t = js(c, SIDE)
+    r.check('… and its outline follows its height', t['outline'] and t['joined'] == ['render']
+            and f"{t['root']['top'] + 0.75:.2f}".rstrip('0').rstrip('.') in (t['outline']['render'] or ''),
+            [t['root'], t['outline']])
+    real_click(c, "document.getElementById('sp-collapse')")
+    s = js(c, SIDE)
+    r.check('▾ in its bar folds it', not s['render'] and not s['display'] and s['root'] is None and s['outline'] is None, s)
+    # Scrolled down the list, a panel over it takes the list to its top so the Volume row shows,
+    # and puts it back as it was when it folds.
+    js(c, """(() => { const t = document.getElementById('sidebar-top'); const pad = document.createElement('div');
+        pad.id = '__sp_pad'; pad.style.cssText = 'flex: none; height: 2000px'; t.append(pad); t.scrollTop = 300; })()""")
+    real_click(c, "document.getElementById('bar-render')")
+    s = js(c, SIDE)
+    top = js(c, "document.getElementById('sidebar-top').scrollTop")
+    r.check('… scrolled down the list, the Volume row is brought into sight above the panel',
+            top == 0 and s['root'] and s['root']['top'] >= s['volume']['bottom'] - 1, [top, s['volume'], s['root']])
     # A press in a panel, or in a list drawn in the body for it (the in-page dropdown), leaves it open.
     real_click(c, "document.getElementById('rp-title')")
     js(c, """(() => { const p = document.createElement('div'); p.className = 'sel-pop'; p.id = '__sp_pop';
@@ -12008,32 +12085,35 @@ def sidepanels(c: Chrome, r: Report, ctx):
     vp = js(c, SIDE)['viewport']
     c.click(vp['left'] + vp['width'] * 0.7, vp['top'] + vp['height'] * 0.5)
     s = js(c, SIDE)
-    r.check('a press off it (in the render) folds it', not s['render'] and not s['display'] and s['root'] is None, s)
-    # The toolbar's buttons open the panels in the same place.
-    real_click(c, "document.getElementById('toggle-render')")
-    s = js(c, SIDE)
-    r.check("the toolbar's Render options opens them over the cell list too",
-            s['render'] and s['root'] and abs(s['root']['left'] - s['sidebar']['left']) <= 1, s)
-    real_click(c, "document.getElementById('toggle-display')")
-    r.check("… and the toolbar's Display & context swaps them", js(c, SIDE)['display'] and not js(c, SIDE)['render'])
-    c.click(vp['left'] + vp['width'] * 0.7, vp['top'] + vp['height'] * 0.5)
+    back = js(c, "document.getElementById('sidebar-top').scrollTop")
+    js(c, "document.getElementById('__sp_pad').remove()")
+    r.check('a press off it (in the render) folds it, and the list is scrolled back where it was',
+            not s['render'] and not s['display'] and s['root'] is None and back == 300, [back, s])
 
-    # Docked: both, beside the list, the render narrower, the divider dragging.
+    # Docked: both, just right of the list over the render, which keeps its width (2.192.0), the
+    # divider dragging.
     before = js(c, SIDE)
     real_click(c, "document.getElementById('side-dock')")
     c.settle(4)
+    vp = before['viewport']
+    c.move(vp['right'] - 40, vp['top'] + vp['height'] * 0.5)
+    time.sleep(0.4)
     s = js(c, SIDE)
     r.check('⇥ docks both in a column of their own just right of the list, stacked, the divider between',
-            s['display'] and s['render'] and s['body'] == ['panels-docked'] and s['root']
+            s['display'] and s['render'] and s['body'] == ['panels-see-through'] and s['root']
             and 0 <= s['root']['left'] - s['sidebar']['right'] <= 8 and s['divider']
             and s['slots'][0]['bottom'] <= s['divider']['top'] + 1 and s['slots'][1]['top'] >= s['divider']['bottom'] - 1
             and json.loads(s['kept'] or '{}').get('docked') is True, s)
-    r.check('the render gives the column its room: the view, its canvas and the view cube within it',
-            s['viewport']['left'] >= s['root']['right'] - 1
-            and s['viewport']['width'] < before['viewport']['width'] - 200
-            and abs(s['canvas'][0] - s['viewport']['width']) <= 2
-            and (s['cube'] is None or s['cube']['right'] <= s['viewport']['right'] + 1), [before['viewport'], s])
-    c.click(s['viewport']['left'] + s['viewport']['width'] * 0.5, s['viewport']['top'] + s['viewport']['height'] * 0.5)
+    r.check('the render keeps its width and goes on behind the column, 10 % opaque with the pointer off it',
+            abs(s['viewport']['width'] - before['viewport']['width']) <= 2
+            and s['root']['left'] >= s['viewport']['left'] - 1 and s['root']['right'] < s['viewport']['right']
+            and abs(s['opacity'] - 0.1) < 0.02, [before['viewport'], s['viewport'], s['root'], s['opacity']])
+    _side_shot(c, ctx, 'light-4a-docked-away')
+    root = s['root']
+    c.move(root['left'] + root['width'] / 2, root['top'] + 60)
+    time.sleep(0.4)
+    r.check('… 95 % opaque under the pointer', abs(js(c, SIDE)['opacity'] - 0.95) < 0.02, js(c, SIDE)['opacity'])
+    c.click(vp['right'] - 60, s['viewport']['top'] + s['viewport']['height'] * 0.5)
     r.check('docked, a press off them folds nothing', js(c, SIDE)['display'] and js(c, SIDE)['render'])
     d = s['divider']
     x, y = d['left'] + d['width'] / 2, d['top'] + d['height'] / 2
@@ -12048,6 +12128,19 @@ def sidepanels(c: Chrome, r: Report, ctx):
             abs(s['slots'][0]['height'] - upper - 120) <= 8
             and abs(json.loads(s['kept'])['split'] - (s['slots'][0]['height'] + s['divider']['height'] / 2) / s['root']['height']) < 0.05,
             [upper, s['slots'][0], s['kept']])
+    kept_split = json.loads(s['kept'])['split']
+    boot(c, ctx.url, keep=True)
+    _dismiss_offer(c)
+    load(c, ctx.cell)
+    c.settle(4)
+    s = js(c, SIDE)
+    r.check('a reload keeps them docked, the divider where it was left',
+            s['body'] == ['panels-see-through'] and s['display'] and s['render']
+            and abs(json.loads(s['kept'])['split'] - kept_split) < 1e-6
+            and abs((s['slots'][0]['height'] + s['divider']['height'] / 2) / s['root']['height'] - kept_split) < 0.03,
+            [kept_split, s['kept'], s['slots'], s['root']])
+    c.move(root['left'] + root['width'] / 2, root['top'] + 60)
+    time.sleep(0.4)
     scrolled = js(c, """(() => { const a = document.getElementById('panel-display'), b = document.getElementById('rp-body');
         b.scrollTop = 0; a.scrollTop = 120; return [a.scrollTop, b.scrollTop, a.scrollHeight > a.clientHeight]; })()""")
     r.check('each scrolls on its own: Display & context scrolled, the render options not', scrolled[0] > 0
@@ -12065,14 +12158,32 @@ def sidepanels(c: Chrome, r: Report, ctx):
     # ⧉ in the bar: Display & context in a window of its own, outlined; the column keeps the render options.
     disp = PANEL_WIN % 'display'
     real_click(c, "document.getElementById('bar-pop-display')")
-    out = c.wait_for("!document.getElementById('opt-invert') && document.getElementById('bar-pop-display').classList.contains('open')"
-                     " && document.getElementById('pop-display').classList.contains('open')", 15)
+    out = c.wait_for("!document.getElementById('opt-invert') && document.getElementById('bar-pop-display').classList.contains('open')", 15)
     s = js(c, SIDE)
-    r.check("⧉ in the bar moves Display & context into its window, both ⧉ outlined; the column keeps Render settings",
+    r.check("⧉ in the bar moves Display & context into its window, its ⧉ outlined; the column keeps Render settings",
             bool(out) and not s['display'] and s['render'] and s['popped'] == [True, False] and s['divider'] is None, s)
+    c.wait_for(f"""(() => {{ const w = {disp}; const p = w.document.getElementById('panel-display');
+        return !!p && w.getComputedStyle(p).display === 'flex'; }})()""", 15)
+    ring = js(c, f"""(() => {{ const w = {disp}; const a = w.getComputedStyle(w.document.body, '::after');
+        return {{ image: a.backgroundImage, position: a.position, inset: [a.top, a.left], events: a.pointerEvents }}; }})()""")
+    r.check("… its window outlined round its inner edge in Display & context's colors",
+            'linear-gradient' in ring['image'] and ring['position'] == 'fixed' and ring['inset'] == ['0px', '0px']
+            and ring['events'] == 'none', ring)
     js(c, f"{disp}.close()")
     back = c.wait_for("!!document.querySelector('#sp-display > #panel-display:not([hidden])')", 10)
     r.check('its window closed, docked, it comes back into the column', bool(back) and js(c, SIDE)['popped'] == [False, False])
+    rwin = "window.open('', 'sbfsem-render-options')"
+    real_click(c, "document.getElementById('bar-pop-render')")
+    c.wait_for(f"""(() => {{ if (document.getElementById('panel-render')) return false; const w = {rwin};
+        const p = w.document.getElementById('panel-render'); return !!p && w.getComputedStyle(p).display === 'flex'; }})()""", 15)
+    ring = js(c, f"""(() => {{ const w = {rwin}; const a = w.getComputedStyle(w.document.body, '::after');
+        return {{ image: a.backgroundImage, position: a.position }}; }})()""")
+    r.check("the render options' window is outlined round its inner edge in Render settings' colors",
+            'linear-gradient' in ring['image'] and ring['position'] == 'fixed'
+            and ring['image'] != js(c, """(() => { const a = getComputedStyle(document.getElementById('bar-display')
+                .parentElement, '::before'); return a.backgroundImage; })()"""), ring)
+    js(c, f"{rwin}.close()")
+    c.wait_for("!!document.querySelector('#sp-render > #panel-render:not([hidden])')", 10)
 
     real_click(c, "document.getElementById('side-dock')")
     c.settle(3)
@@ -12096,7 +12207,7 @@ def sidepanels(c: Chrome, r: Report, ctx):
     r.check('docked at Compact: see-through over the render, which keeps its width, its toolbar left clear',
             s['body'] == ['panels-see-through'] and s['display'] and s['render']
             and abs(s['viewport']['width'] - plain['viewport']['width']) <= 2
-            and s['root'] and s['root']['left'] >= s['viewport']['left'] - 1 and 0.1 <= s['opacity'] <= 0.2
+            and s['root'] and s['root']['left'] >= s['viewport']['left'] - 1 and 0.08 <= s['opacity'] <= 0.12
             and s['root']['bottom'] <= s['viewport']['bottom'] + 1, s)
     _side_shot(c, ctx, 'light-5-see-through')
     root = s['root']
@@ -12107,12 +12218,12 @@ def sidepanels(c: Chrome, r: Report, ctx):
         fades.append(round(js(c, SIDE)['opacity'], 2))
     time.sleep(0.2)
     hovered = js(c, SIDE)['opacity']
-    r.check('under the pointer it turns opaque fast (about 120 ms)', hovered == 1 and fades[0] < 1
-            and any(f >= 0.99 for f in fades[:6]), fades)
+    r.check('under the pointer it turns 95 % opaque fast (about 120 ms)', abs(hovered - 0.95) < 0.01
+            and fades[0] < 0.9 and any(f >= 0.94 for f in fades[:6]), fades)
     _side_shot(c, ctx, 'light-6-see-through-hovered')
     c.move(1180, 600)
     time.sleep(0.4)
-    r.check('… and fades again once the pointer leaves', js(c, SIDE)['opacity'] <= 0.2)
+    r.check('… and fades again once the pointer leaves', js(c, SIDE)['opacity'] <= 0.12)
     c.scheme('dark')
     _side_shot(c, ctx, 'dark-5-see-through')
     c.move(root['left'] + root['width'] / 2, root['top'] + 40)
@@ -12122,7 +12233,8 @@ def sidepanels(c: Chrome, r: Report, ctx):
     js(c, "document.getElementById('lim-x0').focus()")
     c.move(1180, 600)
     time.sleep(0.4)
-    r.check('a field in it with the focus keeps it opaque after the pointer leaves', js(c, SIDE)['opacity'] == 1)
+    r.check('a field in it with the focus keeps it opaque after the pointer leaves',
+            abs(js(c, SIDE)['opacity'] - 0.95) < 0.01)
     js(c, "document.activeElement.blur()")
     real_click(c, "document.getElementById('side-dock')")
     c.emulate('mac', 1440, 900)

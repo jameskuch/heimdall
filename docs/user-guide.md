@@ -53,8 +53,8 @@ Since 2.110.0 the **Analyses cards** and the 3D render's own panels move out too
   tab is shown, as the window is on screen. Only the cards in windows are filled then; the
   rest are filled when the Analyses tab is shown. With no cell loaded, or a card that needs
   more (Loaded cells needs two), the window says why and waits.
-- **Display & context**: ⧉ beside its button in the toolbar, or beside its name on the bar at
-  the foot of the cell list (since 2.187.0). While it is out, that ⧉ stays
+- **Display & context**: ⧉ beside its name on the bar at the foot of the cell list (since
+  2.187.0; beside its button in the 3D view's toolbar until 2.192.0). While it is out, that ⧉ stays
   outlined, as the render options' does, and a click on it or on Display & context brings the
   window to the front and gives it the focus. It has no button on the status line (since
   2.161.0). **↩ Back to the page** in the window, or closing the window, puts it back closed,
@@ -111,7 +111,7 @@ less keeps the list above the view under Auto, as before (a rail would take a si
 **Toolbars are one row** (since 2.90.0). Where a toolbar is wider than its window (the 3D
 render's, Render compare's, the Network's, Stratification's and the Connectivity matrix's),
 what does not fit goes into a **⋯** menu at its end, the least used first: in the 3D render,
-the named viewpoints, then Video, Orthographic and Axes; Undo, Redo and Reset view last. Each
+the named viewpoints, then Orthographic and Axes; Undo, Redo and Reset view last. Each
 item in it works as in the row; the menu opens upward from a toolbar along the bottom, and
 closes when one is used, on Esc or on a click elsewhere. Render compare's progress text keeps
 its own line under its controls where less than 760 px are left beside them.
@@ -446,8 +446,8 @@ again without building it again; a coarser setting makes a smaller surface.
 
 ### The six techniques
 
-The technique pickers (the toolbar's, the render options' and each Render
-compare layer's) offer six techniques in three families (2.57.0):
+The technique pickers (the render options' and each Render compare layer's; the 3D
+view's toolbar had one until 2.192.0) offer six techniques in three families (2.57.0):
 
 | Family | Technique | When |
 |---|---|---|
@@ -491,36 +491,49 @@ The bar at the foot of the cell list is split in half: **Display & context** on 
 left, **Render settings** (the render options) on the right, each with its **⧉**, and
 **⇥** at its end.
 
-- **A half's name** opens its panel over the cell list, from the top of the column down
-  to the bar; its **▸** turns **▾**. **One is open at a time**: the other half folds the
-  one open and opens its own. A second click on the same half folds it.
+- **A half's name** opens its panel over the cell list, up from the bar and **as tall as
+  its controls** (since 2.192.0): the render options are short at Simple and taller at
+  Expert, and never rise past the **Volume** row, so the Volume menu always stays in sight
+  (scrolled down the list, the list goes to its top while the panel is open and back where
+  it was when it folds). Its **▸** turns **▾**. **One is open at a time**: the other half
+  folds the one open and opens its own. A second click on the same half folds it, and so
+  does the bar along the panel's top, which names it between two **▼** (since 2.192.0; the
+  name centered between them since 2.192.0).
+- **Each panel has its colors**: a thin line fading from one color to the other,
+  teal to indigo for Display & context, gold to rose for Render settings (since 2.192.0),
+  and violet to steel blue round the left column itself (since 2.192.0). On the dark theme
+  the colors are near a dark gray and on the light theme near a light gray, so they stand
+  out little.
+  It goes round each half of the bar; open over the list, round the panel and its half as
+  one shape; docked, round each panel in the column; in a window of its own, round the
+  window's inner edge.
 - **A click anywhere off the open panel folds it** (in the render, the tabs, the
   toolbar). A click in the panel itself, on the bar, or in something the panel opened
   (an in-page dropdown list, the hover help, a dialog or a menu) leaves it open.
-- **⧉** opens the panel in a window of its own, exactly as the toolbar's ⧉ does (see
-  *The render options* and *Panels in windows of their own*): it stays outlined while the
+- **⧉** opens the panel in a window of its own (see *The render options* and *Panels in
+  windows of their own*): it stays outlined while the
   panel is out, a click on it or on the half's name brings the window to the front, and
   a reload brings the window back.
 - **⇥ Dock** puts both panels in a **column of their own just right of the cell list**,
   Display & context above, Render settings below, each scrolling on its own. The
   **divider** between them drags to give one more room (double-click: half each; with
-  the keyboard, ↑ and ↓); the share is kept in this browser. Docked, a click elsewhere
-  folds nothing, a half's name shows or hides its panel in the column, and the render is
-  narrower by the column. **⇤** undocks, and both fold. Whether they are docked is kept
-  in this browser.
-- **On a small screen** (the Compact size tier: narrower than 1280 or shorter than
-  760 CSS px, or Compact chosen in Settings → Your settings → Layout) the docked column
-  does not narrow the render: it floats over the render's left edge, under the tab row
-  and above the toolbar, **nearly transparent (15 %)** so the cells show through it.
-  With the pointer over it, it turns opaque in about 120 ms, and fades again when the
-  pointer leaves, except while a field or a dropdown in it has the focus or the divider
-  is being dragged.
-- The toolbar's **▸ Display & context** and **▸ Render options** still open the same
-  panels, in the same place: over the cell list, or in the docked column.
+  the keyboard, ↑ and ↓); the share is kept in this browser, and a reload puts it back.
+  Docked, a click elsewhere folds nothing and a half's name shows or hides its panel in
+  the column. **⇤** undocks, and both fold. Whether they are docked is kept in this
+  browser.
+- **The docked column floats over the render**, which keeps its width and goes on behind
+  it (at every size since 2.192.0; on a small screen alone before): it sits over the
+  render's left edge, under the tab row and above the toolbar, **nearly transparent
+  (10 % opaque)** so the cells show through it. With the pointer over it, it turns **95 %
+  opaque** in about 120 ms, and fades again when the pointer leaves, except while a field
+  or a dropdown in it has the focus or the divider is being dragged.
+- The bar is the one way to them: the 3D view's toolbar had **▸ Display & context**,
+  **▸ Render options**, their ⧉ and a technique list too, until 2.192.0, when they were taken
+  out at the user's word. The render options' own **Technique** sets the technique, for Apply.
 
 The bottom of the 3D view is a **toolbar of view actions** — Axes,
-View cube, Pivot, Orthographic, Undo/Redo, Reset view, the named viewpoints, Snapshot
-and Video — one row at every width: what does not fit goes into its **⋯** menu, the named
+View cube, Pivot, Orthographic, Undo/Redo, Reset view and the named viewpoints — one row
+at every width: what does not fit goes into its **⋯** menu, the named
 viewpoints first (since 2.90.0; it wrapped to two or three rows before). In **Orthographic**, showing or hiding a cell
 keeps the scale and where everything else is drawn (since 2.30.1: the scale used to
 follow the shown cells' extent, so hiding the larger of two cells zoomed in 8x about
@@ -528,32 +541,10 @@ the pair and threw the other off screen), and **Reset view** takes back a zoom
 there as well (it used to keep it). Restore and Undo put an
 Orthographic view back at the scale it was saved at (since 2.32.1: a Restore came
 back zoomed in by however much the cells' extent outgrew the empty scene's, 8.9x for
-c943 beside c21768). At its left edge:
+c943 beside c21768). (Snapshot and Video… were at its end until 2.192.0, when they were
+taken out: a screen capture or screen recording of the window does the same.)
 
-- **▸ Render options** opens the render options in the left column (over the cell
-  list, or in the docked column: *Display & context and Render settings in the left
-  column*, above), as **▸ Display & context** does Display & context; its **▸** turns
-  **▾** while they are open, and a second click puts them away. **⧉** beside it opens
-  them in a window of their own instead (or brings that window to the front, lit while
-  it is open). Over the cell list, **Render options and Display & context are open one
-  at a time**: opening either puts the other away. With the options in their window,
-  Render options brings them back into the page. (Before 2.61.0 the button read
-  **Options** and the options were docked under the cell list; from 2.61.0 to 2.187.0
-  both panels rose from the toolbar over the view.)
-
-  The **technique picker** beside it is the shortcut for the one setting reached
-  for constantly, grouped by family: *smooth* (Voxel remesh), *held to the
-  annotations* (Screened Poisson, grayed out on a server without pymeshlab;
-  Closed curve volume; Hybrid) and *MATLAB* (Original, Tube), the six of
-  *The six techniques* (above). A Finish does not change the name: Voxel remesh
-  with MeshLab's isotropic remesh still reads Voxel remesh. The same list names
-  Render compare's panes; `sbfsem-measure` takes these and the retired ones. **Choosing one applies it to the ticked cells at
-  once**, at its best (your saved defaults for it, else the recommended values),
-  whether the render options are open or not; with no cell ticked it sets the
-  technique for the next cell you load. (Before 2.56.0 it only set the panel
-  while the panel was open.) A hand-tuned method/pathway pair the list does not
-  name shows as *Custom…*.
-- **Display & context** — the MATLAB `RenderApp` "Plot" tab: Light background (MATLAB's Invert), Flip Z,
+**Display & context** — the MATLAB `RenderApp` "Plot" tab: Light background (MATLAB's Invert), Flip Z,
   2D (it unticks itself when you orbit away from the straight-down view or
   switch to perspective), In-page dropdowns (see [Dropdown lists in a virtual machine](#dropdown-lists-in-a-virtual-machine)),
   Material, the colormap and its colorbar, the scale bar, the volume
@@ -571,19 +562,19 @@ c943 beside c21768). At its left edge:
 ### The render options
 
 Everything that changes how a cell is **built** is in the render options
-(2.56.0, layout A of the render audit). **▸ Render options** in the 3D view's
-toolbar, or **Render settings** on the bar at the foot of the cell list, opens them in
-the left column: over the cell list, one of the two at a time with Display & context,
+(2.56.0, layout A of the render audit). **Render settings** on the bar at the foot of the
+cell list opens them in the left column (the 3D view's toolbar had **▸ Render options**
+too, until 2.192.0): over the cell list, one of the two at a time with Display & context,
 or in the docked column beside it (since 2.187.0; from 2.61.0 they rose from the
 toolbar over the view, and from 2.56.0 to 2.60.0 they were docked under the cell list).
-They are as tall as the column, and the steps scroll between the header and the foot. **⧉** in the toolbar or in their
+They are as tall as the column, and the steps scroll between the header and the foot. **⧉** on the bar or in their
 header opens them in a window of their own, which you can put beside the render or
-on another screen. While they are there the toolbar's ⧉ stays outlined, and a click
-on it brings the window to the front and gives it the focus. **⇤** in that window, or
-Render options in the toolbar, brings them back into the left column. Closing the window puts them away (docked, back into the column). The page and the
+on another screen. While they are there the bar's ⧉ stays outlined, and a click
+on it or on Render settings brings the window to the front and gives it the focus. **⇤** in
+that window brings them back into the left column. Closing the window puts them away (docked, back into the column). The page and the
 window share one set of controls: a setting typed in the window is the page's, Apply
 in the window rebuilds in the page, and the hover help with its movies shows in the
-window too. **✕** puts them away; Render options brings them back. Whether they are
+window too. **✕** puts them away; Render settings brings them back. Whether they are
 open, put away or in their window, the window's place and size, and the level are
 kept in this browser; a first visit starts with them put away.
 
@@ -629,15 +620,19 @@ options put away while the first tab's window holds them.
   discs too) or Closed curve (outlines alone), at the Outline detail a load gives
   the cell; as discs is your startup default when it is Voxel remesh, Original
   or Tube, else Voxel remesh. Since 2.151.0),
-  *Technique* (the same family list as the toolbar's, which here sets the panel
-  for Apply rather than applying at once),
+  *Technique* (the family list, which sets the panel for Apply rather than applying
+  at once),
   *Detail and fit*, *Connection*, *Triangles and finishing*, and *View*. A step
   with nothing to show at the level folds away.
 - **The foot:** the cost chip and the note on what Apply would do ("matches
-  c262", "1 of 2 differ"; it was never shown before 2.56.0), **Apply to
-  selected**, **Apply to all**, **More ▾** (the render speeds Fast, Recommended
-  and Best, Defaults, technique defaults, the startup default, Attach and Remove
-  attached render, Rebuild all), and the two per-cell buttons below.
+  c262", "1 of 2 differ"; it was never shown before 2.56.0), the two per-cell
+  buttons **Remember** and **Reset to default** with **More ▾** beside them (the
+  render speeds Fast, Recommended and Best, Defaults, technique defaults, the
+  startup default, Attach and Remove attached render, Rebuild all), and at the
+  bottom the group **Apply changes to…** (since 2.192.0): **this cell** (the one
+  open in the panel), **all cells**, **selected cells** (their sel box ticked in
+  the cell list) and **visible cells** (their eye open). Each names how many
+  cells it would build and is greyed out when there are none.
 
 **A render of a cell's own: Remember and Reset.** A cell's *default* render is
 the one loading gives it when nothing is kept for it: the render attached to it
@@ -871,7 +866,7 @@ where they are: the camera keeps its direction and moves with the mirror, so the
 level of the pivot point (or of the middle of the view, with none) stays where it
 was on the screen (before 2.44.0 the cell was mirrored about the volume's section 0
 and left the picture). The cube is drawn over the
-render, not in it: it is never in a snapshot or a video. **Render compare** has
+render, not in it. **Render compare** has
 the same cube in its top-right corner, turning every pane (see *Render compare*).
 
 ### An exact viewpoint
@@ -987,8 +982,7 @@ synapse markers and vessels follow. Rings, outlines, the annotation wireframe,
 the Position shift arrows, manual moves, markers and a cell's Z range belong to
 sections, so they are not drawn while the view is flattened. Monkey volumes have their GCL at smaller Z than their INL, so a monkey
 cell is drawn the other way up when flattened (Flip Z turns it back). The note
-under the box gives each volume's thickness; a Snapshot carries the same lines
-under the picture; an export of a flattened cell is flattened too, its file name
+under the box gives each volume's thickness; an export of a flattened cell is flattened too, its file name
 ending `-ipl-flat-<µm>um` and its comments (OBJ, PLY, STL header, GLB extras,
 DAE) saying what Z is. The pick readout gives the depth from the INL. It is off
 in Cped, RPC1 and RPC2, which have no boundary markers. A workspace saved while it
@@ -1108,19 +1102,11 @@ compare draws each volume where the 3D render does, and its saved files
 while its cell's volume is placed keeps the placement too; applying it places
 the volume of each cell it is applied to, and the status line says so.
 
-### Recording a video
+### Pictures and videos
 
-**Video…** records the 3D view to a file. Two motions: **Auto-rotate** spins
-the scene about the screen-vertical axis (turntable), the screen-horizontal
-axis (tumble) or the view axis (roll) for a set **Duration** and number of
-**Turns**, then stops by itself; **Free** records until you press Stop, so
-you can rotate by hand. The turn is stepped from the wall clock, so a
-turntable comes back exactly to its start and loops cleanly.
-
-**Format** defaults to MP4 (H.264): a WebM written by a browser carries no
-duration in its header, which most editors dislike. **Quality** sets the
-bitrate (2.5 to 40 Mbps) and **Frame rate** the output fps. The file is the
-canvas at its current size, so make the window big before recording a figure.
+Snapshot and **Video…** (and a Render compare pane's **Save picture**) were taken out in
+2.192.0, at the user's word: the recording seldom worked, and a screen capture or a screen
+recording of the window does the same.
 
 Explanations are not printed on screen. Hover a control for about a second and
 its help appears; move away and it goes. A quick skim across the bar never
@@ -1222,7 +1208,7 @@ strip) keeps the Method + Pathway you are on and resets only its knobs — to
 your own saved values for that technique if you have any, to the recommended
 ones otherwise. **Save technique defaults** remembers the current parameters
 as yours for the current technique (in this browser); **Forget saved
-defaults** discards them. Picking a technique in the toolbar quick-picker
+defaults** discards them. Picking a technique in the render options' Technique
 loads that technique's defaults the same way.
 
 Two further levels of preference stack on top. **Set as startup default**
@@ -2536,8 +2522,7 @@ bytes come; a phase with nothing to count shimmers. Text and bars are at half
 opacity, on a faint backing, so the render shows through. Past eight lines the
 rest are counted on one (`+ 12 more waiting`). While a cell builds, its line names the build's own stage and how far it has got — `contouring 1,609 of 2,512 · 2 s`, then tying gaps, smoothing, decimating (a cell already built at those settings comes back from the server's cache with no build at all). Meanwhile the cell's annotations are drawn as small dots in its color, so you can see where it is and its rough shape; the surface replaces them when it arrives. A cell the server already has built appears directly, without dots. A single cell, a link from
 Viking and a restored session use the same queue, and so does everything else
-that sends the server work for the 3D view: Apply and the toolbar's technique
-(the cells waiting listed), a setting changed on one cell, Undo, an update from
+that sends the server work for the 3D view: Apply (the cells waiting listed), a setting changed on one cell, Undo, an update from
 Viking, and a cell's error map being measured (`c943 · error map`). A rebuild
 the tab already holds says nothing. The title turns red if any task failed, and
 the queue goes away a few seconds after the last task ends. **Stop** shows
@@ -3227,8 +3212,12 @@ rebuild anything on its own — a mesh build is seconds of server time, so it
 happens when you ask for it:
 
 - **loading a neuron** gives it whatever the panel currently says;
-- **Apply to enabled** rebuilds just the enabled cells;
-- **Apply to all** rebuilds every loaded neuron;
+- **Apply changes to… this cell** rebuilds the cell open in the panel;
+- **… selected cells** rebuilds the cells whose sel box is ticked (called the
+  enabled cells before 2.192.0, when the buttons were *Apply to enabled* and
+  *Apply to all*);
+- **… visible cells** rebuilds the cells shown in the render (their eye open);
+- **… all cells** rebuilds every loaded neuron;
 - **Rebuild all renders** re-fetches everything under each neuron's *own*
   settings, discarding the browser's mesh cache.
 
@@ -3240,8 +3229,8 @@ depth; an open row spells out the volume and the technique under the cell's
 number. Selecting a neuron loads its settings back into the panel, so the panel
 always describes the cell you are looking at.
 
-Apply to enabled counts the cells it would act on (**Apply to 3** when three
-are ticked), and when every one of them already uses the panel's settings the
+Each Apply button counts the cells it would act on (**selected cells (3)** when
+three are ticked), and when every one of them already uses the panel's settings the
 status line answers "Those cells already use these settings" and nothing is
 rebuilt. The note above the buttons says whether the panel matches the ticked
 cells ("matches c943", "2 of 3 differ"; hidden until 2.56.0). Exports use each
@@ -3381,8 +3370,8 @@ nearest annotation within 24 px. Close up on a soma, where that middle is more t
 quarter of the picture away from the point you pointed at, it is that point instead.
 Setting it moves nothing.
 
-While it is on, an amber ring marks the point (drawn over the render, never in a
-snapshot or a video, and seen through whatever is in front of it), the label
+While it is on, an amber ring marks the point (drawn over the render, and seen through
+whatever is in front of it), the label
 **Rotating about a point** sits under the view cube, and the Pivot box is ticked.
 Every turn then keeps the point at the same pixel and the same distance (the browser
 check measures 0.00 px of movement over a plain, shift, ctrl and alt drag, the arrow
@@ -3994,12 +3983,12 @@ The page exposes `window.sbfsem` in the browser console:
 sbfsem.sceneInfo()                        // what is visible, the bounds, the camera
 sbfsem.state.neurons                      // the loaded neurons and their colors
 sbfsem.renderer.resetView()               // reframe
-sbfsem.renderer.snapshot('figure.png')    // save the current view
+sbfsem.renderer.snapshotURL()             // the current view as a PNG data URL
 await sbfsem.api.stratification('i', 943) // any API call, as JSON
 ```
 
 Useful for scripted figure passes: set a camera angle, hide everything but one
-neuron, snapshot, repeat.
+neuron, take the picture (`snapshotURL`, or a screen capture), repeat.
 
 ## GraphApp (2.28.0 to 2.154.0)
 
@@ -4143,7 +4132,7 @@ against each other where they overlap. Up to four per pane.
   in the 3D render. Hiding a layer keeps it: the point is on the cell, which the other
   layers still draw.
 - **⋯** is the pane's tool menu: **Reset view** (with Sync cameras every pane
-  follows), **Save picture** (a PNG of the pane), **Maximize** / **Restore** (the
+  follows), **Maximize** / **Restore** (the
   other panes keep their layers and wait, with their rendering paused) and a
   **Z µm** range — two boxes, either may be blank — that cuts every layer and
   its annotations to the section of the cell between those two Z levels,
@@ -4286,7 +4275,7 @@ The window's **More ▾** ends with six bridges, each with a hover explanation:
 |---|---|
 | **Use 3D render settings** | The layer takes what the 3D render panel shows now. The panel is not touched. |
 | **Use this cell's settings** | The layer takes the render the cell was last built with in the 3D render tab. |
-| **Send to 3D render** | Puts the layer's geometry options into the 3D render panel's controls (Clip IPL stays). Nothing is applied: press *Apply to enabled* there. |
+| **Send to 3D render** | Puts the layer's geometry options into the 3D render panel's controls (Clip IPL stays). Nothing is applied: press *Apply changes to… selected cells* there. |
 | **Copy tuning to other layers** | Copies this layer's tuning — every knob but the technique, the MeshLab mode and Clip IPL — to each other technique layer (in this pane and the others), only the knobs *both* layers' techniques use (a knob either one hides or grays out is left as it is, so a Wrap layer's Cube size survives a copy from a Voxel remesh layer). The layers go out of date; nothing rebuilds. |
 | **Reset to technique defaults** | Puts the layer's knobs back to your saved defaults for its technique, or the recommended values; the technique stays. |
 | **Save as my technique defaults** | Keeps the layer's tuning as your defaults for its technique, in this browser — the same store the 3D render's picker and Defaults buttons read. |

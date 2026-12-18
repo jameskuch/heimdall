@@ -4146,14 +4146,6 @@ export class Renderer3D {
     this.controls.update();
   }
 
-  /** Save the picture on screen as a PNG; `caption` lines go in a strip under it (`snapshotURL`). */
-  snapshot(filename = 'sbfsem.png', { caption = [] } = {}) {
-    const link = document.createElement('a');
-    link.download = filename;
-    link.href = this.snapshotURL({ caption });
-    link.click();
-  }
-
   /**
    * The picture on screen as a data URL, drawn first so it is this frame.  With
    * `maxWidth`, a wider canvas is scaled down to it (a report wants a pane's look,

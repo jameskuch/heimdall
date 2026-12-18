@@ -89,7 +89,7 @@ def shown(c: Chrome, key: str) -> bool:
 
 def open_more(c: Chrome) -> None:
     """Show the render options at Expert, where the two bridges are (the More menu before 2.56.0)."""
-    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('toggle-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
+    js(c, "(document.getElementById('panel-render').hidden && document.getElementById('bar-render').click(), document.querySelector('[data-level-pick]:last-child').click())")
     c.settle(1)
 
 

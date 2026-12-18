@@ -165,7 +165,7 @@ export const BRIDGES = [
     + 'the 3D render tab (Clip IPL left out).'],
   ['send', 'Send to 3D render',
     'Put this layer\'s settings into the 3D render panel. Nothing is applied or rebuilt there: '
-    + 'press Apply to enabled in that panel to use them.'],
+    + 'press Apply changes to… in that panel to use them.'],
   ['copy', 'Copy tuning to other layers',
     'Copy this layer\'s tuning (every knob except the technique, the MeshLab mode and Clip IPL) '
     + 'to each other technique layer, in this pane and the others, only the knobs both layers\' '

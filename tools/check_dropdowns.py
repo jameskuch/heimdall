@@ -521,7 +521,7 @@ def prepare(c: Chrome, sid: str) -> bool:
     else:
         show_view(c, 'render')
     if where['panel']:
-        toggle = 'toggle-render' if where['panel'] == 'panel-render' else 'toggle-display'
+        toggle = 'bar-render' if where['panel'] == 'panel-render' else 'bar-display'
         c.ev(f"document.getElementById('{where['panel']}').hidden "
              f"&& document.getElementById('{toggle}').click()")
         if where['panel'] == 'panel-render':
@@ -687,9 +687,10 @@ def s_load(c: Chrome, r: Report, ctx):
     r.check('it is ticked and visible', bool(box) and box['checked'] and not box['hidden'], box)
     r.check('it explains itself with data-help, not title', bool(box) and len(box['help']) > 80 and not box['title'])
     r.check('nothing is open and no stray list exists', c.pop() is None)
-    # 31 when this was written; a later control adds to it and is covered by the loop below.
-    r.check(f'{ctx["static_n"]} static selects with an id are on the page (31 when this was written)',
-            ctx['static_n'] >= 31, ctx['static_n'])
+    # 31 when this was written, 35 by 2.190.0, 29 since 2.192.0 took out the toolbar's technique list
+    # and the Video dialog's five; a later control adds to it and is covered by the loop below.
+    r.check(f'{ctx["static_n"]} static selects with an id are on the page (29 since 2.192.0)',
+            ctx['static_n'] >= 29, ctx['static_n'])
 
 
 def option_of_row(c: Chrome, sid: str, row: int) -> int:
@@ -1028,45 +1029,60 @@ def s_headings(c: Chrome, r: Report, ctx):
             (c.ev("document.getElementById('dd-test').getAttribute('aria-expanded')") is None))
 
 
+#: A modal dialog with a select, for the dialog section: the app's own (Video…'s) went in 2.192.0.
+DIALOG = """(() => { document.getElementById('dd-dialog')?.remove();
+  const d = document.createElement('dialog'); d.id = 'dd-dialog'; d.className = 'dlg';
+  const f = document.createElement('form'); f.method = 'dialog'; f.className = 'dlg-body';
+  const l = document.createElement('label'); l.className = 'field'; l.textContent = 'Motion ';
+  const s = document.createElement('select'); s.id = 'dd-dialog-select';
+  s.append(new Option('Auto-rotate, then stop', 'auto'), new Option('Free', 'free'), new Option('Neither', 'none'));
+  l.append(s); f.append(l); d.append(f); document.body.append(d); d.showModal(); })()"""
+
+
 def s_dialog(c: Chrome, r: Report, ctx):
-    r.start('inside a modal <dialog> (#video-dialog)')
-    prepare(c, 'video-mode')
-    sel = '#video-mode'
+    r.start('inside a modal <dialog> (one of its own)')
+    prepare(c, 'volume')
+    c.ev(DIALOG)
+    c.settle()
+    sel = '#dd-dialog-select'
     x, y, *_ = c.center(sel)
     c.click(x, y)
     pop = c.pop()
     r.check('a list opens inside the dialog, not behind it on the body',
-            bool(pop) and pop['host'] == 'DIALOG#video-dialog', pop and pop['host'])
+            bool(pop) and pop['host'] == 'DIALOG#dd-dialog', pop and pop['host'])
     reach = c.ev("(() => { const e = document.querySelector('.sel-opt'); const r = e.getBoundingClientRect();"
                  " return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === e; })()")
     r.check('its rows are reachable by a real pointer (the dialog does not make them inert)', bool(reach))
     c.key('Escape')
-    r.check('first Escape closes only the list', c.pop() is None and c.ev("document.getElementById('video-dialog').open"))
+    r.check('first Escape closes only the list', c.pop() is None and c.ev("document.getElementById('dd-dialog').open"))
     c.key('Escape')
     r.check('second Escape closes the dialog',
-            not c.ev("document.getElementById('video-dialog').open"))
-    prepare(c, 'video-mode')
+            not c.ev("document.getElementById('dd-dialog').open"))
+    c.ev("document.getElementById('dd-dialog').showModal()")
+    c.settle()
     c.log()
     pop = open_by_click(c, sel)
     x, y = c.row_xy(1 if pop['selected'] != 1 else 0)
     c.click(x, y)
     kinds = [e['type'] for e in c.log() if e['type'] in ('input', 'change')]
     r.check('a click on a row inside the dialog picks it', kinds == ['input', 'change'], kinds)
-    c.ev("document.getElementById('video-dialog').close()")
+    c.ev("document.getElementById('dd-dialog').remove()")
 
 
 def s_placement(c: Chrome, r: Report, ctx):
     r.start('placement: flips up from the bottom toolbar, long lists scroll, 2,000 rows are quick')
-    prepare(c, 'quick-technique')
-    pop = open_by_click(c, '#quick-technique')
-    sel = c.ev("(() => { const r = document.querySelector('#quick-technique').getBoundingClientRect();"
+    # The 3D render's toolbar has no select since 2.192.0: Render compare's bottom toolbar has.
+    prepare(c, 'compare-panes')
+    pop = open_by_click(c, '#compare-panes')
+    sel = c.ev("(() => { const r = document.querySelector('#compare-panes').getBoundingClientRect();"
                " return { top: r.top, bottom: r.bottom, left: r.left }; })()")
     r.check('the bottom toolbar select opens its list upward', bool(pop) and pop['bottom'] <= sel['top'], [pop and pop['bottom'], sel])
     r.check('inside the viewport with a margin', bool(pop) and pop['top'] >= 8 and pop['left'] >= 8
             and pop['right'] <= ctx['width'] - 8, pop and [pop['top'], pop['left'], pop['right']])
     r.check('wide enough to show its widest label, as wide as the select at least',
-            bool(pop) and pop['width'] >= c.ev("document.querySelector('#quick-technique').getBoundingClientRect().width") - 1)
+            bool(pop) and pop['width'] >= c.ev("document.querySelector('#compare-panes').getBoundingClientRect().width") - 1)
     close_list(c)
+    show_view(c, 'render')
     prepare(c, 'post-order')
     pop = open_by_click(c, '#post-order')
     sel = c.ev("document.querySelector('#post-order').getBoundingClientRect().bottom")
@@ -1191,11 +1207,11 @@ def s_dismiss(c: Chrome, r: Report, ctx):
     # A button: one click is enough and it works.
     prepare(c, 'rp-technique')
     open_by_click(c, '#rp-technique')
-    c.ev("window.__btn = 0; document.getElementById('toggle-display').addEventListener('click', () => window.__btn++)")
-    x, y, *_ = c.center('#toggle-display')
+    c.ev("window.__btn = 0; document.getElementById('bar-display').addEventListener('click', () => window.__btn++)")
+    x, y, *_ = c.center('#bar-display')
     c.click(x, y)
     r.check('a button works in one click and the list closes', c.pop() is None and c.ev('window.__btn') == 1)
-    c.ev("document.getElementById('toggle-display').click()")
+    c.ev("document.getElementById('bar-display').click()")
     # Another select: its own list opens in the same click.
     prepare(c, 'rp-technique')
     open_by_click(c, '#rp-technique')
@@ -1764,12 +1780,12 @@ def s_visual(c: Chrome, r: Report, ctx):
         time.sleep(0.5)
         prepare(c, 'rp-technique')
         region = c.ev("""(() => { const r = document.getElementById('rp-technique').closest('.field').getBoundingClientRect();
-          const q = document.querySelector('#quick-technique').getBoundingClientRect();
+          const q = document.querySelector('#rp-technique').getBoundingClientRect();
           const v = document.querySelector('#volume').getBoundingClientRect();
           return [r, q, v].map((b) => ({ x: b.left, y: b.top, width: b.width, height: b.height })); })()""")
         shots[mode] = [c.shot(rg) for rg in region]
     differ = []
-    for name, a, b in zip(('technique', 'toolbar', 'Volume'), shots['page'], shots['native'], strict=True):
+    for name, a, b in zip(('technique field', 'technique select', 'Volume'), shots['page'], shots['native'], strict=True):
         if a == b:
             continue
         one, two = Image.open(io.BytesIO(a)).convert('RGB'), Image.open(io.BytesIO(b)).convert('RGB')
@@ -1850,11 +1866,11 @@ def matrix(c: Chrome, ctx, folder: str):
             open_by_click(c, '#rp-technique')
             snap('technique')
             close_list(c)
-            prepare(c, 'quick-technique')
-            open_by_click(c, '#quick-technique')
+            show_view(c, 'compare')
+            prepare(c, 'compare-panes')
+            open_by_click(c, '#compare-panes')
             snap('toolbar')
             close_list(c)
-            show_view(c, 'compare')
             open_pane_editor(c)
             open_by_click(c, '#compare-grid .compare-head select')
             snap('compare')
@@ -1868,11 +1884,12 @@ def matrix(c: Chrome, ctx, folder: str):
                     open_by_click(c, '.cell-panel select[data-ddi="x"]')
                     snap('cellpanel')
                     close_list(c)
-            prepare(c, 'video-quality')
-            open_by_click(c, '#video-quality')
-            snap('video')
+            c.ev(DIALOG)
+            c.settle()
+            open_by_click(c, '#dd-dialog-select')
+            snap('dialog')
             close_list(c)
-            c.ev("document.getElementById('video-dialog').close()")
+            c.ev("document.getElementById('dd-dialog').remove()")
     print(f'   {len(done)} screenshots')
 
 

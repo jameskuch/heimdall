@@ -56,7 +56,7 @@
   <aside id="sidebar" class="sidebar" aria-label="Neurons">
     <!-- The volume, loading and the cell list scroll together. -->
     <div id="sidebar-top" class="sidebar-top">
-    <section class="panel volume-panel">
+    <section id="volume-panel" class="panel volume-panel">
       <label class="field" for="volume">Volume
         <select id="volume"></select>
       </label>
@@ -227,10 +227,10 @@
          half's name opens its panel over the cell list, one at a time, folded again by a press
          off it; its ⧉ opens a window of its own; ⇥ docks both in a column beside the list. -->
     <div id="side-bar" class="side-bar" role="toolbar" aria-label="Display and render settings">
-      <span class="side-half"><button id="bar-display" class="side-open" type="button" aria-expanded="false"
+      <span class="side-half" data-panel="display"><button id="bar-display" class="side-open" type="button" aria-expanded="false"
               aria-controls="panel-display"><span class="caret">&#9656;</span> Display &amp; context</button><button
               id="bar-pop-display" class="side-pop" type="button">&#10697;</button></span>
-      <span class="side-half"><button id="bar-render" class="side-open" type="button" aria-expanded="false"
+      <span class="side-half" data-panel="render"><button id="bar-render" class="side-open" type="button" aria-expanded="false"
               aria-controls="panel-render"><span class="caret">&#9656;</span> Render settings</button><button
               id="bar-pop-render" class="side-pop" type="button">&#10697;</button></span>
       <button id="side-dock" class="side-dock" type="button" aria-pressed="false">&#8677;</button>
@@ -242,6 +242,11 @@
        docked in a column of their own beside it, Display & context above, the render options
        below, a divider between them that drags.  Their windows take them out and give them back. -->
   <div id="side-panels" class="side-panels" hidden>
+    <!-- Over the cell list, the open panel's own bar: ▾ folds it, as a press off it does (2.192.0). -->
+    <div id="sp-head" class="sp-head" hidden>
+      <button id="sp-collapse" class="sp-collapse" type="button"><span class="caret" aria-hidden="true">&#9660;</span>
+        <span id="sp-head-label">Display &amp; context</span><span class="caret" aria-hidden="true">&#9660;</span></button>
+    </div>
     <div id="sp-display" class="sp-slot" hidden>
       <!-- The MATLAB Plot tab's job: how the scene is DRAWN, plus the
            volume context RenderApp could show. Nothing here refetches a
@@ -400,7 +405,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             <button id="rp-pop" class="icon-btn" type="button"
                     title="Open the render options in a window of their own" aria-label="Open in a window of its own">&#10697;</button>
             <button id="rp-close" class="icon-btn" type="button"
-                    title="Hide the render options (Render options in the toolbar brings them back)" aria-label="Hide the render options">&#10005;</button>
+                    title="Hide the render options (Render settings on the left column's bar brings them back)" aria-label="Hide the render options">&#10005;</button>
           </span>
         </header>
         <div id="rp-levels" class="rp-levels" role="radiogroup" aria-label="How many options to show">
@@ -445,8 +450,9 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             <span id="render-scope" class="scope-inline"></span>
           </div>
           <div class="rp-row">
-            <button id="apply-selected" class="primary" type="button">Apply to enabled</button>
-            <button id="apply-all" type="button">Apply to all</button>
+            <button id="rp-remember" type="button">Remember</button>
+            <button id="rp-reset" type="button">Reset to default</button>
+            <button id="rp-accurate" type="button" hidden>Most accurate</button>
             <span class="menu">
               <button id="defaults-menu-btn" type="button" aria-haspopup="true" aria-expanded="false"
                       aria-controls="defaults-menu">More &#9662;</button>
@@ -459,7 +465,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
                         data-help="Reset every loaded cell to THIS technique's default parameters — your saved defaults for it if you have any, the recommended values otherwise. The technique itself is kept; only its knobs reset. Per-cell display choices (color, opacity, depth coloring, wireframe, skeleton, synapses) are left alone.">Defaults to all</button>
                 <hr>
                 <button id="save-tech-defaults"
-                        data-help="Remember the current parameters as YOUR defaults for this technique, in this browser. From then on, picking the technique in the toolbar or pressing a Defaults button applies these values instead of the recommended ones. Each technique remembers its own set.">Save technique defaults</button>
+                        data-help="Remember the current parameters as YOUR defaults for this technique, in this browser. From then on, picking the technique under Technique or pressing a Defaults button applies these values instead of the recommended ones. Each technique remembers its own set.">Save technique defaults</button>
                 <button id="forget-tech-defaults"
                         data-help="Discard your saved defaults for this technique and put its controls back to the recommended values.">Forget saved defaults</button>
                 <hr>
@@ -478,15 +484,37 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
               </div>
             </span>
           </div>
-          <div class="rp-row">
-            <button id="rp-remember" type="button">Remember</button>
-            <button id="rp-reset" type="button">Reset to default</button>
-            <button id="rp-accurate" type="button" hidden>Most accurate</button>
-          </div>
+          <!-- Apply: which cells take these settings and build (2.192.0, the user's four, in
+               their order; app.js updateScopeNote names the counts and greys out an empty one). -->
+          <fieldset id="rp-apply" class="rp-apply">
+            <legend>Apply changes to&hellip;</legend>
+            <button id="apply-this" type="button"
+                    data-help="Build the cell open in the panel (its row is marked in the cell list) under these settings.">this cell</button>
+            <button id="apply-all" type="button"
+                    data-help="Build every loaded cell under these settings.">all cells</button>
+            <button id="apply-selected" class="primary" type="button"
+                    data-help="Build the cells whose sel box is ticked in the cell list under these settings.">selected cells</button>
+            <button id="apply-visible" type="button"
+                    data-help="Build the cells shown in the 3D render (their eye is open in the cell list) under these settings.">visible cells</button>
+          </fieldset>
         </footer>
       </section>
     </div>
   </div>
+  <!-- The outline of the panel open over the cell list and its half of the bar, one shape in
+       each panel's two colors (sidepanels.js `drawOutline`, app.css --sp-*-a/b; 2.192.0). -->
+  <svg id="sp-outline" class="sp-outline" aria-hidden="true" hidden>
+    <defs>
+      <linearGradient id="sp-grad-display" gradientUnits="userSpaceOnUse">
+        <stop offset="0" class="sp-stop-display-a"/><stop offset="1" class="sp-stop-display-b"/>
+      </linearGradient>
+      <linearGradient id="sp-grad-render" gradientUnits="userSpaceOnUse">
+        <stop offset="0" class="sp-stop-render-a"/><stop offset="1" class="sp-stop-render-b"/>
+      </linearGradient>
+    </defs>
+    <path id="sp-path-display" class="sp-path" stroke="url(#sp-grad-display)"/>
+    <path id="sp-path-render" class="sp-path" stroke="url(#sp-grad-render)"/>
+  </svg>
 
   <section class="content">
     <nav class="tabs" role="tablist">
@@ -526,18 +554,6 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <div id="colorbar" class="colorbar" hidden>
             <div class="cbar-gradient"></div>
             <div class="cbar-labels"><span>INL</span><span>IPL depth</span><span>GCL</span></div>
-          </div>
-          <div id="rec-indicator" class="rec-indicator" hidden>
-            <span class="rec-dot"></span><span id="rec-text">recording</span>
-            <button id="rec-stop" type="button">Stop</button>
-          </div>
-          <!-- The download is offered on a real click as well as attempted
-               automatically: a save fired minutes after the button press is
-               not a user gesture, and Safari refuses those outright. -->
-          <div id="video-ready" class="rec-indicator ready" hidden>
-            <span id="video-ready-text">Video ready</span>
-            <button id="video-save" type="button" class="primary">Save</button>
-            <button id="video-dismiss" type="button">Dismiss</button>
           </div>
           <!-- The Position shift layer, while a cell draws one: the exaggeration,
                the slice and how many arrows, with a stepper in slice mode. Bottom
@@ -624,34 +640,9 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
         <div class="view-footer">
 
         <div id="render-tools" class="viewport-tools">
-          <!-- Display & context, and since 2.110.0 its ⧉: a window of its own (popout.js). -->
-          <span class="quick-display" data-fold="98">
-            <button id="toggle-display" class="panel-toggle" type="button" aria-expanded="false"
-                    title="Materials, colormaps, scale bar, boundaries, vessels, exact viewpoint and axis limits"><span
-                    class="caret">&#9656;</span> Display &amp; context</button><button
-                    id="pop-display" class="panel-toggle pop-toggle" type="button"
-                    title="Open Display &amp; context in a window of its own"
-                    aria-label="Open Display &amp; context in a window of its own">&#10697;</button>
-          </span>
-          <!-- Render options opens like Display & context, its ▸ the same; ⧉ beside
-               it opens them in a window of their own (renderdock.js).  The render
-               technique is the one setting reached for constantly, so it sits in
-               the toolbar beside them.  Picking one here applies it to the enabled
-               cells at once; the render options' own picker sets the panel for Apply. -->
-          <span class="quick-render" data-fold="99">
-            <button id="toggle-render" class="panel-toggle" type="button"
-                    aria-expanded="false" aria-controls="panel-render"
-                    title="Show the render options beside the cell list"><span
-                    class="caret">&#9656;</span> Render options</button><button
-                    id="pop-render" class="panel-toggle pop-toggle" type="button"
-                    title="Open the render options in a window of their own"
-                    aria-label="Open the render options in a window of their own">&#10697;</button>
-            <select id="quick-technique"
-                    title="Render technique — applied to the enabled cells as soon as you pick one"></select>
-          </span>
-
-          <span class="tool-divider" data-fold="97" aria-hidden="true"></span>
-
+          <!-- Display & context, Render options and the technique picker sat here until 2.192.0:
+               the left column's bar opens the panels (sidepanels.js), the render options' own
+               picker sets the technique. -->
           <label class="check" data-fold="4"><input type="checkbox" id="show-axes" checked> Axes</label>
           <label class="check" data-fold="5" data-help="A cube in the top-right corner of the view that turns with it, as in Fusion 360. Double-click a face to look straight down an axis (the faces are the XY1 to YZ2 viewpoints), an edge for the 45° view between two faces, a corner for the view between three. Drag the cube to orbit; the house is Reset view. Looking straight at a face, the triangles turn to the face beside it and the curved arrows turn the view a quarter. Under Flip Z the labels follow the volume's Z. Render compare has the same cube in the grid's top-right corner, turning every pane (with Sync cameras off, each about its own center); this box shows or hides both."><input type="checkbox" id="show-viewcube" checked> View cube</label>
           <label class="check" data-fold="7" data-help="Turn the view about a point you choose instead of the middle of the picture, so what you are looking at stays where it is on the screen however you turn: zoomed in on a process near the edge of a large view, a turn about the middle swings it out of the picture. Tick the box and click the point, or point at it and press P, or right-click it → Rotate about this point. On a cell, the pivot goes to the middle of the annotation there, so a process turns about its own axis (close up on a soma, the point you clicked). Every turn keeps it in place: a drag with or without Shift, Ctrl or Cmd/Alt, the arrow keys, q and e, the view cube and the viewpoint buttons. While it is on, a ring marks the point and the label under the view cube says so. P, Esc, this box or a click on the label turns it off; so do Reset view, a jump to an annotation and Flatten IPL, and it turns itself off when the point leaves the picture, when you zoom out to more than 4× the scale you set it at, or when its cell is hidden. Zooming in keeps it. It is not saved with the session. In Render compare, P or the right click over a pane sets it there (with Sync cameras, for every pane)."><input type="checkbox" id="pivot-toggle"> Pivot</label>
@@ -670,8 +661,6 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
                     data-viewpoint="yz2" title="The same side from behind, from −X: Y to the left, Z up. Keeps what is in view and its zoom">YZ2</button><button
                     data-viewpoint="3d" title="The oblique 3-D direction (Reset view's). Keeps what is in view and its zoom">3D</button>
           </span>
-          <button id="snapshot" data-fold="6">Snapshot</button>
-          <button id="video-btn" data-fold="2" title="Record the view to a video file">Video…</button>
         </div>
         </div>
       </div>
@@ -1152,60 +1141,6 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
     <div class="dlg-actions">
       <button type="button" data-dialog-cancel>Cancel</button>
       <button id="strata-pdf-create" type="button" class="primary">Create PDF</button>
-    </div>
-  </form>
-</dialog>
-
-<dialog id="video-dialog" class="dlg">
-  <form method="dialog" class="dlg-body">
-    <h2>Record a video</h2>
-    <p class="dlg-note">The canvas is captured as it is drawn, so the file shows
-      exactly what is on screen at the size the viewport is now.</p>
-
-    <label class="field">Motion
-      <select id="video-mode">
-        <option value="auto">Auto-rotate, then stop</option>
-        <option value="free">Free — I'll rotate it myself</option>
-      </select>
-    </label>
-
-    <div id="video-auto-fields">
-      <label class="field">Spin about
-        <select id="video-axis">
-          <option value="y">the screen-vertical axis (turntable)</option>
-          <option value="x">the screen-horizontal axis (tumble)</option>
-          <option value="roll">the view axis (roll)</option>
-        </select>
-      </label>
-      <label class="field">Duration (s)
-        <input id="video-seconds" type="number" min="1" max="120" step="1" value="10">
-      </label>
-      <label class="field" title="Full revolutions over the duration">Turns
-        <input id="video-turns" type="number" min="0.25" max="10" step="0.25" value="1">
-      </label>
-    </div>
-
-    <label class="field">Quality
-      <select id="video-quality">
-        <option value="low">low (2.5 Mbps)</option>
-        <option value="medium">medium (8 Mbps)</option>
-        <option value="high" selected>high (16 Mbps)</option>
-        <option value="max">max (40 Mbps)</option>
-      </select>
-    </label>
-    <label class="field">Format <select id="video-format"></select></label>
-    <label class="field">Frame rate
-      <select id="video-fps">
-        <option value="24">24 fps</option>
-        <option value="30" selected>30 fps</option>
-        <option value="60">60 fps</option>
-      </select>
-    </label>
-
-    <p class="dlg-error" id="video-error" hidden></p>
-    <div class="dlg-actions">
-      <button type="button" data-dialog-cancel>Cancel</button>
-      <button id="video-start" type="button" class="primary">Start recording</button>
     </div>
   </form>
 </dialog>

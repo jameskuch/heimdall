@@ -37,8 +37,9 @@ import {
   forget as forgetRender, techniqueGroups, mostAccurateRender, mostAccurateButton,
   SPEED_TIERS, speedTierRender, speedTierEntries, speedTierPixel,
   setSpeedTable, speedKindOf, speedKindLabel, commonSpeedKind, speedTierMatch, speedTierForCell,
+  APPLY_BUTTONS, applyButton,
 } from './renderpanel.js';
-import { RenderDock, markToggle, markWindowButton } from './renderdock.js';
+import { RenderDock } from './renderdock.js';
 import { SidePanels } from './sidepanels.js';
 import {
   TECH_KNOBS, loadTechDefaults, storeTechDefaults, techKey, techniqueDefaults,
@@ -80,7 +81,6 @@ import {
 import { bindMaterialsPanel } from './materialpanel.js';
 import { bindGradientsPanel } from './gradientpanel.js';
 import { setGradientLibrary } from './colormaps.js';
-import { ViewRecorder, supportedFormats } from './video.js';
 import { NetworkView, SYNAPSE_COLORS } from './network.js';
 import { ConnectivityView, querySummary } from './connectivity.js';
 import {
@@ -325,7 +325,6 @@ let cellsPanel = null;   // the cell list's modes: docked or over the view (cell
 let compare;
 let display;
 let viewCube;   // the view cube in the viewport's corner (viewcube.js)
-let recorder;
 // The surfaces this tab has, by meshCacheKey (the cell, its copy and stamp, the
 // render options), least recently used first out (MeshCache).  A cell that is
 // unloaded keeps its surfaces here for Undo; they go when the cell is loaded as
@@ -1047,7 +1046,6 @@ async function boot() {
     // Only a Reviewer on the volume in Viking or a site admin places it (2.92.0).
     mayPlace: (source) => mayPlaceVolume(source),
   });
-  recorder = new ViewRecorder(renderer, onRecorderState);
   viewCube = new ViewCube($('viewport'), renderer, {
     onHome: resetViewNow,
     onTurned: () => display.readCamera(),
@@ -1871,7 +1869,6 @@ function bindEvents() {
   // Editing any render control (all 26 of them, through the form's one delegated
   // listener) re-states what Apply would affect, but never rebuilds on its own.
   fillTechniques();
-  $('quick-technique').addEventListener('change', () => applyQuickTechnique());
 
   $('rp-technique').addEventListener('change', () => applyPanelTechnique());
   $('rp-outlines').addEventListener('click', (event) => {
@@ -1885,10 +1882,11 @@ function bindEvents() {
   // Each kind of cell's speeds as a site admin set them (2.97.0): asked once, not waited for.
   loadSpeedTable();
   // The button's own window asks before a heavy build: the panel may be in a window of its own.
-  $('apply-selected').addEventListener('click',
-    (event) => applyRenderTo(selectedRecords(), { askIn: event.currentTarget }));
-  $('apply-all').addEventListener('click',
-    (event) => applyRenderTo([...state.neurons.values()], { askIn: event.currentTarget }));
+  // Apply changes to… this cell, all cells, selected cells, visible cells (2.192.0).
+  for (const [kind, button] of Object.entries(APPLY_BUTTONS)) {
+    $(button).addEventListener('click',
+      (event) => applyRenderTo(applyGroups()[kind], { askIn: event.currentTarget }));
+  }
   $('defaults-selected').addEventListener('click',
     () => applyDefaultsTo(selectedRecords()));
   $('defaults-all').addEventListener('click',
@@ -2041,21 +2039,11 @@ function bindEvents() {
     renderer.setOrthographic(e.target.checked);
     persist();
   });
-  // Display & context opens from the toolbar as from the left column's bar, and so do the
-  // render options (their toggle is renderdock.js's): over the cell list, one at a time
-  // (sidepanels.js).
-  $('toggle-display').addEventListener('click', () => togglePanel('toggle-display', 'panel-display'));
-  $('pop-display').addEventListener('click', () => popDisplay());
-
   for (const button of document.querySelectorAll('[data-viewpoint]')) {
     button.addEventListener('click', () => lookAt(button.dataset.viewpoint));
   }
 
   $('reset-view').addEventListener('click', resetViewNow);
-  // A flattened view's picture says what its Z is and the thickness it was scaled by.
-  $('snapshot').addEventListener('click', () => renderer.snapshot(`sbfsem-${Date.now()}.png`,
-    { caption: flatLines() }));
-  bindVideo();
 
   $('undo-btn').addEventListener('click', () => undoHistory());
   $('redo-btn').addEventListener('click', () => redoHistory());
@@ -2138,14 +2126,14 @@ function bindEvents() {
  * Enter in a dialog presses its primary button.  The dialogs are
  * `<form method="dialog">`, and the only submit button in each used to be
  * Cancel (the primary action is a plain button so it can check its input
- * first), so Enter in the Save name, New folder or Video number fields submitted
+ * first), so Enter in the Save name, New folder or number fields submitted
  * the form through its default button and closed the dialog as Cancel.  Cancel
  * is a plain button now, and Enter is handled here: a text box that has a
  * button of its own beside it (`data-enter`: New folder -> Create) presses that.
  */
 function bindDialogForms() {
   const primaries = {
-    'save-dialog': 'save-confirm', 'open-dialog': 'open-confirm', 'video-dialog': 'video-start',
+    'save-dialog': 'save-confirm', 'open-dialog': 'open-confirm',
     'strata-pdf-dialog': 'strata-pdf-create',
   };
   for (const [dialogId, primaryId] of Object.entries(primaries)) {
@@ -2632,6 +2620,8 @@ function onStateChange(event) {
   if (event === 'neurons' || event === 'selection' || event === 'style') {
     drawCellRail();
     drawCellPick();
+    // Apply changes to…: the counts follow a tick, an eye, the open cell, a load.
+    updateApplyButtons();
   }
   const focusMoved = state.selected !== focusSeen;
   focusSeen = state.selected;
@@ -3109,15 +3099,13 @@ function buildRenderPanel() {
   renderDock = new RenderDock({
     panel: $('panel-render'),
     home: $('sp-render'),
-    toggle: $('toggle-render'),
-    windowButton: $('pop-render'),
     popButton: $('rp-pop'),
     closeButton: $('rp-close'),
     // One panel over the cell list at a time: the render options put Display & context away
     // (docked beside the list, both show).
     // A window closed by the person: put away over the list, back in the column when docked.
     reopen: () => !!sidePanels?.docked,
-    onShow: () => { if (!sidePanels?.docked) setPanelOpen('toggle-display', 'panel-display', false); },
+    onShow: () => { if (!sidePanels?.docked) setDisplayOpen(false); },
     onChange: () => {
       if (renderForm) updatePanelHeader();
       sidePanels?.sync();
@@ -3127,8 +3115,8 @@ function buildRenderPanel() {
         // Nobody clicked: the window the options were left in is not opened by script
         // unless the site may open pop-ups.  They are beside the list meanwhile, and
         // the start-up says so once it is done (boot), or its own lines would take it.
-        dockNote = 'The browser would not reopen the render options\' window by itself: ⧉ in the '
-          + 'toolbar opens it, and allowing pop-ups for this site brings it back on its own';
+        dockNote = 'The browser would not reopen the render options\' window by itself: ⧉ on the '
+          + 'left column\'s bar opens it, and allowing pop-ups for this site brings it back on its own';
         return;
       }
       statusEl.textContent = 'The browser would not open a window: allow pop-ups for this site, '
@@ -3420,12 +3408,36 @@ function writeControls(options) {
   // Which fields show or grey out, and what a rebuild would cost, follow the
   // options written: Clear startup default and the Defaults buttons left both stale.
   updateMethodControls();
-  // Selecting a cell writes its settings here, so the toolbar picker has to
+  // Selecting a cell writes its settings here, so the render options' picker has to
   // follow or it would name a technique the selected cell is not using.
-  if ($('quick-technique')?.options.length) syncQuickTechnique();
+  if ($('rp-technique')?.options.length) syncQuickTechnique();
 }
 
-/** Explain what the two Apply buttons will do right now. */
+/** The cells each of "Apply changes to…" acts on (2.192.0): this cell, all, selected, visible. */
+function applyGroups() {
+  const focused = state.selected ? state.neurons.get(state.selected) : null;
+  return {
+    this: focused ? [focused] : [],
+    all: [...state.neurons.values()],
+    selected: selectedRecords(),
+    visible: visibleRecords(),
+  };
+}
+
+/** Each Apply button names how many cells it builds and is greyed out with none (renderpanel.js). */
+function updateApplyButtons() {
+  const groups = applyGroups();
+  for (const [kind, button] of Object.entries(APPLY_BUTTONS)) {
+    const el = $(button);
+    if (!el) continue;
+    const plan = applyButton(kind, groups[kind]);
+    el.textContent = plan.text;
+    el.disabled = plan.disabled;
+    el.title = plan.title;
+  }
+}
+
+/** Explain what the Apply buttons will do right now. */
 function updateScopeNote() {
   // The cost chip names the selected cells, so it follows the selection, ticked or not.
   updateMethodControls();
@@ -3434,10 +3446,7 @@ function updateScopeNote() {
   const applySelected = $('apply-selected');
   if (!note || !applySelected) return;
   const chosen = selectedRecords();
-  applySelected.disabled = chosen.length === 0;
-  // Short, because this lives in a horizontal bar where every pixel competes.
-  applySelected.textContent = chosen.length > 1
-    ? `Apply to ${chosen.length}` : 'Apply to enabled';
+  updateApplyButtons();
 
   if (!chosen.length) {
     note.textContent = 'nothing enabled';
@@ -3625,9 +3634,8 @@ async function applyDefaultsTo(records) {
 }
 
 /**
- * Rebuild `records` under the toolbar's render options.  With `fitPixel` (the
- * technique picker and the Defaults buttons, which ask for a technique "at
- * its best"), each cell's outline raster is fitted to it by curvePixelSeed,
+ * Rebuild `records` under the render options.  With `fitPixel` (the Defaults
+ * buttons, which ask for a technique "at its best"), each cell's outline raster is fitted to it by curvePixelSeed,
  * and a notice says so.
  *
  * Depth shading is deliberately left alone: it moved into each cell's own
@@ -3893,9 +3901,9 @@ const flatThicknessOf = new Map();
 const flatKey = (source, way) => `${source}|${way}`;
 
 /**
- * The flattened view's lines, as the Display panel's note and a snapshot's caption
- * carry them: what Z is, and each flattened volume's thickness.  [] when the view
- * is not flattened.
+ * The flattened view's lines, as the Display panel's note carries them (and a
+ * Snapshot's caption did, until 2.192.0): what Z is, and each flattened volume's
+ * thickness.  [] when the view is not flattened.
  */
 function flatLines({ short = false } = {}) {
   if (!iplFlat) return [];
@@ -6137,8 +6145,8 @@ function updateSelectionUi() {
     const b = $(id);
     if (b) b.disabled = total === 0;
   }
-  const applySel = $('apply-selected');
-  if (applySel) applySel.disabled = n === 0;
+  // The Apply buttons' counts follow the list: a tick, an eye, a cell loaded or cleared.
+  updateApplyButtons();
 }
 
 // -- applying changes ------------------------------------------------------
@@ -7851,7 +7859,7 @@ function contextMenuFor({
       const render = normalizeRender(live.render);
       writeControls(render);
       updateScopeNote();
-      // Open as the toolbar's Render options opens it, or bring its window to the front.
+      // Open as the left column's Render settings opens it, or bring its window to the front.
       if (renderDock?.popped) renderDock.popOut();
       else if (renderDock && !renderDock.shown) renderDock.dock();
       statusEl.textContent = loadRenderNote({
@@ -9518,7 +9526,7 @@ function cellPanel(record) {
       edit.title = 'Open this material in the editor (Display & context → Materials)';
       edit.addEventListener('click', () => {
         selectNeuron(record.key);
-        if ($('panel-display').hidden) togglePanel('toggle-display', 'panel-display');
+        if ($('panel-display').hidden) sidePanels?.show('display');
         materialsPanel?.edit(finish.value);
       });
       const toSel = document.createElement('button');
@@ -10715,12 +10723,11 @@ function markTabs() {
 // -- the technique pickers ----------------------------------------------------
 // One list covering the method/pathway pairs anyone actually renders with,
 // shared with every Render compare pane and `sbfsem-measure` (RENDER_PRESETS,
-// from the schema), grouped by family (2.56.0).  Two pickers show it: the
-// toolbar's applies a technique to the ticked cells at once; the render
-// options' own sets the panel to it, for Apply.  Method and Pathway themselves
-// are the panel's, from Advanced up.
-const QUICK_TECHNIQUE_TITLE = 'Render technique — applied to the ticked cells as soon as you pick one';
-const TECHNIQUE_PICKERS = ['quick-technique', 'rp-technique'];
+// from the schema), grouped by family (2.56.0).  The render options' picker shows
+// it and sets the panel to it, for Apply (the toolbar's own picker, which applied a
+// technique to the ticked cells at once, was taken out in 2.192.0 at the user's word).
+// Method and Pathway themselves are the panel's, from Advanced up.
+const TECHNIQUE_PICKERS = ['rp-technique'];
 
 function fillTechniques() {
   for (const id of TECHNIQUE_PICKERS) {
@@ -10773,31 +10780,10 @@ function syncQuickTechnique() {
     label.dataset.helpValue = match ? match.id : '';
     label.dataset.helpTechnique = match ? match.id : '';
   }
-  // The closed picker is capped in width and clips the end of a long name, which is the part
-  // that says which MeshLab mode is on: hover names it in full.
-  const picker = $('quick-technique');
-  const shown = picker.selectedOptions?.[0]?.textContent?.trim();
-  picker.title = shown ? `${shown}. ${QUICK_TECHNIQUE_TITLE}` : QUICK_TECHNIQUE_TITLE;
 }
 
 /** The preset a picker's value names, or null (Custom…). */
 const techniqueFor = (id) => RENDER_PRESETS.find((t) => t.id === id) ?? null;
-
-/** The toolbar's picker: the technique, at its best, on the ticked cells now. */
-async function applyQuickTechnique() {
-  const technique = techniqueFor($('quick-technique').value);
-  if (!technique) return;
-  writeControls(presetOptions(technique));
-  updateScopeNote();
-  const targets = selectedRecords();
-  if (!targets.length) {
-    statusEl.textContent = `${technique.label} set for the next cell you load — tick cells to apply it to them`;
-    statusEl.className = 'status';
-    return;
-  }
-  // Each cell's outline raster is fitted to it (applyRenderTo's fitPixel).
-  await applyRenderTo(targets, { fitPixel: true });
-}
 
 /**
  * The render options' own picker: the panel set to the technique at its best,
@@ -10821,33 +10807,22 @@ function applyPanelTechnique() {
   statusEl.className = 'status';
 }
 
-// -- expandable tool panels -------------------------------------------------
-// Display & context and the render options open over the view, just right of the
-// cell list, one at a time: opening one closes the other (2.61.0, the user's
-// request).  Before 2.56.0 they toggled on their own, side by side; from 2.56.0 to
-// 2.60.0 the render options were docked under the cell list.  The render options'
-// own toggle is renderdock.js's, through the same markToggle.
-function togglePanel(buttonId, panelId) {
-  // In a window of its own, Display & context's button brings the window to the front.  The
-  // panel is found there, shown, so asking setPanelOpen to toggle it asked to close it, and
-  // the window stayed behind (until 2.161.0).
-  if (panelId === 'panel-display' && panelWindows?.front('display')) return;
-  setPanelOpen(buttonId, panelId, $(panelId).hidden);
-}
-
-function setPanelOpen(buttonId, panelId, open) {
+// -- Display & context in the page ------------------------------------------------
+// Shown or hidden in the left column (sidepanels.js): over the cell list, one panel at a
+// time, or docked beside it.  Its toolbar buttons (2.61.0) went in 2.192.0; the column's
+// bar opens it.
+function setDisplayOpen(open) {
   // In a window of its own (2.110.0): opening it brings the window to the front.
-  if (panelId === 'panel-display' && panelWindows?.isOut('display')) {
+  if (panelWindows?.isOut('display')) {
     if (open) panelWindows.front('display');
     return;
   }
-  const panel = $(panelId);
+  const panel = $('panel-display');
   if (panel.hidden === !open) return;
   // Over the cell list, one at a time; docked beside it, both (sidepanels.js).
   if (open && !sidePanels?.docked) renderDock?.hide();
   panel.hidden = !open;
-  markToggle($(buttonId), open);
-  if (open && panelId === 'panel-display') {
+  if (open) {
     // Seed the typed fields from what is actually on screen.
     display.readCamera();
     display.readLimits();
@@ -10859,8 +10834,7 @@ function setPanelOpen(buttonId, panelId, open) {
  * Display & context and the render options in the left column (2.187.0, the user's design):
  * the bar at the foot of the cell list, a half's name opening its panel over the list (one
  * at a time, folded by a press off it), its ⧉ a window of its own, ⇥ docking both in a
- * column beside the list (see-through over the render at Compact).  The toolbar's buttons
- * open them in the same places.
+ * column beside the list (see-through over the render at Compact).
  */
 function initSidePanels() {
   const displayPanel = () => document.getElementById('panel-display');
@@ -10878,12 +10852,20 @@ function initSidePanels() {
     content: document.querySelector('.layout > .content'),
     views: document.querySelector('.layout > .content > .views'),
     viewport: $('viewport'),
+    keep: $('volume-panel'),
+    scroller: $('sidebar-top'),
+    head: { bar: $('sp-head'), label: $('sp-head-label'), button: $('sp-collapse') },
+    outline: {
+      svg: $('sp-outline'),
+      paths: { display: $('sp-path-display'), render: $('sp-path-render') },
+      gradients: { display: $('sp-grad-display'), render: $('sp-grad-render') },
+    },
     panels: {
       display: {
         shown: () => !!displayPanel() && !displayPanel().hidden,
         out: () => !!panelWindows?.isOut('display'),
-        open: () => setPanelOpen('toggle-display', 'panel-display', true),
-        close: () => setPanelOpen('toggle-display', 'panel-display', false),
+        open: () => setDisplayOpen(true),
+        close: () => setDisplayOpen(false),
         pop: () => popDisplay(),
       },
       render: {
@@ -10904,19 +10886,14 @@ function initSidePanels() {
 }
 
 // -- the 3D render's own panels in windows of their own (2.110.0) ----------------
-// Display & context (its ⧉ in the toolbar), the readout (its ⧉ at its end) and the
-// marker table (⧉ on its line) move into windows as the drawers do (popout.js), and a
+// Display & context (its ⧉ on the left column's bar), the readout (its ⧉ at its end) and
+// the marker table (⧉ on its line) move into windows as the drawers do (popout.js), and a
 // reload of the page takes each back into its window.  The readout follows the pointer
 // there, and the marker table lists the markers there; both keep the view's dark box.
 // The readout's and the marker table's ⧉ go into the window with them, so the status
-// line gives each a button while it is out.  Display & context's ⧉ stays in the toolbar:
-// since 2.161.0 it is outlined while the panel is out and brings the window to the front,
-// as the render options' ⧉ does, and the status line has no button for it.
-
-const DISPLAY_WINDOW = {
-  open: 'Open Display & context in a window of its own',
-  front: 'Display & context is in its own window: bring it to the front',
-};
+// line gives each a button while it is out.  Display & context's ⧉ stays on the bar,
+// outlined while the panel is out, and brings the window to the front (sidepanels.js);
+// the status line has no button for it.
 
 /** Display & context in a window of its own, or its window brought to the front. */
 function popDisplay(restoring = false) {
@@ -10928,18 +10905,16 @@ function popDisplay(restoring = false) {
     // Shown in its window; closed in the page's slot until it is there.
     onMount: () => { panel.hidden = false; },
     onChange: (out) => {
-      markWindowButton($('pop-display'), out, DISPLAY_WINDOW);
       panel.hidden = true;
       sidePanels?.sync();
       if (out) {
-        markToggle($('toggle-display'), false);
         display.readCamera();
         display.readLimits();
         return;
       }
       // Back as it was: open over the cell list if it was, the render options then put away;
       // docked, back in the column.
-      if (wasOpen || sidePanels?.docked) setPanelOpen('toggle-display', 'panel-display', true);
+      if (wasOpen || sidePanels?.docked) setDisplayOpen(true);
     },
   });
 }
@@ -10976,98 +10951,6 @@ function bindOverlayWindows() {
   for (const name of panelWindows.waitingIds('an-')) panelWindows.claim(name, (restoring) => popCard(name, restoring));
 }
 
-// -- video recording --------------------------------------------------------
-function onRecorderState({ recording, elapsed, total }) {
-  const chip = $('rec-indicator');
-  chip.hidden = !recording;
-  if (!recording) {
-    $('video-btn').disabled = false;
-    return;
-  }
-  $('video-btn').disabled = true;
-  $('rec-text').textContent = total
-    ? `recording ${elapsed.toFixed(1)}s / ${total}s`
-    : `recording ${elapsed.toFixed(1)}s`;
-}
-
-/** The finished recording, kept so Save can re-offer it on a real click. */
-let pendingVideo = null;
-
-function bindVideo() {
-  const dialog = $('video-dialog');
-  const formats = supportedFormats();
-  const formatSelect = $('video-format');
-  formatSelect.replaceChildren(...formats.map(
-    (f) => new Option(f === 'mp4' ? 'MP4 (H.264)' : 'WebM (VP9)', f)));
-
-  const syncMode = () => {
-    $('video-auto-fields').hidden = $('video-mode').value !== 'auto';
-  };
-  $('video-mode').addEventListener('change', syncMode);
-  syncMode();
-
-  $('video-btn').addEventListener('click', () => {
-    if (!formats.length) {
-      statusEl.textContent = 'This browser cannot record video (no MediaRecorder)';
-      statusEl.className = 'status error';
-      return;
-    }
-    $('video-error').hidden = true;
-    dialog.showModal();
-  });
-
-  $('video-start').addEventListener('click', async () => {
-    const options = {
-      mode: $('video-mode').value,
-      seconds: Number($('video-seconds').value) || 10,
-      turns: Number($('video-turns').value) || 1,
-      axis: $('video-axis').value,
-      fps: Number($('video-fps').value) || 30,
-      quality: $('video-quality').value,
-      format: formatSelect.value,
-    };
-    $('video-ready').hidden = true;
-    pendingVideo = null;
-    let finished;
-    try {
-      finished = recorder.start(options);
-    } catch (error) {
-      $('video-error').hidden = false;
-      $('video-error').textContent = String(error.message || error);
-      return;
-    }
-    dialog.close();
-    const blob = await finished;
-    // A recording that produced nothing must say so. Silence here read as
-    // "the app did nothing", which is the one thing it must never do.
-    if (!blob || !blob.size) {
-      statusEl.textContent = 'The recording captured no frames — try WebM, '
-        + 'or keep this tab in front while it records';
-      statusEl.className = 'status error';
-      return;
-    }
-    pendingVideo = blob;
-    const size = blob.size >= 1e6
-      ? `${(blob.size / 1e6).toFixed(1)} MB` : `${Math.round(blob.size / 1024)} kB`;
-    $('video-ready-text').textContent = `Video ready — ${size}`;
-    $('video-ready').hidden = false;
-    // Try the automatic download too; when the browser allows it the Save
-    // button is simply a second chance nobody has to use.
-    ViewRecorder.save(blob, `sbfsem-${Date.now()}`);
-    statusEl.textContent = `Recorded ${size} — use Save if nothing downloaded`;
-    statusEl.className = 'status';
-  });
-
-  $('video-save').addEventListener('click', () => {
-    if (pendingVideo) ViewRecorder.save(pendingVideo, `sbfsem-${Date.now()}`);
-  });
-  $('video-dismiss').addEventListener('click', () => {
-    $('video-ready').hidden = true;
-    pendingVideo = null;
-  });
-
-  $('rec-stop').addEventListener('click', () => recorder.stop());
-}
 
 /**
  * A Render compare pane's options into the 3D render panel's controls: the geometry
@@ -13720,6 +13603,10 @@ function bindUpdateBanner() {
 // browser console, and it is how the render state is debugged.
 window.sbfsem = {
   get renderer() { return renderer; },
+  /** What the render options' controls say, completed and clamped (the placements audit, 2.192.0). */
+  readRender: () => readControls(),
+  /** What Display & context holds, as a saved view keeps it (the same audit). */
+  readDisplay: () => display?.snapshot() ?? null,
   /** This tab's builds under way, one per cell, and its id to the server (2.169.0), for the browser check. */
   builds: () => ({ count: cellBuilds.count, keys: [...cellBuilds.byKey.keys()], page: PAGE_ID }),
   /** The minute check of the cells against Viking (2.158.0): its timing, for the browser check. */

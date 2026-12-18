@@ -7,9 +7,9 @@
 // In the page they open as Display & context does, in the left column since 2.187.0
 // (sidepanels.js: over the cell list, one of the two at a time, or docked beside it,
 // both); from 2.61.0 they rose from the 3D view's toolbar over the view, just right of
-// the cell list (app.js, `onShow` and `hide`).  The toolbar's Render
-// options is Display & context's button, its ▸ turning ▾ while they are open there;
-// ⧉ beside it opens their window, or brings it to the front.  They were docked under
+// the cell list (app.js, `onShow` and `hide`).  The bar's Render settings opens them,
+// its ▸ turning ▾ while they are open there; ⧉ beside it opens their window, or brings it
+// to the front (the toolbar's Render options and its ⧉ did, until 2.192.0).  They were docked under
 // the cell list from 2.56.0 to 2.60.0, with a bar to share the column.
 //
 // The window opens on a page of this site, static/render-window.html, takes the
@@ -30,6 +30,7 @@
 // 2.68.0 a reload closed the window and the options came back open in the page.
 
 import { bindHelp, hideHelp } from './helphover.js';
+import { installSelectPickerIn } from './selectpicker.js';
 
 export const DOCK_KEY = 'sbfsem:render-panel';
 /** The window's last place and size: `windowGeometry`, as JSON. */
@@ -156,7 +157,8 @@ const IN_WINDOW = 'Open the render options in a window of their own';
 export class RenderDock {
   /**
    * `panel` the render options, `home` what they open in (the 3D view's tool panels),
-   * `toggle` the toolbar's Render options, `windowButton` its ⧉, `popButton` and
+   * `toggle` and `windowButton`, optional: a button that shows and hides them and a ⧉ (the
+   * toolbar's, until 2.192.0; the left column's bar marks its own, sidepanels.js), `popButton` and
    * `closeButton` the panel's own; `onShow()` as they open in the page,
    * `onChange(dock)` after every move, `onBlocked(why)` when the browser refuses the
    * window: 'click' for ⧉, 'restore' for one the page reopened as it loaded.
@@ -184,8 +186,8 @@ export class RenderDock {
     // Open, put away or in their window, as last left.
     const kept = storedState(read(DOCK_KEY));
     this.state = kept === 'popped' ? 'closed' : kept;
-    toggle.addEventListener('click', () => this.toggleOpen());
-    windowButton.addEventListener('click', () => this.popOut());
+    toggle?.addEventListener('click', () => this.toggleOpen());
+    windowButton?.addEventListener('click', () => this.popOut());
     popButton.addEventListener('click', () => (this.popped ? this.dock() : this.popOut()));
     closeButton.addEventListener('click', () => this.close());
     // A reload, the server's reload banner or the tab closing: the window is left as it
@@ -361,6 +363,8 @@ export class RenderDock {
     doc.body.className = 'rp-window';
     doc.body.append(this.panel);
     bindHelp(win);
+    // Its dropdowns open in the page as the main page's do (Display → In-page dropdowns).
+    installSelectPickerIn(win);
     win.removeEventListener('pagehide', this.onWindowHide);
     win.addEventListener('pagehide', this.onWindowHide);
     // A window taken back after a reload waits no longer (render-window.html).
@@ -368,8 +372,8 @@ export class RenderDock {
   }
 
   /**
-   * The window was closed by the person: the options are put away, and Render options
-   * in the toolbar opens them beside the list again.  (Docked again until 2.61.0, when
+   * The window was closed by the person: the options are put away, and Render settings
+   * on the left column's bar opens them again.  (Docked again until 2.61.0, when
    * the dock was the column's foot; opening over the view, they would cover it, and
    * close Display & context, at a window closed to be rid of them.)
    */
@@ -406,21 +410,25 @@ export class RenderDock {
     // loading again.
     this.panel.hidden = this.state === 'closed'
       || (this.popped && this.panel.ownerDocument === document);
-    markToggle(this.toggle, this.shown);
-    this.toggle.title = this.shown ? 'Hide the render options'
-      : (this.popped ? 'Bring the render options back from their window, into the left column'
-        : 'Show the render options in the left column, over the cell list or docked beside it');
+    if (this.toggle) {
+      markToggle(this.toggle, this.shown);
+      this.toggle.title = this.shown ? 'Hide the render options'
+        : (this.popped ? 'Bring the render options back from their window, into the left column'
+          : 'Show the render options in the left column, over the cell list or docked beside it');
+    }
     // ⧉ is lit while the window is open.
-    markWindowButton(this.windowButton, this.popped, {
-      open: IN_WINDOW, front: 'The render options are in their own window: bring it to the front',
-    });
+    if (this.windowButton) {
+      markWindowButton(this.windowButton, this.popped, {
+        open: IN_WINDOW, front: 'The render options are in their own window: bring it to the front',
+      });
+    }
     this.popButton.textContent = this.popped ? '⇤' : '⧉';
     this.popButton.title = this.popped
       ? 'Put the render options back in the page, in the left column' : IN_WINDOW;
     this.popButton.setAttribute('aria-label', this.popButton.title);
     this.closeButton.title = this.popped
-      ? 'Close the window and hide the render options (Render options in the toolbar brings them back)'
-      : 'Hide the render options (Render options in the toolbar brings them back)';
+      ? 'Close the window and hide the render options (Render settings on the left column\'s bar brings them back)'
+      : 'Hide the render options (Render settings on the left column\'s bar brings them back)';
     this.onChange(this);
   }
 }
