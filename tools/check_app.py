@@ -12658,6 +12658,134 @@ def alignmentprivate(c: Chrome, r: Report, ctx):
                 c.send('Network.clearBrowserCookies')
 
 
+# -- restartreload (2.203.0) ----------------------------------------------------------------------
+
+#: The status list, the render's toolbar, the viewport, the docked column and the failure banner, as boxes.
+ACTIVITY_BOXES = """(() => { const box = (el) => { if (!el || !el.getClientRects().length) return null;
+    const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
+  const col = document.getElementById('side-panels');
+  return { activity: box(document.getElementById('activity')), head: box(document.querySelector('#activity .activity-head')),
+           log: box(document.getElementById('status-log')), tools: box(document.getElementById('render-tools')),
+           viewport: box(document.getElementById('viewport')), column: col && !col.hidden ? box(col) : null,
+           banner: box(document.getElementById('render-error')) }; })()"""
+
+
+def _forget_on_server(c: Chrome, key: str) -> int:
+    """What a restart does to a cell: the server lets go of every copy of it, the page none (a bare fetch,
+    not the page's api module, which would forget how it loaded the cell)."""
+    return js(c, """(async () => { const rec = window.sbfsem.state.neurons.get(%s);
+        const gone = await fetch(`/api/neurons/${rec.source}/${rec.id}`, { method: 'DELETE' });
+        const asked = await fetch(`/api/neurons/${rec.source}/${rec.id}/nodes`);
+        return gone.ok && asked.status === 404 ? 404 : asked.status; })()""" % json.dumps(key), wait=True)
+
+
+def restartreload(c: Chrome, r: Report, ctx):
+    """A cell the restarted server forgot is loaded again by the page, which asks once more (James's report of
+    2026-12-18: no NeitzNasalMonkey cell would render after a deploy, and the banner said to try again in a
+    moment); a banner that says why and what to do only when that fails; and the status list at the 3D
+    render's bottom left, its foot above the toolbar, past the docked column, growing upward."""
+    r.start('restartreload: a forgotten cell loaded again, the banner by cause, the status list bottom left')
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    key = load(c, ctx.cell)
+    if not _page_module(c, 'api.js', '__apiModule'):
+        r.check("the page's api module", False)
+        return
+    js(c, "window.__reloaded = []; window.__apiModule.onCellReloaded((x) => window.__reloaded.push(x)); 0")
+    r.check('the server forgets the cell, as a restart does: its requests answer 404', _forget_on_server(c, key) == 404)
+    base = js(c, f'{STATE}.neurons.get({json.dumps(key)}).render.tie_um')
+    js(c, 'window.__landed.length = 0')
+    apply_tie(c, base + 1, key)
+    landed = c.wait_for('window.__landed.some(([, t]) => t === %s)' % json.dumps(base + 1), 120)
+    c.settle(1)
+    said = js(c, """(() => { document.getElementById('status-history').click();
+        const lines = [...document.querySelectorAll('#status-log .status-log-line')].map((l) => l.textContent);
+        document.getElementById('status-history').click(); return lines.filter((t) => /restarted/.test(t)); })()""")
+    r.check('Apply draws it all the same: the page loaded it again by itself', landed, js(c, 'window.__landed'))
+    r.check('… once, as the copy it had', [x['id'] for x in js(c, 'window.__reloaded')] == [ctx.cell],
+            js(c, 'window.__reloaded'))
+    r.check('… and the status line says so', any(f'The server restarted; c{ctx.cell} loaded again' in t for t in said), said)
+    r.check('… with no failure banner', js(c, "document.getElementById('render-error').hidden") is True)
+
+    # When loading it again fails too: the banner says why, and to reload; never "try again in a moment".
+    js(c, """(() => { const real = window.__realFetch = window.fetch;
+        window.fetch = (url, o = {}) => (o.method === 'POST' && String(url).split('?')[0] === '/api/neurons'
+          ? Promise.resolve(new Response(JSON.stringify({ detail: 'Viking is not answering' }),
+              { status: 503, headers: { 'Content-Type': 'application/json' } }))
+          : real(url, o)); return 0; })()""")
+    _forget_on_server(c, key)
+    apply_tie(c, base + 2, key)
+    shown = c.wait_for("!document.getElementById('render-error').hidden", 60)
+    text = js(c, "document.getElementById('render-error-text').textContent")
+    js(c, 'window.fetch = window.__realFetch; 0')
+    r.check('when loading it again fails, the banner says the server no longer holds it, and why the load failed',
+            shown and f'the server no longer holds c{ctx.cell} (it restarted since this page loaded it), and loading it '
+            'again failed (Viking is not answering)' in text, text)
+    r.check('… and what to do: reload the page, never "try again in a moment"',
+            'reload the page (your session is restored)' in text and 'in a moment' not in text, text)
+
+    # The status list over the 3D render: bottom left, its foot on the toolbar, past the docked column.
+    def corner(label: str, docked: bool) -> dict:
+        b = js(c, ACTIVITY_BOXES)
+        act, tools, view, col = b['activity'], b['tools'], b['viewport'], b['column']
+        reach = col['right'] if docked and col and col['left'] < view['right'] and col['right'] > view['left'] else view['left']
+        r.check(f'{label}: the status list sits at the bottom left, its foot just above the toolbar'
+                + (', past the docked column' if docked else ''),
+                bool(act and tools) and 0 <= tools['top'] - act['bottom'] <= 12 and 0 <= act['left'] - reach <= 16, b)
+        return b
+    for width, height in ((1440, 900), (1190, 620), (1024, 560)):
+        for scheme in ('dark', 'light'):
+            c.emulate('mac', width, height, scheme=scheme)
+            c.settle(2)
+            corner(f'{width} x {height}, {scheme}', docked=False)
+    c.emulate('mac', 1440, 900, scheme='dark')
+    c.settle(2)
+    closed = js(c, ACTIVITY_BOXES)
+    js(c, "document.getElementById('status-history').click()")
+    c.settle(1)
+    opened = js(c, ACTIVITY_BOXES)
+    r.check('opening the history raises its top and keeps its foot, the history above the line',
+            abs(opened['activity']['bottom'] - closed['activity']['bottom']) <= 1
+            and opened['activity']['top'] < closed['activity']['top'] - 40
+            and opened['log'] and opened['log']['bottom'] <= opened['head']['top'] + 1, [closed, opened])
+    js(c, "document.getElementById('status-history').click()")
+    # Docked: both panels in a column of their own; over the render (see-through), the list starts past it,
+    # and so does the failure banner, which it hid the first words of.
+    real_click(c, "document.getElementById('side-dock')")
+    c.settle(2)
+    docked = corner('docked', docked=True)
+    js(c, "document.getElementById('render-error').hidden = false")
+    banner = js(c, ACTIVITY_BOXES)
+    col, ban, view = banner['column'], banner['banner'], banner['viewport']
+    over = bool(col) and col['left'] < view['right'] and col['right'] > view['left'] + 1
+    r.check('the failure banner starts past the docked column over the render', not over or ban['left'] >= col['right'], banner)
+    r.check('… and never under the status list', ban['bottom'] <= docked['activity']['top'], banner)
+    js(c, "document.getElementById('render-error').hidden = true")
+    real_click(c, "document.getElementById('side-dock')")
+    c.settle(1)
+
+    # Every Stop of a running build in one red look (James: "make the stop buttons in these two locations both
+    # be red"): the queue's, the render options' and a Render compare pane's card, in both themes.
+    looks = {}
+    for scheme in ('dark', 'light'):
+        c.emulate('mac', 1440, 900, scheme=scheme)
+        c.settle(1)
+        looks[scheme] = js(c, """(() => { const card = Object.assign(document.createElement('div'), { className: 'job-card' });
+            const job = Object.assign(document.createElement('button'), { className: 'job-stop', textContent: 'Stop' });
+            card.append(job); document.body.append(card);
+            document.getElementById('load-progress').hidden = false;
+            const q = document.querySelector('#load-progress .load-stop'), rp = document.getElementById('rp-stop');
+            q.hidden = false; rp.hidden = false;
+            const look = (el) => { const s = getComputedStyle(el); return [s.color, s.backgroundColor, s.borderTopColor, s.fontWeight]; };
+            const out = { queue: look(q), render: rp.isConnected ? look(rp) : null, compare: look(job) };
+            card.remove(); q.hidden = true; rp.hidden = true; document.getElementById('load-progress').hidden = true;
+            return out; })()""")
+    r.check('every Stop of a running build is the same red, in both themes (the queue\'s, the render options\', '
+            'a Render compare pane\'s)',
+            all(v['queue'] == v['render'] == v['compare'] and v['queue'][0] == v['queue'][2]
+                and v['queue'][0] != v['queue'][1] for v in looks.values()), looks)
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -12739,6 +12867,7 @@ SECTIONS = {
     'volumequery': volumequery,
     'sidepanels': sidepanels,
     'alignmentprivate': alignmentprivate,
+    'restartreload': restartreload,
 }
 
 

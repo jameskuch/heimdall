@@ -130,10 +130,47 @@ body {
   background: rgb(0 0 0 / 0.3); color: #f2f5f8; box-shadow: none; text-shadow: 0 1px 2px rgb(0 0 0 / 0.9);
 }
 .views:has(> #view-render.active) > .activity .status:not(.busy):not(.error) { color: #c9d1da; }
+/* Its buttons dark and see-through like the line: in the light page theme they kept the page's light
+   button and the line's light text, and ▾ could not be seen. */
+.views:has(> #view-render.active) > .activity .activity-btn {
+  color: #f2f5f8; background: rgb(0 0 0 / 0.35); border-color: rgb(255 255 255 / 0.3);
+}
 .views:has(> #view-render.active #viewport.inverted) > .activity .activity-head {
   background: rgb(255 255 255 / 0.45); color: #16191d; text-shadow: 0 1px 2px rgb(255 255 255 / 0.9);
 }
 .views:has(> #view-render.active #viewport.inverted) > .activity .status:not(.busy):not(.error) { color: #3a434d; }
+/* Its buttons in the queue's Stop look there: a dark button on the light view hid its ▾. */
+.views:has(> #view-render.active #viewport.inverted) > .activity .activity-btn {
+  color: #16191d; background: rgb(255 255 255 / 0.6); border-color: rgb(0 0 0 / 0.3);
+}
+/* Over the 3D render the list sits at the view's bottom left (2.203.0, James's words of
+   2026-12-18: at the top center it lay under the failure banner).  Its foot stays just above
+   the render's toolbar along the bottom, so what opens (the history, a longer queue) grows
+   upward, above the line; past the docked column when it is showing (app.js
+   keepActivityBelowControls, appcore.js activityCorner). */
+.views:has(> #view-render.active) > .activity {
+  top: auto; bottom: calc(var(--activity-bottom, 0px) + 6px);
+  left: calc(var(--activity-left, 0px) + 8px); transform: none;
+  /* As wide as what it shows (a box as wide as the history drew the line's outline across the view). */
+  width: max-content; max-width: min(760px, calc(100% - var(--activity-left, 0px) - 24px));
+  flex-direction: column-reverse; align-items: flex-start;
+}
+/* The queue grows upward too, so its title and Stop go at its foot, just above the line: Stop stays
+   put while tasks come and go above it (at its top it moved up under the pointer as a line was added). */
+.views:has(> #view-render.active) > .activity .load-progress { max-width: 440px; display: flex; flex-direction: column; }
+.views:has(> #view-render.active) > .activity .load-progress[hidden] { display: none; }
+.views:has(> #view-render.active) > .activity .load-progress .load-cells { order: 1; margin: 0 0 6px; }
+.views:has(> #view-render.active) > .activity .load-progress .load-overall { order: 2; margin: 0 0 6px; }
+.views:has(> #view-render.active) > .activity .load-progress .load-head { order: 3; }
+.views:has(> #view-render.active) > .activity .activity-head { max-width: min(100%, 440px); }
+.views:has(> #view-render.active) > .activity .status-log {
+  align-self: stretch; box-sizing: border-box; width: auto; max-height: min(45vh, 420px);
+}
+/* The size tier and Full screen beside the line's right end, not over the history above it. */
+.views:has(> #view-render.active) > .activity .activity-more { top: auto; bottom: 0; right: auto; left: 100%; padding: 0 0 0 4px; }
+.views:has(> #view-render.active) > .activity #status-history[aria-expanded="true"] { border-color: var(--accent); }
+/* The history opens above the line here, so its button points up. */
+.views:has(> #view-render.active) > .activity #status-history { transform: rotate(180deg); }
 /* An answer of "no" that nothing else marks: red, a swell, and back to the
    usual gray in under two and a half seconds (asked for 2026-09-22 for
    "Viking client can only be run on Windows", where no window opens, no tab
@@ -1265,8 +1302,11 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 /* A failed render announces itself over the viewport, not from the 12px
    status corner: floating top-center, danger-colored, dismissable. */
 .render-error {
-  position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
-  z-index: 6; max-width: min(640px, 92%);
+  /* Centered in the render past the docked column's reach (--sp-clear, sidepanels.js), which
+     hid its first words (2.203.0). */
+  position: absolute; top: 10px; left: calc(var(--sp-clear, 0px) + 12px); right: 12px;
+  width: fit-content; margin: 0 auto;
+  z-index: 6; max-width: 640px;
   display: flex; align-items: baseline; gap: 8px;
   padding: 9px 12px;
   background: var(--danger); color: #fff;
@@ -1320,18 +1360,15 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .load-progress .load-stop {
   flex: none; pointer-events: auto; cursor: pointer;
   padding: 1px 10px; font: inherit; font-size: 12px; text-shadow: none;
-  color: #f2f5f8; background: rgb(0 0 0 / 0.45);
-  border: 1px solid rgb(255 255 255 / 0.35); border-radius: var(--radius);
+  border-radius: var(--radius);
 }
-.load-progress .load-stop:hover { border-color: var(--danger); color: var(--danger); }
 .load-progress .load-stop[hidden] { display: none; }
 /* The render options' own Stop (2.169.0), in their header beside ⧉ and ✕, in the page and
    in their window: shown while anything builds or waits, in the danger color. */
 .rp-stop {
-  flex: none; margin-right: 6px; cursor: pointer; padding: 1px 10px; font: inherit; font-size: 12px; font-weight: 600;
-  color: var(--danger); background: var(--panel); border: 1px solid var(--danger); border-radius: var(--radius);
+  flex: none; margin-right: 6px; cursor: pointer; padding: 1px 10px; font: inherit; font-size: 12px;
+  border-radius: var(--radius);
 }
-.rp-stop:hover { color: var(--panel); background: var(--danger); }
 .rp-stop[hidden] { display: none; }
 .load-progress .load-cells { list-style: none; margin: 6px 0 0; padding: 0; }
 .load-progress .load-cells:empty { display: none; }
@@ -1395,7 +1432,6 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
 .views:has(> #view-render.active #viewport.inverted) > .activity .load-progress progress::-webkit-progress-bar { background: rgb(0 0 0 / 0.18); }
 .views:has(> #view-render.active #viewport.inverted) > .activity .load-progress progress::-webkit-progress-value { background: #16191d; }
 .views:has(> #view-render.active #viewport.inverted) > .activity .load-progress progress::-moz-progress-bar { background: #16191d; }
-.views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-stop { color: #16191d; background: rgb(255 255 255 / 0.6); border-color: rgb(0 0 0 / 0.3); }
 .views:has(> #view-render.active #viewport.inverted) > .activity .load-progress.has-failures .load-title { color: #b32a2a; }
 .views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-task[data-color="0"] { --task: #00739e; }
 .views:has(> #view-render.active #viewport.inverted) > .activity .load-progress .load-task[data-color="1"] { --task: #8a5c00; }
@@ -2763,7 +2799,6 @@ table.files-table tr.empty:hover { background: none; }
   /* --danger is about 3:1 on the dark panel; this red is above 7:1. */
   .compare-summary.has-failures { color: #ff9e94; }
   .compare-chip.stale { color: var(--warn); }
-  .job-card .job-stop:hover:not([aria-disabled="true"]) { color: #ff9e94; border-color: #ff9e94; }
   .skel-check .skel-facts.error { color: #ff9e94; }
 }
 /* A status that is an error must be readable in both themes: --danger alone
@@ -2961,12 +2996,19 @@ table.files-table tr.empty:hover { background: none; }
   overflow-wrap: anywhere;
 }
 .job-card .job-stop {
-  flex: none; padding: 1px 10px; font: inherit; font-size: 12px;
-  color: var(--ink); background: transparent;
-  border: 1px solid var(--line); border-radius: var(--radius);
+  flex: none; padding: 1px 10px; font: inherit; font-size: 12px; border-radius: var(--radius);
 }
-.job-card .job-stop:hover:not([aria-disabled="true"]) { border-color: var(--danger); color: var(--danger); }
 .job-card .job-stop[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+/* Every Stop of a running build in one red look (2.203.0, James: "while rendering cells....make the stop
+   buttons in these two locations both be red"): the render options' (2.169.0's), the queue's, and a
+   Render compare pane's progress card.  Red text and outline on the panel, filled red on hover, in
+   either theme and on either background of the view. */
+.rp-stop, .load-progress .load-stop, .job-card .job-stop {
+  font-weight: 600; color: var(--danger); background: var(--panel); border: 1px solid var(--danger);
+}
+.rp-stop:hover, .load-progress .load-stop:hover, .job-card .job-stop:hover:not([aria-disabled="true"]) {
+  color: var(--panel); background: var(--danger); border-color: var(--danger);
+}
 /* The card's spoken twin: read by screen readers, never seen. */
 .job-announce {
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;

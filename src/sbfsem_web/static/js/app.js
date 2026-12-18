@@ -1,7 +1,7 @@
 // Wiring: DOM events -> API calls -> views.
 
 import {
-  api, onBusy, ApiError, DownloadFailedError, setMovesProvider, loadsOf,
+  api, onBusy, ApiError, DownloadFailedError, setMovesProvider, loadsOf, onCellReloaded,
 } from './api.js';
 import {
   state, subscribe, upsertNeuron, removeNeuron, loadGeneration, selectNeuron, selectedRecord,
@@ -28,7 +28,7 @@ import {
   StatusHold, extrasWanted, startExtras, adoptExtras, sharedRequest, sameCamera,
   extrasWeight, keptRequest, KEPT_EXTRAS_LIMIT, WORKSPACE_VERSION, workspaceProblem,
   workspacePage, workspacePageField, seedsSavedRender, positionField, vikingCheckText,
-  VIKING_POLL_MS, vikingPollDue, vikingNoticeText, pageKeyToView, KEEPS_ITS_KEYS,
+  VIKING_POLL_MS, vikingPollDue, vikingNoticeText, pageKeyToView, KEEPS_ITS_KEYS, activityCorner,
 } from './appcore.js';
 import { buildRenderForm } from './renderform.js';
 import {
@@ -54,7 +54,7 @@ import {
 } from './renderestimate.js';
 import { renderConflicts, buildsField, fieldNotes } from './renderconflicts.js';
 import {
-  FINEST_PIXEL, failureOf, fallbacks, failurePhrase, exhaustedNote, makeupText,
+  FINEST_PIXEL, failureOf, fallbacks, failurePhrase, exhaustedNote, makeupText, troubleNext,
 } from './renderfallback.js';
 import { ConflictPanel } from './conflictpanel.js';
 
@@ -759,6 +759,24 @@ onBusy((update) => {
   if (statusHold.admit(update, performance.now())) showBusy(update);
 });
 
+// A cell the restarted server forgot, loaded again by api.js on its own (2.203.0): said
+// once for every cell a moment's requests brought back, and held so "ready" does not
+// cover it at once.
+const reloadedCells = new Set();
+let reloadedTimer = 0;
+onCellReloaded(({ id }) => {
+  reloadedCells.add(`c${id}`);
+  clearTimeout(reloadedTimer);
+  reloadedTimer = setTimeout(() => {
+    const names = [...reloadedCells];
+    reloadedCells.clear();
+    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+    statusEl.textContent = `The server restarted; ${list} loaded again`;
+    statusEl.className = 'status';
+    holdStatusLine(6000);
+  }, 200);
+});
+
 function fail(error) {
   console.error(error);
   statusEl.textContent = error instanceof ApiError ? error.detail : String(error.message || error);
@@ -773,7 +791,9 @@ function fail(error) {
  * the viewport naming the cell, the technique it failed under, and why --
  * enough to know which parameter to walk back.
  */
-function showRenderError(record, options, reason, { failure = null, exhausted = false, downloaded = false } = {}) {
+function showRenderError(record, options, reason, {
+  failure = null, exhausted = false, downloaded = false, error = null,
+} = {}) {
   // Every parameter of the technique that was in use (the schema knows which
   // those are), not only the three pathways' first ones.
   const knobs = knobSummary(options);
@@ -782,7 +802,9 @@ function showRenderError(record, options, reason, { failure = null, exhausted = 
   }
   // What to do next depends on whose failure it was: the settings' (Settings left it
   // unbuilt, and the Render panel marks them), every fallback's too,
-  // or nobody's settings at all (the network, a restart).
+  // or nobody's settings at all: then what to do depends on the cause (troubleNext): a cell
+  // the restarted server forgot and could not be loaded again wants a reload, the network
+  // a check of the connection, a gateway's timeout a faster render (2.203.0).
   let next;
   if (exhausted) {
     next = `${exhaustedNote(`c${record.id}`, failure, record.summary)}.`;
@@ -793,7 +815,7 @@ function showRenderError(record, options, reason, { failure = null, exhausted = 
     // Built, and kept on the server: only the download is left to do.
     next = 'ask for it again (Apply, or ↻ on its row).';
   } else {
-    next = 'nothing in its settings caused this: try again in a moment (Apply, or ↻ on its row).';
+    next = `nothing in its settings caused this: ${troubleNext(error)}`;
   }
   $('render-error-title').textContent = downloaded ? 'Download failed.' : 'Render failed.';
   $('render-error-text').textContent =
@@ -1762,7 +1784,8 @@ async function checkBuild() {
   keptExtras.clear();
   $('update-text').textContent = codeChanged
     ? `A new version (${current.version}) has been deployed. Your session will be restored.`
-    : 'The server restarted. Reload to re-sync; your session will be restored.';
+    : 'The server restarted. Its cells are loaded again as the page asks for them; reload if anything '
+      + 'looks out of step (your session will be restored).';
   $('update-banner').hidden = false;
 }
 
@@ -4296,7 +4319,7 @@ async function drawToScene(record, {
       fail(thrown);
       showRenderError(record, options,
         thrown instanceof ApiError ? thrown.detail : String(thrown.message || thrown),
-        { failure, exhausted });
+        { failure, exhausted, error: thrown });
       return 'failed';
     }
     options = got.options;
@@ -4405,7 +4428,7 @@ async function drawToScene(record, {
     if (error?.aborted) return 'skipped';
     fail(error);
     showRenderError(record, options, error instanceof ApiError ? error.detail : String(error.message || error),
-      { downloaded: error instanceof DownloadFailedError });
+      { downloaded: error instanceof DownloadFailedError, error });
     return 'failed';
   } finally {
     build.end();
@@ -6907,7 +6930,6 @@ function initStatusBar() {
  * are the results' Metric, Scale and Order, which it would cover instead.
  */
 const ACTIVITY_BELOW = {
-  render: '.readouts',
   compare: '.compare-head',
   table: '.table-tools',
   stats: '.analyses-head',
@@ -6915,19 +6937,38 @@ const ACTIVITY_BELOW = {
 
 /**
  * Keep `--activity-top` on `.views` at how far down the shown tab's row reaches (0 while it
- * is in a window of its own, or the tab has none), as the tabs change, the rows wrap and the
- * window is resized.
+ * is not shown), and over the 3D render `--activity-bottom` and `--activity-left` at its
+ * bottom-left corner (activityCorner).
  */
 function keepActivityBelowControls() {
   const views = document.querySelector('.views');
   if (!views || typeof ResizeObserver === 'undefined') return;
+  const tools = $('render-tools');
+  const viewport = $('viewport');
+  const column = $('side-panels');
+  // Never moved while a pointer is down: a panel open over the list folds at a press off it,
+  // and the list moving left with it took a press on the queue's Stop from under the pointer
+  // (check_app stopvisible).  It moves once the press has become its click.
+  let held = false;
+  let missed = false;
   const place = () => {
+    if (held) { missed = true; return; }
     const view = views.querySelector(':scope > .view.active');
-    const selector = ACTIVITY_BELOW[view?.id.replace(/^view-/, '')];
+    const name = view?.id.replace(/^view-/, '');
+    const selector = ACTIVITY_BELOW[name];
     const row = selector ? view.querySelector(selector) : null;
     const shown = row && row.ownerDocument === document && row.getClientRects().length;
-    const bottom = shown ? row.getBoundingClientRect().bottom - views.getBoundingClientRect().top : 0;
+    const box = views.getBoundingClientRect();
+    const bottom = shown ? row.getBoundingClientRect().bottom - box.top : 0;
     views.style.setProperty('--activity-top', `${Math.max(0, Math.round(bottom))}px`);
+    if (name !== 'render') return;
+    const corner = activityCorner({
+      views: box, viewport: viewport?.getBoundingClientRect(),
+      tools: tools?.getClientRects().length ? tools.getBoundingClientRect() : null,
+      column: column && !column.hidden && column.getClientRects().length ? column.getBoundingClientRect() : null,
+    });
+    views.style.setProperty('--activity-bottom', `${corner.bottom}px`);
+    views.style.setProperty('--activity-left', `${corner.left}px`);
   };
   const observer = new ResizeObserver(place);
   // A tab shown or hidden changes its view's size; a row that wraps changes its own.
@@ -6936,7 +6977,23 @@ function keepActivityBelowControls() {
     const row = document.querySelector(`#view-${name} ${selector}`);
     if (row) observer.observe(row);
   }
+  // The render's toolbar wraps to two rows in a narrow window; the docked column comes and
+  // goes, and is resized by its divider and the list's grip.
+  for (const el of [tools, viewport, column]) if (el) observer.observe(el);
+  if (column) {
+    new MutationObserver(place).observe(column, { attributes: true, attributeFilter: ['hidden', 'style', 'class'] });
+    new MutationObserver(place).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  }
   window.addEventListener('resize', place);
+  window.addEventListener('pointerdown', () => { held = true; }, true);
+  const release = () => {
+    if (!held) return;
+    // After the click the press makes, which is dispatched after pointerup.
+    setTimeout(() => { held = false; if (missed) { missed = false; place(); } }, 0);
+  };
+  window.addEventListener('pointerup', release, true);
+  window.addEventListener('pointercancel', release, true);
+  window.addEventListener('blur', release);   // a press let go outside the window
   place();
 }
 

@@ -97,11 +97,107 @@ function withMoves(body) {
   return moves ? { ...body, manual_moves: moves } : body;
 }
 
+/*
+ * A cell the server forgot (2.203.0).  The server holds its loaded cells in memory only,
+ * so a restart (every deploy) empties its table while the page still shows them, and
+ * every later request about one answers 404 "cN is not loaded" (James's report of
+ * 2026-12-18: no NeitzNasalMonkey cell would render, under any technique, and "try again"
+ * never helped).  Each load's body is kept under the copy it made, so such an answer
+ * loads that very copy again -- the same volume, correction and registration setting and
+ * manual moves -- and the request is asked once more, with nothing for the person to do.
+ * Only when that load fails does the request fail, as a LostCellError saying so.
+ */
+const loadBodies = new Map();
+const copyKey = (source, id, tag) => `${source}:${id}:${tag || ''}`;
+
+/** Keep the body that loaded the copy `detail` names, for loading it again (`own`: the tab's copy). */
+function rememberLoad(body, detail, { own = true } = {}) {
+  const summary = detail?.summary;
+  if (!summary || !body) return;
+  // A load again reads what the server's disk cache holds: no freshness check, no refresh.
+  const again = { ...body, check_fresh: false };
+  delete again.refresh;
+  const source = summary.source ?? body.source;
+  const id = summary.id ?? body.id;
+  loadBodies.set(copyKey(source, id, summary.copy_tag), again);
+  // The tab's newest load of the cell also stands for a request that names no copy.
+  if (own) loadBodies.set(copyKey(source, id, ''), again);
+}
+
+/** The server's words for a cell it does not hold ("'c12868 is not loaded with the setting off.1 for NeitzNasalMonkey'"). */
+const NOT_LOADED = /c(\d+) is not loaded(?: with the setting (\S+))? for ([A-Za-z0-9_.-]+)/;
+
+/**
+ * Which copy of which cell a 404 says the server does not hold, or null when the answer
+ * is about something else.  The copy is the one the request named (`?copy=` in `path`),
+ * else the one the answer names, else the copy this tab holds.
+ */
+export function notLoadedOf(status, detail, path = '') {
+  if (status !== 404) return null;
+  const match = NOT_LOADED.exec(String(detail ?? ''));
+  if (!match) return null;
+  const id = Number(match[1]);
+  const source = match[3];
+  const asked = /[?&]copy=([^&#]+)/.exec(String(path));
+  const copy = asked ? decodeURIComponent(asked[1]) : (match[2] || copies.get(cellKey(source, id)) || '');
+  return { source, id, copy };
+}
+
+/** A cell the tab let go of is never loaded again by a late request about it. */
+function forgetLoad(source, id) {
+  loadBodies.delete(copyKey(source, id, copies.get(cellKey(source, id))));
+  loadBodies.delete(copyKey(source, id, ''));
+  copies.delete(cellKey(source, id));
+}
+
+const reloadListeners = new Set();
+/** `fn({ source, id, copy })` after a forgotten cell was loaded again (the status line says so). */
+export function onCellReloaded(fn) {
+  reloadListeners.add(fn);
+  return () => reloadListeners.delete(fn);
+}
+
+/** Loads again under way, one per copy, so the many requests a restart fails share one. */
+const reloading = new Map();
+
+/** Load the copy `lost` names again, as it was loaded; resolves with its (perhaps new) tag. */
+function reloadCell(lost) {
+  const key = copyKey(lost.source, lost.id, lost.copy);
+  const underway = reloading.get(key);
+  if (underway) return underway;
+  const body = loadBodies.get(key) ?? (lost.copy ? null : loadBodies.get(copyKey(lost.source, lost.id, '')));
+  if (!body) return Promise.reject(new LostCellError(lost, ''));
+  // The tab's own copy is a load of the tab's cell (loadsOf); another copy (a Render
+  // compare layer's) is not, and must not become the tab's.
+  const own = !lost.copy || copies.get(cellKey(lost.source, lost.id)) === lost.copy;
+  const send = () => postLoad(body, `c${lost.id}: the server restarted, loading it again…`);
+  const out = (own ? counted(lost.source, lost.id, send).then(remember) : send())
+    .then((detail) => {
+      const tag = detail?.summary?.copy_tag || lost.copy;
+      rememberLoad(body, detail, { own });
+      for (const fn of reloadListeners) fn({ ...lost, copy: tag });
+      return tag;
+    }, (error) => { throw new LostCellError(lost, error?.detail || error?.message || String(error)); })
+    .finally(() => reloading.delete(key));
+  reloading.set(key, out);
+  return out;
+}
+
 export class ApiError extends Error {
   constructor(status, detail) {
     super(detail || `Request failed with ${status}`);
     this.status = status;
     this.detail = detail;
+  }
+}
+
+/** A request about a cell the server forgot, which loading it again did not bring back. */
+export class LostCellError extends ApiError {
+  constructor(lost, reason) {
+    const why = reason ? `loading it again failed (${String(reason).replace(/\.$/, '')})`
+      : 'this page has no record of how it was loaded, so it cannot load it again by itself';
+    super(404, `the server no longer holds c${lost.id} (it restarted since this page loaded it), and ${why}`);
+    this.lost = lost;
   }
 }
 
@@ -131,7 +227,27 @@ function freshnessBody(cells) {
   };
 }
 
+/**
+ * Fetch `path`; a non-2xx answer rejects with an ApiError in the server's words.  An answer
+ * that the server does not hold the cell (a restart forgot it) loads the cell's copy again
+ * and asks once more (`reloadCell`); a DELETE is not asked again (there is nothing to let go).
+ */
 async function request(path, options = {}, label = '') {
+  try {
+    return await send(path, options, label);
+  } catch (error) {
+    const lost = error instanceof ApiError && (options.method || 'GET') !== 'DELETE'
+      ? notLoadedOf(error.status, error.detail, path) : null;
+    if (!lost) throw error;
+    const tag = await reloadCell(lost);
+    // The copy named in the path is the one loaded again, under the tag it has now.
+    const again = lost.copy && tag && tag !== lost.copy
+      ? path.replace(`copy=${encodeURIComponent(lost.copy)}`, `copy=${encodeURIComponent(tag)}`) : path;
+    return send(again, options, label);
+  }
+}
+
+async function send(path, options = {}, label = '') {
   pending += 1;
   notify(label || 'working…', 'busy');
   try {
@@ -953,8 +1069,11 @@ export const api = {
    * Load a cell (`postLoad`: a first read from a source outside Viking is a job
    * the page follows, `onStatus` its stage and `alive` false stopping it).
    */
-  load: (body, { onStatus, alive } = {}) => counted(body.source, body.id, () =>
-    postLoad(withMoves(body), `loading c${body.id}…`, { onStatus, alive }).then(remember)),
+  load: (body, { onStatus, alive } = {}) => counted(body.source, body.id, () => {
+    const sent = withMoves(body);
+    return postLoad(sent, `loading c${body.id}…`, { onStatus, alive })
+      .then((detail) => { rememberLoad(sent, detail); return remember(detail); });
+  }),
   /**
    * Load another copy of a cell -- the cell under another registration setting
    * (`live_registration`, `section_corrections`) -- without making it this tab's:
@@ -962,7 +1081,8 @@ export const api = {
    * Not counted as a load of the tab's cell, and the person's own moves are not
    * sent, so the copy is the setting's plain one.
    */
-  loadCopy: (body) => postLoad(body, `loading c${body.id} under another registration…`),
+  loadCopy: (body) => postLoad(body, `loading c${body.id} under another registration…`)
+    .then((detail) => { rememberLoad(body, detail, { own: false }); return detail; }),
   importFile: (file) => {
     const form = new FormData();
     form.append('file', file);
@@ -981,7 +1101,7 @@ export const api = {
       `detaching render from c${id}…`).then((r) => r.json()),
   unload: (source, id) =>
     request(`/api/neurons/${source}/${id}`, { method: 'DELETE' }).then((r) => r.json())
-      .finally(() => copies.delete(cellKey(source, id))),
+      .finally(() => forgetLoad(source, id)),
 
   detail: (source, id) => getJSON(`/api/neurons/${source}/${id}`).then(remember),
   /** The cell's annotations; `copy` names another copy of it than the tab's (a Render compare layer's). */

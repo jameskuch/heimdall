@@ -781,3 +781,22 @@ export function vikingNoticeText(ids, at = '') {
   return `${named} ${ids.length === 1 ? 'was' : 'were'} edited in Viking${at ? ` (seen at ${at})` : ''}; `
     + `↻ on ${ids.length === 1 ? 'its row fetches it' : 'a row fetches it'} again`;
 }
+
+/**
+ * Over the 3D render the status list sits at the view's bottom left instead (2.203.0, James's
+ * words of 2026-12-18: at the top it lay under the failure banner, which "overlaps with this
+ * new dropdown information"): its foot just above the render's toolbar along the bottom, so
+ * opening its history or a longer queue raises its top, never its foot, and past the docked
+ * column's reach into the render when that column is showing ("it also needs to move to the
+ * right if the 2nd column is present").  `--activity-bottom` and `--activity-left` on
+ * `.views`, in px from its bottom and left edges.
+ */
+export function activityCorner({ views, viewport, tools, column }) {
+  const bottom = tools && tools.height > 0 ? Math.max(0, views.bottom - tools.top) : 0;
+  let left = viewport ? Math.max(0, viewport.left - views.left) : 0;
+  if (column && viewport && column.width > 0 && column.left < viewport.right && column.right > viewport.left
+      && column.top < viewport.bottom && column.bottom > viewport.top) {
+    left = Math.max(left, Math.min(column.right, viewport.right) - views.left);
+  }
+  return { bottom: Math.round(bottom), left: Math.round(left) };
+}

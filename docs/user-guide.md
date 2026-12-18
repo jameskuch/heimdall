@@ -5,17 +5,22 @@ The interface opens on the 3D render tab with nothing loaded.
 ## The page's frame
 
 Since 2.86.0 there is no title bar, and since 2.118.0 no bar along the bottom either. The
-status line heads a see-through list at the top of the view, on every tab and in full
-screen, with the render queue under it (*Loading neurons*). Over the 3D render the list
-hangs just below the readout and the marker table, however far they reach; on Render
-compare, Annotations and Analyses, just below the row of controls along the top (the panes'
-heads, the cell picker and filter, the Cell box), which it covered before 2.127.0; on the
-other tabs it sits at the top of the tab. It takes no room of its own, and clicks pass
-through it but on its buttons. While the page has nothing to say (*ready*) it is faint.
+status line heads a see-through list, on every tab and in full screen, with the render queue
+(*Loading neurons*). Over the 3D render (since 2.203.0) the list sits at the view's bottom
+left: its foot just above the render's toolbar, so what opens in it, the history or a longer
+queue, grows upward and never moves the line, and past the docked column of Display & context
+and Render settings when that column is showing. At the top of the view it lay under the
+failure banner. The queue there has its title and **Stop** at its foot, just above the line,
+and its tasks above them. On Render compare, Annotations and Analyses the list hangs just
+below the row of controls along the top (the panes' heads, the cell picker and filter, the
+Cell box), which it covered before 2.127.0, with the queue under the line; on the other tabs
+it sits at the top of the tab. It takes no room of its own, and clicks pass through it but on
+its buttons. While the page has nothing to say (*ready*) it is faint.
 
-- **▾** lists what the status line said before: the last 50 messages, each with its time,
-  newest last (a progress line that only moved on, *c1178: building… 34 %* then *61 %*, is
-  kept once; errors are red). Esc or a click elsewhere closes it.
+- **▾** (**▴** over the 3D render, where the history opens above the line) lists what the
+  status line said before: the last 50 messages, each with its time, newest last (a progress
+  line that only moved on, *c1178: building… 34 %* then *61 %*, is kept once; errors are
+  red). Esc or a click elsewhere closes it.
 - Next, a button for each panel moved into a window of its own: a click brings that window
   to the front, and the **↩** beside it puts the panel back where it was. Closing the window
   puts it back too. They come before the message (since 2.127.0), so a new message never
@@ -25,7 +30,8 @@ through it but on its buttons. While the page has nothing to say (*ready*) it is
   hover it for the whole message. A long message gives way to the buttons before it, and ▾
   and the buttons stay where they are while it changes.
 - Pointed at (or with its history open), the line shows the **size tier** the page is laid
-  out for and **Full screen** just under its right end, without moving anything on it.
+  out for and **Full screen** just under its right end (beside it over the 3D render),
+  without moving anything on it.
 
 The count of selected cells (*2 of 2 selected*) stays at the foot of the cell list.
 
@@ -2543,7 +2549,7 @@ as a `.txt` file:
 
 Cells load several at a time — six in flight, each a Viking round trip and
 a mesh build the server queues on its own workers. While they load, the
-**render queue** at the top of the viewport lists what the 3D view is still
+**render queue** at the bottom left of the viewport lists what the 3D view is still
 waiting on (2.103.0; a strip with one bar before): a title counting the tasks
 done out of those asked for, then a line for each task under way and each one
 waiting, by ID and label with what it is doing — fetching annotations, queued
@@ -2565,7 +2571,29 @@ the queue goes away a few seconds after the last task ends. **Stop** shows
 whenever anything in the queue runs or waits, a rebuild and an error map as
 well as a load or restore, and stops all of it; the render options have the
 same **Stop** in their header, beside ⧉, in the page and in their own window.
-The status line above the queue still shows the last message and its history.
+The status line under the queue (above it on the other tabs) still shows the last message
+and its history.
+
+**When the server restarts.** The server keeps the cells it has loaded in memory, so a
+restart (every update of the site) forgets them while your page still shows them. Since
+2.203.0 the page notices: the first request about such a cell (Apply, a setting changed, the
+annotations shown) loads it again by itself, from the same volume with the same correction
+and registration setting and your manual moves, then asks again. The status line says so
+(*The server restarted; c12868 loaded again*). Only if loading it again fails does the cell
+fail, and the banner over the view says why (*the server no longer holds c12868 (it restarted
+since this page loaded it), and loading it again failed (…)*) and what to do: reload the
+page, which restores your session. Before, every request about the cell failed with *c12868
+is not loaded with the setting off.1* and the banner said to try again in a moment, which
+never helped.
+
+**The failure banner says what to do.** A render that fails because of its settings marks
+them in the Render settings with ways to fix them, at every level, Expert included. One that
+fails for another reason says which and what to do: the page could not reach the server
+(check the connection, then Apply or ↻); the service is restarting for an update (↻ in a
+minute); the gateway gave up waiting (the Fast render, or a coarser Detail or Face cap); the
+sign-in ran out (reload and sign in); the server is busy with other builds (wait a minute);
+or anything else (↻ once, then reload and report the cell and its settings). The banner
+stands past the docked column, which hid its first words before.
 
 **One build per cell, the newest.** Change a cell's settings while it is
 still building, and again, and the builds do not pile up: each change ends

@@ -98,10 +98,11 @@ Point at the cell.
 ## The status line
 
 <div class="step" markdown>
-![The status line and its history](../img/r3-status.webp){ width="760" }
+![The status line and its history](../img/r3-status.webp){ width="728" }
 
-1. **▾** opens the last 50 messages.
-2. What the app last did.
+1. **▴** opens the last 50 messages, above the line.
+2. What the app last did. Over the 3D view it sits at the bottom left, just above the toolbar, with the
+   loading and building tasks above it.
 </div>
 
 ## The hint
@@ -115,4 +116,4 @@ Point at the cell.
 
 **Next level:** [Choose an annotation](../intermediate/select-annotation.md)
 
-<small>Walked through on release 2.199.0, 2026-12-18.</small>
+<small>Walked through on release 2.199.0, 2026-12-18; the status line on 2.203.0.</small>

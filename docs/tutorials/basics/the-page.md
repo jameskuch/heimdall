@@ -12,7 +12,7 @@
 5. **The tabs**: 3D render, Render compare, Network, Connectivity, Stratification, Annotations, Analyses,
    Advanced Find.
 6. **The readout**: what the pointer is on.
-7. **The status line**: what the app is doing.
+7. **The status line**: what the app is doing, at the bottom left of the 3D view.
 8. **The view cube**: which way you are looking.
 9. **The toolbar**: view switches and straight-on views.
 10. **»**: the tabs that do not fit.
@@ -33,4 +33,4 @@
 
 **Next:** [Choose a volume and load a cell](load-a-cell.md)
 
-<small>Walked through on release 2.199.0, 2026-12-18.</small>
+<small>Walked through on release 2.199.0, 2026-12-18; the status line on 2.203.0.</small>

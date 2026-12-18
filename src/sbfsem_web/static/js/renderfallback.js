@@ -131,6 +131,38 @@ export function exhaustedNote(name, failure, summary) {
     + (few ? '; load it again (↻) once more of it is traced' : '');
 }
 
+/**
+ * What to do about a build that failed for a reason no setting caused (failureOf null),
+ * by its cause (2.203.0).  Until then every such failure said "try again in a moment",
+ * which a cell the restarted server forgot never mended (2026-12-18).  `error` is what
+ * the build threw: an ApiError's `status`, a LostCellError's `lost` (api.js), a
+ * ConnectionLostError's `lostSeconds`, or no status at all (the network).
+ */
+export function troubleNext(error) {
+  const status = Number(error?.status);
+  const reload = 'reload the page (your session is restored)';
+  if (error?.lost) return `${reload}: the cell is loaded again with its settings.`;
+  // A fetch the network refused throws a TypeError ("Failed to fetch", Safari's "Load failed").
+  const network = error?.name === 'TypeError' && /fetch|network|load failed/i.test(String(error?.message));
+  if (error?.lostSeconds || status === 0 || network) {
+    return 'the page could not reach the server: check the connection, then Apply, or ↻ on its row; '
+      + `if it keeps failing, ${reload}.`;
+  }
+  if (status === 502 || status === 503) {
+    return 'the render service is not answering, most likely restarting for an update: ↻ on its row in a minute; '
+      + `if it keeps failing, ${reload}.`;
+  }
+  if (status === 504) {
+    return 'the server took longer than the gateway waits: a faster render builds in time '
+      + '(the Fast render, or a coarser Detail or Face cap, in the Render settings), then Apply.';
+  }
+  if (status === 401 || status === 403) return `your sign-in has run out, or does not reach this volume: ${reload} and sign in again.`;
+  if (status === 404) return `ask for it again (Apply, or ↻ on its row); if it keeps failing, ${reload}.`;
+  if (status === 429) return 'the server is busy with other builds: wait a minute, then ↻ on its row.';
+  return `the server failed for a reason that is not a setting: ↻ on its row once; if it fails again, ${reload} `
+    + 'and report the cell and these settings.';
+}
+
 // -- what to try instead -----------------------------------------------------------
 
 /** The pathways that contour one whole-cell field (their Fine voxel and Face cap). */

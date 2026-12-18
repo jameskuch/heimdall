@@ -604,11 +604,13 @@ def candidates(c: Chrome, r: Report, ctx):
        % (json.dumps(soma), json.dumps(key)))
     time.sleep(2)
     c.settle(4)
-    js(c, """(() => { const r = window.sbfsem.renderer; const V = r.bounds.min.constructor;
+    # The soma's rim, where it is drawn now: projected again whenever the view changes size.
+    rim = """(() => { const r = window.sbfsem.renderer; const V = r.bounds.min.constructor;
         const rect = r.webgl.domElement.getBoundingClientRect(); r.camera.updateMatrixWorld(); r.group.updateMatrixWorld(true);
         const d = r.discs.values().next().value; const n = d.userData.rings.find((q) => q.id === %d);
         const v = new V(n.xyz_um[0] + n.radius_um, n.xyz_um[1], n.xyz_um[2]).applyMatrix4(d.matrixWorld).project(r.camera);
-        window.__rim = [rect.left + (v.x + 1) / 2 * rect.width, rect.top + (1 - v.y) / 2 * rect.height]; return true; })()""" % soma['id'])
+        window.__rim = [rect.left + (v.x + 1) / 2 * rect.width, rect.top + (1 - v.y) / 2 * rect.height]; return true; })()""" % soma['id']
+    js(c, rim)
     x, y = js(c, 'window.__rim')
     right_click(c, x, y)
     m = menu(c)
@@ -771,7 +773,11 @@ def candidates(c: Chrome, r: Report, ctx):
     c.send('Emulation.setDeviceMetricsOverride', width=c.width, height=620, deviceScaleFactor=1, mobile=False,
            screenWidth=2560, screenHeight=1600)
     c.settle(3)
-    right_click(c, x, min(y, 330))
+    # The view is shorter now, so the soma is drawn smaller: its rim is found again (a click at
+    # the old spot falls past it, on nothing drawn, and opens no menu -- not the page's fault).
+    js(c, rim)
+    x, y = js(c, 'window.__rim')
+    right_click(c, x, y)
     m7 = menu(c)
     inside = m7 is not None and m7['box'][1] >= 7 and m7['box'][1] + m7['box'][3] <= 620 - 7
     r.check('on a 620 px window the whole menu is on screen, its list scrolling to make room',
