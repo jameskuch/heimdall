@@ -32,6 +32,8 @@
 // Pure apart from `SidePanels`, which takes its document and storage, so node tests both
 // (tests/js/test_sidepanels.mjs).
 
+import { LIST_DEFAULT_PX } from './layout.js';
+
 export const PREFS_KEY = 'sbfsem:side-panels';
 export const PANELS = Object.freeze(['display', 'render']);
 export const LABELS = Object.freeze({ display: 'Display & context', render: 'Render settings' });
@@ -125,7 +127,7 @@ export function keepsOpen(target) {
  * or folded to its rail.  Rectangles are `{ left, top, right, bottom, width, height }` in
  * the page's frame.
  */
-export function overBox({ layout, sidebar, bar, content, views, listShown, listWidth = 300, keep = null }) {
+export function overBox({ layout, sidebar, bar, content, views, listShown, listWidth = LIST_DEFAULT_PX, keep = null }) {
   const wide = (w) => Math.max(280, Math.round(w));
   if (listShown && sidebar && bar) {
     const under = keep?.height > 0 && keep.bottom > sidebar.top && keep.bottom < bar.top
@@ -439,7 +441,9 @@ export class SidePanels {
       });
     } else if (body.classList.contains('panels-over')) {
       const listShown = !body.classList.contains('cells-hidden') && !!this.sidebar?.offsetParent;
-      const listWidth = parseFloat(this.doc.documentElement.style.getPropertyValue('--sidebar-w')) || 300;
+      const listWidth = parseFloat(this.doc.documentElement.style.getPropertyValue('--sidebar-w'))
+        || parseFloat(this.doc.defaultView?.getComputedStyle(this.doc.documentElement).getPropertyValue('--list-default-w'))
+        || LIST_DEFAULT_PX;
       box = overBox({
         layout, sidebar: rect(this.sidebar), bar: rect(this.bar), content: rect(this.content),
         views: rect(this.views), listShown, listWidth, keep: listShown ? rect(this.keep) : null,

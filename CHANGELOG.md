@@ -94,6 +94,14 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.194.0 — 2026-12-17
+
+### The cell list is 350 px wide by default, so its buttons keep one row
+
+- **James's choice of 2026-12-17: a wider default list rather than shorter words.** Since 2.170.0's Enable all and Enable none, the five buttons above the list (Enable all, Enable none, ↻, More, Clear all cells) need 306 px, and the 300 px list had 271 inside, so Clear all cells took a second line. The list is now 350 px until a person drags its edge, at Regular and Spacious; at Compact it stays 300 px, where 50 px more pushed Analyses into the tab row's » menu when the list is pinned (`app.css` `--list-default-w`, `layout.js` `LIST_DEFAULT_PX`). A width a person dragged to is kept, the old 300 included; the drag's floor stays 300; a double-click on the edge goes back to the default.
+- **Mark damaged sections asks once.** Ticked while a cell was being drawn, it asked the server twice for the cell, once for the tick and once for the draw; the two now share one request (`app.js` `refreshDamaged`).
+- **`tools/check_app.py`**: `vikingcheck` asks again that the buttons above the list keep one row. `settingslayout` finds Activity once the drag has begun, as the sections above it grow (after `layout` it dropped This browser above Server). `placement` waits for c410's load to say Loaded before it refuses a scale of 0, whose message the load's last line wrote over in a full run.
+
 ## 2.193.0 — 2026-12-17
 
 ### The minute check waits for a load, and the browser checks that failed on every release pass again

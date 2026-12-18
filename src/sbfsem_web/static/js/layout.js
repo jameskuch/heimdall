@@ -15,6 +15,14 @@
 export const TIER_KEY = 'sbfsem:layout-tier';
 export const TIERS = Object.freeze(['compact', 'regular', 'spacious']);
 export const TIER_LABELS = Object.freeze({ compact: 'Compact', regular: 'Regular', spacious: 'Spacious' });
+/**
+ * The cell list's width until a person drags its edge, at Regular and Spacious (CSS px; app.css's
+ * `--list-default-w` is the one the page uses, 300 at Compact).  350 since 2.194.0, James's choice
+ * of 2026-12-17 over shorter words: the five buttons above the list (Enable all, Enable none, ↻,
+ * More, Clear all cells) need 306 px, and the list is 29 px wider than its inside.  The drag's
+ * floor stays 300 (app.js `SIDEBAR_MIN_PX`).
+ */
+export const LIST_DEFAULT_PX = 350;
 /** The edges, in CSS px (the user's decision D2 of 2026-12-15). */
 export const EDGES = Object.freeze({ compactWidth: 1280, compactHeight: 760, spaciousWidth: 1800, spaciousHeight: 1000 });
 

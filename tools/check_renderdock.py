@@ -482,10 +482,25 @@ def reloaded(c: Chrome, r: Report, ctx) -> None:
         port = next(a.split('=')[1] for a in k.proc.args if a.startswith('--remote-debugging-port='))
         urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/json/new?about:blank', method='PUT'))
         urllib.request.urlopen(f'http://127.0.0.1:{port}/json/close/{main}')
-        end = time.time() + 5
+        # The window asks every 0.5 s whether its tab has closed (render-window.html).  5 s was not always
+        # enough in a release run while other work ran (2.193.0 and 2.194.0, twice each); 15 s, and if it
+        # is still open, what it sees, to tell a page that kept it from a browser slow to let it go.
+        end = time.time() + 15
         while time.time() < end and _windows(k):
             time.sleep(0.2)
-        r.check('closing the tab closes its window', not _windows(k), _windows(k))
+        left = _windows(k)
+        seen = None
+        if left:
+            try:
+                w = Popup(k, emulate=False)
+                try:
+                    seen = w.ev("""({ opener: !!window.opener, closed: !!window.opener && window.opener.closed,
+                        visible: document.visibilityState, holds: !!document.getElementById('panel-render') })""")
+                finally:
+                    w.detach()
+            except Exception as error:  # noqa: BLE001 -- what it says is the report
+                seen = repr(error)
+        r.check('closing the tab closes its window', not left, [left, seen])
     finally:
         k.close()
 

@@ -158,10 +158,15 @@ body {
   .status.flare { animation-name: status-flare-still; }
 }
 
-/* The cell panel's width is a variable the resizer drags; 300px is the floor. */
+/* The cell panel's width is a variable the resizer drags; 300px is the floor.  Until it is
+   dragged it is the tier's default (layout.js LIST_DEFAULT_PX): 350px since 2.194.0, James's
+   choice of 2026-12-17 over shorter words, so the five buttons above the list (306 px) keep one
+   row; 300px at Compact, where a pinned list's 50 px more pushed Analyses into the tab row's ». */
+:root { --list-default-w: 350px; }
+:root[data-density="compact"] { --list-default-w: 300px; }
 .layout {
   flex: 1; display: grid; min-height: 0;
-  grid-template-columns: var(--sidebar-w, 300px) 6px 1fr;
+  grid-template-columns: var(--sidebar-w, var(--list-default-w)) 6px 1fr;
 }
 .sidebar-resizer { cursor: col-resize; position: relative; background: transparent; }
 .sidebar-resizer::after {
@@ -1600,7 +1605,7 @@ body.cells-overlay .cells-show {
 .rail-chip.off .rail-name { color: var(--muted); }
 body.cells-overlay .sidebar {
   position: absolute; z-index: 30; left: 0; top: var(--tabrow-h); bottom: 0;
-  width: min(var(--sidebar-w, 300px), calc(100% - var(--cells-rail-w) - 24px));
+  width: min(var(--sidebar-w, var(--list-default-w)), calc(100% - var(--cells-rail-w) - 24px));
   background: color-mix(in srgb, var(--panel) 84%, transparent);
   -webkit-backdrop-filter: blur(10px) saturate(1.1); backdrop-filter: blur(10px) saturate(1.1);
   border-right: 1px solid var(--line); border-top: 1px solid var(--line);
@@ -1609,7 +1614,7 @@ body.cells-overlay .sidebar {
 /* Its right edge drags its width, as the docked list's handle does. */
 body.cells-overlay .sidebar-resizer {
   position: absolute; z-index: 31; top: var(--tabrow-h); bottom: 0; width: 6px;
-  left: calc(min(var(--sidebar-w, 300px), calc(100% - var(--cells-rail-w) - 24px)) - 3px);
+  left: calc(min(var(--sidebar-w, var(--list-default-w)), calc(100% - var(--cells-rail-w) - 24px)) - 3px);
 }
 body.cells-overlay.cells-hidden .layout { grid-template-columns: var(--cells-rail-w) 1fr; }
 
@@ -1781,7 +1786,7 @@ body.panels-see-through .side-panels:is(:hover, .held,
 
 /* -- narrow viewports ------------------------------------------------------ */
 
-/* The sidebar is a fixed 300px track, so below about 420px the grid overflows
+/* The sidebar is a fixed 300px to 350px track, so below about 420px the grid overflows
    and the whole page renders as a squeezed column with a horizontal scrollbar.
    That shows up transiently whenever the page paints before the container has
    its real width (a background tab, an embedded pane), not only on a phone. */

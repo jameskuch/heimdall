@@ -6388,7 +6388,13 @@ def placement(c: Chrome, r: Report, ctx):
     r.start('placement: a volume moved, turned and scaled for display, kept, and in Render compare')
     boot(c, ctx.url)
     first = load(c, ctx.cell)
+    # The load ends after its cell is drawn, with "Loaded cN" on the status line, written over whatever is
+    # there: on a busy machine that came after the refused scale below and hid it (a full run of 2.193.0).
+    js(c, """window.__loadedSaid = false; new MutationObserver(() => {
+        if (document.getElementById('status').textContent.startsWith('Loaded c%d')) window.__loadedSaid = true; })
+        .observe(document.getElementById('status'), { childList: true, characterData: true, subtree: true })""" % ctx.other)
     other = load(c, ctx.other, ctx.other_source)
+    c.wait_for('window.__loadedSaid', 60)
     src = ctx.other_source
     js(c, "document.getElementById('bar-display').click()")
     c.settle(2)
@@ -7011,12 +7017,6 @@ def vikingcheck(c: Chrome, r: Report, ctx):
         return [u for u in urls if not u.endswith('/api/neurons/freshness') and '/render-estimate' not in u]
 
     r.check('with no cells there is nothing to check', js(c, "document.getElementById('check-viking-wrap').hidden") is True)
-    # Where the list's buttons sit with no cell: Check Viking must not push them about.  Since 2.170.0's
-    # Enable all / Enable none the five buttons are 278 px or more in the default list's 271, so
-    # Clear all cells has its own line at the right even with no cell; "one row" no longer holds.
-    rows = """Object.fromEntries([...document.querySelectorAll('.loaded-head .list-actions > button')]
-        .map((b) => [b.id, Math.round(b.getBoundingClientRect().top)]))"""
-    empty_rows = js(c, rows)
     # One wrapper from before the load on: it records every request, answers the freshness batch with
     # `__answer` when one is set, and counts the real batches still out.  The load asks the batch itself
     # once its cells are drawn (app.js checkFreshness), after load() here has returned; an answer of that
@@ -7035,16 +7035,20 @@ def vikingcheck(c: Chrome, r: Report, ctx):
     look = """(() => { const b = document.getElementById('check-viking');
         return { shown: !document.getElementById('check-viking-wrap').hidden && b.getClientRects().length > 0,
                  inRow: !!document.getElementById('check-viking').closest('.list-actions'),
+                 oneRow: [...document.querySelectorAll('.loaded-head .list-actions > button')]
+                   .every((x) => Math.abs(x.getBoundingClientRect().top - document.getElementById('select-all')
+                     .getBoundingClientRect().top) < 4),
                  line: document.querySelector('.selection-count').innerText,
                  status: document.getElementById('status').textContent,
                  error: document.getElementById('status').classList.contains('error'),
                  stale: document.querySelector('.neuron-item')?.classList.contains('stale'),
                  title: b.title }; })()"""
     first = js(c, look)
-    loaded_rows = js(c, rows)
-    r.check('a loaded cell shows Check Viking after its count, not among the buttons above, which stay where they were',
-            bool(first) and first['shown'] and not first['inRow'] and first['line'].endswith('· Check Viking')
-            and loaded_rows == empty_rows, [first, empty_rows, loaded_rows])
+    # The buttons above need 306 px with their gaps since 2.170.0's Enable all / Enable none; the default
+    # list (350 px, James's choice of 2026-12-17 over shorter words) holds them on one row.
+    r.check('a loaded cell shows Check Viking after its count, not among the buttons above, which keep one row',
+            bool(first) and first['shown'] and not first['inRow'] and first['oneRow']
+            and first['line'].endswith('· Check Viking'), first)
     # Count what pressing it asks of the server: the freshness batch once, no cell or surface again.
     stub = "window.__asked = []; window.__answer = %s;"
     js(c, stub % 'null')
@@ -10863,10 +10867,13 @@ def settingslayout(c: Chrome, r: Report, ctx):
 
     # -- dragged by the grip: to the other column, then under both ------------------------------------
     scroll_to("document.querySelector('[data-section=browser]')")
+    # Activity's place is asked once the drag has begun: the sections above it grow as their live answers
+    # arrive, slower on a server still busy with the section before (after `layout`, Activity measured at
+    # y 101 was at 681 when the drag ended, and This browser went above Server instead).
     steady(c, "document.querySelector('[data-section=activity]')", timeout=8.0, interval=0.4)
-    activity = js(c, """(() => { const b = document.querySelector('[data-section=activity]').getBoundingClientRect();
-        return [b.left + 60, b.top + 8]; })()""")
-    drag(center("document.querySelector('[data-section=browser] .settings-grip')"), activity)
+    activity = """(() => { const b = document.querySelector('[data-section=activity]').getBoundingClientRect();
+        return [b.left + 60, b.top + 8]; })()"""
+    drag(center("document.querySelector('[data-section=browser] .settings-grip')"), None, mid=lambda: js(c, activity))
     c.settle(1)
     moved = js(c, where)
     r.check('This browser dragged by its grip onto Activity goes above it in the right column, and is kept',

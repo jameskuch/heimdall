@@ -407,6 +407,9 @@ let damagedOn = false;
 // key -> the server's /damaged-sections answer for the cell's current load (forgetDrawn
 // lets it go with the cell's other extras).
 const damagedCache = new Map();
+// key -> the request out for it (appcore.sharedRequest): the box ticked while the cell was
+// being drawn asked twice, once for the tick and once for the draw's refreshExtras.
+const damagedAsked = new Map();
 
 /** How `source`'s IPL is laid flat when the view is flattened: its site admin's way, else `'warp'`. */
 function flattenWayOf(source) {
@@ -4992,7 +4995,8 @@ async function refreshDamaged(record, gone = null) {
   if (!answer) {
     showDamagedRows(record);
     try {
-      answer = await api.damagedSections(record.source, record.id);
+      answer = await sharedRequest(damagedAsked, record.key, gen,
+        () => api.damagedSections(record.source, record.id));
     } catch (error) {
       if (stale()) return;
       console.warn(`c${record.id} ${record.source}: damaged sections not asked:`, error);
@@ -6762,6 +6766,8 @@ function stopLoad(started) {
 
 // The cell panel's width is a CSS variable; the handle between it and the
 // viewport drags it, 300px is the floor, and the choice is kept per browser.
+// Until it is dragged, and after a double-click, it is the tier's default
+// (app.css `--list-default-w`: 350px, 300px at Compact; layout.js LIST_DEFAULT_PX).
 const SIDEBAR_WIDTH_KEY = 'sbfsem:sidebar-width';
 const SIDEBAR_MIN_PX = 300;
 
@@ -6775,6 +6781,7 @@ function initSidebarResizer() {
   const handle = $('sidebar-resizer');
   if (!handle) return;
   try {
+    // A width a person dragged to is theirs, the old default of 300 included.
     const saved = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
     if (saved) applySidebarWidth(saved);
   } catch { /* storage blocked: default width */ }
@@ -6800,7 +6807,7 @@ function initSidebarResizer() {
     handle.addEventListener('pointercancel', stop);
   });
   handle.addEventListener('dblclick', () => {
-    applySidebarWidth(SIDEBAR_MIN_PX);
+    document.documentElement.style.removeProperty('--sidebar-w');
     try { localStorage.removeItem(SIDEBAR_WIDTH_KEY); } catch { /* fine */ }
   });
 }
@@ -7212,6 +7219,7 @@ function forgetDrawn(record, { keepSurfaces = false, keepDrawn = false } = {}) {
   outlinesCache.delete(record.key);
   annoWireCache.delete(record.key);
   damagedCache.delete(record.key);
+  damagedAsked.delete(record.key);
   // `keepDrawn`: what is on screen stays until the next draw replaces it, piece by
   // piece (the manual moves' Apply: the cell never leaves the screen while it builds).
   if (keepDrawn) {
