@@ -1,90 +1,118 @@
 # What the 3D render shows
 
-*Basics, 4 of 4.* How to move around a cell, and how to read what the 3D render tells you about it.
+*Basics, 4 of 4.* Move around a cell and read what the view tells you.
 
 ## What is drawn
 
-A loaded cell is drawn as its **surface**, built from its Viking annotations, in the cell's color. Its
-**annotations** are drawn on it as thin rings, one per annotation in its own section, in a contrasting
-color (orange on a blue cell). The colored lines at the lower left are the **axes**: X red, Y green,
-Z blue. Z is the section number times the section thickness, so it runs through the stack of sections.
+<div class="step" markdown>
+![c1178 up close](../img/r3-drawn.webp){ width="688" }
+
+1. The **surface**, built from the annotations, in the cell's color.
+2. An **annotation**: a ring in its own section.
+</div>
 
 ## Move around
 
 <figure markdown>
 ![Turning, zooming and a double click on the view cube](../img/clip-navigate.webp)
-<figcaption>A left drag turns the cell, the wheel zooms toward the pointer, a double click on a corner of
-the view cube looks from between three faces, and <kbd>m</kbd> resets the view.</figcaption>
+<figcaption>Drag to turn · wheel to zoom · <kbd>m</kbd> to reset.</figcaption>
 </figure>
 
-| To | Do this |
+| Do | To |
 |---|---|
-| Turn the cell | Left-drag |
-| Zoom | Mouse wheel (it zooms toward the pointer), or <kbd>z</kbd> / <kbd>Z</kbd> |
-| Pan | Right-drag (two fingers on a trackpad) |
-| Roll, pitch or yaw only | Shift, Ctrl or ⌘ (Alt on Windows) with a left-drag |
-| Roll 15° | <kbd>q</kbd> / <kbd>e</kbd> (90° with Shift) |
-| Reset the view | <kbd>m</kbd>, or **Reset view** in the toolbar |
-| Look straight along an axis | **XY1**, **XY2**, **XZ1**, **XZ2**, **YZ1**, **YZ2** in the toolbar; **3D** goes back |
-| Turn about the point under the pointer | <kbd>p</kbd> (again to stop), or **Pivot** in the toolbar |
-| Full screen | <kbd>f</kbd> |
-
-The **?** at the top right of the view lists these too.
+| Left-drag | turn |
+| Wheel | zoom toward the pointer |
+| Right-drag | pan |
+| <kbd>m</kbd> | reset the view |
+| <kbd>p</kbd> | turn about the point under the pointer |
+| <kbd>f</kbd> | full screen |
 
 ## The view cube
 
-The cube at the top right turns with the cell and shows which way you are looking. Its faces are named
-for the axes (+Z is the top of the stack).
+<div class="step" markdown>
+![The view cube, on hover](../img/r3-cube.webp){ width="188" }
 
-- **Double-click a face** to look straight down that axis. The first double click keeps the picture's
-  roll; **a second double click on the same face squares it** up.
-- **Double-click an edge** for the 45° view between its two faces, or **a corner** for the view between
-  three.
-- **Drag the cube** to turn the view. The **house** that appears at its top left on hover is Reset view.
-- A single click on the cube does nothing, so a click meant for the render never turns the view.
+1. **Double-click** a face to look straight down it. An edge or corner gives the view between.
+2. **House**: reset the view.
+3. Arrows turn the view 90°.
+4. Roll 90°.
+</div>
 
-The **View cube** box in the toolbar hides it, and **Axes** the axes.
+## The toolbar
 
-## What is drawn where: keys 1 to 5
+<div class="step" markdown>
+![The 3D render's toolbar](../img/r3-toolbar.webp){ width="760" }
 
-The number keys switch what every loaded cell shows, all at once:
+1. **Axes**.
+2. **View cube**.
+3. **Pivot**: turn about a chosen point.
+4. **Orthographic**: no perspective.
+5. **Undo** / **Redo**.
+6. **Reset view**.
+7. Straight-on views: **XY1** … **YZ2**; **3D** goes back.
+</div>
 
-| Key | Shows |
-|---|---|
-| <kbd>1</kbd> | the skeleton |
-| <kbd>2</kbd> | the skeleton and the annotations |
-| <kbd>3</kbd> | the surface, the annotations and the skeleton |
-| <kbd>4</kbd> | the surface and the annotations |
-| <kbd>5</kbd> | the surface |
+## Keys 1 to 5: what every cell shows
 
-Each press can be undone (**Undo**, or ⌘Z / Ctrl+Z). For one cell only, use the sections of its row
-in the cell list.
+<div class="steps-row" markdown>
+<div class="step" markdown>
+![Key 1](../img/r3-key1.webp){ width="660" }
 
-## The readout: what the pointer is on
+Key <kbd>1</kbd>: skeleton.
+</div>
+<div class="step" markdown>
+![Key 2](../img/r3-key2.webp){ width="660" }
 
-Move the pointer over a cell and the line at the top left names the annotation nearest to it:
+Key <kbd>2</kbd>: skeleton and annotations.
+</div>
+<div class="step" markdown>
+![Key 3](../img/r3-key3.webp){ width="660" }
 
-![The readout naming Location 39492 of c1178](../img/basics-readout-hover.webp)
+Key <kbd>3</kbd>: surface, annotations and skeleton.
+</div>
+<div class="step" markdown>
+![Key 4](../img/r3-key4.webp){ width="660" }
 
-`Inferior Monkey c1178 µm 90.26, 151.37, 96.66 | Viking 12039 20169 1074 16 | Location ID 39492 (Inferior Monkey) | shift 0.11 µm`
+Key <kbd>4</kbd>: surface and annotations.
+</div>
+<div class="step" markdown>
+![Key 5](../img/r3-key5.webp){ width="660" }
 
-- **c1178** and its volume: which cell.
-- **µm**: the point's position in micrometers.
-- **Viking X Y Z downsample**: where Viking has it. Click it to copy, then use Viking's **Goto Location**.
-- **Location ID**: the annotation's ID in Viking. Click it to copy, for Viking's **Goto Location ID**.
-- **shift**: how far Viking's current registration moves the annotation from where it is stored.
+Key <kbd>5</kbd>: surface.
+</div>
+</div>
 
-With the pointer over the view you can also press <kbd>c</kbd> to copy the Viking position, or <kbd>i</kbd>
-to copy the Location ID, without clicking. To go somewhere, right-click either field and type or paste a
-Viking position or a Location ID: Enter flies the view there.
+## The readout
 
-## The status line and the render queue
+<div class="step" markdown>
+![The readout over Location 39493](../img/r3-readout.webp){ width="760" }
 
-The line at the top of the view says what the app is doing and what it last did. While cells load or
-build, a list under it shows each task with its own progress bar (fetching annotations, building,
-downloading, drawing) and the whole queue's progress, with **Stop** to cancel. When everything is done the
-line fades to *ready*. Press **▾** at its left to read the last 50 messages, with their times.
+Point at the cell.
 
-**Next level:** [Choose an annotation](../intermediate/select-annotation.md).
+1. Cell, volume, position in µm.
+2. **Viking X Y Z**: click to copy, for Viking's *Goto Location*. Key <kbd>c</kbd>.
+3. **Location ID**: click to copy, for *Goto Location ID*. Key <kbd>i</kbd>.
+4. How far registration moves it.
+</div>
+
+## The status line
+
+<div class="step" markdown>
+![The status line and its history](../img/r3-status.webp){ width="760" }
+
+1. **▾** opens the last 50 messages.
+2. What the app last did.
+</div>
+
+## The hint
+
+<div class="step" markdown>
+![The 3D view's hint](../img/r3-hint.webp){ width="760" }
+
+1. Every mouse move and key in one line.
+2. **✕** folds it to **?**.
+</div>
+
+**Next level:** [Choose an annotation](../intermediate/select-annotation.md)
 
 <small>Walked through on release 2.199.0, 2026-12-18.</small>

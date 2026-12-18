@@ -1,76 +1,65 @@
 # Dendritic length, branching and field shape
 
-*Advanced, 3 of 4.* How long is the cell's dendritic tree, how does it branch, and how big and what shape is
-its field? Two cards on the **Analyses** tab answer this: **Morphology** gives the numbers, and **Branches and
-field shape** shows how they are made.
-
-All of them follow the skeleton, so run the [Skeleton check](skeleton-check.md) first: an unlinked piece
-is left out of every path from the soma, and a loop adds cable twice.
+*Advanced, 3 of 4.* How long the tree is, how it branches, how big its field. Run the
+[Skeleton check](skeleton-check.md) first.
 
 ## The Morphology card
 
-![The Morphology card for c1178](../img/adv-morphology.webp)
+<div class="step" markdown>
+![The Morphology card for c1178](../img/morph-card.webp){ width="448" }
 
-Hover any name for its definition; **How these are computed** under the card spells them all out. The ones
-asked about most:
+Hover any name for its definition.
 
-| Number | What it is |
-|---|---|
-| **Total cable length** | Every link between two linked annotations, as a straight line in 3-D, summed: the skeleton the SWC export writes |
-| **Cable length from the rims** | Total cable length without the part of each thin process's first link that runs inside the wide profile it leaves (a *spoke*); the amount taken off is in brackets |
-| **Dendritic length** | Total cable length without the links inside the soma |
-| **Dendritic length, in plane** | The same in X and Y only. Small jumps in Z between sections are not cable, so this is the conservative figure for comparing cells across volumes |
-| **Longest path from soma** | The longest route along the skeleton from the soma to any annotation |
-| **Branch points / tips** | Annotations linked to more than two others / to exactly one |
-| **Dendritic field area**, **Equivalent diameter** | The convex hull of the annotations seen from above, and the diameter of a circle of the same area |
-| **Field elongation** | The hull's major diameter over its minor (1 is round) |
-| **Sholl peak** | The most crossings of circles 5 µm apart around the soma, and where |
-| **Synapses per 100 µm** | Inputs and outputs on the dendrites per 100 µm of dendritic cable |
-| **Fragments** | How many pieces the annotations form; more than one means unlinked parts |
-| **Unfinished branches** | Ends with at most one link that are not marked Terminal in Viking |
+1. **Total cable length**: every link, straight in 3-D, summed.
+2. **Dendritic length**: without the links inside the soma.
+3. **Dendritic field area**: the hull seen from above.
+4. **Branch points / tips**.
+</div>
 
-All lengths follow the centerline as annotated, with no smoothing.
+??? note "More: which length to report"
+    **Dendritic length, in plane** leaves out the small Z jumps between sections: the conservative figure
+    across volumes. **Cable length from the rims** leaves out the part of each first link inside the wide
+    profile it leaves. **How these are computed** under the card defines them all.
 
-## The Branches and field shape card
+## Branches and field shape
 
-![The Branches and field shape card for c1178: the summary, the Sholl curve, and the branches seen from above colored by branch order](../img/adv-branches.webp)
+<div class="step" markdown>
+![The Branches card's controls and summary](../img/br-controls.webp){ width="760" }
 
-The card cuts the skeleton into **segments** between the soma, branch points and tips, and measures them.
+1. **Sholl**: circles in the section plane, or spheres in 3-D.
+2. **every** µm.
+3. **Axon starts at**: a Location ID; it and beyond are left out.
+4. **Use chosen**: the annotation you triple-clicked.
+5. Soma, primary dendrites, branch order, tips, field.
+</div>
 
-- **Soma**: the largest annotation's diameters and the volume of the soma's stack of sections.
-- **Primary dendrites**: the processes leaving the soma, each with its diameter 0.5 to 1.5 µm out, its
-  segments, tips, cable and highest branch order. The table names each one's first annotation, to check.
-- **Branch order** counts from the soma (1 for a primary dendrite's first segment, one more past each
-  branch point); **Strahler** order counts from the tips.
-- **Tips**: how each branch ends: *Terminal* or *OffEdge* as marked in Viking, *open* (unmarked), or at a
-  *loop*.
-- **Sholl**: crossings of circles around the soma, every **5** µm by default. **Sholl** chooses circles in
-  the section plane (the retina seen en face) or spheres in 3-D, and **every** the step.
-- **Dendritic field** and **Field shape**: the hull's area and diameter, and its ellipse.
-- **Not reached**: annotations and cable the soma cannot reach (unlinked pieces).
+<div class="steps-row" markdown>
+<div class="step" markdown>
+![The Sholl curve](../img/br-sholl.webp){ width="615" }
 
-The figures: the Sholl curve; the skeleton seen from above, each segment colored by its order, with the
-field's hull dashed; and segment length by order. The tables below give the primary dendrites, the segments
-by order, the synapse fields, and every segment. **Segments .csv** and **Every table .xlsx** download them.
+Crossings at each distance from the soma.
+</div>
+<div class="step" markdown>
+![From above, by branch order](../img/br-topdown.webp){ width="615" }
 
-### Leave the axon out
+Each segment colored by its branch order; the field's hull dashed.
+</div>
+</div>
 
-For a cell with an axon, type the Location ID of the axon's first annotation past the soma in **Axon starts
-at**, or triple-click it in the 3D view and press **Use chosen**. That annotation and everything beyond it
-is left out of the summary, the Sholl count, the field and the Morphology card's field numbers, and drawn
-gray from above. The app remembers it for that cell in your browser.
+Under the figures: primary dendrites, segments by order, synapse fields. **Segments .csv** and **Every
+table .xlsx** download them.
 
-## Diameter along the dendrites
+## Export
 
-The **Dendrite diameter** card (button **Diameter** in the index) plots the mean diameter of the cell's
-annotations in 5 µm bins of distance from the soma.
+<div class="step" markdown>
+![The Export card](../img/exp-card.webp){ width="490" }
 
-## Exporting the skeleton
+1. **.swc**: the skeleton, for NEURON, neuTube or the Allen tools.
+2. Meshes: **.obj**, **.stl**, **.ply**, **.glb**, **.dae**.
+3. **.hoc** for NEURON, with its synapses by section.
+4. **Data snapshot**: the cell in one zip.
+</div>
 
-The **Export** card downloads the cell as **.swc** (the skeleton, for NEURON, neuTube or the Allen tools),
-mesh files (**.obj**, **.stl**, **.ply**, **.glb**, **.dae**), **.json**, a NEURON **.hoc** with its synapses
-by section, and a **data snapshot** of the cell in one zip.
-
-**Next:** [Compare groups of cells: statistics](statistics.md).
+**Next:** [Compare groups of cells: statistics](statistics.md)
 
 <small>Walked through on release 2.199.0, 2026-12-18.</small>

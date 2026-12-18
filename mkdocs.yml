@@ -63,5 +63,8 @@ markdown_extensions:
   - tables
   - toc: { permalink: true }
   - pymdownx.superfences
+  - pymdownx.details
+extra_css:
+  - tutorials/tutorials.css
 plugins:
   - search

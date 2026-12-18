@@ -1,89 +1,117 @@
 # Synapse analyses: distance, density and inputs
 
-*Advanced, 2 of 4.* Three questions about a cell's synapses, each answered by a card on the
-**Analyses** tab:
+*Advanced, 2 of 4.* Where a cell's synapses are, how dense, and from whom. Run the
+[Skeleton check](skeleton-check.md) first: distances follow the skeleton.
 
-- **Synapse distance**: how far is each synapse from the soma, or from a branch point you choose?
-- **Synapse density and direction**: how many synapses per µm of dendrite, where along the dendrites,
-  and do they lean one way from the soma?
-- **Input composition**: what kinds of cells do the inputs come from?
+## The Analyses tab
 
-!!! tip "Check the skeleton first"
-    Distances and densities follow the skeleton. A synapse on an unlinked piece has no path to the
-    soma, and a loop doubles a stretch of cable. Run the [Skeleton check](skeleton-check.md) first.
+<div class="step" markdown>
+![The top of the Analyses tab](../img/an-top.webp){ width="760" }
 
-## Getting to the cards
+1. **Cell**: the cell the tab describes. A click in the cell list changes it too.
+2. **This cell**: a button per card; a click opens it.
+3. **Loaded cells**: cards about every loaded cell.
+4. **Fold all** / **Open all**.
+</div>
 
-Open the **Analyses** tab (or right-click a cell and choose **Analysis ▸ Analyses**). **Cell** at the top
-names the cell the tab describes. Choose another there or click it in the cell list. The index under it has
-a button for every card; a click opens that card and scrolls to it.
-
-![The top of the Analyses tab for c1178: the Cell box, the index, and the first cards](../img/adv-analyses-top.webp)
-
-The cards in **This cell** describe the focused cell; those in **Loaded cells** describe every loaded cell.
-Every card has **⧉** to move it into a window of its own, which follows the focused cell.
+Every card has **⧉** to move it into a window of its own.
 
 ## Synapse distance
 
-![The Synapse distance card for c1178: a box plot by synapse type, the cell from above with its synapses, and the table](../img/adv-synapse-distance.webp)
+<div class="step" markdown>
+![Synapse distance's controls](../img/sd-controls.webp){ width="760" }
 
-1. **From** sets the point every distance is measured from:
-    - **Soma**: the cell's largest annotation.
-    - **First branch point**: the first annotation outside the soma where the arbor holding the most synapses
-      splits into branches of at least **Branch ≥** µm. The line under the controls names it.
-    - **Location ID…**: any annotation of the cell. Type its ID, or triple-click it in the 3D view and press
-      **Use chosen**.
-2. **Measure** chooses the distance:
-    - **Along the skeleton, smoothed** (the default): the path along the links, with the sideways jitter
-      between sections averaged out.
-    - **Along the skeleton**: the raw path, MATLAB's `getSynapseSomaPathLength`.
-    - **Radial, in the section plane**: a straight line in X and Y (as in Patterson et al. 2022).
-    - **Straight line, 3-D**.
+1. **From**: the soma, the first branch point, or any Location ID.
+2. **Measure**: along the skeleton (smoothed or raw), radial in the plane, or straight in 3-D.
+3. **Group by**: synapse type, partner class, partner cell, your groups.
+4. Only the synapses past the point.
+</div>
 
-    For a figure, use the smoothed path or the radial distance, and say which.
-3. **Group by** splits the synapses: by synapse type (as here), partner class, partner cell, or your own
-   groups.
+<div class="steps-row" markdown>
+<div class="step" markdown>
+![The box plot](../img/sd-box.webp){ width="516" }
 
-The box plot shows every synapse as a dot; the view from above shows where each sits on the cell, with the
-soma and the point measured from. The table gives each group's n, median, quartiles and range. Under it:
-**Table .csv** / **.xlsx** (every synapse, with all four distances), and the figures as PNG, PDF or SVG.
-**Compare groups** tests the groups against each other (see [Statistics](statistics.md)).
+Each dot is a synapse.
+</div>
+<div class="step" markdown>
+![From above](../img/sd-topdown.webp){ width="591" }
+
+Where each sits on the cell; ▲ is the point measured from.
+</div>
+</div>
+
+<div class="step" markdown>
+![The table and downloads](../img/sd-table.webp){ width="760" }
+
+1. Each group: n, median, quartiles, range. Click a color to change it.
+2. **Table .csv**: every synapse, all four distances.
+3. The figures as PNG, PDF or SVG.
+4. **Compare groups**.
+</div>
+
+<div class="step" markdown>
+![Compare groups open](../img/sd-compare.webp){ width="760" }
+
+1. **Test**: Mann–Whitney U, Welch's t or Kolmogorov–Smirnov.
+2. **p (Holm)**: read this one.
+3. **Effect size** with its 95 % interval.
+</div>
 
 ## Synapse density and direction
 
-![The density card for c1178: inputs per 100 µm of dendrite by partner class, and density along the path from the soma](../img/adv-density.webp)
+<div class="step" markdown>
+![Density's controls](../img/dens-controls.webp){ width="760" }
 
-- **Side** (inputs or outputs) and **Group by** are the same as Input composition's.
-- Each synapse is placed on the nearest link and counted **on the soma**, **on the axon** or **on the
-  dendrites**. **Per 100 µm of dendrite** is the dendrites' count over the dendritic cable.
-- **By distance** plots the dendritic cable in each bin of path distance from the soma, and each group's
-  density there. **By depth** does the same by depth in the inner plexiform layer.
-- **The map** shows the cable and the synapses from above, smoothed.
-- **Directions from this cell's soma**: each synapse's angle in the section plane, a polar histogram per
-  group with its mean direction (red arrow), and the **Rayleigh test** of whether the directions lean one
-  way. The dashed outline is what synapses spread evenly along the dendrites would give.
+1. **Side**: inputs, outputs, other contacts.
+2. **Group by**.
+3. **Directions from** this cell's soma, or each partner's.
+4. Bins, map and direction settings.
+</div>
 
-![Directions of c1178's inputs from its soma: all synapses, amacrine (AC) and bipolar (BC) inputs, each with n and the Rayleigh p](../img/adv-direction.webp)
+<div class="step" markdown>
+![Inputs per 100 µm of dendrite](../img/dens-table.webp){ width="760" }
 
-To say where an axon starts (so it is left out of the dendrites), use **Axon starts at** on the Branches
-card (next tutorial).
+1. Synapses **on the dendrites**, per 100 µm of dendritic cable.
+2. On the soma, counted apart.
+</div>
+
+<div class="step" markdown>
+![Density by path distance from the soma](../img/dens-distance.webp){ width="760" }
+
+Top: the dendritic cable in each bin. Bottom: synapses per µm there.
+</div>
+
+<div class="step" markdown>
+![Directions from the soma](../img/dens-direction.webp){ width="760" }
+
+1. Each group's directions: the red arrow is the mean, the dashed outline what an even spread would give.
+2. The **Rayleigh test**: a small p means they lean one way.
+</div>
 
 ## Input composition
 
-![Input composition for c1178: inputs by partner class](../img/adv-composition.webp)
+<div class="step" markdown>
+![Input composition](../img/comp-top.webp){ width="760" }
 
-- **Inputs** are the synapses onto the cell, **Outputs** the ones it makes, and **Other contacts** gap
-  junctions, touches and adherens junctions.
-- **Group by**: **Partner class** (GC, AC, BC, HC or PR, read from the partner's Viking label),
-  **Partner label**, **Partner cell**, **Synapse type**, **IPL stratum** or your own groups.
-- Each table gives the contacts (a synapse counted once per partner), **% of all** and **% of
-  identified** (of the contacts whose partner has a class), the partner cells and the synapse types.
-- *(no label)* counts partners with no Viking label; *(not linked)* synapses linked to no partner in Viking.
-  When many partners are unlabeled, as here, read **% of identified** with care: it is 40 of 233 contacts.
-- **Partner labels and their classes** is the label map. Give a label a class (*DB4 BC* is BC) and it
-  counts from then on, in every card that groups by class. The map is kept in your browser, per volume.
-- **Table .csv** / **.xlsx** and the bar and pie charts (PNG, SVG) download it.
+1. **Group by**: partner class, label, cell, synapse type, IPL stratum.
+2. Bars as a share of all, or of identified.
+3. **% of all** contacts.
+4. **% of identified**: of the partners with a class.
+</div>
 
-**Next:** [Dendritic length, branching and field shape](dendrites.md).
+<div class="step" markdown>
+![The label map](../img/comp-map.webp){ width="760" }
+
+1. A label's class (here *dAC?* is AC). Type to change it.
+2. **Your class** overrides what the label's words say.
+3. **Copy map** to share it.
+</div>
+
+??? note "More: contacts and unlabeled partners"
+    A synapse counts once per partner (a *contact*). *(no label)*: partners with no Viking label;
+    *(not linked)*: synapses linked to no partner. With many unlabeled partners, read % of identified with
+    care.
+
+**Next:** [Dendritic length, branching and field shape](dendrites.md)
 
 <small>Walked through on release 2.199.0, 2026-12-18.</small>

@@ -1,0 +1,23 @@
+/* The tutorials' step pictures (docs/tutorials/): each picture with its numbered captions under it,
+   the numbers drawn as the badges on the picture (.claude/tools/tutorial/guide/pointers.py). */
+.md-typeset .step {
+  margin: 0 0 1.6em;
+}
+.md-typeset .step img {
+  display: block; max-width: 100%; height: auto;
+  border: 1px solid var(--md-default-fg-color--lightest); border-radius: 6px;
+}
+.md-typeset .step ol {
+  list-style: none; counter-reset: step; margin: 0.55em 0 0; padding: 0;
+}
+.md-typeset .step ol > li {
+  counter-increment: step; position: relative; margin: 0.25em 0 0; padding-left: 2.1em; line-height: 1.5;
+}
+.md-typeset .step ol > li::before {
+  content: counter(step); position: absolute; left: 0; top: 0.05em;
+  width: 1.55em; height: 1.55em; border-radius: 50%;
+  background: #e8590c; color: #fff; font-weight: 700; font-size: 0.85em;
+  display: flex; align-items: center; justify-content: center;
+}
+.md-typeset .step > p { margin: 0.45em 0 0; }
+.md-typeset .steps-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.2em; }

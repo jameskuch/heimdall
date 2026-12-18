@@ -1,4 +1,4 @@
-"""The tutorials site (docs/tutorials/, 2.200.0) and the app's link to it.
+"""The tutorials site (docs/tutorials/, 2.200.0; picture-led since 2.201.0) and the app's link to it.
 
 The site is built by tools/build_site.sh and published from the public copy to GitHub Pages
 (.github/workflows/pages.yml).  These checks need no mkdocs: every page the nav names exists,
@@ -50,7 +50,7 @@ def test_every_picture_a_tutorial_shows_is_there() -> None:
         for ref in pattern.findall(page.read_text(encoding="utf-8")):
             assert (page.parent / ref).resolve().is_file(), f"{page.name}: {ref}"
             seen += 1
-    assert seen >= 30
+    assert seen >= 60
 
 
 def test_the_site_is_the_public_copys_pages() -> None:

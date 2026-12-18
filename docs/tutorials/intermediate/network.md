@@ -1,48 +1,60 @@
 # The Network tab: a cell's partners
 
-*Intermediate, 3 of 4.* Draw the cells a loaded cell makes synapses with, as a graph.
+*Intermediate, 3 of 4.* The cells a loaded cell makes synapses with, as a graph.
 
-## 1. Build the network
+## Build it
 
-1. Load the cell (or cells) you are interested in. Here: Inferior Monkey c1178.
-2. Open the **Network** tab.
-3. Check the **Volume** in the toolbar along the bottom (one network per volume: cells of different
-   volumes cannot be connected), and press **Build network**.
+<div class="step" markdown>
+![The Network tab's toolbar](../img/net-tools.webp){ width="760" }
 
-The app asks Viking for every synapse of the loaded cells and the cell on its other side, then draws the
-graph:
+Load the cell (here c1178), open **Network**.
 
-![c1178's network: 158 neurons, 157 connections](../img/inter-network.webp)
+1. **Volume**: one network per volume.
+2. **Build network**.
+3. **Layout**: force, concentric, layered, circle, grid.
+4. How many neurons and connections are drawn.
+5. **⋯** more options.
+</div>
 
-- Each **circle** is a cell, named by its ID and Viking label. The loaded cells are outlined.
-- Each **line** is the synapses between two cells. It is thicker for more synapses and colored by the
-  synapse type with the most of them. Arrows point from the presynaptic cell to the postsynaptic cell.
-- The toolbar says how many neurons and connections are drawn.
+<div class="step" markdown>
+![c1178's network: 158 neurons, 157 connections](../img/net-graph.webp){ width="760" }
 
-## 2. Find the strong connections
+1. A **circle** is a cell (ID and label). The loaded cell is outlined.
+2. A **line** is the synapses between two cells: thicker for more, colored by type, arrow from pre to post.
+</div>
 
-A busy graph is easier to read when weak connections are left out:
+## Keep the strong connections
 
-1. Press **⋯** at the right end of the toolbar.
-2. Set **Min weight** to 3: only pairs joined by 3 or more synapses stay.
-3. **Names** chooses ID, label or both.
+<div class="step" markdown>
+![⋯ open](../img/net-more.webp){ width="219" }
 
-![Min weight 3: 16 neurons, 15 connections, and the Link types legend](../img/inter-network-minweight.webp)
+1. **Min weight**: leave out pairs with fewer synapses.
+2. **Names**: ID, label, or both.
+</div>
 
-**Link types** under the graph lists every synapse type the build found, with its color and count:
-**ConvPost** is a conventional synapse onto the loaded cell, **RibbonPost** a ribbon synapse onto it,
-**…Pre** a synapse it makes. Untick a type to leave it out. Gap junctions and other links with no direction
-are drawn dashed, without an arrowhead.
+<div class="step" markdown>
+![Min weight 3](../img/net-min3.webp){ width="760" }
 
-## 3. Explore
+1. c1178 with its strongest partners.
+2. 16 neurons, 15 connections.
+3. **Link types**: untick a type to leave it out.
+</div>
 
-- **Hover** a circle for its ID, label and number of connections; hover a line for its synapses by type.
-- **Click** a circle to put its ID in the Load box, so you can load a partner and walk outward one cell at
-  a time.
-- **Layout** switches the arrangement: force-directed, concentric, layered or simple geometric layouts.
+??? note "More: the types"
+    **ConvPost** is a conventional synapse onto the loaded cell, **RibbonPost** a ribbon synapse onto it,
+    **…Pre** one it makes. Gap junctions have no direction: dashed, no arrowhead.
 
-Min weight, names and types redraw at once; only **Build network** asks Viking again.
+## Explore
 
-**Next:** [The Connectivity tab: paths through the circuit](connectivity.md).
+<div class="step" markdown>
+![Hovering a partner](../img/net-hover.webp){ width="760" }
+
+1. **Hover** a circle (or a line).
+2. Its name and connections, here.
+</div>
+
+**Click** a circle to put its ID in the Load box. Only **Build network** asks Viking again.
+
+**Next:** [The Connectivity tab: paths through the circuit](connectivity.md)
 
 <small>Walked through on release 2.199.0, 2026-12-18.</small>

@@ -1,44 +1,36 @@
 # The page at a glance
 
-*Basics, 1 of 4.* What every part of the page is for, so the other tutorials can name them.
+*Basics, 1 of 4.* What each part of the window is for.
 
-![The page with one cell loaded, its parts numbered](../img/basics-frame.webp)
+<div class="step" markdown>
+![The whole window with c1178 loaded, its parts numbered](../img/page-whole.webp){ width="760" }
 
-1. **Volume.** The dataset you work in: Inferior Monkey, RC1, RC2 and so on. A cell's ID means
-   something only inside its volume, so choose the volume first (next tutorial).
-2. **Load.** Type a cell's ID, several IDs or a label, and press **Load**. The small **▸** beside it
-   opens **Find** (search labels) and **Files** (open and save).
-3. **The cell list.** One row for each loaded cell. A click on the row opens the cell's own
-   settings. See [The cell list](cell-list.md).
-4. **Display & context | Render settings.** The bar at the foot of the cell list. **Display &
-   context** holds how the scene is drawn: the background, materials and color maps, the scale bar, the
-   layer boundaries and other volumes for context, viewpoints and axis limits. **Render settings** holds
-   how a cell's surface is built from its annotations. Each opens over the cell list. Its **⧉** moves it
-   into a window of its own, and **⇥** docks both in a column beside the list.
-5. **The tabs.** **3D render** is where you start. The others are **Render compare** (renders side by
-   side), **Network** and **Connectivity** (who connects to whom), **Stratification** (depth in
-   the inner plexiform layer), **Annotations** (the cell's annotations as a table), **Analyses**
-   (measurements and statistics), **Advanced Find** (search whole volumes) and **Settings**. When the
-   window is narrow, the last tabs fold into **»**.
-6. **The readout.** As you move the pointer over a cell, this line names the annotation nearest the
-   pointer: its cell, its position in µm, where Viking has it (*X Y Z downsample*) and its
-   **Location ID**. Click a value to copy it.
-7. **The status line.** What the app is doing and what it last did: *loading*, *building*,
-   *ready*, or the answer to what you just clicked. **▾** at its left lists the last 50 messages.
-   While cells load, a progress list hangs under it.
-8. **The view cube.** It shows which way you are looking. Double-click a face, edge or corner to look
-   from there, or drag it to turn the view.
-9. **The toolbar.** Axes and view-cube switches, **Pivot**, **Orthographic**, **Undo** and **Redo**,
-   **Reset view**, and the six straight-on views (XY1 … YZ2) plus **3D**. In a narrow window what
-   has no room goes into a **⋯** at its end.
-10. **» and Tutorials / Guide ↗.** The tabs that do not fit go into the **»** menu. Here it holds
-    **Settings** and **Tutorials / Guide ↗**, which ends the tab row in a wider window and opens
-    these tutorials in a new tab.
+1. **Volume**: the dataset you work in.
+2. **Load**: type a cell's ID and press Load.
+3. **The cell list**: one row per loaded cell.
+4. **Display & context | Render settings**: the two panels that change how the cells are drawn.
+5. **The tabs**: 3D render, Render compare, Network, Connectivity, Stratification, Annotations, Analyses,
+   Advanced Find.
+6. **The readout**: what the pointer is on.
+7. **The status line**: what the app is doing.
+8. **The view cube**: which way you are looking.
+9. **The toolbar**: view switches and straight-on views.
+10. **»**: the tabs that do not fit.
+</div>
+
+## The » menu
+
+<div class="step" markdown>
+![The » menu open: Settings and Tutorials / Guide](../img/page-more-tabs.webp){ width="246" }
+
+1. **»** lists the tabs with no room in the row.
+2. **Settings**.
+3. **Tutorials / Guide ↗** opens these pages in a new tab. In a wide window it ends the tab row.
+</div>
 
 !!! tip "Hover for help"
-    Rest the pointer on any control to read what it does. The 3D view has its own hint: the **?** at
-    its top right lists the mouse moves and keys.
+    Rest the pointer on any control to read what it does.
 
-**Next:** [Choose a volume and load a cell](load-a-cell.md).
+**Next:** [Choose a volume and load a cell](load-a-cell.md)
 
-<small>Walked through on release 2.199.0, 2026-12-18; the picture retaken with Tutorials / Guide for 2.200.0.</small>
+<small>Walked through on release 2.199.0, 2026-12-18.</small>

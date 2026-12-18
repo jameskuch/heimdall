@@ -1,56 +1,81 @@
 # Links between annotations
 
-*Intermediate, 2 of 4.* In Viking, a cell is a set of annotations joined by **links**, each link joining
-two annotations of the same cell, usually on neighboring sections. The links are the cell's skeleton.
-This tutorial shows how to see them, walk them, and read them as a table, and how to see the synapses that
-link the cell to other cells.
+*Intermediate, 2 of 4.* A cell's annotations are joined by **links**; the links are its skeleton.
 
-## 1. Show the skeleton
+## See the links
 
-Press <kbd>2</kbd> to show every loaded cell's **skeleton and annotations**, without the surface. Each
-blue line is one link, from the center of one annotation to the center of the next. Press
-<kbd>1</kbd> for the skeleton alone and <kbd>3</kbd> to put the surface back.
+<div class="step" markdown>
+![Key 2: the skeleton through the rings](../img/links-key2.webp){ width="628" }
 
-![c1178's skeleton (blue lines) through its annotation rings, key 2](../img/inter-skeleton-annotations.webp)
+Press <kbd>2</kbd>.
 
-![The skeleton alone, key 1](../img/inter-skeleton-only.webp)
+1. A **link**: a line from one annotation's center to the next.
+2. An **annotation**.
+</div>
 
-For one cell only, open its row in the cell list and its **Skeleton** section: **Show skeleton**, with
-its own color, width and opacity.
+<div class="step" markdown>
+![Key 1: the skeleton alone](../img/links-key1.webp){ width="600" }
 
-Where the skeleton branches, an annotation is linked to more than two others; where it ends, to one. A
-loop, a piece that is not linked to the rest, or a link that jumps far are mistakes to fix in Viking: the
-[Skeleton check](../advanced/skeleton-check.md) finds them.
+1. <kbd>1</kbd>: the skeleton alone. <kbd>3</kbd> brings the surface back.
+</div>
 
-## 2. Walk along the links
+??? note "More: branches, tips and mistakes"
+    An annotation linked to three or more others is a branch; linked to one, a tip. A loop, an unlinked
+    piece or a long jump is a mistake to fix in Viking: [Check a cell's skeleton](../advanced/skeleton-check.md)
+    finds them.
 
-Select an annotation with a triple click (see [Choose an annotation](select-annotation.md)), then press
-<kbd>↑</kbd> or <kbd>↓</kbd>. The red or blue marker steps to the next annotation **along the cell's own
-links**, above or below in Z, one press at a time. Where nothing is linked further, the status line says
-so. A triple click on a skeleton line selects that branch.
+## One cell's skeleton
 
-## 3. Read the annotations as a table
+<div class="step" markdown>
+![The Skeleton section of c1178's settings](../img/links-skeleton.webp){ width="344" }
 
-The **Annotations** tab lists every annotation of one cell: its Location ID, the cell it belongs to
-(*parent id*), its section, its position in µm, its radius, and Viking's **off edge**, **terminal** and
-**unique** marks. When Viking's registration moved an annotation, **x stored**, **y stored** and
-**moved um** say from where and how far.
+Open the cell's row, then **Skeleton**.
 
-![The Annotations tab for c1178](../img/inter-annotations-tab.webp)
+1. **Show skeleton**.
+2. **Through the surface**: draw it over an opaque surface.
+3. Its color, width and opacity.
+</div>
 
-- **Neuron** chooses the cell. **Cell body only** leaves out the synapses' own annotations.
-- **Filter by location ID…** finds one row.
-- Right-click a row and choose **Show location on render**: the 3D render flies to that annotation.
+## Walk the links
 
-## 4. Links to other cells: synapses
+Choose an annotation ([Choose an annotation](select-annotation.md)), then <kbd>↑</kbd> / <kbd>↓</kbd>:
+the marker steps along the links, one press at a time.
 
-A synapse is a **child structure** of the cell (a postsynaptic density, a ribbon, a gap junction…), and
-Viking links it to the matching structure on the partner cell. To see the cell's synapses, open its row and
-the **Synapses** section: tick the types to show. Each is drawn as a marker in its type's color, and the
-section counts them.
+## The annotations as a table
 
-To see **who** the partners are, go on to [the Network tab](network.md).
+<div class="step" markdown>
+![The Annotations tab for c1178](../img/links-table.webp){ width="720" }
 
-**Next:** [The Network tab: a cell's partners](network.md).
+1. **Neuron**: which cell.
+2. **Cell body only**: leave out its synapses' annotations.
+3. Find one Location ID.
+4. **off edge**: Viking's mark where the cell leaves the volume.
+5. **terminal**: a real end.
+</div>
+
+<div class="step" markdown>
+![A row's right-click menu](../img/links-table-menu.webp){ width="336" }
+
+1. Right-click a row: **Show location on render** flies the 3D view there.
+</div>
+
+## Synapses: links to other cells
+
+<div class="step" markdown>
+![The Synapses section](../img/links-synapses.webp){ width="344" }
+
+1. **Show synapses**.
+2. Each type: shape, size, color, opacity. The number is its count.
+</div>
+
+<div class="step" markdown>
+![c1178 with its synapses](../img/links-synapses-view.webp){ width="640" }
+
+1. Each synapse is a marker in its type's color.
+</div>
+
+Who is on the other side? [The Network tab](network.md).
+
+**Next:** [The Network tab: a cell's partners](network.md)
 
 <small>Walked through on release 2.199.0, 2026-12-18.</small>
