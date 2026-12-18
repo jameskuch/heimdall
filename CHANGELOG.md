@@ -94,6 +94,13 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.193.0 — 2026-12-17
+
+### The minute check waits for a load, and the browser checks that failed on every release pass again
+
+- **The minute check no longer asks Viking while cells load.** A page open a minute or more asked Viking about a cell being loaded as soon as it was listed, and the load asked again when its cells were drawn, 3 ms later. The minute check now waits while a load is under way; the load's own check puts the next minute a minute after it (`app.js` `pollViking`).
+- **`tools/check_app.py`**: `skeletoncheck` and `skeletonview` skip, saying so, when `--skeleton-cell` (c1178 by default) has no unlinked pieces left, as once its pieces are fixed in Viking. `vikingcheck` asks that Check Viking stays out of the buttons above the list and leaves them where they were, not that they keep one row: since 2.170.0's Enable all and Enable none they take two lines in the default list with or without a cell. `rendererror` opens the Error map section with a click that waits for the panel to hold still and clicks again if missed. `alignmentmulti` waits for the cube's turn to end before reading the view, which it read a third of the way there.
+
 ## 2.192.0 — 2026-12-17
 
 ### The left column's panels fit their controls, a third outline, the docked column over the render, and "Apply changes to…"

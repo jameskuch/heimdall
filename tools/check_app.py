@@ -227,12 +227,13 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
   NeitzInferiorMonkey, whose pieces chain and whose Terminal marks hide breaks): the list's headers match the
   server's answer, the marks' header has no length, an unlinked piece that waits on another says *after N* and
   the one it waits on *link first*, and a click on it lights the piece and the annotation it joins with the
-  link drawn, and offers Viking at both ends.
+  link drawn, and offers Viking at both ends. It skips, saying so, once the cell has no unlinked pieces (fixed in
+  Viking): name another with ``--skeleton-cell``.
 * ``skeletonview`` -- the side view under an open Skeleton check row (2.179.0), on ``--skeleton-cell``: the
   piece that waits on another draws both likely links dashed (its own, then the one to make first), names
   both ends of its own, fills the annotations marked Terminal, and fits the panel; ▶ to the next row draws
   that row's; the Terminal mark at the end of the piece it waits on draws its one link; a mark with two links
-  draws none; and the colors follow the dark theme.
+  draws none; and the colors follow the dark theme. It skips, as ``skeletoncheck`` does, with no unlinked pieces.
 * ``copykeys`` -- ``i`` and ``c`` with the keyboard focus off the 3D render (2.181.0), on ``--skeleton-cell``:
   after a real click on a Skeleton check row, the real pointer moved onto the annotation it lit and ``i`` pressed
   puts the Location ID the readout names on the clipboard and says Copied on the status line, and ``c`` puts
@@ -4868,9 +4869,23 @@ def rendererror(c: Chrome, r: Report, ctx):
           rims: p ? {{ kind: p.userData.rims, size: p.userData.size, parts: p.children?.length ?? 0, visible: p.visible }} : null }}; }})()"""
     js(c, "document.querySelector('#neuron-list > .neuron-item .chev').click()")
     c.settle(1)
-    click(*center(f"{sec}('Error map').querySelector('.section-head')"))
-    c.settle(1)
-    click(*center(f"{sec}('Error map').querySelector('input[type=checkbox]')"))
+    # The panel lays out as the cell's layers arrive (fetched ahead a second after the draw), so a click
+    # measured into it can land on the next section's head instead: in the full run the Error map stayed
+    # folded and its switch was not there (2.190.0 to 2.192.0).  Click once it holds still, and again if
+    # it missed; the panel remembers an open section through its rebuilds.
+    head = f"{sec}('Error map')?.querySelector('.section-head')"
+    for _ in range(3):
+        c.wait_for(f"!!{head}", 20)
+        steady(c, head, interval=0.3)
+        if js(c, f"{head}.getAttribute('aria-expanded')") == 'true':
+            break
+        click(*center(head))
+        if c.wait_for(f"{head}?.getAttribute('aria-expanded') === 'true'", 3):
+            break
+    box = f"{sec}('Error map')?.querySelector('input[type=checkbox]')"
+    c.wait_for(f"!!{box}", 20)
+    steady(c, box, interval=0.3)
+    click(*center(box))
     ready = c.wait_for(f"{ERRMAP}.statusOf({k}).status === 'ready' && !!window.sbfsem.renderer.points.get({k})", 240)
     c.settle(2)
     painted = js(c, gpu)
@@ -6996,6 +7011,12 @@ def vikingcheck(c: Chrome, r: Report, ctx):
         return [u for u in urls if not u.endswith('/api/neurons/freshness') and '/render-estimate' not in u]
 
     r.check('with no cells there is nothing to check', js(c, "document.getElementById('check-viking-wrap').hidden") is True)
+    # Where the list's buttons sit with no cell: Check Viking must not push them about.  Since 2.170.0's
+    # Enable all / Enable none the five buttons are 278 px or more in the default list's 271, so
+    # Clear all cells has its own line at the right even with no cell; "one row" no longer holds.
+    rows = """Object.fromEntries([...document.querySelectorAll('.loaded-head .list-actions > button')]
+        .map((b) => [b.id, Math.round(b.getBoundingClientRect().top)]))"""
+    empty_rows = js(c, rows)
     # One wrapper from before the load on: it records every request, answers the freshness batch with
     # `__answer` when one is set, and counts the real batches still out.  The load asks the batch itself
     # once its cells are drawn (app.js checkFreshness), after load() here has returned; an answer of that
@@ -7012,17 +7033,18 @@ def vikingcheck(c: Chrome, r: Report, ctx):
     r.check("the load asks Viking once itself, after its cells are drawn", c.wait_for(settled % 1, 60),
             js(c, "window.__fresh"))
     look = """(() => { const b = document.getElementById('check-viking');
-        const top = (id) => document.getElementById(id).getBoundingClientRect().top;
         return { shown: !document.getElementById('check-viking-wrap').hidden && b.getClientRects().length > 0,
-                 oneRow: Math.abs(top('clear-all') - top('select-all')) < 2,
+                 inRow: !!document.getElementById('check-viking').closest('.list-actions'),
                  line: document.querySelector('.selection-count').innerText,
                  status: document.getElementById('status').textContent,
                  error: document.getElementById('status').classList.contains('error'),
                  stale: document.querySelector('.neuron-item')?.classList.contains('stale'),
                  title: b.title }; })()"""
     first = js(c, look)
-    r.check('a loaded cell shows Check Viking after its count, and the buttons above keep one row',
-            bool(first) and first['shown'] and first['oneRow'] and first['line'].endswith('· Check Viking'), first)
+    loaded_rows = js(c, rows)
+    r.check('a loaded cell shows Check Viking after its count, not among the buttons above, which stay where they were',
+            bool(first) and first['shown'] and not first['inRow'] and first['line'].endswith('· Check Viking')
+            and loaded_rows == empty_rows, [first, empty_rows, loaded_rows])
     # Count what pressing it asks of the server: the freshness batch once, no cell or surface again.
     stub = "window.__asked = []; window.__answer = %s;"
     js(c, stub % 'null')
@@ -10559,7 +10581,14 @@ def alignmentmulti(c: Chrome, r: Report, ctx):
         for kind, b in (('mousePressed', 1), ('mouseReleased', 0)):
             c.send('Input.dispatchMouseEvent', type=kind, x=middle[0], y=middle[1], button='left', buttons=b, clickCount=count)
             time.sleep(0.03)
-    c.settle(30)
+    # The double-click turns RC1's cube, and the view with it, over about 0.3 s; 30 frames of headless
+    # Chrome are 0.06 s, which read it a third of the way there ([0.27, -0.25, 0.93], 2.184.0 to 2.192.0).
+    # Wait for the turn to end: the view holds still for a quarter second.
+    still = """(() => { const v = %s, o = v.cubes.get('RC1').cube.view.viewFrame().back, now = performance.now();
+        const key = o.map((x) => x.toFixed(4)).join();
+        if (window.__turnKey !== key) { window.__turnKey = key; window.__turnAt = now; }
+        return now - window.__turnAt > 250; })()""" % V
+    c.wait_for(still, 5)
     looked = js(c, """(() => { const v = %s, own = v.cubes.get('RC1').cube.view.viewFrame().back, world = v.renderer.viewFrame().back;
         const axisLike = (d) => d.some((x) => Math.abs(Math.abs(x) - 1) < 1e-3);
         return { own, world, ownAxis: axisLike(own), worldAxis: axisLike(world) }; })()""" % V)
@@ -11427,6 +11456,10 @@ def skeletoncheck(c: Chrome, r: Report, ctx):
     heads = js(c, "[...document.querySelectorAll('.cell-panel .skel-kind')].map((e) => e.textContent)") or []
     marks = [p for p in problems if p['kind'] == 'terminal']
     pieces = [p for p in problems if p['kind'] == 'fragment']
+    if not pieces:
+        r.skip('the unlinked piece rows', f'{ctx.source} c{ctx.skeleton_cell} has no unlinked pieces now (fixed in '
+               'Viking?): name a cell that has some with --skeleton-cell')
+        return
     r.check('the server lists Terminal marks, and unlinked pieces with where they join',
             bool(marks) and bool(pieces) and all('join_to_id' in p['extra'] for p in pieces),
             [len(marks), len(pieces)])
@@ -11498,6 +11531,10 @@ def skeletonview(c: Chrome, r: Report, ctx):
     problems = _skeleton_checked(c, ctx)
     pieces = [p for p in problems if p['kind'] == 'fragment']
     waits = [p for p in pieces if p['extra'].get('join_first')]
+    if not pieces:
+        r.skip('the side view of an unlinked piece', f'{ctx.source} c{ctx.skeleton_cell} has no unlinked pieces now '
+               '(fixed in Viking?): name a cell that has some with --skeleton-cell')
+        return
     target = waits[0] if waits else pieces[0]
     link = target['extra']['candidate_link']
     index = problems.index(target)

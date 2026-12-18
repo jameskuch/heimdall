@@ -7512,9 +7512,12 @@ const vikingPoll = { intervalMs: VIKING_POLL_MS, tickMs: 10_000, last: Date.now(
 
 async function pollViking() {
   const records = [...state.neurons.values()];
+  // A load under way asks Viking itself once its cells are drawn (loadCells' checkFreshness),
+  // which puts the next minute a minute after it: asked now too, a cell listed but still
+  // building was asked about twice, 3 ms apart, when the page had been open a minute.
   if (!vikingPollDue({
     visible: document.visibilityState === 'visible', cells: records.length, last: vikingPoll.last,
-    now: Date.now(), inFlight: vikingPoll.inFlight > 0, interval: vikingPoll.intervalMs,
+    now: Date.now(), inFlight: vikingPoll.inFlight > 0 || loadsUnderway.size > 0, interval: vikingPoll.intervalMs,
   })) return;
   vikingPoll.asks += 1;
   const before = new Set(records.filter((r) => r.freshness?.stale).map((r) => r.key));
