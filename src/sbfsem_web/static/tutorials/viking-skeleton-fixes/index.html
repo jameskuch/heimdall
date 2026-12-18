@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fixing skeleton errors in Viking</title>
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#121417);--ink:light-dark(#1b1d21,#e8e6e1);--mute:light-dark(#5b6068,#a3a7ad);
+--band:light-dark(#15171b,#0b0c0e);--bandink:#f1ede4;--gold:light-dark(#b07a00,#f0b429);--goldbg:light-dark(#fbf3df,#2a2414);
+--red:light-dark(#c62d1f,#ff6b5a);--green:light-dark(#1e7a45,#4fd08a);--rule:light-dark(#e3e1dc,#2a2d33);--card:light-dark(#f6f5f2,#1a1d21)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}code,kbd{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.92em;overflow-wrap:anywhere}
+kbd{border:1px solid var(--rule);border-bottom-width:2px;border-radius:4px;padding:0 .35em;background:var(--card)}
+html{scroll-padding-top:72px}
+a{color:var(--gold)}
+header{background:var(--band);color:var(--bandink)}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:36px;align-items:center;padding:44px 20px 40px}
+h1{font-size:clamp(34px,5vw,50px);line-height:1.05;margin:0 0 14px;font-weight:700;letter-spacing:-.01em}
+.lede{font-size:18px;color:#d9d4c8;margin:0 0 14px;max-width:34em}
+.lede b{color:#f0b429;font-weight:600}
+.moves{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0;padding:0;list-style:none}
+.moves li{border:1px solid #3a3d44;border-radius:999px;padding:3px 12px;font-size:14px;color:#f1ede4}
+.hero svg{width:100%;height:auto;color:#d9d4c8}
+nav.scroll{position:static;background:var(--bg);border-bottom:1px solid var(--rule);display:flex;gap:4px;white-space:nowrap;padding:0 12px}
+nav.scroll a{flex:none;padding:12px 10px;color:var(--mute);text-decoration:none;font-size:14.5px}
+nav.scroll a:hover{color:var(--ink)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5;justify-content:center}}
+main{padding:8px 0 60px}
+section{padding:26px 0 6px;border-bottom:1px solid var(--rule)}
+section:last-child{border-bottom:0}
+h2{font-size:30px;line-height:1.15;margin:16px 0 12px}
+h3{font-size:21px;line-height:1.25;margin:30px 0 8px}
+h4{font-size:17px;margin:22px 0 6px}
+p,li{max-width:72ch}
+.mute{color:var(--mute)}
+ol.steps{padding-left:1.4em}ol.steps li{margin:6px 0}
+table{border-collapse:collapse;width:100%;margin:10px 0 18px;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--rule)}
+th{font-weight:600;color:var(--mute);font-size:13.5px}
+td:first-child{width:46%}
+.c1178 td:first-child{width:auto}
+.fix b,.add{color:var(--green)}
+.warn{border-left:4px solid var(--gold);background:var(--goldbg);padding:12px 16px;margin:16px 0;border-radius:0 6px 6px 0}
+.note{border-left:4px solid var(--rule);padding:4px 16px;margin:14px 0;color:var(--mute)}
+.kinds{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:14px;margin:12px 0}
+figure{margin:18px 0}
+figure.ex img{width:100%;height:auto;border-radius:8px;border:1px solid var(--rule);background:#fff}
+figcaption{font-size:14px;color:var(--mute);margin-top:6px;max-width:80ch}
+.kind svg{width:100%;height:auto;color:var(--ink)}
+.move{background:var(--card);border-radius:10px;padding:14px 18px;margin:14px 0}
+.move h3{margin-top:4px}
+.move ol{margin:6px 0 4px}
+.tag{display:inline-block;font-size:12.5px;padding:1px 8px;border-radius:999px;border:1px solid var(--rule);color:var(--mute);margin-left:6px;vertical-align:2px}
+.n{font-family:"IBM Plex Mono",monospace;font-weight:600}
+@media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr);padding:30px 20px}}
+@media(max-width:600px){table{font-size:13.5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start;width:auto!important}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;white-space:normal;color:var(--mute);font-size:12.5px}.stack td:empty{display:none}}
+@media print{nav.scroll{display:none}header{background:#fff;color:#000}.lede{color:#000}.hero svg{color:#000}section{break-inside:auto}}
+figure.shot img{display:block;max-width:100%;height:auto;border:1px solid var(--rule);border-radius:8px}figure.shot.pair{display:flex;flex-wrap:wrap;gap:22px 28px;align-items:flex-start}figure.shot.pair>div{flex:0 1 268px}figure.shot.pair>div p{font-size:14.5px;margin:10px 0 0}figure.shot.pair figcaption{flex-basis:100%;margin-top:0}.themepick{display:flex;width:max-content;border:1px solid var(--rule);border-radius:999px;overflow:hidden;margin:10px 0 0}figure.shot.pair>div.pickrow{flex:0 0 100%}figure.shot.pair .themepick{margin:0}.themepick button{font:inherit;font-size:13px;padding:3px 12px;border:0;background:transparent;color:var(--mute);cursor:pointer}.themepick button[aria-pressed=true]{background:#1d1f24;color:#f1ede4}figure.scene{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:10px 24px;align-items:start;margin:22px 0 26px}figure.scene .stage svg{display:block;width:100%;height:auto;border-radius:8px;background:#2a2c31}figure.scene .ctl{grid-column:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap}figure.scene .ctl button{font:inherit;font-size:13.5px;padding:4px 12px;border:1px solid var(--rule);border-radius:999px;background:var(--card);color:var(--ink);cursor:pointer}figure.scene .ctl button.play{min-width:6.5em}figure.scene .count{color:var(--mute);font-size:13px;margin-left:4px}figure.scene .caps{grid-column:2;grid-row:1/span 2;margin:0;padding-left:1.5em}figure.scene .caps li{margin:0 0 6px;padding:6px 10px;border-radius:6px;border-left:3px solid transparent;color:var(--mute);cursor:pointer;font-size:15px}figure.scene .caps li.on{color:var(--ink);background:var(--goldbg);border-left-color:var(--gold)}figure.scene figcaption{grid-column:1/-1}figure.scene .rip{transform-box:fill-box;transform-origin:center;animation:rip .75s ease-out both;vector-effect:non-scaling-stroke}@keyframes rip{from{transform:scale(1);opacity:1}to{transform:scale(6.5);opacity:0}}@media(max-width:820px){figure.scene{grid-template-columns:minmax(0,1fr)}figure.scene .caps{grid-column:1;grid-row:auto;min-height:7.2em}figure.scene .caps li:not(.on){display:none}}figure.clip{margin:22px 0 28px}.clipbtn{display:block;position:relative;width:100%;padding:0;border:1px solid var(--rule);border-radius:8px;overflow:hidden;background:none;cursor:pointer}.clipbtn img{display:block;width:100%;height:auto}.clipstate{position:absolute;left:10px;top:10px;font:600 13px/1 ui-monospace,Menlo,monospace;color:#fff;background:rgba(0,0,0,.55);border-radius:999px;padding:6px 9px;opacity:0;transition:opacity .2s}.clipbtn:hover .clipstate,.clipbtn:focus-visible .clipstate,.clipbtn.paused .clipstate{opacity:1}.cliphint{color:var(--mute)}h3[id^=fix-]:target{outline:3px solid var(--gold);outline-offset:6px;border-radius:4px}.lede.from{font-size:15px;color:#a9a397}</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header>
+<div class="wrap hero">
+<div>
+<h1>Fixing skeleton errors in Viking</h1>
+<p class="lede">SBFSEM-tools' <b>Skeleton check</b> finds what in a cell's annotations would mislead a path length. It cannot write to Viking, so every fix is made there by hand. Each one is a few Viking moves, chosen by what the EM shows.</p>
+<p class="lede">Find it in SBFSEM-tools · go there in Viking · decide from the EM · fix it · check again.</p>
+<p class="lede from">Opened from the Skeleton check in a cell's panel. Each kind's recipe is in section 3.</p>
+<ul class="moves"><li>Link</li><li>Unlink</li><li>Move</li><li>Delete</li><li>Add</li><li>Terminal</li></ul>
+</div>
+<figure style="margin:0"><!--svg--><svg viewBox="0 0 664 330" role="img" aria-label="Six skeleton errors seen from the side, sections as horizontal lines: as found (errors in red) above, fixed (fixes in green) below. A Terminal mark is the filled dot marked T." xmlns="http://www.w3.org/2000/svg" font-family="IBM Plex Sans, sans-serif"><text x="58.0" y="26.0" font-size="14" text-anchor="middle" fill="currentColor" font-weight="600">Loop</text><line x1="16.0" y1="58.0" x2="100.0" y2="58.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="16.0" y1="80.0" x2="100.0" y2="80.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="16.0" y1="102.0" x2="100.0" y2="102.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="16.0" y1="124.0" x2="100.0" y2="124.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="16.0" y1="146.0" x2="100.0" y2="146.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="50.0" y1="58.0" x2="54.0" y2="80.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="54.0" y1="80.0" x2="58.0" y2="102.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="58.0" y1="102.0" x2="62.0" y2="124.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="62.0" y1="124.0" x2="66.0" y2="146.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><path d="M54.0,80.0 Q92.0,102.0 62.0,124.0" stroke="#ff6b5a" stroke-width="2.2" fill="none" stroke-linecap="round"/><circle cx="50.0" cy="58.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="54.0" cy="80.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="58.0" cy="102.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="62.0" cy="124.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="66.0" cy="146.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><line x1="16.0" y1="210.0" x2="100.0" y2="210.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="16.0" y1="232.0" x2="100.0" y2="232.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="16.0" y1="254.0" x2="100.0" y2="254.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="16.0" y1="276.0" x2="100.0" y2="276.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="16.0" y1="298.0" x2="100.0" y2="298.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="50.0" y1="210.0" x2="54.0" y2="232.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="54.0" y1="232.0" x2="58.0" y2="254.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="58.0" y1="254.0" x2="62.0" y2="276.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="62.0" y1="276.0" x2="66.0" y2="298.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><circle cx="50.0" cy="210.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="54.0" cy="232.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="58.0" cy="254.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="62.0" cy="276.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="66.0" cy="298.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><text x="166.0" y="26.0" font-size="14" text-anchor="middle" fill="currentColor" font-weight="600">Unlinked piece</text><line x1="124.0" y1="58.0" x2="208.0" y2="58.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="124.0" y1="80.0" x2="208.0" y2="80.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="124.0" y1="102.0" x2="208.0" y2="102.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="124.0" y1="124.0" x2="208.0" y2="124.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="124.0" y1="146.0" x2="208.0" y2="146.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="152.0" y1="58.0" x2="154.0" y2="80.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="160.0" y1="102.0" x2="164.0" y2="124.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="164.0" y1="124.0" x2="168.0" y2="146.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><text x="184.0" y="95.0" font-size="11.5" text-anchor="middle" fill="#ff6b5a" font-weight="400">gap</text><circle cx="152.0" cy="58.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="154.0" cy="80.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="160.0" cy="102.0" r="5.5" stroke="#ff6b5a" stroke-width="2" fill="none"/><circle cx="164.0" cy="124.0" r="5.5" stroke="#ff6b5a" stroke-width="2" fill="none"/><circle cx="168.0" cy="146.0" r="5.5" stroke="#ff6b5a" stroke-width="2" fill="none"/><line x1="124.0" y1="210.0" x2="208.0" y2="210.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="124.0" y1="232.0" x2="208.0" y2="232.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="124.0" y1="254.0" x2="208.0" y2="254.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="124.0" y1="276.0" x2="208.0" y2="276.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="124.0" y1="298.0" x2="208.0" y2="298.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="152.0" y1="210.0" x2="154.0" y2="232.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="160.0" y1="254.0" x2="164.0" y2="276.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="164.0" y1="276.0" x2="168.0" y2="298.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="154.0" y1="232.0" x2="160.0" y2="254.0" stroke="#4fd08a" stroke-width="2.6" stroke-linecap="round" opacity="1"/><circle cx="152.0" cy="210.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="154.0" cy="232.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="160.0" cy="254.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="164.0" cy="276.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="168.0" cy="298.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><text x="274.0" y="26.0" font-size="14" text-anchor="middle" fill="currentColor" font-weight="600">Terminal mark</text><line x1="232.0" y1="58.0" x2="316.0" y2="58.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="232.0" y1="80.0" x2="316.0" y2="80.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="232.0" y1="102.0" x2="316.0" y2="102.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="232.0" y1="124.0" x2="316.0" y2="124.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="232.0" y1="146.0" x2="316.0" y2="146.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="262.0" y1="58.0" x2="264.0" y2="80.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="264.0" y1="80.0" x2="266.0" y2="102.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="272.0" y1="124.0" x2="276.0" y2="146.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><circle cx="262.0" cy="58.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="264.0" cy="80.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="272.0" cy="124.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="276.0" cy="146.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="266.0" cy="102.0" r="5.5" stroke="#ff6b5a" stroke-width="2" fill="#ff6b5a"/><text x="252.0" y="106.5" font-size="12" text-anchor="middle" fill="#ff6b5a" font-weight="600">T</text><line x1="232.0" y1="210.0" x2="316.0" y2="210.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="232.0" y1="232.0" x2="316.0" y2="232.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="232.0" y1="254.0" x2="316.0" y2="254.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="232.0" y1="276.0" x2="316.0" y2="276.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="232.0" y1="298.0" x2="316.0" y2="298.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="262.0" y1="210.0" x2="264.0" y2="232.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="264.0" y1="232.0" x2="266.0" y2="254.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="272.0" y1="276.0" x2="276.0" y2="298.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><circle cx="262.0" cy="210.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="264.0" cy="232.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="272.0" cy="276.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="276.0" cy="298.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><line x1="266.0" y1="254.0" x2="272.0" y2="276.0" stroke="#4fd08a" stroke-width="2.6" stroke-linecap="round" opacity="1"/><circle cx="266.0" cy="254.0" r="5.5" stroke="#4fd08a" stroke-width="2" fill="none"/><text x="382.0" y="26.0" font-size="14" text-anchor="middle" fill="currentColor" font-weight="600">Jump</text><line x1="340.0" y1="58.0" x2="424.0" y2="58.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="340.0" y1="80.0" x2="424.0" y2="80.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="340.0" y1="102.0" x2="424.0" y2="102.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="340.0" y1="124.0" x2="424.0" y2="124.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="340.0" y1="146.0" x2="424.0" y2="146.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="360.0" y1="58.0" x2="360.0" y2="80.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="360.0" y1="80.0" x2="360.0" y2="102.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="360.0" y1="124.0" x2="360.0" y2="146.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="402.0" y1="58.0" x2="402.0" y2="80.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="402.0" y1="80.0" x2="402.0" y2="102.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="402.0" y1="102.0" x2="402.0" y2="124.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="402.0" y1="124.0" x2="402.0" y2="146.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="360.0" y1="102.0" x2="402.0" y2="124.0" stroke="#ff6b5a" stroke-width="2.4" stroke-linecap="round" opacity="1"/><circle cx="360.0" cy="58.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="360.0" cy="80.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="360.0" cy="102.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="360.0" cy="124.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="360.0" cy="146.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="402.0" cy="58.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="402.0" cy="80.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="402.0" cy="102.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="402.0" cy="124.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="402.0" cy="146.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><line x1="340.0" y1="210.0" x2="424.0" y2="210.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="340.0" y1="232.0" x2="424.0" y2="232.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="340.0" y1="254.0" x2="424.0" y2="254.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="340.0" y1="276.0" x2="424.0" y2="276.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="340.0" y1="298.0" x2="424.0" y2="298.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="360.0" y1="210.0" x2="360.0" y2="232.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="360.0" y1="232.0" x2="360.0" y2="254.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="360.0" y1="276.0" x2="360.0" y2="298.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="402.0" y1="210.0" x2="402.0" y2="232.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="402.0" y1="232.0" x2="402.0" y2="254.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="402.0" y1="254.0" x2="402.0" y2="276.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="402.0" y1="276.0" x2="402.0" y2="298.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="360.0" y1="254.0" x2="360.0" y2="276.0" stroke="#4fd08a" stroke-width="2.6" stroke-linecap="round" opacity="1"/><circle cx="360.0" cy="210.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="360.0" cy="232.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="360.0" cy="254.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="360.0" cy="276.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="360.0" cy="298.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="402.0" cy="210.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="402.0" cy="232.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="402.0" cy="254.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="402.0" cy="276.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="402.0" cy="298.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><text x="490.0" y="26.0" font-size="14" text-anchor="middle" fill="currentColor" font-weight="600">Hairpin</text><line x1="448.0" y1="58.0" x2="532.0" y2="58.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="448.0" y1="80.0" x2="532.0" y2="80.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="448.0" y1="102.0" x2="532.0" y2="102.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="448.0" y1="124.0" x2="532.0" y2="124.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="448.0" y1="146.0" x2="532.0" y2="146.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="480.0" y1="58.0" x2="486.0" y2="102.0" stroke="#ff6b5a" stroke-width="2.2" stroke-linecap="round" opacity="1"/><line x1="486.0" y1="102.0" x2="502.0" y2="80.0" stroke="#ff6b5a" stroke-width="2.2" stroke-linecap="round" opacity="1"/><line x1="502.0" y1="80.0" x2="496.0" y2="124.0" stroke="#ff6b5a" stroke-width="2.2" stroke-linecap="round" opacity="1"/><line x1="496.0" y1="124.0" x2="488.0" y2="146.0" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity="1"/><circle cx="480.0" cy="58.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="502.0" cy="80.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="486.0" cy="102.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="496.0" cy="124.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="488.0" cy="146.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><line x1="448.0" y1="210.0" x2="532.0" y2="210.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="448.0" y1="232.0" x2="532.0" y2="232.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="448.0" y1="254.0" x2="532.0" y2="254.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="448.0" y1="276.0" x2="532.0" y2="276.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="448.0" y1="298.0" x2="532.0" y2="298.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="480.0" y1="210.0" x2="484.0" y2="232.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="484.0" y1="232.0" x2="488.0" y2="254.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="488.0" y1="254.0" x2="492.0" y2="276.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="492.0" y1="276.0" x2="496.0" y2="298.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="480.0" y1="210.0" x2="484.0" y2="232.0" stroke="#4fd08a" stroke-width="2.4" stroke-linecap="round" opacity="1"/><line x1="484.0" y1="232.0" x2="488.0" y2="254.0" stroke="#4fd08a" stroke-width="2.4" stroke-linecap="round" opacity="1"/><line x1="488.0" y1="254.0" x2="492.0" y2="276.0" stroke="#4fd08a" stroke-width="2.4" stroke-linecap="round" opacity="1"/><circle cx="480.0" cy="210.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="484.0" cy="232.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="488.0" cy="254.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="492.0" cy="276.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="496.0" cy="298.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><text x="598.0" y="26.0" font-size="14" text-anchor="middle" fill="currentColor" font-weight="600">Spike</text><line x1="556.0" y1="58.0" x2="640.0" y2="58.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="556.0" y1="80.0" x2="640.0" y2="80.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="556.0" y1="102.0" x2="640.0" y2="102.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="556.0" y1="124.0" x2="640.0" y2="124.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="556.0" y1="146.0" x2="640.0" y2="146.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="590.0" y1="58.0" x2="594.0" y2="80.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="594.0" y1="80.0" x2="632.0" y2="102.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="632.0" y1="102.0" x2="602.0" y2="124.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="602.0" y1="124.0" x2="606.0" y2="146.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><circle cx="590.0" cy="58.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="594.0" cy="80.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="632.0" cy="102.0" r="5.5" stroke="#ff6b5a" stroke-width="2" fill="none"/><circle cx="602.0" cy="124.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="606.0" cy="146.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><line x1="556.0" y1="210.0" x2="640.0" y2="210.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="556.0" y1="232.0" x2="640.0" y2="232.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="556.0" y1="254.0" x2="640.0" y2="254.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="556.0" y1="276.0" x2="640.0" y2="276.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="556.0" y1="298.0" x2="640.0" y2="298.0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.18"/><line x1="590.0" y1="210.0" x2="594.0" y2="232.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="594.0" y1="232.0" x2="598.0" y2="254.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="598.0" y1="254.0" x2="602.0" y2="276.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><line x1="602.0" y1="276.0" x2="606.0" y2="298.0" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="1"/><circle cx="590.0" cy="210.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="594.0" cy="232.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="598.0" cy="254.0" r="5.5" stroke="#4fd08a" stroke-width="2" fill="none"/><circle cx="602.0" cy="276.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="606.0" cy="298.0" r="5.5" stroke="currentColor" stroke-width="2" fill="none"/><line x1="632.0" y1="254.0" x2="607.0" y2="254.0" stroke="#4fd08a" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="3 3" opacity="1"/><text x="58.0" y="328.0" font-size="12.5" text-anchor="middle" fill="#4fd08a" font-weight="400">Unlink the skip</text><text x="166.0" y="328.0" font-size="12.5" text-anchor="middle" fill="#4fd08a" font-weight="400">Link the end</text><text x="274.0" y="328.0" font-size="12.5" text-anchor="middle" fill="#4fd08a" font-weight="400">Clear it, link</text><text x="382.0" y="328.0" font-size="12.5" text-anchor="middle" fill="#4fd08a" font-weight="400">Unlink, relink</text><text x="490.0" y="328.0" font-size="12.5" text-anchor="middle" fill="#4fd08a" font-weight="400">Relink in order</text><text x="598.0" y="328.0" font-size="12.5" text-anchor="middle" fill="#4fd08a" font-weight="400">Move it back</text></svg><figcaption style="color:#b9b4a8">Side views, one line per section. Top: as the check finds them, the error in red. Bottom: fixed, the fix in green. T: an end marked Terminal.</figcaption></figure>
+</div>
+</header>
+<nav class="scroll" aria-label="Sections">
+<a href="#find">1 · Find it</a><a href="#viking">2 · Viking moves</a><a href="#recipes">3 · Decide and fix</a><a href="#check">4 · Check it</a><a href="#c1178">c1178 worked list</a>
+</nav>
+<main class="wrap">
+<p>The <i>Skeleton check</i> in a cell's panel lists what in the cell's annotations would mislead a path length or a skeleton export: loops, unlinked pieces, Terminal marks that hide a break, jumps, hairpins and spikes, which are <b>fixed in Viking</b>, and spokes, stubs and lamellae, which are <b>for the export</b> and need nothing from an annotator. SBFSEM-tools cannot write to Viking, so every fix is made by hand in Viking. This page gives, for each kind the check lists, how to decide what is wrong and every click of the fix, then a worked list for Inferior Monkey c1178.</p>
+<p>Each fix takes five steps:</p>
+<ol class="steps"><li><b>Find it</b> in SBFSEM-tools: run the check, click the row.</li><li><b>Go there</b> in Viking: the Location ID from the row.</li><li><b>Decide</b> from the EM what is wrong. The check finds shapes in the annotation graph; only the images say which link or annotation is the mistake.</li><li><b>Fix it</b> in Viking with the moves of section 2.</li><li><b>Check it</b> in SBFSEM-tools: fetch the cell again and run the check again.</li></ol>
+<p>The Viking steps were read from Viking's own source (branch <code>Net4.8</code>, release 1.2.158 of 2026-12-07 and the test builds after it); where a menu item was renamed since, both names are given. Press <b>F1</b> with the pointer over anything in Viking to list every gesture it offers there: use it to check a step on your own version.</p>
+<section id="find">
+<h2>1 · Find it in SBFSEM-tools</h2>
+<ol class="steps"><li>Load the cell (type its ID in <i>Load: ID, range or label</i> under the volume, then <b>Load</b>).</li><li>In the cell list, click the <b>▶</b> at the left of the cell's row to open its panel.</li><li>Click <b>Skeleton check</b>, then <b>Check the skeleton</b>. Nothing is changed, here or in Viking.</li><li>The list opens with the kinds to fix in Viking: <i>Loops</i>, <i>Unlinked pieces</i>, <i>Terminal marks</i>, <i>Jumps</i>, <i>Hairpins</i>, <i>Spikes</i>. Each header says how many there are and <i>fix in Viking</i>; <i>Spokes</i>, <i>Stubs</i> and <i>Lamellae</i> say <i>for the export</i>.</li><li>Click a row (or step with <b>◀ ▶</b>). The view flies there and lights up the annotations involved, with the links between them. The text under the row names the Location IDs and what was found; hover the row for the same text.</li><li><b>Open in Viking</b> under the row opens the volume in Viking at that Location. An unlinked piece, or a Terminal end beside another piece, also draws the link that most likely joins it and offers <b>Open N in Viking</b> for its other end. If it does not land, copy the Location ID instead: point at the annotation in the 3D view and press <kbd>i</kbd> (no click in the view first), or right-click it and, in the menu's <i>Copy</i> row, click <i>Location ID …</i>. <i>X Y Z</i> beside it copies the place as Viking's X, Y, Z and downsample (also <kbd>c</kbd>).</li><li>Under an unlinked piece's or a Terminal mark's row, a <b>side view</b> draws the place as Viking will show it section by section (since 2.179.0): the section number up the side, X or Y across, the row's piece in red, another unlinked piece in blue, the cell in gray, the annotations marked Terminal or Off Edge filled, and the link to make dashed green with a ring at each end. A piece that waits on another (<i>after …</i>) also draws the link to make first. The Location IDs to type in Viking are named beside their dots; hover any dot for its ID and section. It is the figure of the worked list below, drawn for every such row.</li></ol>
+<div class="clips">
+<figure class="clip"><button type="button" class="clipbtn" aria-label="Pause the clip"><img src="clip-check-light.webp" data-light="clip-check-light.webp" data-dark="clip-check-dark.webp" data-still-light="clip-check-light-last.webp" data-still-dark="clip-check-dark-last.webp" width="1280" height="800" loading="lazy" alt="Recording of SBFSEM-tools: Steps 1 to 4: c1178 typed under Inferior Monkey and loaded, its panel opened with ▶, then Skeleton check and Check the skeleton. The headers list what to fix in Viking."><span class="clipstate" aria-hidden="true">❚❚</span></button><figcaption>Steps 1 to 4: c1178 typed under Inferior Monkey and loaded, its panel opened with ▶, then <b>Skeleton check</b> and <b>Check the skeleton</b>. The headers list what to fix in Viking. <span class="cliphint">Click the clip to pause or play it.</span></figcaption></figure>
+<figure class="clip"><button type="button" class="clipbtn" aria-label="Pause the clip"><img src="clip-row-light.webp" data-light="clip-row-light.webp" data-dark="clip-row-dark.webp" data-still-light="clip-row-light-last.webp" data-still-dark="clip-row-dark-last.webp" width="1280" height="800" loading="lazy" alt="Recording of SBFSEM-tools: Steps 5 to 7: the link first row lights the 42-annotation piece and the link that joins it, draws the side view under the row, and offers Open 39655 in Viking. 2 shows only the skeleton and annotations. The Terminal marks row for 39658 goes to the same place."><span class="clipstate" aria-hidden="true">❚❚</span></button><figcaption>Steps 5 to 7: the <i>link first</i> row lights the 42-annotation piece and the link that joins it, draws the side view under the row, and offers <b>Open 39655 in Viking</b>. <kbd>2</kbd> shows only the skeleton and annotations. The Terminal marks row for 39658 goes to the same place. <span class="cliphint">Click the clip to pause or play it.</span></figcaption></figure>
+<figure class="clip"><button type="button" class="clipbtn" aria-label="Pause the clip"><img src="clip-copy-light.webp" data-light="clip-copy-light.webp" data-dark="clip-copy-dark.webp" data-still-light="clip-copy-light-last.webp" data-still-dark="clip-copy-dark-last.webp" width="1280" height="800" loading="lazy" alt="Recording of SBFSEM-tools: Copying a Location ID from the view: point at 39658 and press i, or right-click it and click Location ID … in the menu's Copy row. Paste it into Viking's F12 box."><span class="clipstate" aria-hidden="true">❚❚</span></button><figcaption>Copying a Location ID from the view: point at 39658 and press <kbd>i</kbd>, or right-click it and click <i>Location ID …</i> in the menu's Copy row. Paste it into Viking's F12 box. <span class="cliphint">Click the clip to pause or play it.</span></figcaption></figure>
+</div>
+
+<p>Press <kbd>2</kbd> in the 3D view to show only the skeleton and the annotations; it makes breaks and odd links easy to see. <kbd>5</kbd> puts the surface back.</p>
+<figure class="shot"><img src="check-unlinked.png" data-light="check-unlinked.png" data-dark="check-unlinked-dark.png" width="1100" height="900" alt="SBFSEM-tools with c1178 loaded. The cell panel's Skeleton check lists Unlinked pieces, 5, with the row for the 197-annotation piece open, its detail, and buttons Open in Viking and Open 1335614 in Viking; below it Terminal marks, 7. In the 3D view the piece is drawn yellow beside the blue cell."><div class="themepick" role="group" aria-label="Screenshot theme"><button type="button" data-theme="light" aria-pressed="true">Light</button><button type="button" data-theme="dark" aria-pressed="false">Dark</button></div><figcaption>The Skeleton check in c1178's panel (2.175.0). The open row is the 197-annotation piece: <i>after 39658</i> says to link the 42-annotation piece first. The detail names where the piece joins, 1335614 of that piece, and <b>Open 1335614 in Viking</b> goes there. The piece is drawn yellow in the view.</figcaption></figure>
+</section>
+<section id="viking">
+<h2>2 · The Viking moves</h2>
+<h3>Before you start</h3>
+<ul><li><b>Rights:</b> every move below needs <i>Annotate</i> on the volume. Only splitting or merging whole cells (not needed here) needs <i>Review</i>.</li><li><b>Every edit saves at once.</b> There is no Save button and no "discard changes". If a save fails, Viking says <i>Change not saved</i> and puts the annotation back.</li><li><b>Undo is partial.</b> <kbd>Ctrl+Z</kbd> undoes moves, reshapes and the Terminal and Off Edge marks (up to 50, this session only). It does <b>not</b> undo adding, deleting, linking or unlinking. Write down the IDs before you delete or unlink.</li><li><b><kbd>Del</kbd> does not delete.</b> It hides the annotation under the pointer for a while (<kbd>Insert</kbd> brings it back). Delete is in the right-double-click menu.</li><li><b>Pen Mode off.</b> <kbd>Num *</kbd> or <kbd>Shift+8</kbd> toggles it, and it changes every drag below.</li><li><b>The pointer chooses.</b> Keys and menus act on the annotation under the pointer; right double-click opens the menu of whatever is nearest.</li></ul>
+<h3>Go to an annotation</h3>
+<ol class="steps"><li>Press <b>F12</b>. (Menu: <i>Annotation → Goto Location</i> in 1.2.158; <i>Annotation → Go to Location ID</i> from 1.2.160.)</li><li>Type the Location ID and press <b>Enter</b>.</li><li>Viking goes to its section and centers on it. <i>Location ID … was not found in volume …</i> means the ID is from another volume: IDs are numbered per volume.</li></ol>
+<p><kbd>Ctrl+G</kbd> (<i>Commands → Go To Location</i>; <i>Go to X, Y, Z</i> from 1.2.160) takes a place instead: paste what <i>X Y Z</i> copied in SBFSEM-tools.</p>
+<figure class="scene" data-scene="goto"><div class="stage"></div><div class="ctl"><button type="button" class="prev">◀ Back</button><button type="button" class="play">▶ Play</button><button type="button" class="next">Next ▶</button><span class="count"></span></div><ol class="caps"></ol><figcaption>Going to 39658, the first step of fix #1. Drawn from Viking's source (1.2.158); Viking's own colors and menus may look a little different.</figcaption></figure>
+<h3>Step through sections, and read what is drawn</h3>
+<ul><li><b><kbd>=</kbd></b> (the Plus key) steps up one section, <b><kbd>-</kbd></b> down one; with <b>Shift</b>, ten. Sections the volume does not have are skipped: in Inferior Monkey, <kbd>=</kbd> on section 915 goes to 936.</li><li>Annotations on the section above or below are drawn as <b>blue circles with an up or down arrow</b>. A <b>white line</b> is a link to an annotation on the next section that does not overlap; an <b>arrow inside a circle</b> is a link to one that overlaps.</li><li>An annotation marked <b>Terminal</b> or <b>Off Edge</b> (or tagged Untraceable or Varicosity Cap) is <b>not drawn on its neighbors' sections</b>. To link to it, work from its own section.</li><li>An open end (fewer than two links, no end mark) has its ID drawn in <b>orange</b>.</li></ul>
+<figure class="scene" data-scene="step"><div class="stage"></div><div class="ctl"><button type="button" class="prev">◀ Back</button><button type="button" class="play">▶ Play</button><button type="button" class="next">Next ▶</button><span class="count"></span></div><ol class="caps"></ol><figcaption>Sections 1108 and 1109 around 39658. Drawn from Viking's source (1.2.158); Viking's own colors and menus may look a little different.</figcaption></figure>
+<h3>The three zones of a circle</h3>
+<p>With Pen Mode off, where you press on a circle decides what a left-drag does. The cursor changes to show which:</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Where you press</th><th>What the drag does</th></tr></thead><tbody><tr><td>The middle (inside 44 % of the radius)</td><td><b>Move</b> the annotation</td></tr><tr><td>The ring between 44 % and 88 % of the radius</td><td><b>Link</b> to another annotation</td></tr><tr><td>The rim (the outer eighth)</td><td><b>Resize</b> the circle</td></tr></tbody></table></div>
+<figure style="max-width:520px"><svg viewBox="0 0 520 220" role="img" aria-label="A Viking circle annotation has three zones: dragging from the middle moves it, from the ring between 44 and 88 percent of the radius links it, and from the outer rim resizes it." xmlns="http://www.w3.org/2000/svg" font-family="IBM Plex Sans, sans-serif" font-size="14">
+<circle cx="130" cy="110" r="96" fill="none" stroke="currentColor" stroke-width="2"/>
+<circle cx="130" cy="110" r="90" fill="none" stroke="currentColor" stroke-width="12" opacity="0.18"/>
+<circle cx="130" cy="110" r="63" fill="none" stroke="#e0a21b" stroke-width="42" opacity="0.32"/>
+<circle cx="130" cy="110" r="42" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.6"/>
+<circle cx="130" cy="110" r="84" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.6"/>
+<circle cx="130" cy="110" r="3" fill="currentColor"/>
+<line x1="130" y1="110" x2="268" y2="60" stroke="currentColor" stroke-width="1" opacity="0.5"/>
+<line x1="185" y1="122" x2="268" y2="122" stroke="currentColor" stroke-width="1" opacity="0.5"/>
+<line x1="216" y1="152" x2="268" y2="180" stroke="currentColor" stroke-width="1" opacity="0.5"/>
+<text x="276" y="56" fill="currentColor"><tspan font-weight="600">Middle</tspan>: drag to move</text>
+<text x="276" y="74" fill="currentColor" opacity="0.7" font-size="12.5">inside 44 % of the radius</text>
+<text x="276" y="120" fill="currentColor"><tspan font-weight="600">Ring</tspan>: drag to link</text>
+<text x="276" y="138" fill="currentColor" opacity="0.7" font-size="12.5">44 % to 88 % of the radius</text>
+<text x="276" y="182" fill="currentColor"><tspan font-weight="600">Rim</tspan>: drag to resize</text>
+<text x="276" y="200" fill="currentColor" opacity="0.7" font-size="12.5">the outer eighth</text>
+</svg><figcaption>Where a left-drag starts on a circle decides what it does (Pen Mode off). The cursor changes to match.</figcaption></figure>
+
+<h3>Link: join two annotations of the cell</h3>
+<p>The two must be on different sections, one of them on the section shown and the other on the section directly above or below it.</p>
+<ol class="steps"><li>Go to annotation A (F12). Step with <kbd>=</kbd> or <kbd>-</kbd> until A's section is shown and B is drawn as a blue circle on the next section.</li><li>Put the pointer in <b>A's link ring</b>; the cursor changes to the link cursor.</li><li>Press the left button and <b>drag onto B's blue circle</b>. The line turns <b>green</b> over a valid target, <b>red</b> with <i>Cannot link: …</i> over one that is not.</li><li>Release over B. The link is saved.</li></ol>
+<div class="warn"><b>Release only over the cell's own annotation.</b> Released over another cell's annotation, Viking does not refuse: it makes a <i>structure link</i> between the two cells, as for a synapse. If that happens, delete it from the structure's <i>Properties → Links</i> page (Viking 1.2.159 and later) or ask a reviewer.</div>
+<p>Viking refuses a link between two annotations on one section, one to itself, and one that already exists (<i>Link refused</i>, <i>No link was made: …</i>).</p>
+<p><b>Across a gap of several sections:</b></p>
+<ul><li>If the process is visible on the sections in between, <b>Add</b> an annotation on each (below), then link the last one to the far end. This is almost always right.</li><li>If the sections in between are damaged or blank: in the <b>Sections</b> tab on the left, right-click the section you are on → <b>Properties</b> → <b>General</b>, set <i>Reference Above</i> (or <i>Below</i>) to the far annotation's section and click <b>OK</b>. The far annotation is now drawn as adjacent: link to it, then set the reference back.</li><li>In Inferior Monkey, sections 915 and 936 are already neighbors: the volume has no sections 916–935.</li><li>Do not press <kbd>Shift+=</kbd> and then <b>Enter</b> to bridge a gap: that places one annotation ten sections away, linked straight across.</li></ul>
+<figure class="scene" data-scene="link"><div class="stage"></div><div class="ctl"><button type="button" class="prev">◀ Back</button><button type="button" class="play">▶ Play</button><button type="button" class="next">Next ▶</button><span class="count"></span></div><ol class="caps"></ol><figcaption>Fix #1: linking 39658 to the cell's 39655. Drawn from Viking's source (1.2.158); Viking's own colors and menus may look a little different.</figcaption></figure>
+<figure class="scene" data-scene="reference"><div class="stage"></div><div class="ctl"><button type="button" class="prev">◀ Back</button><button type="button" class="play">▶ Play</button><button type="button" class="next">Next ▶</button><span class="count"></span></div><ol class="caps"></ol><figcaption>Fix #2 when section 1084 shows no profile: linking 95154 to 1335614, two sections up. Drawn from Viking's source (1.2.158); Viking's own colors and menus may look a little different.</figcaption></figure>
+<h3>Unlink: remove one link</h3>
+<ol class="steps"><li>Go to one end of the link, on its own section.</li><li><b>Right double-click the link</b>: its white line, or, where the two circles overlap, the arrow inside the circle.</li><li>Choose <b>Delete Link</b>. There is no confirmation.</li><li>If the line is still drawn, the delete failed without a message: press <b>F5</b> to reload the section and try again.</li></ol>
+<p><b>A link that skips a section may not be drawn</b>: Viking draws a link only when both its ends are loaded, which means the section shown and the ones next to it. To remove one (the loops at c1178's sections 1029–1031 and 1109–1111 are of this kind), either set the far section as this section's <i>Reference Above</i> or <i>Below</i> first, as for a link across a gap, delete it, and set the reference back; or, from 1.2.160, right double-click the annotation → <b>Links</b>, which lists every link of the annotation, drawn or not, each with <b>Delete Link</b>. Leave <b>Split structure</b> in the link's menu alone: it makes two cells and needs <i>Review</i>.</p>
+<figure class="scene" data-scene="unlink"><div class="stage"></div><div class="ctl"><button type="button" class="prev">◀ Back</button><button type="button" class="play">▶ Play</button><button type="button" class="next">Next ▶</button><span class="count"></span></div><ol class="caps"></ol><figcaption>Loop #8: removing the cross link from 1714822 to 1714826. Drawn from Viking's source (1.2.158); Viking's own colors and menus may look a little different.</figcaption></figure>
+<h3>Move or resize</h3>
+<ul><li><b>Circle:</b> left-drag from its <b>middle</b> and release on the profile. While dragging, the mouse wheel changes its size (<kbd>Shift</kbd>+wheel slowly). Left-drag the <b>rim</b> to resize. <kbd>Ctrl+Z</kbd> undoes either.</li><li><b>Outline (closed curve):</b> left-drag a <b>vertex</b> to move it; left-drag near the middle, or <kbd>Shift</kbd>+left-drag, to move the whole outline. <kbd>Ctrl</kbd>+click on the edge adds a vertex, <kbd>Ctrl</kbd>+click on a vertex removes it. <b><kbd>Ctrl</kbd>+click inside, off the edge, cuts a hole</b>: <kbd>Ctrl</kbd>+click the hole to remove it.</li></ul>
+<h3>Delete an annotation</h3>
+<ol class="steps"><li>Right double-click the annotation.</li><li>Choose <b>Delete</b>, the last item. There is no confirmation, and no undo.</li><li><b>Its links go with it, and its neighbors are not relinked.</b> If it was in the middle of a chain, <b>Link</b> the two neighbors.</li></ol>
+<p>Viking refuses to delete a cell's last annotation unless you are its last editor or a reviewer, because that would delete the cell.</p>
+<figure class="scene" data-scene="del"><div class="stage"></div><div class="ctl"><button type="button" class="prev">◀ Back</button><button type="button" class="play">▶ Play</button><button type="button" class="next">Next ▶</button><span class="count"></span></div><ol class="caps"></ol><figcaption>Piece #4: deleting the stray 1307960. Drawn from Viking's source (1.2.158); Viking's own colors and menus may look a little different.</figcaption></figure>
+<h3>Add: a new annotation linked to an existing one</h3>
+<p>To place one linked to a particular annotation A on the next section:</p>
+<ol class="steps"><li>Go to the section where the new annotation goes, next to A's section. A is drawn there as a blue circle with an arrow.</li><li>Press the left button <b>on the arrow inside A's blue circle</b> (the cursor becomes a cross).</li><li><b>Drag</b> to the profile, roll the <b>wheel</b> to size the circle, and <b>release</b> to place it. It is linked to A and saved.</li></ol>
+<p>To go on tracing from the annotation you just placed: step to the next section and press <b>Enter</b> (or <b>F3</b>, or left-click on empty tissue). A new annotation linked to the last one <i>you placed</i> starts at the pointer. Only placing sets "the last one": F12 and <kbd>Ctrl+G</kbd> clear it, and <kbd>Backspace</kbd> goes back to it. Never use <kbd>C</kbd> or <kbd>Shift+C</kbd> to repair a cell: they start a new cell.</p>
+<figure class="scene" data-scene="add"><div class="stage"></div><div class="ctl"><button type="button" class="prev">◀ Back</button><button type="button" class="play">▶ Play</button><button type="button" class="next">Next ▶</button><span class="count"></span></div><ol class="caps"></ol><figcaption>Fix #2 when section 1084 shows the profile. Drawn from Viking's source (1.2.158); Viking's own colors and menus may look a little different.</figcaption></figure>
+<h3>Terminal and Off Edge</h3>
+<ul><li><b>Terminal</b>, where you see the process end: point at the annotation and press <b><kbd>Shift+X</kbd></b>, or right double-click → <b>Terminal</b> (checked when set; choose it again to clear it).</li><li><b>Off Edge</b>, where the process leaves the volume: right double-click → <b>Off Edge</b>. It has no key.</li><li><b>Untraceable</b>, where the tissue goes on but you lose the process: point at it and press <kbd>Shift+U</kbd>.</li><li><kbd>Ctrl+Z</kbd> undoes Terminal and Off Edge.</li></ul>
+<figure class="scene" data-scene="terminal"><div class="stage"></div><div class="ctl"><button type="button" class="prev">◀ Back</button><button type="button" class="play">▶ Play</button><button type="button" class="next">Next ▶</button><span class="count"></span></div><ol class="caps"></ol><figcaption>Fix #1: clearing 39658's Terminal mark. Drawn from Viking's source (1.2.158); Viking's own colors and menus may look a little different.</figcaption></figure>
+<h3>An annotation that belongs to another cell</h3>
+<p>Viking cannot move an annotation to another cell. <b>Delete</b> it here and place it again on the right cell (<i>Add</i>, from that cell's own annotation). <i>Merge Structures</i> and <i>Split structure</i> are for whole cells and need <i>Review</i>: leave them to a reviewer.</p>
+<h3>See all of a cell's annotations</h3>
+<p>Right double-click any of its annotations → <b>Properties</b> → the <b>Locations</b> tab lists every annotation with its ID, X, Y and section; double-click a row to go there. <b>Unmarked process terminals</b>, in the same menu, lists the open ends by section. <b>Open in sbfsem-tools</b> opens the cell in SBFSEM-tools.</p>
+</section>
+<section id="recipes">
+<h2>3 · Decide, then fix: one recipe per kind</h2>
+<p>The recipes name the Viking moves of section 2 (<b>Link</b>, <b>Unlink</b>, <b>Move</b>, <b>Delete</b>, <b>Add</b>, <b>Terminal</b>, <b>Off Edge</b>). Before any of them, go to the Location from the row and step a few sections up and down to see the process in the EM.</p>
+<h3 id="fix-loop">Loops: annotations linked in a ring</h3>
+<p>A skeleton file is a tree, so a ring loses one of its links on export and the process reads as two parallel branches. The row names the ring's annotations and says <i>the export drops the link a–b</i>: that is the link a file leaves out, <b>not</b> a suggestion of which link is wrong.</p>
+<p>What to look for, and the fix:</p>
+<div class="scroll"><table class="stack"><thead><tr><th>What you see in the EM</th><th>Fix</th></tr></thead><tbody><tr><td>A link that skips a section, beside a chain through that section (a triangle: 1029–1030–1031 plus 1029–1031)</td><td><b>Unlink</b> the skipping link.</td></tr><tr><td>Two neighboring processes, cross-linked (two columns joined at both ends)</td><td>Keep the links that follow each process; <b>Unlink</b> the one that crosses between them.</td></tr><tr><td>One profile annotated twice on a section (two overlapping circles, both linked)</td><td><b>Delete</b> the extra annotation (its links go with it), then <b>Link</b> the one left to whatever lost a link.</td></tr><tr><td>A process that really splits and joins again</td><td>Leave it. Rare; the export keeps it as two branches.</td></tr></tbody></table></div>
+<h3 id="fix-fragment">Unlinked pieces: annotations joined to nothing that holds the soma</h3>
+<p>The row names the piece's annotations and where it most likely joins: the annotation of the cell or of another piece that its own annotations come closest to, rim to rim, and how far (in X–Y, and how many sections apart). The row's Location is this piece's end of that link, and the link is drawn in the view; <b>Open N in Viking</b> goes to its other end. (The row also keeps the nearest annotation of the cell center to center, which is often not where the piece joins.) A piece usually belongs to the cell and lost, or never had, the link where it leaves the cell.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>What you see in the EM</th><th>Fix</th></tr></thead><tbody><tr><td>The piece's end and the cell are the same process on neighboring sections</td><td><b>Link</b> the end to the cell's annotation on the next section. If the end is marked Terminal, clear it (<b>Terminal</b>).</td></tr><tr><td>The same, with sections between them where the profile is visible but not annotated</td><td><b>Add</b> an annotation on each section in between, then <b>Link</b> the chain end to end.</td></tr><tr><td>The profile cannot be followed across the sections in between (a fold, a missing section)</td><td><b>Link</b> the two ends across the gap.</td></tr><tr><td>A single small annotation inside another annotation's profile on the same section (a stray click)</td><td><b>Delete</b> it.</td></tr><tr><td>The piece is another cell's process</td><td><b>Delete</b> it and place it again on the right cell (Viking cannot move an annotation to another cell), or tell whoever traces that cell.</td></tr></tbody></table></div>
+<p>Pieces can chain: a piece may touch another piece, not the cell. The check then says which to link first. <i>Link first</i> on a row means other pieces join the cell through this one; <i>after 39658</i> means the piece at 39658 must be linked first. Link in that order and check again. If the row ends <i>Viking links only across sections</i>, the closest annotation is on the piece's own section: a stray click inside that annotation's profile, or a branch to link on the next section.</p>
+<h3 id="fix-terminal">Terminal marks: an end mark where the process does not end</h3>
+<p>Viking does not draw an annotation marked <b>Terminal</b> or <b>Off Edge</b> on its neighbors' sections. A wrong mark therefore hides a break: stepping past it, a tracer sees nothing to link to. The check lists two kinds; the row says which.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>The row says</th><th>What you see in the EM</th><th>Fix</th></tr></thead><tbody><tr><td><i>linked to 2 annotations … the process runs through it</i></td><td>The process goes on through the annotation</td><td>Clear the mark (<b>Terminal</b>, or <b>Off Edge</b>, again).</td></tr><tr><td><i>an end with all its links on one side</i></td><td>The process ends here, but two annotations of the next section are linked to it</td><td>Keep the mark; <b>Unlink</b> the link that does not follow the process (it is usually also in a loop).</td></tr><tr><td><i>an end … and N lies … one or two sections away</i></td><td>The end and N are one process</td><td>Clear the mark and <b>Link</b> the end to N (across a gap, as in section 2).</td></tr><tr><td>the same</td><td>The process really ends there, beside another of the cell's processes</td><td>Leave it.</td></tr></tbody></table></div>
+<figure class="shot pair"><div><img src="check-terminal-near.png" data-light="check-terminal-near.png" data-dark="check-terminal-near-dark.png" width="268" height="560" alt="The Terminal marks list with the row for Location 39658 open: an end of the 42-annotation piece marked Terminal, the cell's 39655 0.26 µm from it one section away; buttons Open in Viking and Open 39655 in Viking."><p><b>An end beside another piece:</b> 39658 (section 1108), 0.26 µm from the cell's 39655. Clear the mark and link them; <b>Open 39655 in Viking</b> goes to the other end.</p></div><div><img src="check-terminal-linked.png" data-light="check-terminal-linked.png" data-dark="check-terminal-linked-dark.png" width="268" height="500" alt="The Terminal marks list with the row for Location 40278 on section 1087 open: marked Terminal, yet linked to 1286230 and 40277 on sections 1086 and 1088, so the process runs through it."><p><b>A mark with two links:</b> 40278 (section 1087) is linked to sections 1086 and 1088, so the process runs through it. Clear the mark if it goes on.</p></div><div class="pickrow"><div class="themepick" role="group" aria-label="Screenshot theme"><button type="button" data-theme="light" aria-pressed="true">Light</button><button type="button" data-theme="dark" aria-pressed="false">Dark</button></div></div><figcaption>c1178's <i>Terminal marks</i> (2.175.0), with one row of each kind open.</figcaption></figure>
+<h3 id="fix-jump">Jumps: linked annotations far apart</h3>
+<p>A link whose two annotations stand far apart edge to edge, compared with this cell's own links. Usually one annotation is in the wrong place or linked to the wrong neighbor.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>What you see in the EM</th><th>Fix</th></tr></thead><tbody><tr><td>One annotation is off its profile (a click on the wrong spot)</td><td><b>Move</b> it onto the profile.</td></tr><tr><td>The link joins two different processes</td><td><b>Unlink</b> it, then <b>Link</b> each end to the annotation of its own process on the next section.</td></tr><tr><td>The process really runs within one section from one spot to the other</td><td><b>Add</b> annotations along it on that section and <b>Link</b> them in a chain.</td></tr></tbody></table></div>
+<h3 id="fix-hairpin">Hairpins: the path doubles back</h3>
+<p>At least twice the cable for the progress made, along an unbranched stretch.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>What you see in the EM</th><th>Fix</th></tr></thead><tbody><tr><td>Annotations linked out of order (A–C–B–D along the process)</td><td><b>Unlink</b> the out-of-order links and <b>Link</b> the annotations in order.</td></tr><tr><td>Two processes side by side, linked as one</td><td><b>Unlink</b> where the path jumps between them, and <b>Link</b> each to its own process.</td></tr><tr><td>The process really turns back</td><td>Leave it.</td></tr></tbody></table></div>
+<h3 id="fix-spike">Spikes: one annotation off the line of its neighbors</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>What you see in the EM</th><th>Fix</th></tr></thead><tbody><tr><td>The annotation is off its profile</td><td><b>Move</b> it onto the profile. If it is on the wrong process altogether, <b>Delete</b> it and <b>Add</b> one on the right profile, linked to both neighbors.</td></tr><tr><td>It sits on the profile, and the step is in the alignment: next to missing or badly registered sections (Inferior Monkey has no sections 916–935)</td><td>Nothing to fix in Viking.</td></tr><tr><td>It is where a branch leaves, and the branch is not linked</td><td><b>Link</b> the branch.</td></tr></tbody></table></div>
+<h3 id="fix-export">Spokes, stubs and lamellae: nothing to do in Viking</h3>
+<p>These are not annotation errors; they come from reading a stack of profiles as a center line, and the export accounts for them. Do not change annotations for them.</p>
+<ul><li><b>Spoke:</b> a thin process is linked to the <i>center</i> of the wide profile it leaves (often the soma), so its first link runs inside that profile.</li><li><b>Stub:</b> a tip branch no longer than the radius of the annotation it leaves: a bump on the surface rather than a branch.</li><li><b>Lamella:</b> a profile at least twice as long as it is wide, or a stack of them; the skeleton passes through its center.</li></ul>
+</section>
+<section id="check">
+<h2>4 · Check it in SBFSEM-tools</h2>
+<p>Within a minute of a change in Viking, the status line says <i>c1178 was edited in Viking (seen at …); ↻ on its row fetches it again</i>. Then:</p>
+<ol class="steps"><li>Click <b>↻</b> on the cell's row (<i>Refresh c1178 from Viking</i>).</li><li>Open <b>Skeleton check</b> again and click <b>Check the skeleton</b>. The old list is forgotten as soon as the cell's annotations change.</li><li>The fixed item is gone. A new one can appear where a fix made a new shape (a link that joins a piece can close a loop elsewhere): look at it the same way.</li></ol>
+</section>
+<section id="c1178">
+<h2>Worked list: Inferior Monkey c1178</h2>
+<p>Checked 2026-12-16 from Viking's live data, drawn as the viewer draws Inferior Monkey (live registration and the section correction): 2,432 annotations, 2,430 links, <b>6 pieces</b>, 4 loops, 974 µm of cable. The check lists 22 items to fix in Viking: the 15 below, numbered as at first, and since 2.175.0 seven Terminal marks (#16–22). The <i>likely fix</i> below comes from the positions alone; confirm each in the EM first.</p>
+<p><b>The biggest problem is one dendrite cut off from the cell.</b> The 42-annotation piece and the 197-annotation piece are one continuous process, about 100 µm of cable, a tenth of the cell. It is joined to nothing at two places, and at both an end annotation is marked <i>Terminal</i> where it should be linked instead. Two links put it back:</p>
+<figure class="ex"><img src="c1178-junction.png" alt="c1178: the cut-off dendrite and the two links that join it" width="1100" height="792"><figcaption>c1178: the cut-off dendrite and the two links that join it. Gray: the cell. Blue and red: the two unlinked pieces. Green dashes: the two links that join them. Filled dots are marked Terminal in Viking.</figcaption></figure>
+<p>This figure was drawn by hand for this page. Since 2.179.0 the Skeleton check draws the same side view under the row of the piece at 95154 (sections 1071 to 1121, both links dashed), and under the rows of the piece at 39658 and its Terminal mark (the one link to 39655).</p>
+<h3>Unlinked pieces (do these first)</h3>
+<div class="scroll"><table class="stack c1178"><thead><tr><th>#</th><th>Piece</th><th>Sections</th><th>What the positions show</th><th>Likely fix</th></tr></thead><tbody><tr><td class=n>1</td><td>42 annotations, at <b>39658</b> (the row says <i>link first</i>)</td><td>1085–1108</td><td>Its top end <b>39658</b> (section 1108, marked Terminal) lies against the cell's <b>39655</b> (section 1109), 0.26 µm apart edge to edge.</td><td>Link 39658 to 39655 and clear 39658's Terminal. On section 1108 the cell's own 39654 is 2.3 µm away and does not overlap 39658, so 39655 is most likely a branch point.</td></tr><tr><td class=n>2</td><td>197 annotations, at <b>95154</b> (the row says <i>after 39658</i>): a whole dendrite, 85 µm</td><td>978–1090</td><td><b>95154</b> (section 1083) lies under piece 1's <b>1335614</b> (1085) and <b>1335615</b> (1086), their circles overlapping in X–Y. Section 1084 has no annotation there. 95154 links instead to <b>1339233</b> (1084), 4.9 µm sideways, which is how the rest of the dendrite hangs on.</td><td>Do #1 first. On section 1084, if the profile is there, place an annotation on it and link it to 95154 and 1335614; if not, link 95154 to 1335614 directly. Keep 95154–1339233 if the EM shows the process running across section 1084 from one spot to the other.</td></tr><tr><td class=n>3</td><td>6 annotations, at 981080</td><td>835–839</td><td>A thin process (radius 0.1–0.2 µm, about 2 µm of cable) beside the cell's 981074 and 981075 (sections 836, 835). Both its ends are marked Terminal.</td><td>Find where it leaves the thick process, clear the Terminal mark at that end and link it there. If it is another cell's, delete it and place it again on that cell, or tell whoever traces it.</td></tr><tr><td class=n>4</td><td>1 annotation, <b>1307960</b></td><td>1099</td><td>A small circle (radius 0.29 µm) overlapping the edge of the cell's 51504 (radius 1.0 µm) on the same section, under 51505 (1100).</td><td>Inside 51504's profile: delete it. A small branch starting there: link it to its parent on the next section.</td></tr><tr><td class=n>5</td><td>1 annotation, <b>1339239</b> (marked Terminal)</td><td>1123</td><td>0.6 µm from the cell's <b>39632</b> (1121); nothing on 1122 at that spot.</td><td>Link 1339239 to 39632 (on 1122, add an annotation first if the profile is visible).</td></tr></tbody></table></div>
+<h3>Loops</h3>
+<div class="scroll"><table class="stack c1178"><thead><tr><th>#</th><th>Sections</th><th>What the positions show</th><th>Likely fix</th></tr></thead><tbody><tr><td class=n>6</td><td>1109–1111</td><td>Soma outlines <b>2028485</b> (1109), <b>39957</b> (1110), <b>2028486</b> (1111) are linked in a chain <i>and</i> 2028485 is linked straight to 2028486, past section 1110.</td><td>Remove the link 2028485–2028486.</td></tr><tr><td class=n>7</td><td>1029–1031</td><td>The same: <b>1335248</b> (1029) is linked to 1335384 (1030), which links to <b>1335250</b> (1031), and 1335248 also links straight to 1335250.</td><td>Remove the link 1335248–1335250.</td></tr><tr><td class=n>8</td><td>869–871</td><td>Two columns 3 µm apart: <b>1714822</b> (869) and <b>1714819</b> (870); <b>1714826</b> (870) and <b>1714821</b> (871). They are cross-linked twice: 1714822–1714826 and 1714819–1714821. 1714822 is marked Terminal, yet has two links.</td><td>Remove one cross link: most likely 1714822–1714826, which leaves 1714822 the tip it is marked as. The EM decides which.</td></tr><tr><td class=n>9</td><td>1090–1094 (in piece #1)</td><td>Two chains about 2 µm apart (39680, 39681, 1557608; 39679, 1728202, 1728203, 1557607), joined at both ends: <b>39683</b> (1094) to both 1557608 and 1557607, and <b>39680</b> (1091) to <b>39679</b> (1090).</td><td>Two separate processes joined twice: remove the join that does not follow a process in the EM.</td></tr></tbody></table></div>
+<p>The row for a loop says <i>the export drops the link a–b</i>. That is only the link a tree-shaped file leaves out; it is <b>not</b> a suggestion of which link is wrong. In items 6 and 7 it names a link that is right.</p>
+<h3>Spikes</h3>
+<div class="scroll"><table class="stack c1178"><thead><tr><th>#</th><th>Annotation</th><th>Section</th><th>What the positions show</th><th>Likely fix</th></tr></thead><tbody><tr><td class=n>10–12</td><td><b>224563</b>, <b>224560</b>, <b>224559</b></td><td>913–914</td><td>Next to sections 916–935, which the volume does not have: Viking goes from 915 straight to 936. Three links cross the gap, 22 section numbers each, stepping 2.4 to 5.4 µm sideways: 49506–224559, 224563–224564 and 224619–980963.</td><td>Usually nothing to fix: the step is the alignment either side of the missing sections. Check only that each link across the gap joins the same process on both sides.</td></tr><tr><td class=n>13–14</td><td><b>1339233</b>, <b>39694</b></td><td>1084–1085</td><td>The 4.9 µm step from 95154 in #2.</td><td>Settled with #2.</td></tr><tr><td class=n>15</td><td><b>1286439</b></td><td>748</td><td>1.9 µm from the mean of its neighbors along the path (radius 0.46 µm).</td><td>If it sits on the process in the EM, leave it; if not, move it onto the profile.</td></tr></tbody></table></div>
+<h3>Terminal marks</h3>
+<p>Listed by the check since 2.175.0, right after the unlinked pieces.</p>
+<div class="scroll"><table class="stack c1178"><thead><tr><th>#</th><th>Annotation</th><th>Section</th><th>What the check says</th><th>Likely fix</th></tr></thead><tbody><tr><td class=n>16</td><td><b>981080</b></td><td>836</td><td>Terminal, an end of piece #3; the cell's 981075 (835) overlaps it.</td><td>Settled with #3.</td></tr><tr><td class=n>17</td><td><b>39658</b></td><td>1108</td><td>Terminal, the top end of piece #1; the cell's 39655 (1109) lies 0.26 µm from it.</td><td>Settled with #1.</td></tr><tr><td class=n>18</td><td><b>1339239</b></td><td>1123</td><td>Terminal, a single annotation; the cell's 39632 (1121) overlaps it, two sections down.</td><td>Settled with #5.</td></tr><tr><td class=n>19</td><td><b>1714822</b></td><td>869</td><td>Terminal, with both its links on section 870 (1714819, 1714826), in loop #8.</td><td>Settled with #8.</td></tr><tr><td class=n>20</td><td><b>39868</b></td><td>993</td><td>Off Edge, yet linked to 39867 (992) and 39869 (994), in piece #2.</td><td>Clear Off Edge if the process goes on.</td></tr><tr><td class=n>21</td><td><b>40278</b></td><td>1087</td><td>Terminal, yet linked to 1286230 (1086) and 40277 (1088).</td><td>Clear Terminal if the process goes on.</td></tr><tr><td class=n>22</td><td><b>1328438</b></td><td>1248</td><td>Off Edge, yet linked to 1328437 (1247) and 1328439 (1249).</td><td>Clear Off Edge if the process goes on.</td></tr></tbody></table></div>
+<h3>Every click for the first three fixes</h3>
+<p>Items 1 and 2 put the cut-off dendrite back. Item 6 removes a link that Viking may not draw.</p>
+<h4>Every click for #1: link 39658 to 39655</h4>
+<ol class="steps"><li>In Viking, with Inferior Monkey open, press <b>F12</b>, type <code>39658</code>, press <b>Enter</b>. Viking shows section 1108, centered on 39658.</li><li>Press <b><kbd>=</kbd></b> to see section 1109: the cell's 39655 should sit on the same profile. Press <b><kbd>-</kbd></b> to come back to 1108.</li><li>Point at 39658 and press <b><kbd>Shift+X</kbd></b> to clear its Terminal mark (right double-click it: <i>Terminal</i> is no longer checked). It is not an end, and an end-marked annotation is not drawn from its neighbors' sections.</li><li>On section 1108, 39655 is drawn as a blue circle with an up arrow, just beside 39658. Put the pointer in <b>39658's link ring</b> (between its middle and its rim), press the left button and drag onto 39655's blue circle. Release when the line is green.</li></ol>
+<h4>Every click for #2: link 95154 to 1335614</h4>
+<ol class="steps"><li>Press <b>F12</b>, type <code>95154</code>, press <b>Enter</b>. Viking shows section 1083.</li><li>Press <b><kbd>=</kbd></b> to go to section 1084. 95154 is drawn there as a blue circle with a down arrow. Is the process's profile at that spot on 1084?</li><li><b>If it is:</b> press the left button on the <b>arrow inside 95154's blue circle</b>, drag onto the profile, roll the wheel to fit it, and release. The new annotation is on 1084, linked to 95154. Now 1335614 (section 1085) is drawn as a blue circle with an up arrow: drag from the <b>new annotation's link ring</b> onto it and release on green.</li><li><b>If it is not</b> (a fold, a damaged spot): go back to 1083 (<kbd>-</kbd>). In the <b>Sections</b> tab on the left, right-click section 1083 → <b>Properties</b> → <b>General</b>, set <i>Reference Above</i> to 1085, click <b>OK</b>. 1335614 is now drawn as adjacent: drag from <b>95154's link ring</b> onto it and release on green. Then set <i>Reference Above</i> back to 1084.</li><li>On 1084, look at the link from 95154 to 1339233, 4.9 µm away. Keep it if the process runs across section 1084 between the two spots. Do not unlink it otherwise until you know where the rest of the dendrite (everything below 1339233) joins the cell, or it will be cut off again.</li></ol>
+<p>Then in SBFSEM-tools, <b>↻</b> on c1178's row and <b>Check the skeleton</b>: the cell should be 4 pieces, not 6.</p>
+<h4>Every click for #6: unlink 2028485 from 2028486</h4>
+<ol class="steps"><li>Press <b>F12</b>, type <code>2028485</code>, press <b>Enter</b> (section 1109, a soma outline).</li><li>From Viking 1.2.160: right double-click 2028485 → <b>Links</b> → the row for 2028486 (section 1111) → <b>Delete Link</b>.</li><li>In 1.2.158: the link to section 1111 may not be drawn on 1109. In the <b>Sections</b> tab, right-click 1109 → <b>Properties</b> → <b>General</b>, set <i>Reference Above</i> to 1111, click <b>OK</b>. Right double-click the link (where the outlines overlap it is the up arrow inside 2028485's outline) → <b>Delete Link</b>. Set <i>Reference Above</i> back to 1110.</li></ol>
+<p>Item 7 is the same with 1335248 (section 1029) and 1335250 (1031).</p>
+<h3>Seen on c1178 but not listed by the check</h3>
+<p>Until 2.175.0 the check did not list Terminal marks, and named only the nearest annotation of the cell for an unlinked piece: piece #2's said 1233012, 15 µm away, where its join is to piece #1, overlapping. Both are listed now (#16–22, and the pieces' rows). Still not listed:</p>
+<ul><li><b>Links whose circles do not overlap:</b> 274 of the 2,430 links join circles on neighboring sections that do not touch in X–Y. Most are processes running in the plane of the section, traced one circle per section; they are not errors, but they draw a zigzag skeleton. The widest steps (edge to edge): 39470–39471 (sections 1086–1085, 4.2 µm), 1286577–1286578 (635–634, 4.0 µm), 39437–51504 (1100–1099, 3.6 µm), 39467–1335907 (1089–1090, 3.4 µm), 981055–981070 (841–840, 3.0 µm). Where the EM shows one process, add annotations along it on the section it runs in.</li><li>Under Viking's own positions (no section correction), the check also lists a hairpin at 1329256 (sections 1217–1224) and spikes at 1715738 and 1715739 (938, 937, just past the gap). They are small; look at them if time allows.</li></ul>
+</section>
+</main>
+<script>document.addEventListener('click',e=>{const b=e.target.closest('.themepick button');if(!b)return;const t=b.dataset.theme;for(const i of document.querySelectorAll('img[data-dark]'))i.src=i.dataset[t];for(const x of document.querySelectorAll('.themepick button'))x.setAttribute('aria-pressed',String(x.dataset.theme===t))});{const r=document.documentElement.dataset.theme;if(location.hash==='#dark-shots'||r==='dark'||(!r&&matchMedia('(prefers-color-scheme: dark)').matches))document.querySelector('.themepick [data-theme=dark]').click();}for(const i of document.querySelectorAll('img[data-dark]')){const im=new Image();im.src=i.dataset.dark}</script><script>// Click-by-click drawings of Viking moves. Each scene is an SVG built once and a list of steps;
+// a step is a whole state (what shows, where the pointer is, what it does), so ◀ ▶ can jump anywhere.
+(() => {
+  const NS = "http://www.w3.org/2000/svg";
+  const W = 640, H = 360, IMG_H = 330;
+  const C = { cell: "#5aa2ff", adj: "#8fc1ff", green: "#4fd08a", red: "#ff6b5a", gold: "#f0b429",
+              white: "#f1ede4", menu: "#f4f3ef", menuInk: "#1d1f24", em: "#2a2c31" };
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function el(tag, attrs, parent, text) {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+    if (text != null) e.textContent = text;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  // a seeded scatter of pale profiles so the image reads as tissue, not a blank canvas
+  function tissue(svg, seed, x0 = 0, w = W) {
+    let s = seed;
+    const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    el("rect", { x: x0, y: 0, width: w, height: IMG_H, fill: C.em }, svg);
+    const g = el("g", { opacity: 0.9 }, svg);
+    for (let i = 0; i < 26; i++) {
+      el("ellipse", { cx: x0 + rnd() * w, cy: rnd() * IMG_H, rx: 14 + rnd() * 46, ry: 10 + rnd() * 30,
+        transform: "", fill: "#33363c", stroke: "#474a52", "stroke-width": 1.4 }, g);
+    }
+  }
+  function status(svg, sec, x0 = 0) {
+    el("rect", { x: x0, y: IMG_H, width: W - x0, height: H - IMG_H, fill: "#e9e6de" }, svg);
+    return el("text", { x: x0 + 12, y: IMG_H + 20, "font-size": 13, fill: "#3a3d44", "font-family": "IBM Plex Mono, monospace" }, svg,
+      `Section ${sec}`);
+  }
+  // an annotation on the section shown: a disc with its ID
+  function disc(g, id, x, y, r, label = id, color = C.cell) {
+    const d = el("g", { "data-id": id }, g);
+    el("circle", { cx: x, cy: y, r, fill: color, "fill-opacity": 0.28, stroke: color, "stroke-width": 2.2, class: "shape" }, d);
+    el("text", { x, y: y + 4.5, "font-size": 12.5, "text-anchor": "middle", fill: C.white, "font-family": "IBM Plex Sans, sans-serif" }, d, label);
+    return d;
+  }
+  // an annotation on the section above (up) or below: Viking draws it with an arrow
+  function adjacent(g, id, x, y, r, dir = "up", label = id) {
+    const d = el("g", { "data-id": id }, g);
+    el("circle", { cx: x, cy: y, r, fill: "none", stroke: C.adj, "stroke-width": 1.8, "stroke-dasharray": "5 4" }, d);
+    const a = dir === "up" ? `M${x},${y - 9} l7,11 h-14 z` : `M${x},${y + 9} l7,-11 h-14 z`;
+    el("path", { d: a, fill: C.adj, class: "arrow" }, d);
+    el("text", { x, y: y + r + 15, "font-size": 12, "text-anchor": "middle", fill: C.adj, "font-family": "IBM Plex Sans, sans-serif" }, d, label);
+    return d;
+  }
+  function menu(g, id, x, y, items) {
+    const m = el("g", { id, class: "opt" }, g);
+    const w = 168, rowH = 24;
+    el("rect", { x, y, width: w, height: items.length * rowH + 8, rx: 4, fill: C.menu, stroke: "#b9b4a8" }, m);
+    items.forEach((it, i) => {
+      const yy = y + 4 + i * rowH;
+      const hi = el("rect", { x: x + 3, y: yy, width: w - 6, height: rowH - 2, rx: 3, fill: C.gold, opacity: 0, class: `hi hi-${it.key || i}` }, m);
+      hi.dataset.key = it.key || String(i);
+      el("text", { x: x + 12, y: yy + 16, "font-size": 13, fill: it.dim ? "#8a8680" : C.menuInk, "font-family": "IBM Plex Sans, sans-serif" }, m, it.text);
+    });
+    return m;
+  }
+  function keychip(svg) {
+    const g = el("g", { class: "keychip", opacity: 0 }, svg);
+    el("rect", { x: 0, y: 12, width: 10, height: 30, rx: 6, fill: C.white, stroke: "#8a8680", "stroke-width": 1.2 }, g);
+    el("text", { x: 10, y: 32, "font-size": 15, fill: C.menuInk, "font-family": "IBM Plex Mono, monospace", "font-weight": 600 }, g, "");
+    return g;
+  }
+  function pointer(svg) {
+    const g = el("g", { class: "ptr" }, svg);
+    el("circle", { cx: 0, cy: 0, r: 7, fill: C.gold, opacity: 0, class: "held" }, g);
+    el("path", { d: "M0,0 L0,19 L5,14.5 L8.6,22.5 L11.6,21.2 L8.1,13.4 L14.5,13.4 Z", fill: "#fff", stroke: "#111", "stroke-width": 1.3, class: "arrowcur" }, g);
+    return g;
+  }
+
+  // ---- the scenes -------------------------------------------------------------------------
+  const SCENES = {};
+
+  // a white line between two linked annotations that do not overlap (Viking draws overlapping ones' links inside the circles)
+  function linkLine(g, a, b, ra, rb, attrs = {}) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy);
+    return el("line", { x1: a[0] + dx / d * ra, y1: a[1] + dy / d * ra, x2: b[0] - dx / d * rb, y2: b[1] - dy / d * rb,
+      stroke: C.white, "stroke-width": 2.4, ...attrs }, g);
+  }
+
+  SCENES.goto = {
+    title: "Go to an annotation",
+    build(svg) {
+      tissue(svg, 11);
+      const g = el("g", {}, svg);
+      const view = el("g", { id: "there", class: "opt" }, g);
+      disc(view, "39658", 300, 165, 32);
+      adjacent(view, "39655", 362, 141, 30, "up");
+      el("circle", { cx: 300, cy: 165, r: 42, fill: "none", stroke: C.gold, "stroke-width": 2, "stroke-dasharray": "3 5", class: "opt", id: "focus" }, g);
+      // Viking opens this box at the viewer's bottom right
+      const dlg = el("g", { id: "dlg", class: "opt" }, g);
+      el("rect", { x: 404, y: 236, width: 226, height: 84, rx: 6, fill: C.menu, stroke: "#b9b4a8" }, dlg);
+      el("text", { x: 418, y: 260, "font-size": 14, "font-weight": 600, fill: C.menuInk, "font-family": "IBM Plex Sans, sans-serif" }, dlg, "Enter Location ID");
+      el("rect", { x: 418, y: 274, width: 198, height: 30, rx: 3, fill: "#fff", stroke: "#8a8680" }, dlg);
+      el("text", { x: 426, y: 295, "font-size": 15, fill: C.menuInk, "font-family": "IBM Plex Mono, monospace", id: "typed" }, dlg, "");
+      return { status: status(svg, "1240") };
+    },
+    steps: [
+      { cap: "Anywhere in Viking, press <kbd>F12</kbd>. A box at the bottom right asks for a Location ID.", key: "F12", vis: ["dlg"], ptr: [250, 250], sec: "1240" },
+      { cap: "Type the ID from the Skeleton check row, here <b>39658</b>.", vis: ["dlg"], text: { typed: "39658" }, ptr: [250, 250], sec: "1240" },
+      { cap: "Press <kbd>Enter</kbd>.", key: "Enter", vis: ["dlg"], text: { typed: "39658" }, ptr: [250, 250], sec: "1240" },
+      { cap: "Viking goes to the annotation's section, 1108, and centers on it.", vis: ["there", "focus"], ptr: [480, 260], sec: "1108" },
+    ],
+  };
+
+  SCENES.step = {
+    title: "Step through sections",
+    build(svg) {
+      tissue(svg, 23);
+      const a = el("g", { id: "s1108", class: "opt" }, svg);
+      disc(a, "39658", 300, 180, 32);
+      adjacent(a, "39655", 362, 156, 30, "up");
+      disc(a, "39654", 200, 120, 30);
+      const b = el("g", { id: "s1109", class: "opt" }, svg);
+      disc(b, "39655", 362, 156, 30);
+      adjacent(b, "39654", 200, 120, 30, "down");
+      el("circle", { cx: 300, cy: 180, r: 30, fill: "none", stroke: C.gold, "stroke-width": 1.6, "stroke-dasharray": "2 5", id: "ghost", class: "opt" }, svg);
+      el("text", { x: 300, y: 232, "font-size": 12.5, "text-anchor": "middle", fill: C.gold, "font-family": "IBM Plex Sans, sans-serif", id: "note", class: "opt" }, svg,
+        "no 39658 here: it is marked Terminal");
+      return { status: status(svg, "1108") };
+    },
+    steps: [
+      { cap: "Section 1108. Solid discs are annotations on this section; dashed circles with an arrow are on the section above (▲) or below (▼).", vis: ["s1108"], ptr: [520, 280], sec: "1108" },
+      { cap: "Press <kbd>=</kbd> (the Plus key) to go up one section. <kbd>Shift</kbd> with it goes ten.", key: "=", vis: ["s1109", "note", "ghost"], ptr: [520, 280], sec: "1109" },
+      { cap: "On 1109, 39655 is a disc. 39658 is not drawn at all: an annotation marked <b>Terminal</b> or <b>Off Edge</b> is not drawn on its neighbors' sections.", vis: ["s1109", "note", "ghost"], ptr: [520, 280], sec: "1109" },
+      { cap: "Press <kbd>-</kbd> to go back down to 1108.", key: "-", vis: ["s1108"], ptr: [520, 280], sec: "1108" },
+    ],
+  };
+
+  SCENES.terminal = {
+    title: "Clear a Terminal mark",
+    build(svg) {
+      tissue(svg, 31);
+      const g = el("g", {}, svg);
+      disc(g, "39658", 300, 160, 32);
+      adjacent(g, "39655", 362, 136, 30, "up");
+      menu(g, "m", 304, 170, [{ text: "…", dim: true }, { text: "✓  Terminal", key: "term" }, { text: "Off Edge" }, { text: "Delete" }, { text: "…", dim: true }]);
+      menu(g, "m2", 304, 170, [{ text: "…", dim: true }, { text: "     Terminal" }, { text: "Off Edge" }, { text: "Delete" }, { text: "…", dim: true }]);
+      return { status: status(svg, "1108") };
+    },
+    steps: [
+      { cap: "On section 1108, point at 39658.", ptr: [300, 166], sec: "1108" },
+      { cap: "Right double-click it: its menu opens at the pointer. <i>Terminal</i> is checked.", vis: ["m"], ptr: [300, 166], click: "right2", sec: "1108" },
+      { cap: "Click <b>Terminal</b> to clear the mark. The menu closes and the change is saved.", vis: ["m"], hi: "term", ptr: [360, 210], click: "left", sec: "1108" },
+      { cap: "To check, right double-click it again: <i>Terminal</i> is not checked. <kbd>Esc</kbd> closes the menu.", vis: ["m2"], ptr: [300, 166], click: "right2", sec: "1108" },
+      { cap: "The quick way: point at it and press <kbd>Shift+X</kbd>. <kbd>Ctrl+Z</kbd> undoes either.", key: "Shift+X", ptr: [300, 166], sec: "1108" },
+    ],
+  };
+
+  SCENES.link = {
+    title: "Link two annotations",
+    build(svg) {
+      tissue(svg, 47);
+      const g = el("g", {}, svg);
+      el("circle", { cx: 300, cy: 180, r: 21, fill: "none", stroke: C.gold, "stroke-width": 14, opacity: 0.35, id: "ring", class: "opt" }, g);
+      disc(g, "39658", 300, 180, 32);
+      adjacent(g, "39655", 362, 156, 30, "up");
+      el("line", { x1: 300, y1: 180, x2: 300, y2: 180, stroke: C.white, "stroke-width": 2.4, id: "drag", class: "opt" }, g);
+      linkLine(g, [300, 180], [362, 156], 32, 30, { id: "done", class: "opt", "stroke-width": 2.8 });
+      el("circle", { cx: 362, cy: 156, r: 33, fill: "none", stroke: C.green, "stroke-width": 3, id: "target", class: "opt" }, g);
+      return { status: status(svg, "1108") };
+    },
+    steps: [
+      { cap: "On 1108, the cell's 39655 (section 1109) is drawn beside 39658 as a dashed circle with ▲, 0.26 µm away.", ptr: [470, 270], sec: "1108" },
+      { cap: "Put the pointer in 39658's <b>link ring</b>, between its middle and its rim (shaded). Not the middle: that moves it. Not the rim: that resizes it.", vis: ["ring"], ptr: [282, 172], sec: "1108" },
+      { cap: "Press the left button and drag. A line follows the pointer.", key: "hold left button", vis: ["ring", "drag"], ptr: [330, 222], held: true, drag: "drag", sec: "1108" },
+      { cap: "Over 39655's dashed circle the line turns <b style=\"color:#2f9e63\">green</b>: a valid link. (Red, with <i>Cannot link…</i>, means no.)", key: "hold left button", vis: ["drag", "target"], ptr: [362, 158], held: true, drag: "drag", green: "drag", sec: "1108" },
+      { cap: "Release. The link is saved: a white line now joins 39658 and 39655.", key: "release", vis: ["done"], ptr: [372, 172], sec: "1108" },
+      { cap: "Changed your mind mid-drag? Press <kbd>Esc</kbd> before you let go: nothing is saved.", key: "Esc", vis: ["done"], ptr: [470, 270], sec: "1108" },
+    ],
+  };
+
+  SCENES.unlink = {
+    title: "Remove a link",
+    build(svg) {
+      tissue(svg, 59);
+      const g = el("g", {}, svg);
+      disc(g, "1714822", 250, 170, 30);
+      adjacent(g, "1714819", 236, 204, 26, "up");
+      adjacent(g, "1714826", 430, 96, 28, "up");
+      linkLine(g, [250, 170], [430, 96], 30, 28, { id: "lnk", class: "opt", "stroke-width": 2.8 });
+      menu(g, "m", 340, 140, [{ text: "Delete Link", key: "del" }, { text: "Split structure" }]);
+      return { status: status(svg, "869") };
+    },
+    steps: [
+      { cap: "Section 869: 1714822 is linked to two annotations on 870: 1714819, over it in the same column, and 1714826 in the other column, 3 µm away (the white line).", vis: ["lnk"], ptr: [480, 270], sec: "869" },
+      { cap: "Right double-click the white line itself. (Between overlapping circles the link is the small arrow inside the circle.)", vis: ["lnk", "m"], ptr: [336, 136], click: "right2", sec: "869" },
+      { cap: "Choose <b>Delete Link</b>. There is no confirmation and no undo. Leave <i>Split structure</i> alone.", vis: ["lnk", "m"], hi: "del", ptr: [398, 158], click: "left", sec: "869" },
+      { cap: "The line is gone. If it still shows, the delete failed: press <kbd>F5</kbd> and try again.", ptr: [480, 270], sec: "869" },
+    ],
+  };
+
+  SCENES.add = {
+    title: "Add an annotation linked to another",
+    build(svg) {
+      tissue(svg, 71);
+      const g = el("g", {}, svg);
+      // the process's profile on 1084, pale in the image, under 1335614 (1085) and over 95154 (1083)
+      el("ellipse", { cx: 352, cy: 160, rx: 27, ry: 23, fill: "#4a4e57", stroke: "#6d717b", "stroke-width": 1.6 }, g);
+      el("text", { x: 452, y: 112, "font-size": 12, fill: "#cfcabd", "font-family": "IBM Plex Sans, sans-serif", id: "proflbl", class: "opt" }, g, "the profile on 1084?");
+      el("path", { d: "M448,116 L382,148", stroke: "#cfcabd", "stroke-width": 1.2, fill: "none", id: "profarrow", class: "opt" }, g);
+      // the cell's 1339233 on 1084, 4.9 µm to the side, linked to 95154 today
+      disc(g, "1339233", 190, 240, 22);
+      adjacent(g, "95154", 326, 190, 26, "down");
+      linkLine(g, [190, 240], [326, 190], 22, 26);
+      adjacent(g, "1335614", 356, 158, 24, "up", "");
+      el("text", { x: 384, y: 192, "font-size": 12, fill: C.adj, "font-family": "IBM Plex Sans, sans-serif" }, g, "1335614");
+      el("line", { x1: 326, y1: 190, x2: 326, y2: 190, stroke: C.white, "stroke-width": 2.2, id: "drag", class: "opt" }, g);
+      el("circle", { cx: 326, cy: 190, r: 8, fill: C.cell, "fill-opacity": 0.32, stroke: C.cell, "stroke-width": 2.4, id: "new", class: "opt" }, g);
+      el("text", { x: 384, y: 132, "font-size": 12.5, fill: C.white, "font-family": "IBM Plex Sans, sans-serif", id: "newlbl", class: "opt" }, g, "new, on 1084, linked to 95154");
+      return { status: status(svg, "1084") };
+    },
+    steps: [
+      { cap: "Section 1084 has no annotation on the profile. 95154 (section 1083, ▼) and 1335614 (1085, ▲) overlap it. 95154 links today to 1339233, 4.9 µm to the side.", vis: ["proflbl", "profarrow"], ptr: [500, 280], sec: "1084" },
+      { cap: "Press the left button on the <b>arrow inside 95154's circle</b>.", key: "hold left button", ptr: [326, 192], held: true, sec: "1084" },
+      { cap: "Drag onto the profile. The new annotation comes with the pointer.", key: "hold left button", vis: ["drag", "new"], place: { new: [326, 190, 8] }, ptr: [352, 160], held: true, drag: "drag", carry: "new", sec: "1084" },
+      { cap: "Roll the mouse wheel to size it to the profile (<kbd>Shift</kbd>+wheel for small steps).", key: "wheel", vis: ["drag", "new"], place: { new: [352, 160, 8] }, ptr: [352, 160], held: true, grow: ["new", 25], sec: "1084" },
+      { cap: "Release. The annotation is placed on 1084, linked to 95154, and saved.", key: "release", vis: ["new", "newlbl"], place: { new: [352, 160, 25] }, ptr: [470, 260], sec: "1084" },
+      { cap: "Then link it to 1335614 as in the drawing above: from its link ring onto 1335614's circle. Remove 95154–1339233 only if the EM shows it is wrong.", vis: ["new", "newlbl"], place: { new: [352, 160, 25] }, ptr: [470, 260], sec: "1084" },
+    ],
+  };
+
+  SCENES.del = {
+    title: "Delete an annotation",
+    build(svg) {
+      tissue(svg, 83);
+      const g = el("g", {}, svg);
+      disc(g, "51504", 270, 150, 62);
+      disc(el("g", { id: "small", class: "opt" }, g), "1307960", 318, 190, 18, "");
+      el("text", { x: 300, y: 228, "font-size": 12.5, "text-anchor": "end", fill: "#ff9f43", "font-family": "IBM Plex Sans, sans-serif", id: "smlbl", class: "opt" }, g, "1307960");
+      menu(g, "m", 322, 194, [{ text: "…", dim: true }, { text: "Terminal" }, { text: "Off Edge" }, { text: "Delete", key: "del" }, { text: "…", dim: true }]);
+      return { status: status(svg, "1099") };
+    },
+    steps: [
+      { cap: "Section 1099: a small unlinked annotation, 1307960, overlaps the edge of the cell's 51504. Its ID is orange: an open end. If the EM shows it inside 51504's profile, it is a stray.", vis: ["small", "smlbl"], ptr: [480, 270], sec: "1099" },
+      { cap: "Right double-click 1307960. Aim at the small one: the menu is for the annotation under the pointer.", vis: ["small", "smlbl", "m"], ptr: [318, 190], click: "right2", sec: "1099" },
+      { cap: "Choose <b>Delete</b>. No confirmation, no undo; its links go with it.", vis: ["small", "smlbl", "m"], hi: "del", ptr: [370, 282], click: "left", sec: "1099" },
+      { cap: "It is gone. If the EM shows a small branch instead, link it to its parent on the next section rather than deleting it.", ptr: [480, 270], sec: "1099" },
+    ],
+  };
+
+  SCENES.reference = {
+    title: "Link across a gap: Reference Above",
+    build(svg) {
+      // the Sections tab on the left, the image on the right
+      el("rect", { x: 0, y: 0, width: 132, height: H, fill: "#f4f3ef" }, svg);
+      el("rect", { x: 0, y: 0, width: 132, height: 28, fill: "#e0ddd4" }, svg);
+      el("text", { x: 12, y: 19, "font-size": 13, "font-weight": 600, fill: C.menuInk, "font-family": "IBM Plex Sans, sans-serif" }, svg, "Sections");
+      [1081, 1082, 1083, 1084, 1085, 1086].forEach((n, i) => {
+        const y = 52 + i * 26;
+        el("rect", { x: 6, y: y - 17, width: 120, height: 23, rx: 3, fill: n === 1083 ? "#dcd6c6" : "none" }, svg);
+        el("text", { x: 16, y, "font-size": 13.5, fill: C.menuInk, "font-family": "IBM Plex Mono, monospace" }, svg, String(n));
+      });
+      tissue(svg, 97, 132, W - 132);
+      const g = el("g", {}, svg);
+      disc(g, "95154", 380, 210, 26);
+      const old = el("g", { id: "a1339233", class: "opt" }, g);
+      adjacent(old, "1339233", 250, 250, 22, "up");
+      linkLine(old, [380, 210], [250, 250], 26, 22);
+      adjacent(el("g", { id: "a1335614", class: "opt" }, g), "1335614", 398, 190, 24, "up", "");
+      el("text", { x: 428, y: 182, "font-size": 12, fill: C.adj, "font-family": "IBM Plex Sans, sans-serif", id: "l1335614", class: "opt" }, g, "1335614, from 1085");
+      menu(svg, "m", 44, 102, [{ text: "Properties", key: "prop" }, { text: "…", dim: true }]);
+      const dlg = el("g", { id: "dlg", class: "opt" }, svg);
+      el("rect", { x: 168, y: 40, width: 300, height: 170, rx: 6, fill: C.menu, stroke: "#b9b4a8" }, dlg);
+      el("text", { x: 184, y: 64, "font-size": 14, "font-weight": 600, fill: C.menuInk, "font-family": "IBM Plex Sans, sans-serif" }, dlg, "Section 1083 · General");
+      el("text", { x: 184, y: 98, "font-size": 13, fill: C.menuInk, "font-family": "IBM Plex Sans, sans-serif" }, dlg, "Reference Above");
+      el("rect", { x: 318, y: 82, width: 128, height: 24, rx: 3, fill: "#fff", stroke: "#8a8680" }, dlg);
+      el("text", { x: 326, y: 99, "font-size": 13.5, fill: C.menuInk, "font-family": "IBM Plex Mono, monospace", id: "above" }, dlg, "1084");
+      el("text", { x: 184, y: 132, "font-size": 13, fill: C.menuInk, "font-family": "IBM Plex Sans, sans-serif" }, dlg, "Reference Below");
+      el("rect", { x: 318, y: 116, width: 128, height: 24, rx: 3, fill: "#fff", stroke: "#8a8680" }, dlg);
+      el("text", { x: 326, y: 133, "font-size": 13.5, fill: C.menuInk, "font-family": "IBM Plex Mono, monospace" }, dlg, "1082");
+      el("rect", { x: 382, y: 174, width: 64, height: 24, rx: 4, fill: "#e0ddd4", stroke: "#8a8680" }, dlg);
+      el("text", { x: 414, y: 191, "font-size": 13, "text-anchor": "middle", fill: C.menuInk, "font-family": "IBM Plex Sans, sans-serif" }, dlg, "OK");
+      return { status: status(svg, "1083", 132) };
+    },
+    steps: [
+      { cap: "On 1083, 95154 is a disc; 1339233, the section above's annotation it links to now, is 4.9 µm to the side. 1335614, on 1085, lies over 95154 but is two sections up, so it is not drawn.", vis: ["a1339233"], ptr: [560, 290], sec: "1083" },
+      { cap: "In the <b>Sections</b> tab on the left, right-click section 1083 and choose <b>Properties</b>.", vis: ["a1339233", "m"], hi: "prop", ptr: [40, 98], click: "right", sec: "1083" },
+      { cap: "On the <b>General</b> page set <i>Reference Above</i> to 1085 and click <b>OK</b>.", vis: ["dlg", "a1339233"], text: { above: "1085" }, ptr: [414, 186], click: "left", sec: "1083" },
+      { cap: "1335614 is now drawn as the section above. Link 95154 to it: drag from 95154's link ring and release over 1335614.", vis: ["a1335614", "l1335614"], ptr: [560, 290], sec: "1083" },
+      { cap: "Then set <i>Reference Above</i> back to 1084 the same way.", vis: ["dlg", "a1335614", "l1335614"], text: { above: "1084" }, ptr: [414, 186], click: "left", sec: "1083" },
+    ],
+  };
+
+  // ---- the player --------------------------------------------------------------------------
+  function mount(fig) {
+    const sc = SCENES[fig.dataset.scene];
+    if (!sc) return;
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Drawing of Viking: ${sc.title}` });
+    fig.querySelector(".stage").appendChild(svg);
+    const parts = sc.build(svg);
+    const chip = keychip(svg), ptr = pointer(svg);
+    const ripple = el("g", {}, svg);
+    const opt = [...svg.querySelectorAll(".opt")];
+    const texts = {};
+    svg.querySelectorAll("text[id]").forEach(t => (texts[t.id] = t.textContent));
+    const caps = fig.querySelector(".caps");
+    sc.steps.forEach((s, i) => { const li = document.createElement("li"); li.innerHTML = s.cap; li.addEventListener("click", () => { stop(); show(i); }); caps.appendChild(li); });
+    const count = fig.querySelector(".count"), playBtn = fig.querySelector(".play");
+    let cur = -1, pos = [W - 80, H - 60], timer = null, playing = false, raf = 0;
+
+    function setKey(k) {
+      if (!k) { chip.setAttribute("opacity", 0); return; }
+      const t = chip.querySelector("text"), r = chip.querySelector("rect");
+      const w = 20 + k.length * 9.1; t.textContent = k; r.setAttribute("width", w); chip.setAttribute("transform", `translate(${W - 12 - w},0)`); chip.setAttribute("opacity", 1);
+    }
+    function burst(kind, x, y) {
+      ripple.replaceChildren();
+      if (!kind) return;
+      const n = kind === "right2" ? 2 : 1, col = kind.startsWith("right") ? C.red : C.gold;
+      for (let i = 0; i < n; i++) {
+        const c = el("circle", { cx: x, cy: y, r: 4, fill: "none", stroke: col, "stroke-width": 2.5, class: "rip" }, ripple);
+        c.style.animationDelay = `${i * 0.22}s`;
+      }
+    }
+    function show(i, instant = false) {
+      cancelAnimationFrame(raf);
+      cur = i;
+      const s = sc.steps[i];
+      [...caps.children].forEach((li, j) => li.classList.toggle("on", j === i));
+      count.textContent = `${i + 1} / ${sc.steps.length}`;
+      const vis = new Set(s.vis || []);
+      opt.forEach(e => e.setAttribute("visibility", vis.has(e.id) ? "visible" : "hidden"));
+      svg.querySelectorAll(".hi").forEach(h => h.setAttribute("opacity", h.dataset.key === s.hi ? 0.9 : 0));
+      for (const [id, t] of Object.entries(texts)) { const e = svg.querySelector(`#${id}`); if (e) e.textContent = (s.text && s.text[id] != null) ? s.text[id] : t; }
+      parts.status.textContent = `Section ${s.sec}`;
+      setKey(s.key || { left: "click", right: "right-click", right2: "right double-click" }[s.click]);
+      ptr.querySelector(".held").setAttribute("opacity", s.held ? 0.85 : 0);
+      const dragLine = s.drag ? svg.querySelector(`#${s.drag}`) : null;
+      if (dragLine) dragLine.setAttribute("stroke", s.green === s.drag ? C.green : C.white);
+      const carry = s.carry ? svg.querySelector(`#${s.carry}`) : null;
+      const grow = s.grow ? svg.querySelector(`#${s.grow[0]}`) : null;
+      for (const [id, [cx, cy, r]] of Object.entries(s.place || {})) {
+        const e = svg.querySelector(`#${id}`); e.setAttribute("cx", cx); e.setAttribute("cy", cy); e.setAttribute("r", r);
+      }
+      const from = pos.slice(), to = s.ptr, r0 = grow ? +grow.getAttribute("r") : 0;
+      const dur = reduce || instant ? 0 : 750, t0 = performance.now();
+      ripple.replaceChildren();
+      const frame = now => {
+        const k = dur ? Math.min(1, (now - t0) / dur) : 1, e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        const x = from[0] + (to[0] - from[0]) * e, y = from[1] + (to[1] - from[1]) * e;
+        ptr.setAttribute("transform", `translate(${x},${y})`);
+        if (dragLine) { dragLine.setAttribute("x2", x); dragLine.setAttribute("y2", y); }
+        if (carry) { carry.setAttribute("cx", x); carry.setAttribute("cy", y); }
+        if (grow) grow.setAttribute("r", r0 + (s.grow[1] - r0) * e);
+        if (k < 1) raf = requestAnimationFrame(frame);
+        else { pos = to.slice(); burst(s.click, to[0], to[1]); }
+      };
+      if (!dur) frame(performance.now()); else raf = requestAnimationFrame(frame);
+    }
+    function hold(i) { return Math.max(2600, 900 + sc.steps[i].cap.replace(/<[^>]+>/g, "").length * 38); }
+    function tick() { timer = setTimeout(() => { show((cur + 1) % sc.steps.length); tick(); }, hold(cur) + (cur === sc.steps.length - 1 ? 1500 : 0)); }
+    function play() { if (playing) return; playing = true; playBtn.textContent = "❚❚ Pause"; tick(); }
+    function stop() { playing = false; clearTimeout(timer); playBtn.textContent = "▶ Play"; }
+    fig.querySelector(".prev").addEventListener("click", () => { stop(); show((cur - 1 + sc.steps.length) % sc.steps.length); });
+    fig.querySelector(".next").addEventListener("click", () => { stop(); show((cur + 1) % sc.steps.length); });
+    playBtn.addEventListener("click", () => (playing ? stop() : play()));
+    show(0);
+    const m = location.hash.match(/^#step-(\d+)$/);
+    if (m) { show(Math.min(+m[1], sc.steps.length - 1), true); stop(); return; }
+    if (reduce) { stop(); return; }
+    let seen = false;
+    new IntersectionObserver(es => es.forEach(e => {
+      if (e.isIntersecting && !seen) { seen = true; play(); }
+      else if (!e.isIntersecting && playing) { stop(); seen = false; }
+    }), { threshold: 0.45 }).observe(fig);
+    stop();
+  }
+  document.querySelectorAll("figure.scene").forEach(mount);
+})();
+</script><script>(() => {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const scheme = () => document.querySelector('.themepick [aria-pressed=true]')?.dataset.theme || 'light';
+  const show = (b) => { const img = b.querySelector('img'), t = scheme(), paused = b.classList.contains('paused');
+    img.src = paused ? img.dataset['still' + (t === 'dark' ? 'Dark' : 'Light')] : img.dataset[t];
+    b.querySelector('.clipstate').textContent = paused ? '▶ Play' : '❚❚';
+    b.setAttribute('aria-label', paused ? 'Play the clip' : 'Pause the clip'); };
+  document.querySelectorAll('.clipbtn').forEach((b) => {
+    if (reduce) b.classList.add('paused');
+    show(b);
+    b.addEventListener('click', () => { b.classList.toggle('paused'); show(b); });
+  });
+  document.querySelectorAll('.themepick button').forEach((x) => x.addEventListener('click',
+    () => setTimeout(() => document.querySelectorAll('.clipbtn').forEach(show), 0)));
+})();</script></body>
+</html>

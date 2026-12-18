@@ -45,7 +45,7 @@ class Element {
 }
 globalThis.document = { createElement: (tag) => new Element(tag) };
 
-const { buildSkeletonCheck, SKELETON_FIX_GUIDE_URL, problemLabel, forgetSkeletonCheck, rowText, candidateLink } = await import(
+const { buildSkeletonCheck, SKELETON_FIX_GUIDE_URL, guideFor, problemLabel, forgetSkeletonCheck, rowText, candidateLink } = await import(
   pathToFileURL(path.join(jsDir, 'skeletoncheck.js')).href);
 
 const cases = [];
@@ -89,12 +89,26 @@ test('the tutorial link sits under the button, before and after a check, and ope
   const before = link(s.draw());
   assert.equal(before.length, 1);
   assert.equal(before[0].href, SKELETON_FIX_GUIDE_URL);
-  assert.match(SKELETON_FIX_GUIDE_URL, /^https:\/\/github\.com\/jameskuch\/heimdall\/blob\/main\/docs\/viking-skeleton-fixes\.md$/);
+  // The illustrated page this site serves (2.195.0), not the Markdown on GitHub.
+  assert.equal(SKELETON_FIX_GUIDE_URL, '/static/tutorials/viking-skeleton-fixes/index.html');
+  assert.equal(before[0].textContent, 'How to fix these in Viking ↗');
   assert.equal(before[0].target, '_blank');
   assert.equal(before[0].rel, 'noopener');
   await s.draw().find((e) => e.tagName === 'button')[0].click();
   await settle();
   assert.equal(link(s.draw()).length, 1);
+});
+
+test('every kind opens its own recipe; spokes, stubs and lamellae share the export\'s', async () => {
+  const fs = await import('node:fs');
+  const page = fs.readFileSync(path.join(jsDir, '..', 'tutorials', 'viking-skeleton-fixes', 'index.html'), 'utf8');
+  for (const kind of ['loop', 'fragment', 'terminal', 'jump', 'hairpin', 'spike', 'spoke', 'stub', 'lamella']) {
+    const anchor = guideFor(kind).split('#')[1];
+    assert.ok(anchor, kind);
+    assert.ok(page.includes(`id="${anchor}"`), `${kind}: #${anchor} is not on the page`);
+  }
+  assert.equal(guideFor('spoke'), guideFor('lamella'));
+  assert.equal(guideFor('unknown'), SKELETON_FIX_GUIDE_URL);
 });
 
 test('while the shortest path is being found the line says so', async () => {
@@ -229,7 +243,14 @@ test('the marks\' header has no length, and a row opens Viking at either end of 
   const draw = () => { body.children.length = 0; buildSkeletonCheck(body, record, deps); return body; };
   await draw().find((e) => e.tagName === 'button')[0].click();
   await settle();
-  const heads = draw().find((e) => e.className.startsWith('skel-kind')).map((e) => e.textContent);
+  const heads = draw().find((e) => e.className.startsWith('skel-kind') && e.tagName === 'button')
+    .map((e) => e.textContent);
+  // Each open kind's own button to its recipe in the tutorial.
+  const kindGuides = draw().find((e) => e.className === 'skel-kind-guide');
+  assert.deepEqual(kindGuides.map((a) => [a.textContent, a.href, a.target, a.rel]), [
+    ['How to fix unlinked pieces in Viking ↗', `${SKELETON_FIX_GUIDE_URL}#fix-fragment`, '_blank', 'noopener'],
+    ['How to fix Terminal marks in Viking ↗', `${SKELETON_FIX_GUIDE_URL}#fix-terminal`, '_blank', 'noopener'],
+  ]);
   assert.ok(heads.some((t) => t.includes('Terminal marks — 1 · fix in Viking')), heads.join(' | '));
   assert.ok(heads.some((t) => t.includes('Unlinked pieces — 1 · 79.5 µm · fix in Viking')), heads.join(' | '));
 

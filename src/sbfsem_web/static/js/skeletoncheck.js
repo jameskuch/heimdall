@@ -100,9 +100,43 @@ export function forgetSkeletonCheck(key) {
  * there is no side view), openLocationInViking(record, id) | null, rerender(),
  * fail(error), volumeName(source) }.
  */
-/** The Viking fix tutorial on the public copy (docs/viking-skeleton-fixes.md). */
-export const SKELETON_FIX_GUIDE_URL =
-  'https://github.com/jameskuch/heimdall/blob/main/docs/viking-skeleton-fixes.md';
+/**
+ * The illustrated Viking fix tutorial, served by this site behind its sign-in (2.195.0): the
+ * page built from docs/viking-skeleton-fixes.md with its drawings of each Viking move and clips
+ * of this panel (.claude/tools/tutorial/, inapp.py). Before, the Markdown on the public copy.
+ */
+export const SKELETON_FIX_GUIDE_URL = '/static/tutorials/viking-skeleton-fixes/index.html';
+
+/** Each kind's recipe in the tutorial's section 3; spokes, stubs and lamellae share one. */
+const GUIDE_ANCHORS = {
+  loop: 'fix-loop',
+  fragment: 'fix-fragment',
+  terminal: 'fix-terminal',
+  jump: 'fix-jump',
+  hairpin: 'fix-hairpin',
+  spike: 'fix-spike',
+  spoke: 'fix-export',
+  stub: 'fix-export',
+  lamella: 'fix-export',
+};
+
+/** The tutorial at a kind's recipe, or at its top for a kind it has none for. */
+export function guideFor(kind) {
+  const anchor = GUIDE_ANCHORS[kind];
+  return anchor ? `${SKELETON_FIX_GUIDE_URL}#${anchor}` : SKELETON_FIX_GUIDE_URL;
+}
+
+/** A link to the tutorial that looks like a button and opens in a new tab. */
+function guideLink(className, href, text, title) {
+  const a = document.createElement('a');
+  a.className = className;
+  a.href = href;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.textContent = text;
+  a.title = title;
+  return a;
+}
 
 export function buildSkeletonCheck(body, record, deps) {
   const entry = entryFor(record);
@@ -151,17 +185,11 @@ export function buildSkeletonCheck(body, record, deps) {
     }
   });
   wrap.append(run);
-  // The tutorial that walks through fixing each kind in Viking (docs/viking-skeleton-fixes.md),
-  // read on the public copy, the one address anyone can open (2.186.0).
-  const guide = document.createElement('a');
-  guide.className = 'skel-guide';
-  guide.href = SKELETON_FIX_GUIDE_URL;
-  guide.target = '_blank';
-  guide.rel = 'noopener';
-  guide.textContent = 'How to fix these in Viking ↗';
-  guide.title = 'A step-by-step guide to fixing each kind of problem in Viking, worked on c1178. '
-    + 'Opens in a new tab.';
-  wrap.append(guide);
+  // The illustrated tutorial that walks through fixing each kind in Viking (2.186.0 linked the
+  // Markdown on the public copy; since 2.195.0 a button to the page this site serves).
+  wrap.append(guideLink('skel-guide', SKELETON_FIX_GUIDE_URL, 'How to fix these in Viking ↗',
+    'The illustrated guide: every click in Viking for each kind of problem, with drawings of '
+    + 'each move and clips of this panel, worked on c1178. Opens in a new tab.'));
   if (!entry.result) {
     const note = document.createElement('p');
     note.className = 'note';
@@ -253,6 +281,15 @@ export function buildSkeletonCheck(body, record, deps) {
     });
     wrap.append(head);
     if (!open) continue;
+    // This kind's recipe in the tutorial.
+    const lower = kind === 'terminal' ? 'Terminal marks' : KIND_LABELS[kind].toLowerCase();
+    wrap.append(rows[0].p.fix === 'viking'
+      ? guideLink('skel-kind-guide', guideFor(kind), `How to fix ${lower} in Viking ↗`,
+        `The tutorial's recipe for ${lower}: what to look for in the EM and which Viking moves `
+        + 'fix it. Opens in a new tab.')
+      : guideLink('skel-kind-guide', guideFor(kind), `Why ${lower} need no fix in Viking ↗`,
+        `The tutorial on ${lower}: the export accounts for them, so nothing is changed in Viking. `
+        + 'Opens in a new tab.'));
 
     for (const { p, index } of rows) {
       const row = document.createElement('button');

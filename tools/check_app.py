@@ -11463,6 +11463,43 @@ def skeletoncheck(c: Chrome, r: Report, ctx):
     heads = js(c, "[...document.querySelectorAll('.cell-panel .skel-kind')].map((e) => e.textContent)") or []
     marks = [p for p in problems if p['kind'] == 'terminal']
     pieces = [p for p in problems if p['kind'] == 'fragment']
+    # (2.195.0) The illustrated tutorial, served here: a button under Check the skeleton, one per
+    # open kind to its recipe, and every picture and clip of the page served beside it.
+    guide = js(c, """(async () => {
+        const panel = document.querySelector('.cell-panel');
+        const a = panel?.querySelector('.skel-guide');
+        if (!a) return null;
+        const box = a.getBoundingClientRect(), p = panel.getBoundingClientRect();
+        const kinds = [...panel.querySelectorAll('.skel-kind-guide')].map((k) => {
+            const b = k.getBoundingClientRect();
+            return { href: k.getAttribute('href'), text: k.textContent, target: k.target,
+                     inside: b.width > 0 && b.left >= p.left - 1 && b.right <= p.right + 1 }; });
+        const reply = await fetch(a.href);
+        const html = reply.ok ? await reply.text() : '';
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const files = new Set();
+        for (const el of doc.querySelectorAll('img')) {
+            for (const at of el.getAttributeNames()) {
+                const v = el.getAttribute(at);
+                if ((at === 'src' || at.startsWith('data-')) && /\\.(png|webp)$/.test(v)) files.add(v); } }
+        const missing = [];
+        for (const f of files) {
+            const r = await fetch(new URL(f, a.href), { method: 'HEAD' });
+            if (!r.ok) missing.push(f); }
+        const ids = kinds.map((k) => k.href.split('#')[1]).filter((id) => !doc.getElementById(id));
+        return { href: a.getAttribute('href'), target: a.target, status: reply.status,
+                 button: getComputedStyle(a).borderTopStyle !== 'none',
+                 inside: box.width > 0 && box.right <= p.right + 1,
+                 kinds, files: files.size, missing, ids };
+        })()""", wait=True) or {}
+    r.check('a button under Check the skeleton opens the illustrated tutorial this site serves, in a new tab',
+            guide.get('href') == '/static/tutorials/viking-skeleton-fixes/index.html' and guide.get('target') == '_blank'
+            and guide.get('status') == 200 and guide.get('button') and guide.get('inside'), guide)
+    r.check("… with every picture and clip it names served beside it",
+            guide.get('files', 0) >= 19 and not guide.get('missing'), guide)
+    r.check("each open kind has a button to its recipe on the page, inside the panel",
+            bool(guide.get('kinds')) and not guide.get('ids')
+            and all(k['target'] == '_blank' and k['inside'] for k in guide.get('kinds', [])), guide)
     if not pieces:
         r.skip('the unlinked piece rows', f'{ctx.source} c{ctx.skeleton_cell} has no unlinked pieces now (fixed in '
                'Viking?): name a cell that has some with --skeleton-cell')

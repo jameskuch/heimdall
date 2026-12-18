@@ -3746,8 +3746,12 @@ hidden entirely, right-click empty space for *Restore full render of cN*.
 **Skeleton check.** Each cell's panel has a *Skeleton check* section. *Check
 the skeleton* reads the cell's annotations and links — nothing is changed, here
 or in Viking — and lists what would mislead a path length, largest first.
-Under the button, **How to fix these in Viking ↗** (since 2.186.0) opens
-[the Viking fix tutorial](viking-skeleton-fixes.md) in a new tab, on the public copy:
+Under it, the button **How to fix these in Viking ↗** opens the illustrated
+[Viking fix tutorial](viking-skeleton-fixes.md) in a new tab: every click in Viking for each
+kind, with drawings of each Viking move and clips of this panel, worked on c1178. The site serves it
+to anyone signed in (since 2.195.0; from 2.186.0 the link went to the Markdown on the public copy).
+Each open kind also has a small button to its own recipe, such as **How to fix loops in Viking ↗**
+(for spokes, stubs and lamellae, why they need no fix in Viking):
 
 | Kind | What it is | Where it is fixed |
 |---|---|---|
