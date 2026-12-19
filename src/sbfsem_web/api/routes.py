@@ -1494,6 +1494,11 @@ async def mesh_job_status(
     if job is None:
         raise HTTPException(status_code=404, detail="No such mesh job (it may "
                             "have expired, or the server restarted)")
+    if job.kind in ("volume-query", "mosaic"):
+        # Its answer names its volumes' cells: only to a request that may open every one of them,
+        # as its files are (a webKnossos volume answers 404 to anyone its readers do not name).
+        for src in str(job.key[1]).split(","):
+            _require_volume(request, src)
     if wait > 0:
         await jobs.wait(job, min(wait, JOB_WAIT_MAX_S))
     binary = mesh_binary.accepts(request.headers.get("accept"))
@@ -3304,20 +3309,36 @@ class VolumeQueryBody(BaseModel):
     measure: bool = False
 
 
+def _reads_a_segmentation(request: Request) -> bool:
+    """Whether this request may open any webKnossos volume (``sbfsem_web.sources``: its ``readers``)."""
+    from sbfsem.core import external as external_volumes
+    return any(v.kind == "webknossos" and readable_external(request, v.name)
+               for v in external_volumes.external_volumes())
+
+
 @router.get("/volume-query/columns")
-def volume_query_columns():
+def volume_query_columns(request: Request):
     """Every column a Volume Query row has (key, words, kind, group, unit, help, shown at
-    first), the score's formula and the label and notes matching modes."""
+    first), the score's formula and the label and notes matching modes; and, only for an
+    account that may open a webKnossos volume (James's word of 2026-12-18: "only for me"),
+    what such a volume's rows cannot answer."""
     from sbfsem.analysis import volume_query as vq
-    return {"columns": [c.as_dict() for c in vq.COLUMNS], "score_text": vq.SCORE_TEXT,
+    segmentation = {"segmentation": {
+        "unavailable": dict(vq.SEGMENTATION_UNAVAILABLE), "near": vq.SEGMENTATION_NEAR_TEXT,
+        "measure": vq.SEGMENTATION_MEASURE_TEXT, "list": vq.SEGMENTATION_LIST_TEXT,
+        "text_fields": dict(vq.SEGMENTATION_TEXT_FIELDS), "ids_max": vq.SEGMENT_IDS_MAX}} \
+        if _reads_a_segmentation(request) else {}
+    return {"columns": [c.as_dict() for c in vq.COLUMNS if segmentation or c.key not in vq.SEGMENTATION_ONLY],
+            "score_text": vq.SCORE_TEXT,
             "exact_score_text": vq.EXACT_SCORE_TEXT, "text_modes": list(vq.TEXT_MODES), "max_rows": vq.MAX_ROWS,
-            "measure_cap": vq.MEASURE_MAX, "measure_workers": vq.MEASURE_WORKERS}
+            "measure_cap": vq.MEASURE_MAX, "measure_workers": vq.MEASURE_WORKERS, **segmentation}
 
 
 @router.post("/volume-query-job")
 def start_volume_query_job(request: Request, body: VolumeQueryBody):
     """Start a Volume Query over ``sources``: each volume's table (every top-level structure,
-    its measures from Viking's whole-volume groupings: 30 s to 100 s for RC1 when it must
+    its measures from Viking's whole-volume groupings; a webKnossos volume's, the cells traced here and
+    the IDs the query names: 30 s to 100 s for RC1 when it must
     be built, as Viking is busy, kept while Viking reports nothing changed) and the rows the query finds;
     with ``measure``, Measure exactly first (the cells found not measured yet, up to 500).  Poll
     ``/api/mesh-jobs/{id}``; ``GET /api/volume-query-files/{id}/{name}`` sends ``cells.csv``,

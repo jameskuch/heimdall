@@ -63,7 +63,8 @@ from .soma import MIN_SOMA_UM
 
 __all__ = [
     "COLUMNS", "Column", "DEFAULT_COLUMNS", "QueryError", "QueryResult", "SCORE_TEXT", "Survey",
-    "MEASURED_COLUMNS", "MEASURE_MAX", "NEAR_COLUMNS", "NearRef", "label_summary", "somata_of", "measure_cell", "run_query", "survey_table", "to_csv",
+    "MEASURED_COLUMNS", "MEASURE_MAX", "NEAR_COLUMNS", "NearRef", "SEGMENTATION_UNAVAILABLE", "label_summary",
+    "outline_summary", "segmentation_conflicts", "segmentation_table", "somata_of", "measure_cell", "run_query", "survey_table", "to_csv",
     "to_xlsx", "with_measures", "with_near",
 ]
 
@@ -129,6 +130,9 @@ COLUMNS: tuple[Column, ...] = (
        shown=True),
     _C("Outline_pct", "Outline %", "num", "Shape", "%", "Closed curves and polygons: every traced outline"),
     _C("Disc_pct", "Disc %", "num", "Shape", "%", "Discs as a share of the annotations"),
+    _C("Traced", "Traced", "bool", "Shape",
+       help="A webKnossos cell whose section outlines were traced on this server (loaded here at least once): only "
+       "those have annotations, pieces and a soma. Blank for a Viking cell"),
     # Completeness
     _C("Score", "Score", "num", "Completeness", "", "The completeness score (its formula is under the table)",
        shown=True),
@@ -179,6 +183,9 @@ COLUMNS: tuple[Column, ...] = (
     _C("Depth_um", "Depth", "num", "Size", "µm", "First to last section"),
     _C("BoxArea_um2", "Box area", "num", "Size", "µm²", "Its box's X × Y area"),
     _C("RadiusSum_um", "Radius sum", "num", "Size", "µm", "Every annotation's radius summed: how much was drawn"),
+    _C("CellVolume_um3", "Cell volume", "num", "Size", "µm³",
+       "A webKnossos cell's volume as its traced outlines enclose it (each outline's area × the depth it stands "
+       "for). Blank for a Viking cell and for a webKnossos cell not traced here"),
     # Connectivity
     _C("Synapses", "Synapses", "int", "Connectivity", help="Inputs, outputs and gap junctions", shown=True),
     _C("Inputs", "Inputs", "int", "Connectivity", help="Postsynapses"),
@@ -502,7 +509,7 @@ def survey_table(s: Survey, *, now: datetime | None = None) -> pd.DataFrame:
     t["InputPartners"] = [len(ins.get(i, ())) for i in ids]
     t["OutputPartners"] = [len(outs.get(i, ())) for i in ids]
 
-    _score(t)
+    _score(t)   # no SEGMENTATION_ONLY column: a Viking table says nothing of webKnossos
     return t.reset_index()
 
 
@@ -770,7 +777,10 @@ def label_summary(rows: pd.DataFrame) -> pd.DataFrame:
     for (volume, _), group in frame.groupby(["Volume", "_key"], sort=False):
         label = group["Label"].mode().iat[0] if (group["Label"] != "").any() else ""
         row = {"Volume": volume, "Label": label or "(no label)", "Cells": len(group),
-               "WithSoma_pct": round(100.0 * float(group["HasSoma"].mean()), 1),
+               # A webKnossos cell not traced here has no answer (None): left out of the share.
+               "WithSoma_pct": round(100.0 * float(group["HasSoma"].map(
+                   lambda v: np.nan if v is None or (isinstance(v, float) and math.isnan(v)) else float(bool(v))
+               ).mean()), 1),
                "CutOff_pct": round(100.0 * float((group["Edge"] == "cut off").mean()), 1)
                if "Edge" in group else np.nan}
         for m in SUMMARY_MEASURES:   # a measure exactly only of the rows measured; none, blank
@@ -801,7 +811,8 @@ def to_xlsx(result: QueryResult, *, columns: Iterable[str] | None = None,
     """Cells, By label and About sheets."""
     buffer = io.BytesIO()
     about = pd.DataFrame([*made, ("Found", f"{result.matched} of {result.total}"), ("Score formula", SCORE_TEXT), ("Exact score formula", EXACT_SCORE_TEXT),
-                          *[(c.label, f"{c.help}{f' ({c.unit})' if c.unit else ''}") for c in COLUMNS]],
+                          *[(c.label, f"{c.help}{f' ({c.unit})' if c.unit else ''}") for c in COLUMNS
+                            if c.key not in SEGMENTATION_ONLY or c.key in result.rows.columns]],
                          columns=["Item", "Value"])
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
         _ordered(result.rows, columns).to_excel(writer, sheet_name="Cells", index=False)
@@ -1298,3 +1309,181 @@ def without_near(table: pd.DataFrame) -> pd.DataFrame:
     for c in NEAR_COLUMNS:
         t[c.key] = None if c.kind == "bool" else np.nan
     return t
+
+
+# -- a segmentation's volume (webKnossos, 2.206.0) ----------------------------------------------
+#
+# James's request of 2026-12-18: the webKnossos volume in Advanced Find.  A segmentation has no
+# list of its cells: webKnossos names none, and the dataset read here holds 16,138,739
+# agglomerates under agglomerate_view_70, nearly all of them fragments (a bounding box asked of
+# webKnossos takes about 7 ms a segment, its volume about 0.47 s; 2026-12-18).  So a webKnossos
+# volume's table lists the cells traced on this server (every cell someone loaded) and the IDs a
+# search names, each ID's box asked of webKnossos (:data:`SEGMENT_IDS_MAX` at most).
+
+#: The columns only a segmentation's rows have: a Viking-only table, its files and the column list
+#: of an account that may open no webKnossos volume leave them out (James: "only for me").
+SEGMENTATION_ONLY = ("Traced", "CellVolume_um3")
+
+#: The most IDs one search of a segmentation may name that are not traced here.
+SEGMENT_IDS_MAX = 200
+
+#: Why a segmentation's rows have no value in a column, by column: the page greys the field out
+#: with these words, and a search naming one leaves the volume's rows out.
+_NO_NAMES = "webKnossos names no cells: a segment has no label, notes or Verified flag"
+_NO_HISTORY = "webKnossos keeps no edit history: a segment has no creator, dates or annotators"
+_NO_MARKS = ("A segmentation has no Terminal or Off Edge marks and no labels to compare a cell with, which the "
+             "completeness score is made of")
+_NO_MARKERS = "The volume has no IPL boundary markers"
+_NO_SYNAPSES = "The dataset has no synapses (no connectome file)"
+SEGMENTATION_UNAVAILABLE: dict[str, str] = {
+    **dict.fromkeys(("Label", "Notes", "Verified"), _NO_NAMES),
+    **dict.fromkeys(("Created", "Creator", "LastEdit", "DaysSinceEdit", "Annotators", "TopAnnotator", "AnnotatorList"), _NO_HISTORY),
+    **dict.fromkeys(("Score", "ScoreBasis", "TerminalMarks", "OffEdgeMarks", "EndMarks", "LabelCells", "LabelMeanScore", "Annotations_vs_label_pct"), _NO_MARKS),
+    **dict.fromkeys(("SomaLayer", "SomaIPLDepth_pct"), _NO_MARKERS),
+    **dict.fromkeys(("Synapses", "Inputs", "Outputs", "GapJunctions", "GlialContacts", "OtherChildren", "Partners", "InputPartners", "OutputPartners"), _NO_SYNAPSES),
+    **{c.key: ("Measure exactly reads the tips, marks and skeleton people drew in Viking; a webKnossos cell's "
+               "outlines are traced from the segmentation") for c in MEASURED_COLUMNS},
+    **{c.key: ("Near a cell places Viking's annotations; for a webKnossos volume it is not built (a search of the "
+               "segmentation around the cell would be)") for c in NEAR_COLUMNS},
+}
+#: The same, for the parts of the form that are not a column.
+SEGMENTATION_NEAR_TEXT = SEGMENTATION_UNAVAILABLE["Distance_um"]
+SEGMENTATION_MEASURE_TEXT = SEGMENTATION_UNAVAILABLE["Measured"]
+SEGMENTATION_LIST_TEXT = (
+    "A webKnossos volume has no list of its cells (the dataset holds millions of segments, nearly all fragments): "
+    f"it lists the cells traced on this server, and the IDs the search names (at most {SEGMENT_IDS_MAX}), each ID's "
+    "box asked of webKnossos. Annotations, pieces, the soma and the cell's volume come from a traced cell's outlines.")
+#: The text query fields a segmentation cannot answer.
+SEGMENTATION_TEXT_FIELDS = {"label": _NO_NAMES, "notes": _NO_NAMES, "annotator": _NO_HISTORY}
+
+
+def outline_summary(outlines) -> dict[str, Any]:
+    """The row values of one cell's traced outlines (:class:`sbfsem.sources.outlines.OutlineSet`):
+    positions in µm in the dataset's frame, ``Z`` in sections (the dataset's finest voxels)."""
+    n = len(outlines)
+    out: dict[str, Any] = {"Traced": True, "Annotations": n, "Discs": 0, "ClosedCurves": 0, "Polygons": n,
+                           "OtherShapes": 0}
+    if not n:
+        return out
+    z = np.asarray(outlines.z, dtype=np.int64)
+    area = np.asarray(outlines.area_um2, dtype=float)
+    pts = np.asarray(outlines.points_um, dtype=float).reshape(-1, 2)
+    radius = np.sqrt(np.clip(area, 0.0, None) / np.pi)   # each outline as the disc to_neuron gives it
+    # Linked pieces: the components of the outlines joined by their links (a traced set may have loops).
+    parent = np.arange(n)
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = int(parent[i])
+        return i
+
+    for a, b in np.asarray(outlines.links, dtype=np.int64).reshape(-1, 2):
+        ra, rb = root(int(a)), root(int(b))
+        if ra != rb:
+            parent[ra] = rb
+    widest = int(np.argmax(area))
+    sz = float(outlines.voxel_nm[2]) / 1000.0
+    out.update(
+        Sections=int(len(np.unique(z))), ZFirst=float(z.min()), ZLast=float(z.max()),
+        Pieces=int(len({root(i) for i in range(n)})),
+        X0_um=float(pts[:, 0].min()), X1_um=float(pts[:, 0].max()), Y0_um=float(pts[:, 1].min()),
+        Y1_um=float(pts[:, 1].max()), Soma_um=float(2.0 * radius[widest]), RadiusSum_um=float(radius.sum()),
+        CellVolume_um3=float(outlines.volume_um3()),
+        _SomaXYZ=(float(outlines.center_um[widest, 0]), float(outlines.center_um[widest, 1]), float(z[widest]) * sz))
+    return out
+
+
+def segmentation_table(*, source: str, volume_name: str, scale_nm: Sequence[float],
+                       extent: Mapping[str, float] | None, traced: Mapping[int, Mapping[str, Any]],
+                       boxes: Mapping[int, Sequence[float]], kind_label: str = "Segment") -> pd.DataFrame:
+    """One row per cell of a segmentation's volume, every column :func:`survey_table` gives, those of
+    :data:`SEGMENTATION_UNAVAILABLE` blank.
+
+    ``traced``: ID → :func:`outline_summary` of the cells traced here; ``boxes``: ID → its bounding
+    box ``(x0, y0, z0, x1, y1, z1)`` in the dataset's finest voxels (``z`` in sections), from the
+    source, for a named ID not traced here (and for a traced one, ignored: the outlines say more);
+    ``extent``: the segmentation's box in the same voxels (``x0`` … ``z1``), or None.  Every row is
+    a cell (``TypeID`` 1) of type ``kind_label`` (``Agglomerate`` under a mapping)."""
+    sx, sy, sz = (float(v) / 1000.0 for v in scale_nm)
+    ids = sorted({int(i) for i in traced} | {int(i) for i in boxes})
+    rows = []
+    for i in ids:
+        row: dict[str, Any] = {"ID": i, "Traced": False}
+        if i in traced:
+            row.update(dict(traced[i]))
+        else:
+            x0, y0, z0, x1, y1, z1 = (float(v) for v in boxes[i])
+            row.update(X0_um=x0 * sx, X1_um=x1 * sx, Y0_um=y0 * sy, Y1_um=y1 * sy, ZFirst=z0, ZLast=z1 - 1,
+                       Sections=int(z1 - z0))
+        rows.append(row)
+    numeric = ("Annotations", "Discs", "ClosedCurves", "Polygons", "OtherShapes", "Sections", "ZFirst", "ZLast",
+               "Pieces", "X0_um", "X1_um", "Y0_um", "Y1_um", "Soma_um", "RadiusSum_um", "CellVolume_um3")
+    t = pd.DataFrame(rows, columns=["ID", "Traced", *numeric, "_SomaXYZ"])
+    for k in numeric:
+        t[k] = pd.to_numeric(t[k], errors="coerce").astype(float)
+    t["Volume"], t["Source"] = volume_name, source
+    t["Label"], t["Notes"], t["Type"], t["TypeID"] = "", "", kind_label, int(VikingStructureTypes.Cell)
+    t["Verified"] = None
+    n = t["Annotations"].to_numpy(dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t["ClosedCurve_pct"] = np.where(n > 0, 100.0 * t["ClosedCurves"] / n, np.nan)
+        t["Outline_pct"] = np.where(n > 0, 100.0 * (t["ClosedCurves"] + t["Polygons"]) / n, np.nan)
+        t["Disc_pct"] = np.where(n > 0, 100.0 * t["Discs"] / n, np.nan)
+    t["Depth_um"] = (t["ZLast"] - t["ZFirst"]) * sz
+    x0, x1, y0, y1 = (t[k].to_numpy(dtype=float) for k in ("X0_um", "X1_um", "Y0_um", "Y1_um"))
+    t["Width_um"] = np.fmax(x1 - x0, y1 - y0)
+    t["BoxArea_um2"] = (x1 - x0) * (y1 - y0)
+    # A soma only where the outlines were traced: an untraced cell's is unknown, not "no".
+    t["HasSoma"] = [bool(s >= MIN_SOMA_UM) if tr else None for s, tr in zip(t["Soma_um"].fillna(0), t["Traced"],
+                                                                            strict=True)]
+    soma = [xyz if isinstance(xyz, tuple) and has else None for xyz, has in zip(t["_SomaXYZ"], t["HasSoma"],
+                                                                                 strict=True)]
+    for k, axis in (("SomaX_um", 0), ("SomaY_um", 1), ("SomaZ_um", 2)):
+        t[k] = [s[axis] if s else np.nan for s in soma]
+    t = t.drop(columns=["_SomaXYZ"])
+    if extent:
+        gx = np.fmin(x0 - extent["x0"] * sx, extent["x1"] * sx - x1)
+        gy = np.fmin(y0 - extent["y0"] * sy, extent["y1"] * sy - y1)
+        t["EdgeGap_um"] = np.maximum(0.0, np.fmin(gx, gy))
+        t["ZEdgeGap_um"] = np.maximum(0.0, np.fmin(t["ZFirst"] - extent["z0"], extent["z1"] - 1 - t["ZLast"]) * sz)
+        cx, cy = (extent["x0"] + extent["x1"]) / 2 * sx, (extent["y0"] + extent["y1"]) / 2 * sy
+        hx = max((extent["x1"] - extent["x0"]) / 2 * sx, 1e-9)
+        hy = max((extent["y1"] - extent["y0"]) / 2 * sy, 1e-9)
+        px = np.where(np.isnan(t["SomaX_um"]), (x0 + x1) / 2, t["SomaX_um"])
+        py = np.where(np.isnan(t["SomaY_um"]), (y0 + y1) / 2, t["SomaY_um"])
+        t["CenterOffset"] = np.clip(np.fmax(np.abs(px - cx) / hx, np.abs(py - cy) / hy), 0.0, 1.0)
+    else:
+        t["EdgeGap_um"] = t["ZEdgeGap_um"] = t["CenterOffset"] = np.nan
+    for key in SEGMENTATION_UNAVAILABLE:
+        column = _BY_KEY[key]
+        if column.group in (MEASURED_GROUP, NEAR_GROUP):
+            continue   # with_measures and with_near add their own
+        # Text blank as Viking's own blanks are (the text matches read strings); bools and dates unknown.
+        t[key] = "" if column.kind in ("text", "cat") else None if column.kind in ("bool", "date") else np.nan
+    t["OffEdgeMarks"] = np.nan   # place(): only the box says whether it is cut off
+    for c in COLUMNS:
+        if c.group in (MEASURED_GROUP, NEAR_GROUP) or c.key in t:
+            continue
+        t[c.key] = np.nan
+    return t.reset_index(drop=True)
+
+
+def segmentation_conflicts(query: Mapping[str, Any]) -> list[str]:
+    """What of ``query`` a segmentation's rows cannot answer, each as ``"<field>: <why>"``; such a
+    search leaves those rows out, which the answer says (none of them is ever found silently)."""
+    out: list[str] = []
+    for key, why in SEGMENTATION_TEXT_FIELDS.items():
+        spec = query.get(key)
+        if key == "annotator" and str(spec or "").strip():
+            out.append(f"Annotator: {why}")
+        elif isinstance(spec, Mapping) and (str(spec.get("text") or "").strip()
+                                            or spec.get("mode") in ("labeled", "unlabeled")):
+            out.append(f"{key.capitalize()}: {why}")
+    for part in ("ranges", "percentiles", "choices"):
+        for key, value in (query.get(part) or {}).items():
+            if key in SEGMENTATION_UNAVAILABLE and value not in (None, [], [None, None]):
+                out.append(f"{_BY_KEY[key].label}: {SEGMENTATION_UNAVAILABLE[key]}")
+    if query.get("near"):
+        out.append(f"Near a cell: {SEGMENTATION_NEAR_TEXT}")
+    return list(dict.fromkeys(out))

@@ -4196,6 +4196,11 @@ table.metrics.mosaic-summary th, table.metrics.mosaic-summary td.text { font-fam
 .af-near-within, .af-near-margin { width: 64px; }
 .af-note { color: var(--muted); font-size: 11.5px; margin: 0; }
 .af-note[hidden] { display: none; }
+/* A webKnossos volume (2.206.0): what its rows cannot answer, greyed out with the reason as its tip. */
+.af .af-unavailable { opacity: 0.45; }
+.af .af-unavailable, .af .af-unavailable * { cursor: not-allowed; }
+.af .vq-condition.af-unavailable { opacity: 0.6; text-decoration: line-through; }
+.af-note.af-warn { color: var(--warn); }
 .af .vq-condition { padding: 4px 0; border-bottom: 1px dashed var(--line); }
 .af .vq-cond-column { flex: 1 1 100%; min-width: 0; }
 .af .vq-bounds { display: inline-flex; align-items: center; gap: 4px; }

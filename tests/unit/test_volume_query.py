@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import io
+import json
 import math
 import time
 from datetime import UTC, datetime, timedelta
@@ -16,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from sbfsem.analysis import volume_query as vq
-from sbfsem.service.volume_query import VolumeTables
+from sbfsem.service.volume_query import VolumeQueryAnswer, VolumeTables
 from sbfsem_web.app import create_app
 
 NOW = datetime(2026, 12, 17, tzinfo=UTC)
@@ -216,7 +217,8 @@ def _row(t, sid) -> pd.Series:
 def test_one_row_per_top_level_structure_with_every_column(table):
     assert sorted(table["ID"]) == [1, 2, 3, 4, 5, 6, 7], "a synapse's own annotations are no row"
     measured = {c.key for c in vq.MEASURED_COLUMNS + vq.NEAR_COLUMNS}    # added by the service (with_measures, with_near)
-    missing = {c.key for c in vq.COLUMNS} - set(table.columns) - {"Edge", "Region"} - measured
+    missing = ({c.key for c in vq.COLUMNS} - set(table.columns) - {"Edge", "Region"} - measured
+               - set(vq.SEGMENTATION_ONLY))                                     # a webKnossos volume's alone
     assert missing == set()
 
 
@@ -440,7 +442,7 @@ def test_too_many_changes_or_a_rebuild_ask_for_everything(monkeypatch):
     assert tables.table("RC1", rebuild=True)[1]["how"] == "built"
 
 
-def test_a_webknossos_volume_is_refused(monkeypatch):
+def test_a_webknossos_volume_is_refused_where_no_segmentation_is_read(monkeypatch):
     import sbfsem.service.volume_query as svq
     from sbfsem.core.external import ExternalVolume
 
@@ -449,7 +451,11 @@ def test_a_webknossos_volume_is_refused(monkeypatch):
     object.__setattr__(outside, "kind", "webknossos")
     monkeypatch.setattr(svq.Volumes, "from_str", staticmethod(lambda source: outside))
     with pytest.raises(ValueError, match="Viking's annotations"):
-        VolumeTables.volume("wk")
+        _tables(FakeViking()).volume("wk")
+    assert VolumeTables(lambda s: None, lambda v: None, segmentation=StandInSegmentation()).volume("wk") is outside
+    object.__setattr__(outside, "kind", "cave")
+    with pytest.raises(ValueError, match="not this source"):
+        VolumeTables(lambda s: None, lambda v: None, segmentation=StandInSegmentation()).volume("wk")
 
 
 # -- the routes ---------------------------------------------------------------------------
@@ -476,7 +482,7 @@ def _done(client, start):
 
 def test_the_columns_route(client):
     answer = client.get("/api/volume-query/columns").json()
-    assert [c["key"] for c in answer["columns"]] == [c.key for c in vq.COLUMNS]
+    assert [c["key"] for c in answer["columns"]] == [c.key for c in vq.COLUMNS if c.key not in vq.SEGMENTATION_ONLY]
     assert answer["score_text"] == vq.SCORE_TEXT and "regex" in answer["text_modes"]
 
 
@@ -981,3 +987,168 @@ def test_a_closest_approach_too_big_to_hold_is_refused_in_words(monkeypatch):
     with pytest.raises(vq.QueryError, match=r"c1 has more than 2 annotations of other cells within 30 µm across "
                                             r"the retina, .*: measure in 3-D, or ask a smaller distance"):
         tables.query(["RC1"], {"near": {"source": "RC1", "id": 1, "soma": False, "closest": True, "closest_um": 30}})
+
+
+# -- a webKnossos volume (2.206.0) -------------------------------------------------------------
+
+def _outlines():
+    """Cell 81 traced: a 6 µm square soma on sections 10 and 11 and a 1 µm square below it on 12,
+    all linked, and a piece apart on section 30 (2 µm square at x 50).  5 × 5 × 50 nm voxels."""
+    import shapely
+
+    from sbfsem.sources.outlines import OutlineSet
+
+    sections = {10: [shapely.box(10, 20, 16, 26)], 11: [shapely.box(10, 20, 16, 26)], 12: [shapely.box(12, 22, 13, 23)],
+                30: [shapely.box(50, 20, 52, 22)]}
+    return OutlineSet.from_sections(sections, (1, 1, 1), (5.0, 5.0, 50.0))
+
+
+class StandInSegmentation:
+    """:class:`~sbfsem.service.volume_query.SegmentationSource` for tests: cell 81 traced, segments
+    500 and 501 in the segmentation (500 at the volume's edge), and a record of the boxes asked."""
+
+    def __init__(self):
+        self.asked: list[list[int]] = []
+        self.known = {500: (0.0, 4000.0, 100.0, 400.0, 4400.0, 120.0), 501: (5000.0, 5000.0, 50.0, 5200.0, 5400.0, 60.0)}
+
+    def traced(self, volume):
+        return {81: vq.outline_summary(_outlines())}
+
+    def boxes(self, volume, ids):
+        self.asked.append(list(ids))
+        return {i: self.known.get(i) for i in ids}
+
+    def frame(self, volume):
+        return (5.0, 5.0, 50.0), {"x0": 0.0, "y0": 0.0, "z0": 0.0, "x1": 20000.0, "y1": 20000.0, "z1": 200.0}, "Agglomerate"
+
+
+@pytest.fixture
+def wk_volume():
+    from sbfsem.core import external
+    from sbfsem.core.external import ExternalVolume
+
+    external.clear()
+    volume = external.register(ExternalVolume(name="WkRetina", kind="webknossos", display_name="Retina (webKnossos)",
+                                              url="https://wk.example", dataset="0123456789abcdef01234567",
+                                              mapping="agglomerate_view_70"))
+    yield volume
+    external.clear()
+
+
+def test_a_traced_cell_s_outlines_give_its_shape_soma_pieces_and_volume():
+    got = vq.outline_summary(_outlines())
+    assert got["Traced"] and (got["Annotations"], got["Polygons"], got["Discs"]) == (4, 4, 0)
+    assert (got["Sections"], got["ZFirst"], got["ZLast"], got["Pieces"]) == (4, 10.0, 30.0, 2)
+    assert (got["X0_um"], got["X1_um"], got["Y0_um"], got["Y1_um"]) == (10.0, 52.0, 20.0, 26.0)
+    assert got["Soma_um"] == pytest.approx(2 * math.sqrt(36 / math.pi))   # the widest outline as a disc
+    assert got["_SomaXYZ"] == pytest.approx((13.0, 23.0, 0.5))
+    assert got["CellVolume_um3"] == pytest.approx((36 + 36 + 1 + 4) * 0.05)
+
+
+def test_a_segmentation_s_table_has_every_column_and_blanks_what_it_cannot_say():
+    seg = StandInSegmentation()
+    _, extent, _ = seg.frame(None)
+    t = vq.segmentation_table(source="WkRetina", volume_name="Retina", scale_nm=(5, 5, 50), extent=extent,
+                              traced=seg.traced(None), boxes={500: seg.known[500]}, kind_label="Agglomerate")
+    assert {c.key for c in vq.COLUMNS if c.group not in (vq.MEASURED_GROUP, vq.NEAR_GROUP)} <= set(t.columns)
+    traced, named = _row(t, 81), _row(t, 500)
+    assert traced["Traced"] and traced["HasSoma"] and traced["Type"] == "Agglomerate" and traced["TypeID"] == 1
+    assert traced["Outline_pct"] == 100.0 and traced["SomaZ_um"] == pytest.approx(0.5)
+    # A segment named, not traced: its box (finest voxels × 5 nm), sections, and no answer for its soma.
+    assert not named["Traced"] and named["HasSoma"] is None and np.isnan(named["Annotations"])
+    assert (named["X0_um"], named["X1_um"], named["Y0_um"], named["Y1_um"]) == (0.0, 2.0, 20.0, 22.0)
+    assert (named["ZFirst"], named["ZLast"], named["Sections"], named["Depth_um"]) == (100.0, 119.0, 20, pytest.approx(0.95))
+    assert named["EdgeGap_um"] == 0.0 and np.isnan(named["CellVolume_um3"])
+    for key in ("Score", "Synapses", "Partners", "DaysSinceEdit", "SomaIPLDepth_pct"):
+        assert t[key].isna().all(), key
+    assert (t["Label"] == "").all() and (t["TopAnnotator"] == "").all() and t["Verified"].isna().all()
+    placed = vq.place(t, 0.1).set_index("ID")   # 81 lies 0.5 µm below the first section
+    assert placed.at[500, "Edge"] == "cut off" and placed.at[81, "Edge"] == "whole"
+
+
+def test_what_a_segmentation_cannot_answer_is_said_not_found_silently():
+    assert vq.segmentation_conflicts({"ranges": {"ClosedCurve_pct": [95, None]}}) == []
+    words = vq.segmentation_conflicts({"label": {"text": "ON", "mode": "contains"}, "annotator": "ann",
+                                       "ranges": {"Synapses": [1, None], "Width_um": [1, None]},
+                                       "choices": {"SomaLayer": ["IPL"]}})
+    assert [w.split(":")[0] for w in words] == ["Label", "Annotator", "Synapses", "Soma layer"]
+    assert "no synapses" in words[2]
+
+
+def test_the_service_lists_the_traced_cells_and_the_ids_named_and_keeps_their_boxes(wk_volume):
+    seg = StandInSegmentation()
+    tables = VolumeTables(lambda source: FakeViking(), lambda volume: FakeBoundaries(), segmentation=seg)
+    result, (about,) = tables.query(["WkRetina"], {})
+    assert _ids(result) == [81] and about["segmentation"]["traced"] == 1 and about["how"] == "segmentation"
+    assert seg.asked == [], "an open search asks webKnossos for nothing"
+    result, (about,) = tables.query(["WkRetina"], {"ids": [81, 500, 501, 999]})
+    assert sorted(_ids(result)) == [81, 500, 501] and about["segmentation"]["missing"] == [999]
+    assert seg.asked == [[500, 501, 999]], "a traced cell's box is never asked"
+    tables.query(["WkRetina"], {"ids": [500, 999]})
+    assert len(seg.asked) == 1, "the boxes are kept, a segment not in it too"
+    assert list(result.rows["Source"].unique()) == ["WkRetina"] and list(result.rows["Volume"].unique()) == ["Retina (webKnossos)"]
+
+
+def test_a_search_of_both_kinds_keeps_each_id_with_its_volume_and_says_what_it_left_out(wk_volume):
+    tables = VolumeTables(lambda source: FakeViking(), lambda volume: FakeBoundaries(), segmentation=StandInSegmentation())
+    result, abouts = tables.query(["RC1", "WkRetina"], {"ranges": {"Synapses": [0, None]}})
+    assert set(result.rows["Source"]) == {"RC1"}
+    assert abouts[1]["left_out"] == [f"Synapses: {vq.SEGMENTATION_UNAVAILABLE['Synapses']}"]
+    both, _ = tables.query(["RC1", "WkRetina"], {"ids": [1, 81]})
+    assert sorted(zip(both.rows["Source"], both.rows["ID"], strict=True)) == [("RC1", 1), ("WkRetina", 81)]
+    assert list(tables.to_measure(both.rows)["Source"]) == ["RC1"], "Measure exactly measures Viking's cells only"
+    files = VolumeQueryAnswer(result=result, abouts=abouts, query={}).file("xlsx")
+    assert files[2] == "advanced-find-RC1-WkRetina.xlsx"
+
+
+def test_a_segmentation_search_that_cannot_run_is_refused_in_words(wk_volume, monkeypatch):
+    tables = VolumeTables(lambda source: FakeViking(), lambda volume: FakeBoundaries(), segmentation=StandInSegmentation())
+    with pytest.raises(vq.QueryError, match="Near a cell places Viking"):
+        tables.query(["WkRetina"], {"near": {"source": "WkRetina", "id": 81, "within_um": 50}})
+    with pytest.raises(vq.QueryError, match="at most 3 IDs"):
+        monkeypatch.setattr(vq, "SEGMENT_IDS_MAX", 3)
+        tables.query(["WkRetina"], {"ids": [1, 2, 3, 4]})
+
+
+def test_webknossos_is_asked_for_segment_boxes_a_hundred_at_a_time_in_the_finest_voxels(monkeypatch):
+    import httpx
+
+    from sbfsem.core.external import ExternalVolume
+    from sbfsem.sources import webknossos as wk
+
+    seen: list[dict] = []
+    document = {"dataStore": {"url": "https://store.example"}, "dataSource": {
+        "scale": {"factor": [5, 5, 50], "unit": "nanometer"},
+        "dataLayers": [{"name": "segmentation", "elementClass": "uint32",
+                        "boundingBox": {"topLeft": [10, 20, 3], "width": 100, "height": 200, "depth": 30},
+                        "mags": [{"mag": [1, 1, 1]}, {"mag": [16, 16, 2]}, {"mag": [32, 32, 4]}]}]}}
+
+    def handler(request):
+        if request.url.path.endswith("/datasets/0123456789abcdef01234567"):
+            return httpx.Response(200, json=document)
+        body = json.loads(request.content)
+        seen.append(body)
+        return httpx.Response(200, json=[{"topLeft": [0, 0, 0], "width": 0, "height": 0, "depth": 0} if i % 2 else
+                                         {"topLeft": [1, 2, 3], "width": 4, "height": 5, "depth": 6}
+                                         for i in body["segmentIds"]])
+
+    volume = ExternalVolume(name="WkRetina", kind="webknossos", display_name="Retina", url="https://wk.example",
+                            dataset="0123456789abcdef01234567", mapping="agglomerate_view_70", token="t")
+    client = wk.WebKnossosClient(volume, client=httpx.Client(transport=httpx.MockTransport(handler)))
+    boxes = client.segment_boxes(list(range(2, 252)))
+    assert [len(b["segmentIds"]) for b in seen] == [100, 100, 50]
+    assert seen[0]["mag"] == [16, 16, 2] and seen[0]["mappingName"] == "agglomerate_view_70"
+    assert boxes[2] == (16.0, 32.0, 6.0, 80.0, 112.0, 18.0) and boxes[3] is None
+    assert client.layer_box() == {"x0": 10.0, "y0": 20.0, "z0": 3.0, "x1": 110.0, "y1": 220.0, "z1": 33.0}
+
+
+def test_the_columns_route_says_nothing_of_webknossos_to_an_account_that_reads_none(client):
+    # Its reader's answer (the segmentation's words, Traced and Cell volume): test_external_sources.
+    answer = client.get("/api/volume-query/columns").json()
+    assert "segmentation" not in answer and "webKnossos" not in json.dumps(answer)
+
+
+def test_a_viking_table_and_its_files_carry_no_webknossos_column(table):
+    assert not set(vq.SEGMENTATION_ONLY) & set(table.columns)
+    result = vq.run_query([table], {})
+    assert b"webKnossos" not in vq.to_xlsx(result) or "webKnossos" not in vq.to_csv(result.rows)

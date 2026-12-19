@@ -39,7 +39,8 @@ from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
@@ -62,6 +63,8 @@ UPDATE_MAX = 2000
 MEASURED_KEPT = 50_000
 #: The closest-approach answers kept (reference, distance and mode), the oldest let go first.
 CLOSEST_KEPT = 20
+#: The webKnossos segments' boxes kept (each a few numbers), the oldest let go first.
+BOXES_KEPT = 20_000
 
 #: The most annotations one closest approach search asks of Viking (each held as a row while it is
 #: measured, a few hundred bytes).  Inferior c1178, a large ganglion cell, within 10 µm in 3-D asks
@@ -87,6 +90,19 @@ def _top_only(got: dict[str, Any], top: set[int]) -> None:
             got[key] = [r for r in got[key] if _pid(r) in top]
 
 
+class SegmentationSource(Protocol):
+    """What Advanced Find reads of a webKnossos volume (the service's, a stand-in in tests)."""
+
+    def traced(self, volume) -> Mapping[int, Mapping[str, Any]]:
+        """ID → :func:`~sbfsem.analysis.volume_query.outline_summary` of every cell traced here."""
+
+    def boxes(self, volume, ids: list[int]) -> Mapping[int, tuple[float, ...] | None]:
+        """ID → ``(x0, y0, z0, x1, y1, z1)`` in the finest voxels, None when not in the segmentation."""
+
+    def frame(self, volume) -> tuple[tuple[float, float, float], Mapping[str, float] | None, str]:
+        """The voxel size (nm), the segmentation's box in the same voxels, and what a cell is called."""
+
+
 @dataclass
 class _Kept:
     table: pd.DataFrame
@@ -108,7 +124,8 @@ class VolumeTables:
                  settings: Callable[[Any], Any] = lambda volume: None,
                  place_somata: Callable[[Any, pd.DataFrame, tuple[float, float, float]],
                                         tuple[pd.DataFrame, str]] | None = None,
-                 field_of: Callable[[Any, int], Any] | None = None):
+                 field_of: Callable[[Any, int], Any] | None = None,
+                 segmentation: SegmentationSource | None = None):
         self._client = client
         self._boundaries = boundaries
         self._kept: dict[str, _Kept] = {}
@@ -125,6 +142,10 @@ class VolumeTables:
         #: Near cell: ``place_somata(volume, somata, scale_nm)`` gives ``(ID, X_um, Y_um, Z_um)`` and the
         #: frame in words; ``field_of(volume, id)`` the reference cell's field corners (µm, X/Y) or None.
         self._place_somata = place_somata or _stored_somata
+        #: A webKnossos volume's cells (traced here, and the boxes of named IDs); None: Viking's only.
+        self._segmentation = segmentation
+        #: ``(source, id) -> box or None`` (None: not in the segmentation), the oldest let go first.
+        self._boxes: OrderedDict[tuple[str, int], tuple[float, ...] | None] = OrderedDict()
         self._field_of = field_of
         #: ``source -> (built_at, settings, somata, frame)``; ``(source, id) -> (stamp, field)``.
         self._somata: dict[str, tuple[float, str, pd.DataFrame, str]] = {}
@@ -136,13 +157,63 @@ class VolumeTables:
         with self._guard:
             return self._locks.setdefault(source, threading.Lock())
 
-    @staticmethod
-    def volume(source):
+    def volume(self, source):
+        """The volume ``source`` names, refused when Advanced Find cannot search it: a volume from
+        outside Viking other than a webKnossos segmentation this server reads."""
         volume = Volumes.from_str(source)
-        if isinstance(volume, ExternalVolume):
-            raise ValueError(f"{volume.display_name} is a {volume.kind} volume: Volume Query reads Viking's "
-                             "annotations, which it has none of")
+        if isinstance(volume, ExternalVolume) and (volume.kind != "webknossos" or self._segmentation is None):
+            raise ValueError(f"{volume.display_name} is a {volume.kind} volume: Advanced Find reads Viking's "
+                             "annotations and webKnossos segmentations, not this source")
         return volume
+
+    @staticmethod
+    def is_segmentation(volume) -> bool:
+        """A volume whose cells are segments of a segmentation (webKnossos), not Viking's structures."""
+        return isinstance(volume, ExternalVolume)
+
+    def segmentation_table(self, source, ids: Iterable[int] = ()) -> tuple[pd.DataFrame, dict[str, Any]]:
+        """A webKnossos volume's table: the cells traced on this server and the IDs ``ids`` names
+        (at most :data:`~sbfsem.analysis.volume_query.SEGMENT_IDS_MAX` not traced here), each one's
+        box asked of webKnossos once and kept (:func:`~sbfsem.analysis.volume_query.segmentation_table`)."""
+        volume = self.volume(source)
+        seg = self._segmentation
+        assert seg is not None   # volume() refuses a segmentation without one
+        start = time.time()
+        name = volume.display_name
+        progress.report(f"{name}: the cells traced on this server")
+        traced = dict(seg.traced(volume))
+        wanted = sorted({int(i) for i in ids if int(i) > 0} - set(traced))
+        if len(wanted) > vq.SEGMENT_IDS_MAX:
+            raise vq.QueryError(f"{name}: at most {vq.SEGMENT_IDS_MAX} IDs not traced on this server in one search "
+                                f"(this one names {len(wanted)}): webKnossos is asked for each one's box")
+        with self._guard:
+            known = {i: self._boxes[(volume.source, i)] for i in wanted if (volume.source, i) in self._boxes}
+        ask = [i for i in wanted if i not in known]
+        if ask:
+            progress.report(f"{name}: asking webKnossos where {len(ask)} segment(s) lie")
+            got = dict(seg.boxes(volume, ask))
+            with self._guard:
+                for i in ask:
+                    self._boxes[(volume.source, i)] = got.get(i)
+                    self._boxes.move_to_end((volume.source, i))
+                while len(self._boxes) > BOXES_KEPT:
+                    self._boxes.popitem(last=False)
+            known.update({i: got.get(i) for i in ask})
+        boxes = {i: b for i, b in known.items() if b is not None}
+        missing = sorted(i for i, b in known.items() if b is None)
+        scale_nm, extent, kind_label = seg.frame(volume)
+        table = vq.segmentation_table(source=volume.source, volume_name=name, scale_nm=scale_nm, extent=extent,
+                                      traced=traced, boxes=boxes, kind_label=kind_label)
+        seconds = time.time() - start
+        log.info("Advanced Find: %s segmentation table, %d traced, %d named, %d not in it, %.1f s", volume.source,
+                 len(traced), len(boxes), len(missing), seconds)
+        about = {"source": volume.source, "volume": name, "rows": int(len(table)),
+                 "built": datetime.fromtimestamp(time.time(), UTC).isoformat(timespec="seconds"),
+                 "build_seconds": round(seconds, 1), "how": "segmentation", "reused": False, "has_boundaries": False,
+                 "fingerprint": {}, "kind": volume.kind, "segmentation": {
+                     "traced": len(traced), "named": len(boxes), "asked": len(ask), "missing": missing,
+                     "text": vq.SEGMENTATION_LIST_TEXT}}
+        return table, about
 
     def table(self, source, *, rebuild: bool = False) -> tuple[pd.DataFrame, dict[str, Any]]:
         """``(table, about)`` for a volume: kept, or built now (reported to :mod:`sbfsem.progress`)."""
@@ -276,6 +347,18 @@ class VolumeTables:
             sources = [near["source"]]
         tables, abouts = [], []
         for source in sources:
+            volume = self.volume(source)
+            if self.is_segmentation(volume):
+                if near:
+                    raise vq.QueryError(f"{volume.display_name}: {vq.SEGMENTATION_NEAR_TEXT}")
+                table, about = self.segmentation_table(volume.source, query.get("ids") or ())
+                table = vq.with_measures(table, {})
+                conflicts = vq.segmentation_conflicts(query)
+                if conflicts:
+                    about = {**about, "left_out": conflicts}
+                tables.append(table)
+                abouts.append(about)
+                continue
             table, about = self.table(source, rebuild=rebuild)
             table = vq.with_measures(table, self._valid(about["source"], table))
             if near:
@@ -448,7 +531,8 @@ class VolumeTables:
         """The rows Measure exactly would measure, in their order: cells not measured yet."""
         if rows.empty or "Measured" not in rows:
             return rows.iloc[0:0]
-        return rows[(rows["TypeID"] == 1) & ~rows["Measured"].astype(bool)]
+        viking = rows["Traced"].isna() if "Traced" in rows else pd.Series(True, index=rows.index)
+        return rows[(rows["TypeID"] == 1) & ~rows["Measured"].astype(bool) & viking]
 
     def measure(self, sources: Iterable[Any], query: Mapping[str, Any], *, rebuild: bool = False
                 ) -> tuple[vq.QueryResult, list[dict[str, Any]], dict[str, Any]]:
@@ -509,6 +593,67 @@ class VolumeTables:
         return result, abouts, run
 
 
+class WebKnossosCells:
+    """:class:`SegmentationSource` for the web app: the cells traced into ``<cache>/outlines``
+    (each file read once and its row kept while the file is unchanged) and the boxes of named
+    segments, asked of webKnossos (:meth:`~sbfsem.sources.webknossos.WebKnossosClient.segment_boxes`)."""
+
+    def __init__(self, outlines_dir: Path | None):
+        self._dir = Path(outlines_dir) if outlines_dir else None
+        self._rows: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _client(volume):
+        from ..sources.webknossos import client_for
+        return client_for(volume)
+
+    def traced(self, volume) -> dict[int, dict[str, Any]]:
+        from ..sources.outlines import OutlineSet
+        from ..sources.webknossos import outlines_path
+
+        if self._dir is None:
+            return {}
+        try:
+            folder = outlines_path(self._dir, volume, 0, self._client(volume).trace_mag()).parent
+        except ValueError as exc:   # the source did not answer for its resolutions
+            raise vq.QueryError(f"{volume.display_name}: webKnossos did not answer ({exc})") from exc
+        out: dict[int, dict[str, Any]] = {}
+        for path in sorted(folder.glob("*.npz")) if folder.is_dir() else []:
+            try:
+                sid = int(path.stem)
+                stat = path.stat()
+            except (ValueError, OSError):
+                continue
+            stamp = (stat.st_mtime_ns, stat.st_size)
+            with self._lock:
+                held = self._rows.get(path)
+            if held is None or held[0] != stamp:
+                outlines = OutlineSet.load(path)
+                if outlines is None:   # another trace version, or unreadable: traced again when loaded
+                    continue
+                held = (stamp, vq.outline_summary(outlines))
+                with self._lock:
+                    self._rows[path] = held
+            out[sid] = held[1]
+        return out
+
+    def boxes(self, volume, ids: list[int]) -> dict[int, tuple[float, ...] | None]:
+        from ..sources.webknossos import WebKnossosError
+        try:
+            return self._client(volume).segment_boxes(ids)
+        except WebKnossosError as exc:
+            raise vq.QueryError(f"{volume.display_name}: webKnossos did not say where the segments lie ({exc})") from exc
+
+    def frame(self, volume) -> tuple[tuple[float, float, float], Mapping[str, float] | None, str]:
+        from ..sources.webknossos import WebKnossosError
+        try:
+            client = self._client(volume)
+            return client.scale_nm(), client.layer_box(), "Agglomerate" if volume.mapping else "Segment"
+        except WebKnossosError as exc:
+            raise vq.QueryError(f"{volume.display_name}: webKnossos did not answer ({exc})") from exc
+
+
 def _stored_somata(volume, somata: pd.DataFrame, scale_nm) -> tuple[pd.DataFrame, str]:
     """The somata at Viking's stored positions (``VolumeX``/``VolumeY``): a volume read without its
     section transforms."""
@@ -538,7 +683,8 @@ class VolumeQueryAnswer:
     measure_run: dict[str, Any] | None = None
 
     def meta(self) -> dict[str, Any]:
-        keys = [c.key for c in vq.COLUMNS if c.key in self.result.rows.columns or not len(self.result.rows)]
+        keys = [c.key for c in vq.COLUMNS if c.key in self.result.rows.columns
+                or (not len(self.result.rows) and c.key not in vq.SEGMENTATION_ONLY)]
         shown = self.result.rows.head(SHOWN_ROWS)
         return {
             "matched": self.result.matched, "total": self.result.total, "shown": int(len(shown)),
@@ -563,7 +709,12 @@ class VolumeQueryAnswer:
             stem += f"-near-c{near[0]['near']['id']}"
         made = [("Volumes", ", ".join(a["volume"] for a in self.abouts)),
                 ("Query", repr(dict(self.query))),
-                *[(f"{a['volume']} table", f"built {a['built']} UTC from Viking") for a in self.abouts],
+                *[(f"{a['volume']} table", f"built {a['built']} UTC from Viking") for a in self.abouts
+                  if not a.get("segmentation")],
+                *[(f"{a['volume']} table", f"built {a['built']} UTC from webKnossos: {a['segmentation']['traced']} cells "
+                   f"traced on this server and {a['segmentation']['named']} named by the search. "
+                   f"{a['segmentation']['text']}") for a in self.abouts if a.get("segmentation")],
+                *[(f"{a['volume']}: rows left out", "; ".join(a["left_out"])) for a in self.abouts if a.get("left_out")],
                 *[("Near cell", f"c{a['near']['id']} of {a['volume']}; somata placed {a['near']['frame']}; "
                    f"{a['near']['no_soma']} cells of the volume have no soma and are not placed")
                   for a in near],

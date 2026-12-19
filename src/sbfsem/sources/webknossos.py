@@ -55,6 +55,13 @@ log = logging.getLogger(__name__)
 #: Seconds a request may take; a whole cell's mesh can be tens of megabytes.
 TIMEOUT_S = 120.0
 
+#: A segment's box is asked at the finest resolution whose voxel is at least this wide (nm): 80 nm
+#: at 16-16-2 here, 0.27 s for 10 segments and 0.72 s for 100 (2026-12-18).
+BOX_MIN_NM = 80.0
+
+#: Segments whose boxes are asked in one request.
+BOXES_PER_REQUEST = 100
+
 #: Blocks asked for in one data request: 64 of 32^3 uint32 voxels are 8 MB.
 BLOCKS_PER_REQUEST = 64
 
@@ -367,6 +374,45 @@ class WebKnossosClient:
             "lod": int(lod),
         })
         return mesh
+
+    def layer_box(self) -> dict[str, float] | None:
+        """The segmentation layer's box in its finest voxels, ``x0`` … ``z1`` (ends exclusive), or None."""
+        box = self._layer_document().get("boundingBox") or {}
+        try:
+            x, y, z = (float(v) for v in box["topLeft"])
+            return {"x0": x, "y0": y, "z0": z, "x1": x + float(box["width"]), "y1": y + float(box["height"]),
+                    "z1": z + float(box["depth"])}
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def box_mag(self) -> tuple[int, int, int]:
+        """The resolution segment boxes are asked at: the finest whose voxel is at least
+        :data:`BOX_MIN_NM` across (a box good to that), else the coarsest."""
+        return choose_trace_mag(self.layer_mags(), self.scale_nm(), min_nm=BOX_MIN_NM)
+
+    def segment_boxes(self, segment_ids: list[int]) -> dict[int, tuple[float, ...] | None]:
+        """Each segment's bounding box under the mapping, ``(x0, y0, z0, x1, y1, z1)`` in the finest
+        voxels (ends exclusive), None for one the segmentation does not have (an empty box);
+        asked :data:`BOXES_PER_REQUEST` at a time (1,000 in one request timed out at 120 s)."""
+        mag = self.box_mag()
+        out: dict[int, tuple[float, ...] | None] = {}
+        ids = [int(i) for i in segment_ids]
+        for start in range(0, len(ids), BOXES_PER_REQUEST):
+            chunk = ids[start:start + BOXES_PER_REQUEST]
+            progress.check_stop()
+            answer = self.segment_statistic("boundingBox", chunk, mag=mag)
+            if not isinstance(answer, list) or len(answer) != len(chunk):
+                raise WebKnossosError("the bounding box answer is not one box per segment")
+            for sid, box in zip(chunk, answer, strict=True):
+                try:
+                    x, y, z = (float(v) for v in box["topLeft"])
+                    w, h, d = float(box["width"]), float(box["height"]), float(box["depth"])
+                except (KeyError, TypeError, ValueError):
+                    out[sid] = None
+                    continue
+                out[sid] = None if min(w, h, d) <= 0 else (
+                    x * mag[0], y * mag[1], z * mag[2], (x + w) * mag[0], (y + h) * mag[1], (z + d) * mag[2])
+        return out
 
     def segment_statistic(self, kind: str, segment_ids: list[int], *, mag=(1, 1, 1)) -> Any:
         """``segmentStatistics/<kind>`` (``volume``, ``boundingBox``, ``surfaceArea``,

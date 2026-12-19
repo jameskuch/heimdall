@@ -6795,11 +6795,13 @@ class SbfsemService:
     @functools.cached_property
     def volume_tables(self):
         """Each volume's Volume Query table (:mod:`sbfsem.service.volume_query`)."""
-        from .volume_query import VolumeTables
+        from .volume_query import VolumeTables, WebKnossosCells
         return VolumeTables(self.client, self.boundaries, measure_one=self._volume_measure_one,
                             settings=lambda volume: (self.default_correction(volume),
                                                      self.default_registration(volume)),
-                            place_somata=self._volume_place_somata, field_of=self._volume_field_of)
+                            place_somata=self._volume_place_somata, field_of=self._volume_field_of,
+                            segmentation=WebKnossosCells(Path(self._cache_dir) / "outlines"
+                                                         if self._cache_dir else None))
 
     def _volume_place_somata(self, volume, somata, scale_nm) -> tuple[Any, str]:
         """Advanced Find's Near cell: every soma of a volume placed as the 3D render draws it,

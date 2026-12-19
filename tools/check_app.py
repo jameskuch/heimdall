@@ -12786,6 +12786,126 @@ def restartreload(c: Chrome, r: Report, ctx):
             all(v['queue'] == v['render'] == v['compare'] and v['queue'][0] == v['queue'][2]
                 and v['queue'][0] != v['queue'][1] for v in looks.values()), looks)
 
+def advfindwk(c: Chrome, r: Report, ctx):
+    """Advanced Find on a webKnossos volume (2.206.0), where this server lists one: offered beside Viking's; chosen
+    alone, what a segmentation cannot answer is greyed out with its reason (label, annotator, soma layer, synapses);
+    an open search lists the cells traced on this server, every row of that volume, no score; IDs named add each
+    one's box from webKnossos and say which are not in it; with a Viking volume too, a condition on synapses says it
+    leaves the webKnossos rows out; and a real click on + loads a traced cell into the 3D render."""
+    r.start('advfindwk: Advanced Find on a webKnossos volume: offered, greyed out, traced cells, IDs named, +')
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    AF = '#view-advfind'
+    wk = js(c, f"({STATE}.volumes || []).find((v) => v.kind === 'webknossos')?.name || null")
+    if not wk:
+        r.check('no webKnossos volume on this server (SBFSEM_SOURCES_FILE): nothing to check', True)
+        return
+    js(c, "document.querySelector('.tab[data-view=advfind]').click()")
+    ready = c.wait_for(f"!!document.querySelector('{AF}.active .vq-run')"
+                       f" && document.querySelectorAll('{AF} .vq-add').length > 0"
+                       f" && !document.querySelector('{AF} .vq-add').disabled", 20)
+    r.check('the Advanced Find tab shows its search', ready)
+    if not ready:
+        return
+    src = json.dumps(wk)
+    chips = js(c, """(() => { const boxes = [...document.querySelectorAll('#view-advfind .vq-volumes input')];
+        for (const b of boxes) if (b.checked !== (b.value === %s)) b.click();
+        return { offered: boxes.map((b) => b.value), chosen: boxes.filter((b) => b.checked).map((b) => b.value),
+          tip: boxes.find((b) => b.value === %s)?.closest('label')?.title || '' }; })()""" % (src, src))
+    r.check(f'{wk} is offered beside Viking\'s volumes and chosen alone, its chip saying what it lists',
+            chips['chosen'] == [wk] and len(chips['offered']) > 1 and 'traced on this server' in chips['tip'], chips)
+    js(c, f"document.querySelector('{AF} .vq-clear').click()")
+    js(c, """(() => { const q = document.getElementById('view-advfind');
+        q.querySelector('.af-who').open = true; q.querySelector('.af-where').open = true; q.querySelector('.af-measures').open = true;
+        q.querySelector('.vq-add').click();
+        const col = [...q.querySelectorAll('.vq-cond-column')].pop(); col.value = 'Width_um';
+        col.dispatchEvent(new Event('change')); })()""")
+    grey = js(c, """(() => { const q = document.getElementById('view-advfind');
+        const field = (sel) => q.querySelector(sel)?.closest('.vq-field');
+        const opt = (k) => q.querySelector(`.vq-cond-column option[value="${k}"]`);
+        return { label: q.querySelector('.vq-label').disabled, labelWhy: field('.vq-label')?.title || '',
+          annotator: q.querySelector('.vq-annotator').disabled, ids: q.querySelector('.vq-ids').disabled,
+          layer: [...q.querySelectorAll('[data-choice="SomaLayer"] input')].every((b) => b.disabled),
+          layerWhy: q.querySelector('[data-choice="SomaLayer"]').title,
+          edge: [...q.querySelectorAll('[data-choice="Edge"] input')].some((b) => b.disabled),
+          synapses: opt('Synapses').disabled, width: opt('Width_um').disabled,
+          note: q.querySelector('.af-seg-note').textContent, noteShown: !q.querySelector('.af-seg-note').hidden,
+          near: q.querySelector('.af-near-seg')?.textContent || '' }; })()""")
+    r.check('chosen alone, what it cannot answer is greyed out with its reason, the rest is not',
+            grey['label'] and 'names no cells' in grey['labelWhy'] and grey['annotator'] and not grey['ids']
+            and grey['layer'] and 'markers' in grey['layerWhy'] and not grey['edge'] and grey['synapses']
+            and not grey['width'] and grey['noteShown'] and 'traced on this server' in grey['note']
+            and 'Near a cell' in grey['near'], grey)
+    js(c, f"document.querySelector('{AF} .vq-remove').click()")
+
+    def run(seconds: float = 120) -> dict:
+        js(c, f"document.querySelector('{AF} .vq-run').click()")
+        done = c.wait_for(f"!document.querySelector('{AF} .vq-run').disabled"
+                          f" && document.querySelector('{AF} .vq-status').textContent === ''"
+                          f" && document.querySelector('{AF} .vq-found').textContent !== ''", seconds)
+        out = js(c, r"""(() => { const q = document.getElementById('view-advfind');
+            const heads = [...q.querySelectorAll('.vq-cells thead th')].map((h) => h.dataset.key || '');
+            const rows = [...q.querySelectorAll('.vq-cells tbody tr')];
+            const col = (k) => rows.map((tr) => tr.children[heads.indexOf(k)]?.textContent ?? null);
+            return { found: q.querySelector('.vq-found').textContent, status: q.querySelector('.vq-status').textContent,
+              rows: rows.length, heads, ids: rows.map((tr) => tr.dataset.id), sources: rows.map((tr) => tr.dataset.source),
+              score: col('Score'), annotations: col('Annotations'), built: q.querySelector('.vq-built').textContent,
+              measure: q.querySelector('.vq-measure-note').textContent }; })()""")
+        out['done'] = done
+        return out
+
+    traced = run()
+    r.check(f'an open search lists the cells traced on this server ({traced["rows"]}), all of {wk}, with no score',
+            traced['done'] and traced['rows'] >= 1 and set(traced['sources']) == {wk}
+            and all(v == '' for v in traced['score']) and 'traced on this server' in traced['built']
+            and 'Measure exactly' in traced['measure'],
+            {k: traced[k] for k in ('found', 'status', 'rows', 'built', 'measure')})
+    # The traced cell with the fewest outlines: the one + loads, the lightest build.
+    counts = [(float(n or 'inf'), i) for n, i in zip(traced['annotations'], traced['ids'], strict=False)]
+    known = min(counts)[1] if counts else ''
+    js(c, """(() => { const ids = document.querySelector('#view-advfind .vq-ids');
+        ids.value = %s; ids.dispatchEvent(new Event('input')); })()""" % json.dumps(f'{known}, 123456, 16138800'))
+    named = run(180)
+    r.check('IDs named: a traced one, one placed by its box from webKnossos, and one not in it said so',
+            named['done'] and '123456' in named['ids'] and known in named['ids'] and '16138800' not in named['ids']
+            and 'not in its segmentation: c16138800' in named['built'],
+            {k: named[k] for k in ('found', 'status', 'ids', 'built')})
+
+    # With a Viking volume too: no search (Viking's table takes minutes), only what the form says.
+    viking = js(c, """(() => { const q = document.getElementById('view-advfind');
+        const box = [...q.querySelectorAll('.vq-volumes input')].find((b) => b.value !== %s && !b.closest('.af-seg-volume'));
+        box.click();
+        q.querySelector('.vq-add').click();
+        const col = [...q.querySelectorAll('.vq-cond-column')].pop(); col.value = 'Synapses'; col.dispatchEvent(new Event('change'));
+        const min = [...q.querySelectorAll('.vq-cond-min')].pop(); min.value = '0'; min.dispatchEvent(new Event('input'));
+        const note = q.querySelector('.af-seg-note');
+        return { volume: box.value, synapses: q.querySelector('.vq-cond-column option[value="Synapses"]').disabled,
+          note: note.textContent, warn: note.classList.contains('af-warn') }; })()""" % src)
+    r.check('with a Viking volume too, synapses can be asked, and the note says it leaves the webKnossos rows out',
+            not viking['synapses'] and viking['warn'] and 'leaves its webKnossos row out: Synapses' in viking['note'], viking)
+    js(c, """(() => { const q = document.getElementById('view-advfind');
+        q.querySelector('.vq-remove').click();
+        const box = q.querySelector(`.vq-volumes input[value="${%s}"]`); box.click(); })()""" % json.dumps(viking['volume']))
+
+    first = js(c, """(() => { const tr = [...document.querySelectorAll('#view-advfind .vq-cells tbody tr')]
+        .find((row) => row.dataset.id === %s);
+        if (!tr) return null;
+        tr.querySelector('.vq-load').dataset.vqcheck = '1'; tr.scrollIntoView({ block: 'center' });
+        return { source: tr.dataset.source, id: Number(tr.dataset.id) }; })()""" % json.dumps(known))
+    c.settle(2)
+    at = c.center(f'{AF} .vq-load[data-vqcheck]') if first else None
+    r.check('a traced row has a + button on the page', bool(at), [first, at])
+    if not at:
+        return
+    c.click(at[0], at[1])
+    key = json.dumps(f"{first['source']}/{first['id']}")
+    loaded = c.wait_for(f"{STATE}.neurons.has({key})", 120)
+    shown = js(c, "document.getElementById('view-render').classList.contains('active')")
+    r.check(f'+ (a real click) loads c{first["id"]} of {first["source"]} from its kept outlines and shows the 3D render',
+            loaded and shown is True, [first, loaded, shown])
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -12868,6 +12988,7 @@ SECTIONS = {
     'sidepanels': sidepanels,
     'alignmentprivate': alignmentprivate,
     'restartreload': restartreload,
+    'advfindwk': advfindwk,
 }
 
 

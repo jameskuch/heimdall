@@ -623,3 +623,48 @@ def test_an_unreadable_sources_file_leaves_viking_s_volumes_served(monkeypatch, 
     with TestClient(create_app()) as client:
         names = {v["name"] for v in client.get("/api/volumes").json()}
     assert "NeitzInferiorMonkey" in names and "WkRetina" not in names
+
+
+def _job(client, start):
+    assert start.status_code == 200, start.text
+    job_id = start.json()["job_id"]
+    for _ in range(200):
+        state = client.get(f"/api/mesh-jobs/{job_id}?wait=0.5").json()
+        if state["status"] not in ("queued", "running"):
+            return job_id, state
+        time.sleep(0.02)
+    raise AssertionError(f"the job did not finish: {state}")
+
+
+def test_advanced_find_s_webknossos_volume_is_its_readers_alone(signed_in, monkeypatch, tmp_path):
+    """James's word of 2026-12-18 ("only for me"): Advanced Find on a webKnossos volume answers the
+    accounts its ``readers`` name and nobody else, a site admin included, and says nothing about it."""
+    from sbfsem_web import sources
+    from sbfsem_web.api import admin
+
+    seen: list[httpx.Request] = []
+    _use_fake(monkeypatch, seen)
+    monkeypatch.setenv("SBFSEM_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv(admin.ADMIN_ENV, "alice")
+    client = signed_in(_sources(tmp_path))
+    _load_by_job(client, "WkRetina", 81)   # traced, so the volume's search lists it
+    mine = client.get("/api/volume-query/columns").json()
+    assert "segmentation" in mine and {"Traced", "CellVolume_um3"} <= {c["key"] for c in mine["columns"]}
+    job_id, state = _job(client, client.post("/api/volume-query-job", json={"sources": ["WkRetina"], "query": {}}))
+    assert state["status"] == "done", state
+    found = state["result"]
+    assert found["matched"] == 1 and found["volumes"][0]["segmentation"]["traced"] == 1
+    assert client.get(f"/api/volume-query-files/{job_id}/xlsx").status_code == 200
+
+    # The same server, the volume now James's alone: alice, a site admin, finds nothing of it.
+    sources.configure(_sources(tmp_path, readers=("jkuchen",)))
+    columns = client.get("/api/volume-query/columns").json()
+    assert "segmentation" not in columns and "webKnossos" not in json.dumps(columns)
+    assert client.get(f"/api/mesh-jobs/{job_id}").status_code == 404, "an answer already made is not read back"
+    assert client.get(f"/api/volume-query-files/{job_id}/xlsx").status_code == 404
+    for body in ({"sources": ["WkRetina"]}, {"sources": ["RC1", "WkRetina"]}, {"sources": ["RC1"], "measure": True,
+                 "query": {"near": {"source": "WkRetina", "id": 81, "within_um": 10}}}):
+        refused = client.post("/api/volume-query-job", json=body)
+        assert refused.status_code == 404 and "WkRetina" in refused.json()["detail"], body
+        assert "Retina (webKnossos)" not in refused.text
+    assert client.post("/api/mosaic-job", json={"source": "WkRetina", "cells": [81, 82, 83]}).status_code == 404

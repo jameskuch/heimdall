@@ -1,5 +1,6 @@
 // Advanced Find (2.190.0; Settings → Volume Query 2.183.0 until then, James's request of 2026-12-17):
-// the cells of one or more Viking volumes found by how they were annotated (the share of closed curves,
+// the cells of one or more Viking volumes (and, since 2.206.0, webKnossos volumes: the cells traced on the
+// server and the IDs a search names, what a segmentation cannot answer greyed out) found by how they were annotated (the share of closed curves,
 // say 95 % or more), how complete they look, how active they are, where they lie, how large they are,
 // what they connect to, and how near they lie to a cell you name (Near a cell: soma to soma, across
 // the retina or in 3-D, and inside its field).  Every field is optional: with none filled in a search
@@ -265,9 +266,46 @@ export function foundText(answer) {
 
 /** Where each volume's table came from, in words. */
 export function builtText(answer) {
-  return (answer?.volumes || []).map((v) => `${v.volume}: ${v.reused ? 'kept' : `built in ${v.build_seconds} s`} from `
-    + `Viking at ${String(v.built).replace('T', ' ').slice(0, 16)} UTC${v.has_boundaries ? '' : ', no IPL boundary markers'}`)
+  return (answer?.volumes || []).map((v) => (v.segmentation ? segmentationText(v)
+    : `${v.volume}: ${v.reused ? 'kept' : `built in ${v.build_seconds} s`} from `
+    + `Viking at ${String(v.built).replace('T', ' ').slice(0, 16)} UTC${v.has_boundaries ? '' : ', no IPL boundary markers'}`))
     .join('; ');
+}
+
+/** Whether a volume of the page's list (`/api/volumes`) is a webKnossos segmentation. */
+export function isSegmentation(volume) {
+  return (volume?.kind ?? 'viking') === 'webknossos';
+}
+
+/** What a webKnossos volume's table held, in words (`about.segmentation` of the answer). */
+export function segmentationText(v) {
+  const s = v.segmentation || {};
+  const n = (x) => Number(x || 0).toLocaleString('en-US');
+  const missing = s.missing?.length ? `; not in its segmentation: ${s.missing.slice(0, 10).map((i) => `c${i}`).join(', ')}`
+    + `${s.missing.length > 10 ? ', …' : ''}` : '';
+  const left = v.left_out?.length ? `. Its rows are left out by: ${v.left_out.join('; ')}` : '';
+  return `${v.volume}: the ${n(s.traced)} cell${s.traced === 1 ? '' : 's'} traced on this server`
+    + `${s.named ? ` and ${n(s.named)} named` : ''}, from webKnossos in ${v.build_seconds} s${missing}${left}`;
+}
+
+/**
+ * What of the form a webKnossos volume's rows cannot answer (`seg`: the columns route's
+ * `segmentation`), each as `"<field>: <why>"`, as the server's `segmentation_conflicts` says it.
+ */
+export function segmentationConflicts(form, columns = [], seg = null) {
+  if (!seg) return [];
+  const q = queryFromForm(form, columns);
+  const label = (key) => columns.find((c) => c.key === key)?.label ?? key;
+  const out = [];
+  if (q.label) out.push(`Label: ${seg.text_fields.label}`);
+  if (q.notes) out.push(`Notes: ${seg.text_fields.notes}`);
+  if (q.annotator) out.push(`Annotator: ${seg.text_fields.annotator}`);
+  for (const part of ['ranges', 'percentiles', 'choices']) {
+    for (const key of Object.keys(q[part] || {})) {
+      if (seg.unavailable[key]) out.push(`${label(key)}: ${seg.unavailable[key]}`);
+    }
+  }
+  return [...new Set(out)];
 }
 
 /** The measured columns shown once a run of Measure exactly has measured something (2.184.0). */
@@ -433,7 +471,7 @@ function el(doc, tag, props = {}, children = []) {
 
 /**
  * The Advanced Find tab.  `api`: api.js's.  `volumes()`: the page's volume list (`/api/volumes`);
- * only Viking's are offered.  `load(cells)`: add `[{ source, id }]` to the 3D render.
+ * Viking's and webKnossos's are offered (Near a cell: Viking's only).  `load(cells)`: add `[{ source, id }]` to the 3D render.
  * `focused()`: the 3D render's focused cell `{ source, id }` or null (Near a cell's "Focused cell").
  * `sendToMosaic(source, ids, note)`: hand cells to the Analyses tab's Mosaic card.  `storage`: where
  * the form and the named searches are kept (localStorage).  `onSummary(text)`: a line for the tab.
@@ -470,6 +508,65 @@ export class VolumeQueryPanel {
     return (this.volumes() || []).filter((v) => (v.kind ?? 'viking') === 'viking' && v.is_odata !== false);
   }
 
+  /** The volumes a search may choose: Viking's, and webKnossos segmentations (2.206.0). */
+  _searchVolumes() {
+    return (this.volumes() || []).filter((v) => ((v.kind ?? 'viking') === 'viking' && v.is_odata !== false)
+      || isSegmentation(v));
+  }
+
+  /** The webKnossos volumes chosen, and whether every volume chosen is one. */
+  _segmentationChosen() {
+    const vols = this._searchVolumes().filter((v) => this.form.sources.includes(v.name));
+    const seg = vols.filter(isSegmentation);
+    return { any: seg.length > 0, only: seg.length > 0 && seg.length === vols.length, names: seg.map((v) => v.display_name) };
+  }
+
+  /**
+   * Grey out what a webKnossos volume cannot answer when every volume chosen is one, each with its
+   * reason as its tip; with Viking's volumes too, say which fields leave the webKnossos rows out.
+   */
+  _markUnavailable() {
+    if (!this.fields) return;
+    const seg = this.segmentation;
+    const chosen = this._segmentationChosen();
+    const only = !!seg && chosen.only;
+    const why = (key) => (only ? seg.unavailable[key] || null : null);
+    const mark = (node, reason) => {
+      if (!node) return;
+      node.classList.toggle('af-unavailable', !!reason);
+      if (reason) node.setAttribute('title', reason); else if (node.dataset.unavailable) node.removeAttribute('title');
+      if (reason) node.dataset.unavailable = '1'; else delete node.dataset.unavailable;
+    };
+    for (const key of ['label', 'notes']) {
+      const reason = only ? seg.text_fields[key] : null;
+      const field = this.fields.querySelector(`.vq-${key}`)?.closest('.vq-field');
+      mark(field, reason);
+      for (const node of field?.querySelectorAll('select, input') || []) {
+        node.disabled = !!reason || (node.classList.contains(`vq-${key}`)
+          && ['labeled', 'unlabeled'].includes(this.form[key]?.mode));
+      }
+    }
+    const annotator = this.fields.querySelector('.vq-annotator');
+    if (annotator) {
+      annotator.disabled = !!only;
+      mark(annotator.closest('.vq-field'), only ? seg.text_fields.annotator : null);
+    }
+    for (const field of this.fields.querySelectorAll('[data-choice]')) {
+      const reason = why(field.dataset.choice);
+      mark(field, reason);
+      for (const box of field.querySelectorAll('input')) box.disabled = !!reason;
+    }
+    for (const option of this.fields.querySelectorAll('.vq-cond-column option')) {
+      option.disabled = !!why(option.value) && !option.selected;
+    }
+    for (const row of this.fields.querySelectorAll('.vq-condition')) mark(row, why(row.dataset.column));
+    const conflicts = chosen.any ? segmentationConflicts(this.form, this.columns, seg) : [];
+    this.segNote.hidden = !chosen.any || !seg;
+    this.segNote.textContent = chosen.any && seg ? `${chosen.names.join(', ')}: ${seg.list}${conflicts.length
+      ? ` This search leaves ${only ? 'every' : 'its'} webKnossos row out: ${conflicts.join('; ')}.` : ''}` : '';
+    this.segNote.classList.toggle('af-warn', conflicts.length > 0);
+  }
+
   /** A fold of the form: a title, what of it is set, and its body. */
   _group(key, title, body, { open = false, help = '' } = {}) {
     const count = this._el('span', { class: 'af-count' });
@@ -501,9 +598,10 @@ export class VolumeQueryPanel {
       onchange: () => { this.form.types = this.typeSelect.value; this._changed(); } }, [
       e('option', { value: 'cells', text: 'Cells only' }), e('option', { value: 'all', text: 'Every type' })]);
     this.volumeNote = e('p', { class: 'af-note af-volume-note', hidden: true });
+    this.segNote = e('p', { class: 'af-note af-seg-note', hidden: true });
     const volumes = e('div', { class: 'af-group af-volumes-group' }, [
       e('div', { class: 'af-title', text: 'Search' }), this.volumeRow, e('div', { class: 'af-line' }, [this.typeSelect]),
-      this.volumeNote]);
+      this.volumeNote, this.segNote]);
 
     this.nearBox = e('div', { class: 'af-near-body' });
     this.fields = e('div', { class: 'vq-fields' });
@@ -567,6 +665,7 @@ export class VolumeQueryPanel {
     this._drawStart();
     this.api.volumeQueryColumns?.().then((answer) => {
       this.columns = answer.columns || [];
+      this.segmentation = answer.segmentation || null;
       this.scoreText = [answer.score_text, answer.exact_score_text].filter(Boolean).join(' ');
       this.formula.textContent = this.scoreText;
       if (!this.form.columns) this.form.columns = defaultColumns(this.columns);
@@ -593,11 +692,12 @@ export class VolumeQueryPanel {
     this.volumeNote.hidden = !near;
     this.volumeNote.textContent = near ? `Near a cell searches ${name || near.source} only: an ID is numbered per volume.` : '';
     this.volumeRow.classList.toggle('af-dimmed', !!near);
+    this._markUnavailable();
     this.onSummary?.(this.summaryText());
   }
 
   _drawVolumes() {
-    const vols = this._vikingVolumes();
+    const vols = this._searchVolumes();
     if (!this.form.sources.length && vols.length) this.form.sources = [vols[0].name];
     this.volumeRow.replaceChildren(...vols.map((v) => {
       const box = this._el('input', { type: 'checkbox', value: v.name, 'data-volume': v.name });
@@ -607,7 +707,8 @@ export class VolumeQueryPanel {
           (name === v.name ? box.checked : this.form.sources.includes(name)));
         this._changed();
       });
-      return this._el('label', { class: 'vq-chip' }, [box, ` ${v.display_name}`]);
+      return this._el('label', { class: `vq-chip${isSegmentation(v) ? ' af-seg-volume' : ''}`,
+        title: isSegmentation(v) ? (this.segmentation?.list || 'A webKnossos segmentation') : null }, [box, ` ${v.display_name}`]);
     }));
     this.typeSelect.value = this.form.types === 'all' ? 'all' : 'cells';
   }
@@ -674,7 +775,9 @@ export class VolumeQueryPanel {
       e('p', { class: 'af-note', text: 'The soma distances place a cell by its soma, its widest annotation 5 µm across or '
         + 'more: one without a soma in the volume is left out of them. Closest approach measures every annotation, so it '
         + 'finds those too. Ticked together, every meaning must hold. Every result shows its depth against the reference '
-        + 'cell\'s and their synapses.' }));
+        + 'cell\'s and their synapses.' }),
+      ...(this._searchVolumes().some(isSegmentation) && this.segmentation ? [e('p', { class: 'af-note af-near-seg',
+        text: `webKnossos volumes: ${this.segmentation.near}.` })] : []));
   }
 
   _drawStart() {
@@ -902,7 +1005,8 @@ export class VolumeQueryPanel {
     this.nearestGroup.hidden = !a?.keys?.includes('Distance_um') || !(a.volumes || []).some((v) => v.near);
     this.measureRow.hidden = !a?.measure;
     this.measureButton.hidden = !a?.measure?.to_measure;
-    this.measureNote.textContent = measureText(a);
+    const segOnly = (a?.volumes || []).length > 0 && a.volumes.every((v) => v.segmentation);
+    this.measureNote.textContent = segOnly && this.segmentation ? `Measure exactly: ${this.segmentation.measure}.` : measureText(a);
     this._drawTable();
     this._drawSummary();
   }
@@ -1000,7 +1104,9 @@ export class VolumeQueryPanel {
     if (pick.error) { this.status.textContent = pick.error; return; }
     const near = (this.answer?.volumes || []).find((v) => v.near);
     const note = near ? `near c${near.near.id}` : `${pick.ids.length} found`;
-    this.status.textContent = '';
+    const seg = isSegmentation(this._searchVolumes().find((v) => v.name === pick.source));
+    // A webKnossos cell is placed from its outlines as loaded in the 3D render (the Mosaic card says which are not).
+    this.status.textContent = seg ? 'The Mosaic places the webKnossos cells loaded in the 3D render: add them first.' : '';
     this.sendToMosaic?.(pick.source, pick.ids, note);
   }
 

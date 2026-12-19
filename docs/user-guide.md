@@ -6376,7 +6376,7 @@ selects it in the 3D view (a synapse's is ringed where it is) and flies there.
 
 ## Advanced Find
 
-**Advanced Find** (since 2.190.0; Settings → Volume Query from 2.183.0) finds cells in one or more Viking volumes by how they were
+**Advanced Find** (since 2.190.0; Settings → Volume Query from 2.183.0) finds cells in one or more Viking volumes (and webKnossos volumes, since 2.206.0) by how they were
 annotated, how complete they look, how active they are, where they lie, how large they are and
 what they connect to: every cell that is 95 % or more closed curves, say, or the cells that
 were started and then left. **Every field is optional**: with none filled in (**Clear**), a
@@ -6387,8 +6387,8 @@ fields are set, and **what was found** on the right. In a narrow window the sear
 what it found.
 
 - *Start from…*: a quick search or one you saved; **Save as…**, **Delete** and **Clear** beside it.
-- *Search*: tick the volumes (webKnossos volumes are not offered: their cells have no Viking
-  annotations), **Cells only** or **Every type** (glia, vessels and the rest too), and **Search**
+- *Search*: tick the volumes (webKnossos volumes too since 2.206.0: see
+  [A webKnossos volume](#a-webknossos-volume-in-advanced-find) below), **Cells only** or **Every type** (glia, vessels and the rest too), and **Search**
   at the foot of the left side (or Enter in a box). **Stop** stops it. **Build again** asks Viking
   for everything though it reports nothing changed.
 - *Near a cell* (since 2.190.0): a reference cell, by its volume and ID (or **Focused cell**, the
@@ -6532,6 +6532,36 @@ registration and section correction), and adds a group of columns, **Measured ex
   can be a condition, a sort or a percentile like the quick measures, and *Where and what* has
   **Measured** yes or no. A condition on a measured column finds only measured cells.
 - Cells that could not be measured are named, with the reason, on the line beside the button.
+
+### A webKnossos volume in Advanced Find
+
+Since 2.206.0 a webKnossos volume can be ticked beside Viking's, by the people allowed to read it (the
+volume's readers; to anyone else Advanced Find shows no sign of it). A segmentation has no list of its cells:
+webKnossos names none, and the dataset read here holds 16,138,739 agglomerates under *agglomerate_view_70*,
+nearly all of them fragments. Asking webKnossos where each lies takes about 7 ms a segment (its volume
+about 0.5 s), so listing them all would take more than a day. A webKnossos volume's search therefore lists:
+
+- **the cells traced on this server**: every cell someone has loaded, whose section outlines the
+  server keeps. These have every measure the outlines give: annotations (the outlines, all
+  *polygons*), sections, pieces (the outlines joined by their links), the widest outline as a disc
+  and the soma (5 µm across or more) and its position, the box, edge, region, width, depth, and
+  **Cell volume** (µm³, the outlines' area times the depth each stands for). **Traced** says which
+  they are.
+- **the IDs typed under *IDs***, at most 200 not traced here in one search: webKnossos is asked for
+  each one's bounding box (a few seconds), so its box, sections, edge and region are filled and the
+  rest left blank until it is loaded. An ID that is not in the segmentation is named in the line
+  above the table. A box is kept on the server, so the same ID again asks nothing.
+
+What a segmentation cannot answer is **greyed out** while only webKnossos volumes are ticked, its reason
+as the tip: Label, Notes and Verified (webKnossos names no cells), Annotator and the dates (no edit
+history), the score, end marks and the label's averages (no Terminal or Off Edge marks, no labels), the
+soma's layer (no IPL boundary markers), synapses and partners (the dataset has no connectome), and
+**Measure exactly** (it reads the tips and marks people drew in Viking). **Near a cell** offers Viking's
+volumes only. With a Viking volume ticked too, these stay open, and the note under the volumes says which
+of them leave the webKnossos rows out; the line above the table says it again after the search, and the
+.xlsx's About sheet keeps it. **+**, **Add to 3D render** and the files work as for a Viking cell, the
+volume beside every ID. **Send to Mosaic** places the webKnossos cells loaded in the 3D render: add them
+first.
 
 ## Settings
 

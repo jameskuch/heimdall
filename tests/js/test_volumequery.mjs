@@ -12,6 +12,7 @@ const {
   readSaved, saveNamed, deleteNamed, cellText, sortRows, foundText, builtText, defaultColumns,
   measureText, durationText, withMeasuredColumns, MEASURED_SHOWN,
   emptyNear, nearFromForm, withNearColumns, NEAR_SHOWN, CLOSEST_SHOWN, CLOSEST_DEFAULT_UM, CLOSEST_MAX_UM, nearText, rowCells, nearestRows, mosaicPick, groupCount, FILES,
+  isSegmentation, segmentationText, segmentationConflicts,
 } = await import(pathToFileURL(path.join(jsDir, 'volumequery.js')).href);
 
 let failed = 0;
@@ -316,6 +317,42 @@ test('what was found and where the tables came from, in words', () => {
       no_soma: 0, closest: { structures: 828, within_um: 10, in_3d: true, annotations: 412345, seconds: 21.4, kept: false } } }] });
     assert.match(text, /Closest approach: 828 structures within 10 µm in 3-D, from 412,345 annotations around it \(21.4 s\)/);
     assert.match(text, /cells without a soma are found too/);
+  });
+}
+
+{
+  // A webKnossos volume (2.206.0): the cells traced on the server and the IDs a search names.
+  const SEG = { unavailable: { Synapses: 'The dataset has no synapses', SomaLayer: 'No markers', Score: 'No marks' },
+    text_fields: { label: 'No names', notes: 'No names', annotator: 'No history' }, near: 'Not built', measure: 'Viking only',
+    list: 'The cells traced here', ids_max: 200 };
+  const COLS = [...COLUMNS, { key: 'Synapses', label: 'Synapses', kind: 'int' }, { key: 'SomaLayer', label: 'Soma layer', kind: 'cat' }];
+
+  test('a webKnossos volume is told from a Viking one by its kind', () => {
+    assert.equal(isSegmentation({ kind: 'webknossos' }), true);
+    assert.equal(isSegmentation({ kind: 'viking' }), false);
+    assert.equal(isSegmentation({}), false, 'a volume list from before kinds is Viking\'s');
+  });
+
+  test('what a webKnossos volume cannot answer is named, each with its reason', () => {
+    const form = { ...emptyForm(['WkRetina']), label: { mode: 'contains', text: 'ON', negate: false }, annotator: 'ann',
+      conditions: [{ column: 'Synapses', way: 'range', min: 1, max: null }, { column: 'Width_um', way: 'range', min: 5, max: null }],
+      choices: { SomaLayer: ['IPL'], Edge: ['whole'] } };
+    assert.deepEqual(segmentationConflicts(form, COLS, SEG), ['Label: No names', 'Annotator: No history',
+      'Synapses: The dataset has no synapses', 'Soma layer: No markers']);
+    assert.deepEqual(segmentationConflicts(emptyForm(['WkRetina']), COLS, SEG), [], 'an open search asks nothing it cannot answer');
+    assert.deepEqual(segmentationConflicts(form, COLS, null), [], 'before the columns are read');
+  });
+
+  test('where a webKnossos table came from, beside a Viking one, in words', () => {
+    const answer = { volumes: [
+      { volume: 'RC1', reused: true, built: '2026-12-17T03:10:00+00:00', has_boundaries: true },
+      { volume: 'Retina (webKnossos)', build_seconds: 5.8, segmentation: { traced: 3, named: 1, asked: 3, missing: [16138739] },
+        left_out: ['Synapses: The dataset has no synapses'] }] };
+    assert.equal(builtText(answer), 'RC1: kept from Viking at 2026-12-17 03:10 UTC; Retina (webKnossos): the 3 cells traced on '
+      + 'this server and 1 named, from webKnossos in 5.8 s; not in its segmentation: c16138739. Its rows are left out by: '
+      + 'Synapses: The dataset has no synapses');
+    assert.match(segmentationText({ volume: 'W', build_seconds: 0.7, segmentation: { traced: 1, named: 0, missing: [] } }),
+      /^W: the 1 cell traced on this server, from webKnossos in 0.7 s$/);
   });
 }
 
