@@ -435,6 +435,35 @@ test('the rings and outlines follow the moves kept, a Z move to its new section;
   assert.equal(moved.outlines[1], outlines[1]);
 });
 
+test('nudgedWire carries the annotation wireframe with the moves: a ring whole, a line point by its owners', () => {
+  const t = 0.07;
+  // Two annotations on section 10 (one moved 5 um in X), one on section 11 not moved.
+  const nodes = [
+    { id: 1, xyz_um: [0, 0, 10 * t], radius_um: 1, z_section: 10 },
+    { id: 2, xyz_um: [20, 0, 10 * t], radius_um: 1, z_section: 10 },
+    { id: 3, xyz_um: [0, 0, 11 * t], radius_um: 1, z_section: 11 },
+  ];
+  const ring = (cx, z) => [z, cx + 1, 0, cx, 1, cx - 1, 0, cx, -1, cx + 1, 0];
+  const wire = {
+    rings: [ring(0, 10 * t), ring(20, 10 * t), ring(0, 11 * t)],
+    lines: [[0, 0, 10 * t, 0, 0, 10.5 * t, 0, 0, 11 * t]],
+    ties: [20, 0.5, 10 * t, 20, -0.5, 10 * t],
+  };
+  assert.equal(M.nudgedWire(wire, nodes, new Map(), t), wire);
+  assert.equal(M.nudgedWire(wire, nodes, new Map([[2, [3, 0, 0]]]), 0), wire);
+  const moved = M.nudgedWire(wire, nodes, new Map([[1, [5, 2, 0]]]), t);
+  assert.notEqual(moved, wire);
+  assert.deepEqual(moved.rings[0], ring(0, 10 * t).map((v, i) => (i === 0 ? v : i % 2 ? v + 5 : v + 2)));
+  assert.equal(moved.rings[1], wire.rings[1]);     // another annotation's ring, untouched
+  assert.equal(moved.rings[2], wire.rings[2]);     // the next section's, not moved
+  const line = moved.lines[0];
+  close(line[0], 5); close(line[1], 2);            // on section 10: all the way
+  close(line[3], 2.5); close(line[4], 1);          // half way to section 11: half
+  close(line[6], 0); close(line[7], 0);            // on section 11: not at all
+  assert.equal(moved.ties, wire.ties);             // annotation 2's tie stays
+  assert.deepEqual(wire.rings[0], ring(0, 10 * t)); // the original left as it was
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
   try {

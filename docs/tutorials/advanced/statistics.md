@@ -1,6 +1,6 @@
 # Compare groups of cells: statistics
 
-*Advanced, 4 of 4.* Put cells into groups and test whether they differ. The **cell** is the unit.
+*Advanced, 5 of 5.* Put cells into groups and test whether they differ. The **cell** is the unit.
 
 Load the cells first, any volumes. Press <kbd>1</kbd> before: with only skeletons shown, no surfaces are
 built.

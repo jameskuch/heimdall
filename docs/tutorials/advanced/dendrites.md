@@ -1,6 +1,6 @@
 # Dendritic length, branching and field shape
 
-*Advanced, 3 of 4.* How long the tree is, how it branches, how big its field. Run the
+*Advanced, 4 of 5.* How long the tree is, how it branches, how big its field. Run the
 [Skeleton check](skeleton-check.md) first.
 
 ## The Morphology card

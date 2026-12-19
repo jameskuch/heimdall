@@ -23,9 +23,10 @@ each part does.
 
 1. [Check a cell's skeleton](advanced/skeleton-check.md), and the illustrated
    [Fixing skeleton errors in Viking](../viking-skeleton-fixes/index.html)
-2. [Synapse analyses: distance, density and inputs](advanced/synapse-analyses.md)
-3. [Dendritic length, branching and field shape](advanced/dendrites.md)
-4. [Compare groups of cells: statistics](advanced/statistics.md)
+2. [Straighten a zigzag, and line annotations up on a guide](advanced/straighten.md)
+3. [Synapse analyses: distance, density and inputs](advanced/synapse-analyses.md)
+4. [Dendritic length, branching and field shape](advanced/dendrites.md)
+5. [Compare groups of cells: statistics](advanced/statistics.md)
 
 !!! tip "Hover for help"
     Rest the pointer on any control in the app to read what it does.

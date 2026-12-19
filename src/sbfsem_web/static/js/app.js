@@ -7921,8 +7921,10 @@ function contextMenuFor({
       item(moves.dragOn ? 'Drag off: a drag turns the view (d)' : 'Drag to move (d)', () => moves.toggleDrag())
         .title = 'On, a drag over the view moves what the arrows move in the screen\'s plane (Xp, Yp; Zp held)';
       item('Straighten these (s)', () => moves.straighten()).title =
-        'Move what the arrows move toward a smooth curve through its neighbors along the skeleton, in X and Y on '
-        + 'each one\'s own section; Esc puts it back';
+        'Move what the arrows move toward the panel\'s Target (a smooth curve through its neighbors along the skeleton, '
+        + 'the straight line through them, or a drawn guide), in X and Y on each one\'s own section; Esc puts it back';
+      item('Draw a guide to line them up (g)', () => moves.drawGuide()).title =
+        'Draw an arrow or a curve over the view, then put what the arrows move on it: centers or an edge';
       item('Keep moves, next set (Enter)', () => moves.keep()).title =
         'Keep these moves and start a new set; nothing is built until Done';
       item('Done: re-render (⇧Enter, Esc)', () => moves.stop()).title =

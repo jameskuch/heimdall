@@ -13,7 +13,7 @@ import { DEFAULT_COLORMAP, depthColors, resolveColormap } from './colormaps.js';
 import {
   BEHIND_RADIUS, DASH_ON, dashCount, highlightLook, pulses, ringRadius, settleProgress, sideLiftUm, splitsAtSurface,
 } from './highlight.js';
-import { nudgedDiscs, nudgedSkeleton } from './manualmoves.js';
+import { nudgedDiscs, nudgedSkeleton, nudgedWire } from './manualmoves.js';
 import {
   CHOSEN_LEAST_PX, CHOSEN_SLACK_PX, chosenUnder, inSlice, sameAnnotation,
 } from './markers.js';
@@ -1803,9 +1803,35 @@ export class Renderer3D {
    * selection works on the raw rings `setDiscs` draws.  `through` draws it
    * over the surface, as those rings are.
    */
-  setAnnoWire(key, wire, { color = '#ffffff', opacity = 0.9, through = true } = {}) {
+  setAnnoWire(key, wire, options = {}) {
+    // Drawn again from the same wireframe (a style change): the moves not yet in the surface
+    // stay drawn (nudgeAnnoWire).  A new wireframe starts from where it is.
+    const prev = this.annoWires.get(key)?.userData;
+    const kept = prev?.nudge && prev.baseWire === wire ? prev.nudge : null;
+    this._drawAnnoWire(key, wire, options, kept);
+  }
+
+  /**
+   * Draw a cell's annotation wireframe where the manual moves kept in move mode put its
+   * annotations (manualmoves.js `nudgedWire`), as `nudgeDiscs` does the rings: `deltas`,
+   * `Map(id -> [dx, dy, dz])` um, `nodes` the cell's `/nodes`; null or empty puts it back.
+   */
+  nudgeAnnoWire(key, deltas, nodes, thicknessUm) {
+    const data = this.annoWires.get(key)?.userData;
+    if (!data?.baseWire) return;
+    const sig = deltas?.size ? JSON.stringify([...deltas].sort((a, b) => a[0] - b[0])) : '';
+    if ((data.nudge?.sig ?? '') === sig) return;
+    const visible = this.annoWires.get(key).visible;
+    this._drawAnnoWire(key, data.baseWire, data.baseOptions, sig ? { sig, deltas, nodes, thicknessUm } : null);
+    const drawn = this.annoWires.get(key);
+    if (drawn) drawn.visible = visible;
+  }
+
+  _drawAnnoWire(key, baseWire, options, nudge) {
+    const { color = '#ffffff', opacity = 0.9, through = true } = options || {};
     this.removeAnnoWire(key);
-    if (!wire) return;
+    if (!baseWire) return;
+    const wire = nudge ? nudgedWire(baseWire, nudge.nodes, nudge.deltas, nudge.thicknessUm) : baseWire;
     const rings = wire.rings || [];   // [z, x0, y0, x1, y1, ...], closed
     const lines = wire.lines || [];   // [x0, y0, z0, x1, y1, z1, ...]
     const ties = wire.ties || [];     // segment pairs, flat
@@ -1843,6 +1869,9 @@ export class Renderer3D {
     applyDiscDepth(object, through);
     this._place(object, this._sourceOf(key));
     this.renderLayer.add(object);
+    object.userData.baseWire = baseWire;
+    object.userData.baseOptions = options;
+    object.userData.nudge = nudge;
     this.annoWires.set(key, object);
     this._applyQuiet(key);
     this._reachDirty = true;
@@ -2349,6 +2378,40 @@ export class Renderer3D {
       if (s) out.push({ id, x: s[0] + rect.left, y: s[1] + rect.top });
     }
     return out;
+  }
+
+  /**
+   * Where a point of `source`'s frame (um) is on the screen, `[clientX, clientY]`, or null
+   * behind the camera.  Unlike `screenPoints`, for any point, drawn or not (a drawn guide).
+   */
+  screenOfVolume(xyz, source = null) {
+    this.group.updateMatrixWorld(true);
+    const { rect, project } = this._screenAt(0, 0);
+    const s = project(new THREE.Vector3(...this.toWorld(xyz, source)));
+    return s ? [s[0] + rect.left, s[1] + rect.top] : null;
+  }
+
+  /**
+   * The point of `source`'s frame (um) under client (x, y) on the plane through `anchor`
+   * (the same frame) that faces the screen, or null: where a click on the view is put when
+   * it is meant at the depth of what is chosen (a guide's points).
+   */
+  volumeAtScreen(clientX, clientY, anchor, source = null) {
+    const at = new THREE.Vector3(...this.toWorld(anchor, source));
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.camera.getWorldDirection(new THREE.Vector3()), at);
+    const p = this._onPlane(clientX, clientY, plane);
+    return p ? this.toVolume(p.toArray(), source) : null;
+  }
+
+  /** The screen's right and up in `source`'s frame, unit vectors (a drawn guide's view). */
+  screenAxes(source = null) {
+    this.camera.updateMatrixWorld(true);
+    const e = this.camera.matrixWorld.elements;
+    const unit = (v) => { const n = Math.hypot(...v) || 1; return v.map((x) => x / n); };
+    return {
+      right: unit(this.toVolumeDelta([e[0], e[1], e[2]], source)),
+      up: unit(this.toVolumeDelta([e[4], e[5], e[6]], source)),
+    };
   }
 
   /**

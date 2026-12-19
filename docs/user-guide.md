@@ -3025,10 +3025,11 @@ marker table shows:
 | `b` | a box: the next drag picks every annotation of the cell inside it (Alt-drag: takes them out) |
 | ⌘-click (Ctrl-click) | add an annotation to what a step moves, or take it out |
 | `d` | the drag on or off: a drag over the view moves what a step moves, in the screen's plane |
-| `s` | straighten what a step moves: toward a smooth curve through its neighbors along the skeleton |
-| `Enter` | keep the moves: the set starts over with the chosen annotation alone; nothing is built |
+| `s` | straighten what a step moves, toward the Target: a smooth curve through its neighbors along the skeleton, a straight line, or a drawn guide |
+| `g` | draw a guide to line up what a step moves: an arrow (two clicks) or a curve (clicks, then `Enter`). (Outside move mode, `g` starts it.) |
+| `Enter` | while a curve guide is being drawn: finish it; else keep the moves: the set starts over with the chosen annotation alone; nothing is built |
 | `Shift+Enter` | done: leave move mode and draw the surface again, once, with every move kept |
-| `Esc` | the first of: let go of an armed box; put back a drag under way; put back a straightening; back to the chosen annotation alone; done (as `Shift+Enter`) |
+| `Esc` | the first of: let go of an armed box; stop drawing a guide; put back a drag under way; put back a straightening (and take its guide off the view); back to the chosen annotation alone; done (as `Shift+Enter`) |
 
 **The axes.** **X** and **Y** are the volume's. **Z** moves one section a step,
 whatever the step size: an annotation is a disc or an outline in its section's
@@ -3123,10 +3124,48 @@ drawn out of place is fixed by choosing one of its annotations, **Its section**,
 On Nasal Monkey c8 as the app draws it (live registration), stretches of nine annotations that
 zigzag went from 0.15–0.20 µm off the line between their neighbors, on average, to
 0.01–0.02 µm, each annotation moving about 0.1 µm (at most 0.4 µm); section 1420, drawn 32 µm
-off its neighbors, came back to 0.05 µm off them (27 of its 31 annotations moved). **Strength** (shown once you straighten) sets how far: 100 % all the way
-to the curve, 50 % half way, 0 % not at all; moving it straightens again from where the
-annotations were before. `Esc` (or **Put back**) undoes the straightening, and anything else (a
-step, a drag, a box, `Enter`, another annotation chosen) keeps it. The moves are ordinary
+off its neighbors, came back to 0.05 µm off them (27 of its 31 annotations moved).
+
+Once you straighten, a row opens in the panel with **Target** and **Intensity**:
+
+- **Target** says what the annotations go toward. **Smooth curve** (the default) is the curve
+  above. **Straight line** is the line through the two anchors: where the run's sections climb
+  (or fall) one way from anchor to anchor, as along a process running through the sections, each
+  annotation goes where the line crosses its section, so the run lies on the line exactly; where
+  they do not (a run lying in a section, or turning back in Z), each goes onto the line as seen
+  from above. A line needs its two anchors apart; a run whose anchors sit at one place is held.
+  **Guide** lines them up on an arrow or a curve you draw (below).
+- **Intensity** sets how far, from 0 to 100 %, whichever the Target: 100 % all the way, 50 %
+  half way, 0 % not at all. Moving it straightens again from where the annotations were before.
+
+On the same c8 stretch of nine (0.150 µm off the line between their neighbors on average), the
+Smooth curve left 0.016 µm, the Straight line 0.034 µm (it also takes out the stretch's own
+gentle bend), and an arrow drawn beside it 0.042 µm.
+
+**Lining up on a guide.** Press `g` (or **↗ Guide** in the panel, **Draw a guide to line them up**
+in the right-click menu, or Target **Guide**), then click in the view. An **Arrow** takes two
+clicks, where it starts and where it points; a **Curve** takes as many as you like, a smooth curve
+through them, finished with `Enter` or a double click. A click while drawing chooses nothing, and
+the view still turns, pans and zooms. As soon as the guide is drawn the picked annotations move
+onto it, and it stays on the view with a handle at each point: drag a handle and they follow.
+**Arrow | Curve** draws the other kind, **Draw again (g)** starts over, and `Esc` while drawing
+lets go of it. What goes on the guide:
+
+- **Centers**: each annotation's center;
+- **Facing edge**: the edge of its disc facing the guide, so the discs line up beside it;
+- **Left edge** or **Right edge**: that edge, left or right as you walk the guide from its
+  first point to its last (to the arrow's head), so all the discs sit on one side of it.
+
+A guide is drawn on the screen, so its depth is chosen for you: each click is placed on the plane
+through the middle of the picked annotations, facing you. What matters is how the guide looks:
+each annotation moves in X and Y on its own section (Z never changes) by the least that puts it on
+the guide as you saw it when you drew it. So draw it looking along Z (the view cube's **+Z** or
+**−Z**) for a stack of sections seen from above; in a tilted view it still works, and an
+annotation whose section is seen edge-on (the guide crossing it along Z, as in a side view) is
+held and the status line says so. **Intensity** applies to a guide too.
+
+`Esc` (or **Put back**) undoes the straightening and takes the guide off the view, and anything
+else (a step, a drag, a box, `Enter`, another annotation chosen) keeps it. The moves are ordinary
 manual moves: drawn before the surface, listed in **Manual moves**, taken back by **Undo these
 moves**, built at **Done**. The status line says how many moved, in how many runs, how far, and
 what was held (*Straightened 9 annotations in 1 run: 0.141 µm on average, 0.432 µm at most*).

@@ -19,10 +19,13 @@ from pathlib import Path
 import pytest
 
 from sbfsem.core.straighten import (
+    EDGE_ON,
     MIN_LINK_UM,
     REACH_LINKS,
     chain_length,
+    guide_path,
     jaggedness,
+    onto_guide,
     straighten,
 )
 
@@ -86,7 +89,7 @@ def test_z_never_changes():
     assert all(len(m) == 2 for m in r.moves.values())
 
 
-def test_strength_scales_the_moves_and_zero_moves_nothing():
+def test_intensity_scales_the_moves_and_zero_moves_nothing():
     xyz, links = _zigzag()
     full = straighten(xyz, links, range(3, 12), 1.0)
     half = straighten(xyz, links, range(3, 12), 0.5)
@@ -203,30 +206,213 @@ def _cases():
     bent, bl = _zigzag(n=21, amp=0.15, bend=0.004)
     br, brl = _branch()
     out = []
-    for name, xyz, links, pick, strength in [
-        ("zigzag", zig, zl, list(range(3, 12)), 1.0),
-        ("zigzag-half", zig, zl, list(range(3, 12)), 0.5),
-        ("zigzag-zero", zig, zl, list(range(3, 12)), 0.0),
-        ("single", zig, zl, [7], 1.0),
-        ("runs-tips", zig, zl, [1, 2, 3, 7, 8, 13, 999], 1.0),
-        ("bent", bent, bl, list(range(3, 20)), 0.8),
-        ("branch", br, brl, [2, 3, 4, 5, 6, 10, 11, 12], 1.0),
-        ("whole", br, brl, list(br), 1.0),
-        ("jump", *_jumped(), list(range(3, 12)), 1.0),
-        ("jump-two", *_jumped(off_y=26.0, sections=(6, 7)), list(range(3, 12)), 1.0),
+    for name, xyz, links, pick, intensity, target in [
+        ("zigzag", zig, zl, list(range(3, 12)), 1.0, "curve"),
+        ("zigzag-half", zig, zl, list(range(3, 12)), 0.5, "curve"),
+        ("zigzag-zero", zig, zl, list(range(3, 12)), 0.0, "curve"),
+        ("single", zig, zl, [7], 1.0, "curve"),
+        ("runs-tips", zig, zl, [1, 2, 3, 7, 8, 13, 999], 1.0, "curve"),
+        ("bent", bent, bl, list(range(3, 20)), 0.8, "curve"),
+        ("branch", br, brl, [2, 3, 4, 5, 6, 10, 11, 12], 1.0, "curve"),
+        ("whole", br, brl, list(br), 1.0, "curve"),
+        ("jump", *_jumped(), list(range(3, 12)), 1.0, "curve"),
+        ("jump-two", *_jumped(off_y=26.0, sections=(6, 7)), list(range(3, 12)), 1.0, "curve"),
+        ("line", bent, bl, list(range(3, 20)), 1.0, "line"),
+        ("line-half-tips", zig, zl, [1, 2, 3, 7, 8, 13], 0.5, "line"),
+        ("line-branch", br, brl, [2, 3, 4, 5, 6, 10, 11, 12], 1.0, "line"),
     ]:
-        r = straighten(xyz, links, pick, strength)
+        r = straighten(xyz, links, pick, intensity, target=target)
         out.append({
+            "kind": "straighten",
             "name": name,
             "xyz": {str(i): list(p) for i, p in xyz.items()},
             "links": [list(link) for link in links],
             "picked": pick,
-            "strength": strength,
+            "intensity": intensity,
+            "target": target,
             "moves": {str(i): list(m) for i, m in sorted(r.moves.items())},
             "held": {str(i): why for i, why in sorted(r.held.items())},
             "runs": [{"ids": run.ids, "free": run.free, "anchors": list(run.anchors)} for run in r.runs],
         })
+    for name, xyz, radii, pick, points, curved, right, up, align, intensity in _guide_cases():
+        path = guide_path(points, curved)
+        r = onto_guide(xyz, radii, pick, path, right, up, align, intensity)
+        out.append({
+            "kind": "guide",
+            "name": name,
+            "xyz": {str(i): list(p) for i, p in xyz.items()},
+            "radii": {str(i): v for i, v in radii.items()},
+            "picked": pick,
+            "points": [list(p) for p in points],
+            "curved": curved,
+            "right": list(right),
+            "up": list(up),
+            "align": align,
+            "intensity": intensity,
+            "path": path,
+            "moves": {str(i): list(m) for i, m in sorted(r.moves.items())},
+            "held": {str(i): why for i, why in sorted(r.held.items())},
+            "runs": [],
+        })
     return out
+
+
+def _guide_cases():
+    zig, _ = _zigzag()
+    radii = {i: 0.2 + 0.01 * i for i in zig}
+    top = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0))                       # looking down Z
+    c, s_ = math.cos(0.6), math.sin(0.6)
+    tilted = ((c, s_, 0.0), (-s_ * 0.8, c * 0.8, 0.6))             # turned and tipped toward the viewer
+    side = ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0))                      # looking along Y: sections seen edge-on
+    arrow = [(1.0, 1.0, 0.0), (1.0, 3.0, 1.2)]                     # along Y, rising in Z
+    curve = [(0.8, 1.5, 0.1), (1.1, 1.8, 0.4), (1.3, 2.2, 0.7), (1.0, 2.5, 1.0)]
+    return [
+        ("guide-center", zig, radii, list(range(2, 13)), arrow, False, *top, "center", 1.0),
+        ("guide-left", zig, radii, list(range(2, 13)), arrow, False, *top, "left", 1.0),
+        ("guide-right-half", zig, radii, list(range(2, 13)), arrow, False, *top, "right", 0.5),
+        ("guide-facing", zig, radii, [*range(2, 13), 999], arrow, False, *top, "facing", 1.0),
+        ("guide-curve", zig, radii, list(range(1, 14)), curve, True, *top, "center", 1.0),
+        ("guide-tilted", zig, radii, list(range(2, 13)), curve, True, *tilted, "left", 1.0),
+        ("guide-edge-on", zig, radii, [3, 4], [(0.0, 2.0, 0.0), (3.0, 2.0, 0.0)], False, *side, "center", 1.0),
+    ]
+
+
+def _seen(p, right, up):
+    return (sum(a * b for a, b in zip(p, right, strict=True)), sum(a * b for a, b in zip(p, up, strict=True)))
+
+
+def _guide_distance(p, path, right, up):
+    """Signed distance, on the screen, of ``p`` from the guide (positive on its left), the end spans going on."""
+    x, y = _seen(p, right, up)
+    pts = [_seen(q, right, up) for q in path]
+    best = None
+    for i in range(len(pts) - 1):
+        (ax, ay), (bx, by) = pts[i], pts[i + 1]
+        dx, dy = bx - ax, by - ay
+        t = ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)
+        if i > 0:
+            t = max(t, 0.0)
+        if i < len(pts) - 2:
+            t = min(t, 1.0)
+        qx, qy = ax + t * dx, ay + t * dy
+        d = math.hypot(x - qx, y - qy)
+        if best is None or d < abs(best):
+            ln = math.hypot(dx, dy)
+            best = math.copysign(d, (x - qx) * (-dy / ln) + (y - qy) * (dx / ln))
+    return best
+
+
+# -- the straight line -------------------------------------------------------------------
+
+def test_line_puts_the_run_on_the_line_through_its_anchors_in_x_and_y():
+    xyz, links = _zigzag(n=21, amp=0.15, bend=0.004)
+    pick = list(range(3, 20))
+    r = straighten(xyz, links, pick, 1.0, target="line")
+    after = _moved(xyz, r)
+    a, b = xyz[2], xyz[20]
+    ux, uy = b[0] - a[0], b[1] - a[1]
+    n = math.hypot(ux, uy)
+    for i in pick:
+        p = after[i]
+        assert abs((p[0] - a[0]) * uy / n - (p[1] - a[1]) * ux / n) < 1e-9
+        assert p[2] == xyz[i][2]
+    half = straighten(xyz, links, pick, 0.5, target="line")
+    for i, (dx, dy) in r.moves.items():
+        assert half.moves[i] == pytest.approx((dx / 2, dy / 2), abs=1e-12)
+    # The curve keeps the bend; the line takes it out.
+    curve = straighten(xyz, links, pick, 1.0)
+    assert max(math.hypot(*m) for m in r.moves.values()) > max(math.hypot(*m) for m in curve.moves.values())
+
+
+def test_line_through_a_process_running_in_z_puts_each_where_the_line_crosses_its_section():
+    xyz, links = _zigzag()                        # anchors 2 and 12 at one X and Y, sections apart
+    r = straighten(xyz, links, range(3, 12), 1.0, target="line")
+    a, b = xyz[2], xyz[12]
+    after = _moved(xyz, r)
+    for i in range(3, 12):
+        t = (after[i][2] - a[2]) / (b[2] - a[2])
+        assert after[i][0] == pytest.approx(a[0] + t * (b[0] - a[0]), abs=1e-12)
+        assert after[i][1] == pytest.approx(a[1] + t * (b[1] - a[1]), abs=1e-12)
+        assert after[i][2] == xyz[i][2]
+
+
+def test_line_for_a_run_in_a_section_is_the_line_seen_from_above():
+    # Four annotations on two sections, back and forth in Z: not climbing, so the line seen from above.
+    xyz = {1: (0.0, 0.0, 0.0), 2: (1.0, 0.3, 0.09), 3: (2.0, -0.3, 0.0), 4: (3.0, 0.2, 0.09), 5: (4.0, 0.0, 0.0)}
+    r = straighten(xyz, [(1, 2), (2, 3), (3, 4), (4, 5)], [2, 3, 4], 1.0, target="line")
+    after = _moved(xyz, r)
+    for i in (2, 3, 4):
+        assert after[i][1] == pytest.approx(0.0, abs=1e-12) and after[i][0] == pytest.approx(xyz[i][0], abs=1e-12)
+        assert after[i][2] == xyz[i][2]
+
+
+def test_line_holds_a_run_whose_anchors_sit_at_one_place():
+    xyz = {1: (0.0, 0.0, 0.0), 2: (0.3, 0.1, 0.09), 3: (0.0, 0.0, 0.0)}
+    r = straighten(xyz, [(1, 2), (2, 3)], [2], 1.0, target="line")
+    assert r.moves == {} and r.held == {2: "no line"}
+    with pytest.raises(ValueError):
+        straighten(xyz, [(1, 2), (2, 3)], [2], 1.0, target="spline")
+
+
+# -- guides ------------------------------------------------------------------------------
+
+def test_guide_path_an_arrow_is_its_ends_and_a_curve_runs_through_every_point():
+    arrow = guide_path([(0, 0, 0), (0, 0, 0), (1, 2, 3)], False)
+    assert arrow == [[0.0, 0.0, 0.0], [1.0, 2.0, 3.0]]
+    pts = [(0, 0, 0), (1, 1, 0), (2, 0, 0), (3, 1, 0)]
+    path = guide_path(pts, True, per_span=8)
+    assert len(path) == 1 + 3 * 8
+    for k, p in enumerate(pts):
+        assert path[8 * k] == pytest.approx(list(map(float, p)), abs=1e-12)
+    assert guide_path(pts[:2], True) == [[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]]
+
+
+def test_guide_center_left_right_and_facing_seen_from_above():
+    for name, xyz, radii, pick, points, curved, right, up, align, intensity in _guide_cases()[:4]:
+        path = guide_path(points, curved)
+        r = onto_guide(xyz, radii, pick, path, right, up, align, intensity)
+        after = _moved(xyz, r)
+        for i in pick:
+            if i not in xyz:
+                assert r.held[i] == "unknown"
+                continue
+            assert after[i][2] == xyz[i][2]                      # Z never changes
+            d0 = _guide_distance(xyz[i], path, right, up)
+            d = _guide_distance(after[i], path, right, up)
+            want = {"center": 0.0, "left": -radii[i], "right": radii[i],
+                    "facing": math.copysign(radii[i], d0)}[align]
+            assert d == pytest.approx(d0 + intensity * (want - d0), abs=1e-9), (name, i)
+            # An arrow along Y seen from above: each moves in X only.
+            assert r.moves[i][1] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_guide_curve_and_a_tilted_view_put_the_centers_or_edges_on_it_as_seen():
+    for name, xyz, radii, pick, points, curved, right, up, align, intensity in _guide_cases()[4:6]:
+        path = guide_path(points, curved)
+        r = onto_guide(xyz, radii, pick, path, right, up, align, intensity)
+        after = _moved(xyz, r)
+        for i in pick:
+            d = _guide_distance(after[i], path, right, up)
+            assert after[i][2] == xyz[i][2]
+            if align == "center":
+                assert abs(d) < 1e-6, (name, i, d)
+            else:
+                assert d < 0, (name, i, d)                       # the left edge on it: the disc to its right
+                assert abs(d) <= radii[i] + 1e-6
+
+
+def test_guide_crossing_a_section_edge_on_holds_it_and_intensity_zero_moves_nothing():
+    name, xyz, radii, pick, points, curved, right, up, align, _ = _guide_cases()[6]
+    r = onto_guide(xyz, radii, pick, guide_path(points, curved), right, up, align, 1.0)
+    assert r.moves == {} and r.held == {3: "edge-on", 4: "edge-on"}
+    assert EDGE_ON > 0
+    zig, _ = _zigzag()
+    r0 = onto_guide(zig, {}, [3, 4], [(1.0, 1.0, 0.0), (1.0, 3.0, 0.0)], (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), "center", 0.0)
+    assert r0.moves == {3: (0.0, 0.0), 4: (0.0, 0.0)}
+    with pytest.raises(ValueError):
+        onto_guide(zig, {}, [3], [(1.0, 1.0, 0.0), (1.0, 3.0, 0.0)], (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), "middle")
+    with pytest.raises(ValueError):
+        onto_guide(zig, {}, [3], [(1.0, 1.0, 0.0)], (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
 
 
 def test_the_fixture_is_current():
@@ -234,7 +420,8 @@ def test_the_fixture_is_current():
     got = _cases()
     assert [c["name"] for c in got] == [c["name"] for c in want]
     for g, w in zip(got, want, strict=True):
-        assert g["held"] == w["held"] and g["runs"] == w["runs"], g["name"]
+        assert g["kind"] == w["kind"] and g["held"] == w["held"] and g["runs"] == w["runs"], g["name"]
+        assert g["moves"].keys() == w["moves"].keys(), g["name"]
         for i, m in g["moves"].items():
             assert m == pytest.approx(w["moves"][i], abs=1e-12), (g["name"], i)
 

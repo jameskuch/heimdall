@@ -1,6 +1,6 @@
 # Check a cell's skeleton
 
-*Advanced, 1 of 4.* Loops, unlinked pieces and jumps change every length the app measures. Find them, then
+*Advanced, 1 of 5.* Loops, unlinked pieces and jumps change every length the app measures. Find them, then
 fix them in Viking.
 
 ## Run the check
@@ -61,6 +61,6 @@ Open the cell's row, then **Skeleton check**, and press **Check the skeleton**. 
 After fixing, press **↻** on the cell's row, then **Check again**. Fix unlinked pieces first: until then
 their synapses have no path to the soma.
 
-**Next:** [Synapse analyses: distance, density and inputs](synapse-analyses.md)
+**Next:** [Straighten a zigzag, and line annotations up on a guide](straighten.md)
 
 <small>Walked through on release 2.199.0, 2026-12-18.</small>

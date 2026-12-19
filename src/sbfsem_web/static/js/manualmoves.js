@@ -487,6 +487,98 @@ export function nudgedSkeleton(skeleton, deltas) {
 }
 
 /**
+ * The annotation wireframe (`/annotation-wire`: `{ rings, lines, ties }`, Renderer3D.setAnnoWire)
+ * carried by the moves kept in move mode (`pendingDeltas`), so it shows where the rings are
+ * drawn rather than where they were until Done builds again (James, 2026-12-18: "the previous
+ * position of the annotations remains where it was").  The wireframe is averaged along Z
+ * (annotation_wire.py), so a ring or a point is not one annotation's: each goes with the
+ * annotation that owns it, the nearest in its section for its radius (within 1.5 radii and a
+ * quarter micron), and a point between sections with the two sections' owners, weighed by how
+ * near each section is.  A ring moves whole, by its center's delta, so its shape is kept.
+ * `nodes` are the cell's `/nodes`; the same object when nothing moves.
+ */
+export function nudgedWire(wire, nodes, deltas, thicknessUm) {
+  if (!wire || !deltas?.size || !(thicknessUm > 0)) return wire;
+  const bySection = new Map();
+  let offset = null;    // z_um - z_section * thickness, from the annotations
+  const movedSections = new Set();
+  for (const n of nodes || []) {
+    if (!Array.isArray(n.xyz_um) || !Number.isFinite(n.z_section)) continue;
+    if (offset === null) offset = n.xyz_um[2] - n.z_section * thicknessUm;
+    if (!bySection.has(n.z_section)) bySection.set(n.z_section, []);
+    bySection.get(n.z_section).push(n);
+    if (deltas.has(n.id)) movedSections.add(n.z_section);
+  }
+  if (offset === null || !movedSections.size) return wire;
+  const owner = (section, x, y) => {
+    let best = null;
+    let bestScore = Infinity;
+    for (const n of bySection.get(section) || []) {
+      const r = Math.max(n.radius_um || 0, 0.05);
+      const d = Math.hypot(x - n.xyz_um[0], y - n.xyz_um[1]);
+      if (d > 1.5 * r + 0.25) continue;
+      const score = d / r;
+      if (score < bestScore) { bestScore = score; best = n; }
+    }
+    return best;
+  };
+  // The delta at (x, y, z): the owners of the sections either side, weighed by nearness.
+  const deltaAt = (x, y, z) => {
+    const at = (z - offset) / thicknessUm;
+    const lo = Math.floor(at + 1e-6);
+    let sum = null;
+    let weight = 0;
+    for (const section of [lo, lo + 1]) {
+      const w = Math.max(0, 1 - Math.abs(at - section));
+      if (w <= 0) continue;
+      const n = owner(section, x, y);
+      if (!n) continue;
+      const d = deltas.get(n.id) || [0, 0, 0];
+      sum = sum ? sum.map((v, i) => v + w * d[i]) : d.map((v) => w * v);
+      weight += w;
+    }
+    return weight > 0 && sum ? sum.map((v) => v / weight) : null;
+  };
+  let touched = false;
+  const near = (z) => {
+    const at = (z - offset) / thicknessUm;
+    const lo = Math.floor(at + 1e-6);
+    return movedSections.has(lo) || movedSections.has(lo + 1);
+  };
+  const rings = (wire.rings || []).map((r) => {
+    const z = r[0];
+    if (!near(z)) return r;
+    const n = Math.floor((r.length - 1) / 2);
+    if (!n) return r;
+    let cx = 0;
+    let cy = 0;
+    for (let k = 0; k < n; k += 1) { cx += r[1 + 2 * k]; cy += r[2 + 2 * k]; }
+    const d = deltaAt(cx / n, cy / n, z);
+    if (!d || (d[0] === 0 && d[1] === 0 && d[2] === 0)) return r;
+    touched = true;
+    const out = r.slice();
+    out[0] = z + d[2];
+    for (let k = 0; k < n; k += 1) { out[1 + 2 * k] += d[0]; out[2 + 2 * k] += d[1]; }
+    return out;
+  });
+  const points = (flat) => {
+    let out = null;
+    for (let k = 0; k + 2 < flat.length; k += 3) {
+      if (!near(flat[k + 2])) continue;
+      const d = deltaAt(flat[k], flat[k + 1], flat[k + 2]);
+      if (!d || (d[0] === 0 && d[1] === 0 && d[2] === 0)) continue;
+      out = out || Array.from(flat);
+      out[k] += d[0]; out[k + 1] += d[1]; out[k + 2] += d[2];
+    }
+    if (out) touched = true;
+    return out || flat;
+  };
+  const lines = (wire.lines || []).map(points);
+  const ties = wire.ties ? points(wire.ties) : wire.ties;
+  return touched ? { ...wire, rings, lines, ties } : wire;
+}
+
+/**
  * The cell's annotation rings (`/nodes`) and traced outlines (`/closed-curves` rows) with each
  * moved annotation carried by its delta (`pendingDeltas`), so the rings show where the moves
  * kept in move mode put them while the surface waits for Done (2.180.0).  A Z move puts it on

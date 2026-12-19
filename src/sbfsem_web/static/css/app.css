@@ -594,6 +594,20 @@ fieldset.groupbox legend {
 .mv-strength-label { display: inline-flex; align-items: center; gap: 4px; color: rgba(207,214,222,0.85); }
 .move-panel input.mv-strength { width: 9em; accent-color: var(--mv, #ffc107); }
 .mv-strength-out { color: rgba(207,214,222,0.85); font-variant-numeric: tabular-nums; }
+.mv-seg { display: inline-flex; border: 1px solid rgba(207,214,222,0.35); border-radius: 4px; overflow: hidden; }
+.mv-seg-btn { font: inherit; font-size: 10.5px; padding: 2px 6px; border: 0; border-right: 1px solid rgba(207,214,222,0.25);
+  background: transparent; color: rgba(207,214,222,0.9); cursor: pointer; }
+.mv-seg-btn:last-child { border-right: 0; }
+.mv-seg-btn.on { background: var(--mv, #ffc107); color: #111; }
+.mv-guide-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; }
+.mv-guide-row[hidden] { display: none; }
+/* A Straighten guide drawn over the 3D view (guidedraw.js): the line, its arrowhead, its handles. */
+.guide-svg { position: absolute; pointer-events: none; overflow: visible; z-index: 4; }
+.guide-svg .guide-halo { fill: none; stroke: rgba(0,0,0,0.55); stroke-width: 5; stroke-linejoin: round; }
+.guide-svg .guide-line { fill: none; stroke: #00e5ff; stroke-width: 2; stroke-linejoin: round; }
+.guide-svg .guide-head { fill: #00e5ff; stroke: rgba(0,0,0,0.55); stroke-width: 1; }
+.guide-svg .guide-handle { fill: rgba(0,229,255,0.25); stroke: #00e5ff; stroke-width: 1.5; }
+.guide-svg .guide-handle.live { pointer-events: auto; cursor: move; fill: rgba(0,229,255,0.45); }
 /* A box over the view (b, or Box): armed, the pointer is a crosshair; drawn, a dashed
    rectangle in the moved marker's color, red-tinted while Alt takes annotations out.
    Over the canvas, not drawn into it. */

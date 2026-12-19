@@ -1,6 +1,6 @@
 # Synapse analyses: distance, density and inputs
 
-*Advanced, 2 of 4.* Where a cell's synapses are, how dense, and from whom. Run the
+*Advanced, 3 of 5.* Where a cell's synapses are, how dense, and from whom. Run the
 [Skeleton check](skeleton-check.md) first: distances follow the skeleton.
 
 ## The Analyses tab

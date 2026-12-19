@@ -209,6 +209,9 @@ class Chrome:
              f'--user-data-dir={self.profile}', f'--window-size={width},{height}',
              '--no-first-run', '--no-default-browser-check', '--disable-extensions',
              '--disable-frame-rate-limit',
+             # SBFSEM_CHECK_SWIFTSHADER=1: draw in software, the GPU and the display left alone (while a
+             # display test holds them; and 0.02 s a screenshot, docs/context/session-2026-12-16-viking-tutorial.md).
+             *(['--disable-gpu', '--enable-unsafe-swiftshader'] if os.environ.get('SBFSEM_CHECK_SWIFTSHADER') else []),
              'about:blank'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         page = None

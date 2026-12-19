@@ -80,9 +80,15 @@ transforms switch where a volume has none):
 * ``movestraighten`` -- Straighten (2.204.0), on Nasal Monkey c8: its most zigzagging stretch of 11 (links
   under 2 um) seen side on, a real box takes the inner nine and not the ends; ``s`` moves them in X and Y
   only, the ends not at all, and the mean offset from the neighbors' line falls by more than two thirds; a
-  real click halfway along Strength halves each move from the start; Esc puts it back; ``s`` and Enter keep
+  real click halfway along Intensity halves each move from the start; Esc puts it back; ``s`` and Enter keep
   it.  Then the section farthest off its neighbors (James's c8: 1420, 32 um), by a real click on Its section
-  and ``s``: back to under 1 um, nothing else moved.  Shift+Enter builds the moved copy with every move.
+  and ``s``: back to under 1 um, nothing else moved, and no point of the rings, the annotation wireframe or
+  the skeleton left where a moved annotation was.  Shift+Enter builds the moved copy with every move.
+* ``moveguide`` -- Straighten's Target, Intensity and guides (James, 2026-12-18), on the same stretch: a real
+  click on Straight line puts the nine on the line through the ends; a click halfway along Intensity halves
+  it; ``g`` and two real clicks draw an arrow (choosing nothing), the centers on it as seen; Left edge puts
+  each disc's left edge on it; a real drag of a handle tilts it and the centers follow; Curve, three clicks
+  and Enter draw a curve; Esc puts it back and takes the guide off; an arrow kept with Enter is built by Done.
 * ``regswitch`` -- a Registration switch and Update from Viking draw a new copy of the cell the way
   an Apply does (2026-10-20): its annotations and outlines are asked for once each, while its
   surface builds, and its rings are drawn with the surface.  A second switch made while the first
@@ -1264,22 +1270,25 @@ def s_movepick(c: Chrome, r: Report, ctx):
     for _ in range(2):
         c.key('ArrowRight', SHIFT)
     # Since 2.180.0 a member's own ring is drawn under its pale ring, and at c1178 seen whole every
-    # ring has a neighbor's pale ring within a ⌘-click's 3 px: zoomed in five times on the middle of
-    # the set (as a person would to pick one out of a chain), they stand apart.
-    js(c, """(() => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(%s);
+    # ring has a neighbor's pale ring within a ⌘-click's 3 px: zoomed in on the middle of the set (as
+    # a person would to pick one out of a chain), they stand apart.  Five times was enough until
+    # 2.194.0's wider cell list left a narrower canvas; zoom in by steps (5, 10, 20, 40 times) until
+    # one member stands apart, as a person zooms until the ring they want is alone.
+    ZOOM = """((f) => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(%s);
       const ids = new Set(m.members()); const at = m._positions(rec, m.cachedNodes(rec)).filter((p) => ids.has(p.id));
       const [x, y, z] = R.toWorld(at[Math.floor(at.length / 2)].xyz, rec.source);
       const t = R.controls.target; const cam = R.camera;
-      cam.position.set(x + (cam.position.x - t.x) * 0.2, y + (cam.position.y - t.y) * 0.2, z + (cam.position.z - t.z) * 0.2);
-      t.set(x, y, z); if (cam.isOrthographicCamera) { cam.zoom *= 5; cam.updateProjectionMatrix(); }
-      R.controls.update(); return true; })()""" % q)
-    c.settle(3)
-    one_out = js(c, """(() => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves;
+      cam.position.set(x + (cam.position.x - t.x) / f, y + (cam.position.y - t.y) / f, z + (cam.position.z - t.z) / f);
+      t.set(x, y, z); if (cam.isOrthographicCamera) { cam.zoom *= f; cam.updateProjectionMatrix(); }
+      R.controls.update(); return true; })(%%s)""" % q
+    FIND = """(() => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves;
       const rec = window.sbfsem.state.neurons.get(%s); const nodes = m.cachedNodes(rec);
       const at = new Map(m._positions(rec, nodes).map((p) => [p.id, p.xyz]));
       const cv = R.webgl.domElement.getBoundingClientRect(); const mp = document.getElementById('move-panel').getBoundingClientRect();
+      // On the canvas and nothing over it: since 2.192.0 the docked column (its tables) lies over the render.
       const ok = (p) => p && p.x > cv.left + 4 && p.x < cv.right - 4 && p.y > cv.top + 4 && p.y < cv.bottom - 4
-        && !(p.x >= mp.left && p.x <= mp.right && p.y >= mp.top && p.y <= mp.bottom);
+        && !(p.x >= mp.left && p.x <= mp.right && p.y >= mp.top && p.y <= mp.bottom)
+        && document.elementFromPoint(p.x, p.y) === R.webgl.domElement;
       const named = (p) => R.candidatesAt(p.x, p.y, { select: true }).find((x) => x.kind === 'annotation')?.locationId ?? null;
       const tried = { far: 0, gaps: [], dx: rec.manualMoves?.[%s]?.[%d]?.dx ?? null };
       for (const id of m.members()) for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -1307,7 +1316,16 @@ def s_movepick(c: Chrome, r: Report, ctx):
         return { id, pale, old, gap: Math.hypot(pale.x - old.x, pale.y - old.y), without: named(pale),
                  n: m.members().length, rings: R.moveSets.get(rec.key).children[0].userData.rings.length };
       }
-      return { id: null, ...tried, n: m.members().length }; })()""" % (q, json.dumps(plan['tag']), plan['target'], plan['target']))
+      return { id: null, ...tried, n: m.members().length }; })()""" % (q, json.dumps(plan['tag']), plan['target'], plan['target'])
+    zoom = 1
+    for f in (5, 2, 2, 2):
+        js(c, ZOOM % f)
+        zoom *= f
+        c.settle(3)
+        one_out = js(c, FIND)
+        one_out['zoom'] = zoom
+        if one_out.get('id') is not None:
+            break
     r.check('after the set moved 20 um, a member\'s ring is drawn under its pale ring, nothing of it where it was',
             one_out.get('id') is not None, one_out)
     if one_out.get('id') is not None:
@@ -1989,11 +2007,21 @@ def s_movekeep(c: Chrome, r: Report, ctx):
             one)
     # Set 2: another annotation chosen by a real triple click, three steps along Y, then Enter.
     pts = js(c, _SCREEN % q)['pts']
-    aim2 = js(c, """((pts, old) => { const R = window.sbfsem.renderer;
-      for (const p of pts) { const x = Math.round(p.x); const y = Math.round(p.y); const c = R.candidatesAt(x, y, { select: true });
-        if (c.length === 1 && c[0].kind === 'annotation' && !old.includes(c[0].locationId)) return { x, y, id: c[0].locationId }; }
-      return null; })(%s, %s)""" % (json.dumps(pts), json.dumps(set1)))
-    r.check('a point names one annotation outside the first set', bool(aim2), aim2)
+    # At c1178 seen whole a point with one ring in reach is rare (since 2.197.0's Tube depth framing,
+    # none outside set 1), and a triple click among several opens the chooser, whose first item the
+    # check takes below.  So a lone ring first, else a point where every ring in reach is outside
+    # set 1 (the chooser's first item, whatever the readout puts first under the pointer).
+    # The search stops after 25 s with the first such point: in software drawing (SBFSEM_CHECK_SWIFTSHADER) each
+    # candidatesAt is a pick pass of its own, and all of c1178's rings took more than the 60 s a call may.
+    aim2 = js(c, """((pts, old) => { const R = window.sbfsem.renderer; let some = null; const t0 = performance.now();
+      for (const p of pts) { if (some && performance.now() - t0 > 25000) break;
+        const x = Math.round(p.x); const y = Math.round(p.y); const c = R.candidatesAt(x, y, { select: true });
+        if (!c.length || c.some((a) => a.kind !== 'annotation' || old.includes(a.locationId))) continue;
+        const ids = c.map((a) => a.locationId);
+        if (c.length === 1) return { x, y, id: ids[0], ids };
+        some = some || { x, y, id: ids[0], ids }; }
+      return some; })(%s, %s)""" % (json.dumps(pts), json.dumps(set1)))
+    r.check('a point where every annotation in reach is outside the first set', bool(aim2), aim2)
     spot = _empty_spot(c)
     if not aim2 or not spot:
         return
@@ -2016,7 +2044,7 @@ def s_movekeep(c: Chrome, r: Report, ctx):
       return { keep: k.map((v) => +v.toFixed(2)), discMax: d.length ? +Math.max(...d).toFixed(1) : null, discN: d.length,
                rings: window.sbfsem.renderer.discs.get(%s)?.userData.rings.length ?? 0 }; })()""" % q)
     r.check('the triple click chooses the next one, its three steps kept by Enter: still no build, the surface 3 moves behind',
-            chosen == aim2['id'] and two['active'] and two['members'] == [chosen] and sent2 == {'jobs': 0, 'loads': 0}
+            chosen in aim2['ids'] and chosen not in set1 and two['active'] and two['members'] == [chosen] and sent2 == {'jobs': 0, 'loads': 0}
             and two['behind'] == 3 and two['nudged'] == 3 and all(v is not None and v < 1e-3 for v in two['off'].values()),
             [chosen, two, sent2])
     r.check('Keep costs no more than a few ms, and drawing the rings again no more than a frame or two', bool(cost)
@@ -2075,6 +2103,29 @@ def s_movekeep(c: Chrome, r: Report, ctx):
 # The most zigzagging stretch of 11 unbranched annotations of the cell, every link under 2 um: each a
 # little to one side of the line through its neighbors, then to the other.  Its middle one chosen, move
 # mode on This one.
+# Every layer drawn from the annotations (rings, annotation wireframe, skeleton): its vertices within
+# 1 um of where a moved annotation was (moved more than 2 um), per layer.  James, 2026-12-18: "after
+# annotations are moved, the previous position of the annotations remains where it was until the
+# browser is refreshed" -- the annotation wireframe was not carried by the moves.
+_STALE = """((key, tag) => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(key);
+  const nodes = m.cachedNodes(rec); const set = rec.manualMoves?.[tag] || {};
+  const ids = new Set(Object.entries(set).filter(([, v]) => Math.hypot(v.dx, v.dy) > 2).map(([id]) => Number(id)));
+  const src = R._sourceOf(key);
+  // Where a moved annotation was, unless an annotation that stayed (one Straighten held) is drawn there.
+  const still = nodes.filter((n) => !(String(n.id) in set));
+  const old = m._positions(rec, nodes, {}).filter((p) => ids.has(p.id)).filter((p) => !still.some((n) =>
+    n.z_section === nodes.find((o) => o.id === p.id).z_section
+    && Math.hypot(n.xyz_um[0] - p.xyz[0], n.xyz_um[1] - p.xyz[1]) < (n.radius_um || 0) + 2)).map((p) => R.toWorld(p.xyz, src));
+  const out = { moved: ids.size, looked: old.length };
+  for (const [name, map] of [['discs', R.discs], ['annoWires', R.annoWires], ['skeletons', R.skeletons]]) {
+    const obj = map.get(key); if (!obj) { out[name] = null; continue; } let n = 0; obj.updateMatrixWorld(true);
+    obj.traverse((o) => { const pos = o.geometry?.attributes?.position; if (!pos) return; const e = o.matrixWorld.elements;
+      for (let i = 0; i < pos.count; i++) { const x0 = pos.getX(i), y0 = pos.getY(i), z0 = pos.getZ(i);
+        const x = e[0]*x0+e[4]*y0+e[8]*z0+e[12], y = e[1]*x0+e[5]*y0+e[9]*z0+e[13], z = e[2]*x0+e[6]*y0+e[10]*z0+e[14];
+        if (old.some((c) => Math.hypot(x - c[0], y - c[1], z - c[2]) < 1)) n++; } });
+    out[name] = n; }
+  return out; })(%s, %s)"""
+
 _ZIGZAG = """(async () => { const R = window.sbfsem.renderer; const rec = window.sbfsem.state.neurons.get(%s);
   const nodes = await window.sbfsem.api.nodes(rec.source, rec.id); const edges = await window.sbfsem.api.edges(rec.source, rec.id);
   const at = new Map(nodes.map((n) => [n.id, n])); const adj = new Map(nodes.map((n) => [n.id, new Set()]));
@@ -2121,11 +2172,13 @@ _WINDOW = """((w) => { const m = window.sbfsem.moves; const rec = window.sbfsem.
 
 
 def s_movestraighten(c: Chrome, r: Report, ctx):
-    r.start('movestraighten: a box picks a zigzag, s straightens it, Strength, Esc, Enter keeps, Done builds')
+    r.start('movestraighten: a box picks a zigzag, s straightens it, Intensity, Esc, Enter keeps, Done builds')
     # James, 2026-12-18, on Nasal Monkey c8's skeleton zigzagging between neighboring annotations: "Build Straighten".
     key = start(c, ctx, cell=8, source='NeitzNasalMonkey')
     ctx.key = key
     q = json.dumps(key)
+    # Every layer drawn from the annotations, so the check after Its section sees each follow the moves.
+    apply(c, key, {'showAnnoWire': True, 'showSkeleton': True})
     plan = js(c, _ZIGZAG % q, wait=True)
     r.check('move mode is on, at the middle of the cell\'s most zigzagging stretch of 11',
             bool(plan) and js(c, 'window.sbfsem.moves.active') and plan['score'] > 0.02, plan)
@@ -2175,19 +2228,19 @@ def s_movestraighten(c: Chrome, r: Report, ctx):
             and all(abs(after['xyz'][str(i)][2] - before['xyz'][str(i)][2]) < 1e-9 for i in w), [moved, w])
     r.check('the zigzag goes: the mean offset from the neighbors\' line falls by more than two thirds',
             after['off'] < before['off'] / 3, [before['off'], after['off']])
-    r.check('the panel shows Strength 100 %, Straighten lit; the status line says what moved; drawn ahead of the surface',
+    r.check('the panel shows Intensity 100 %, Straighten lit; the status line says what moved; drawn ahead of the surface',
             panel['row'] and panel['out'].startswith('100 %') and panel['on'] and panel['status'].startswith('Straightened ')
             and panel['behind'] == len(moved), panel)
     print(f"     measured: c{plan['cell']} stretch {w[0]}..{w[-1]}: mean offset {before['off']:.3f} -> {after['off']:.3f} um; "
           f"moved {sum(dist) / max(1, len(dist)):.3f} um on average, {max(dist or [0]):.3f} at most")
-    # Strength: a real click halfway along the slider straightens again from where it began, half way.
+    # Intensity: a real click halfway along the slider straightens again from where it began, half way.
     sl = rect(c, '#move-panel .mv-strength')
     _click(c, round((sl[0] + sl[2]) / 2), round((sl[1] + sl[3]) / 2))
     c.settle(2)
     half = js(c, _MOVED % (q, tag))
-    strength = js(c, 'window.sbfsem.moves.strength')
+    strength = js(c, 'window.sbfsem.moves.intensity')
     ratio = [half[str(i)][0] / moved[str(i)][0] for i in inner if abs(moved[str(i)][0]) > 0.01]
-    r.check('a click halfway along Strength: about half, each move scaled from the start, not from the last',
+    r.check('a click halfway along Intensity: about half, each move scaled from the start, not from the last',
             0.4 <= strength <= 0.6 and ratio and all(abs(x - strength) < 0.01 for x in ratio), [strength, ratio])
     # Esc puts it back; s again straightens; Enter keeps it; then Esc no longer puts it back.
     js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
@@ -2197,13 +2250,13 @@ def s_movestraighten(c: Chrome, r: Report, ctx):
     r.check('Esc puts the straightening back: no move left, move mode on, the box\'s set kept',
             gone == {} and js(c, 'window.sbfsem.moves.active') and len(js(c, 'window.sbfsem.moves.members()')) == len(members),
             gone)
-    js(c, 'window.sbfsem.moves.setStrength(1); true')
+    js(c, 'window.sbfsem.moves.setIntensity(1); true')
     c.key('s')
     c.wait_for('!!window.sbfsem.moves._straight', 20)
     c.key('Enter')
     c.settle(1)
     kept = js(c, _MOVED % (q, tag))
-    r.check('s again, then Enter keeps it: the moves stay, the set starts over, the Strength row goes',
+    r.check('s again, then Enter keeps it: the moves stay, the set starts over, the Intensity row goes',
             len(kept) == len(moved) and js(c, 'window.sbfsem.moves._straight === null')
             and js(c, "document.querySelector('#move-panel .mv-straighten').hidden")
             and js(c, 'window.sbfsem.moves.members()') == [plan['target']], len(kept))
@@ -2252,6 +2305,10 @@ def s_movestraighten(c: Chrome, r: Report, ctx):
             'neighbors, Z unchanged, nothing off the section moved',
             scope == 'section' and off1 is not None and off1 < 1.0 and secmoves['dz'] and secmoves['othersSince'] == 0
             and secmoves['moved'] >= bad['n'] // 2, [scope, off0, off1, secmoves])
+    stale = js(c, _STALE % (q, tag))
+    r.check('nothing is left drawn where the section was: the rings, the annotation wireframe and the skeleton '
+            'have no point within 1 um of where a moved annotation was (James, 2026-12-18)',
+            stale['looked'] > 0 and all(stale[k] == 0 for k in ('discs', 'annoWires', 'skeletons')), stale)
     print(f"     measured: c{plan['cell']} section {bad['sec']}: {bad['n']} annotations a median {off0:.2f} um off their "
           f"neighbors -> {off1:.2f} um after Straighten ({secmoves['moved']} moved)")
     c.key('Enter')
@@ -2272,12 +2329,211 @@ def s_movestraighten(c: Chrome, r: Report, ctx):
        wait=True)
 
 
+# Where each annotation of `ids` is on the screen as move mode draws it, and how far (px) each is
+# from the guide as it is drawn (the SVG's polyline, its end spans going on), signed: + on its left.
+_ON_GUIDE = """((ids) => { const m = window.sbfsem.moves; const R = window.sbfsem.renderer; const rec = window.sbfsem.state.neurons.get(%s);
+  const line = document.querySelector('.guide-svg .guide-line'); if (!line) return null;
+  const cv = R.webgl.domElement.getBoundingClientRect();
+  const pts = line.getAttribute('points').trim().split(/\\s+/).map((t) => t.split(',').map(Number)).map(([x, y]) => [x + cv.left, y + cv.top]);
+  const want = new Set(ids); const at = m._positions(rec, m.cachedNodes(rec)).filter((p) => want.has(p.id));
+  const out = {};
+  for (const p of at) { const s = R.screenOfVolume(p.xyz, rec.source); let best = null;
+    for (let i = 0; i + 1 < pts.length; i += 1) { const [ax, ay] = pts[i]; const [bx, by] = pts[i + 1]; const dx = bx - ax; const dy = by - ay;
+      const ll = dx * dx + dy * dy; if (!ll) continue; let t = ((s[0] - ax) * dx + (s[1] - ay) * dy) / ll;
+      if (i > 0) t = Math.max(t, 0); if (i < pts.length - 2) t = Math.min(t, 1);
+      const qx = ax + t * dx; const qy = ay + t * dy; const d = Math.hypot(s[0] - qx, s[1] - qy);
+      // The screen's y runs down: the guide's left, walking from its first point to its last, is (dy, -dx).
+      const side = ((s[0] - qx) * dy - (s[1] - qy) * dx) >= 0 ? 1 : -1;
+      if (!best || d < Math.abs(best)) best = side * d; }
+    out[p.id] = best; }
+  return out; })(%s)"""
+
+# How far (px) each annotation's disc reaches across a vertical guide on the screen: r along the
+# screen's right, in X and Y (its section's plane), projected.
+_REACH = """((ids) => { const m = window.sbfsem.moves; const R = window.sbfsem.renderer; const rec = window.sbfsem.state.neurons.get(%s);
+  const { right } = R.screenAxes(rec.source); const g = Math.hypot(right[0], right[1]); const n = [right[0] / g, right[1] / g, 0];
+  const want = new Set(ids); const nodes = new Map(m.cachedNodes(rec).map((x) => [x.id, x])); const out = {};
+  for (const p of m._positions(rec, m.cachedNodes(rec)).filter((q) => want.has(q.id))) { const r = nodes.get(p.id).radius_um;
+    const a = R.screenOfVolume(p.xyz, rec.source); const b = R.screenOfVolume(p.xyz.map((v, k) => v + r * n[k]), rec.source);
+    out[p.id] = Math.hypot(b[0] - a[0], b[1] - a[1]); }
+  return out; })(%s)"""
+
+
+def _seg(c: Chrome, group: str, value: str):
+    """The middle of one of the Straighten row's segmented buttons, or None."""
+    return js(c, """(() => { const b = document.querySelector('#move-panel .%s .mv-seg-btn[data-value="%s"]');
+      if (!b || !b.offsetParent) return null; const r = b.getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()""" % (group, value))
+
+
+def s_moveguide(c: Chrome, r: Report, ctx):
+    r.start('moveguide: Target Straight line, Intensity, a guide drawn (arrow, curve), edges, a handle dragged, Esc, Enter, Done')
+    # James, 2026-12-18: "intensity of straighten ... 0 ... no movement ... 1 ... a perfectly straight line in that plane",
+    # and "draw a vector arrow and a vector curve on which to straighten the centers (or outside edges)".
+    key = start(c, ctx, cell=8, source='NeitzNasalMonkey')
+    ctx.key = key
+    q = json.dumps(key)
+    plan = js(c, _ZIGZAG % q, wait=True)
+    r.check('move mode is on, at the middle of the cell\'s most zigzagging stretch of 11', bool(plan) and plan['score'] > 0.02, plan)
+    if not plan:
+        return
+    tag = json.dumps(plan['tag'])
+    w = plan['w']
+    inner = w[1:-1]
+    c.settle(3)
+    pts = js(c, """((ids) => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(%s);
+      return R.screenPoints(rec.key, m._positions(rec, m.cachedNodes(rec))).filter((p) => ids.includes(p.id)); })(%s)""" % (q, json.dumps(w)))
+    at = {p['id']: (p['x'], p['y']) for p in pts}
+    xs = [at[i][0] for i in inner]
+    ys = [at[i][1] for i in inner]
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('b')
+    _drag(c, (round(min(xs)) - 3, round(min(ys)) - 3), (round(max(xs)) + 3, round(max(ys)) + 3))
+    members = js(c, 'window.sbfsem.moves.members()')
+    r.check('a real box takes the stretch\'s nine inner annotations, not its ends', set(inner) <= set(members)
+            and w[0] not in members and w[-1] not in members, [len(members)])
+    before = js(c, _WINDOW % (q, json.dumps(w)))
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('s')
+    c.wait_for('!!window.sbfsem.moves._straight', 20)
+    c.settle(2)
+    curve = js(c, _WINDOW % (q, json.dumps(w)))
+    # Target: a real click on Straight line.
+    b = _seg(c, 'mv-goal', 'line')
+    r.check('s opens the Straighten row: Target Smooth curve lit, the Straight line button there', bool(b)
+            and js(c, "document.querySelector('#move-panel .mv-goal .mv-seg-btn.on')?.dataset.value") == 'curve', b)
+    if not b:
+        return
+    _click(c, *b)
+    line = js(c, _WINDOW % (q, json.dumps(w)))
+    # Sections climbing one way from end to end: on the 3-D line; else on the line seen from above.
+    onl = js(c, """((w) => { const p = (i) => (%s).xyz[i]; const A = p(w[0]); const B = p(w.at(-1)); const zs = w.map((i) => p(i)[2]);
+      const steps = zs.slice(1).map((z, k) => z - zs[k]); const crossing = steps.every((d) => d > 0) || steps.every((d) => d < 0);
+      const dims = crossing ? [0, 1, 2] : [0, 1]; const u = dims.map((k) => B[k] - A[k]); const uu = u.reduce((t, v) => t + v * v, 0);
+      return { crossing, off: w.slice(1, -1).map((i) => { const P = dims.map((k) => p(i)[k]);
+        const t = P.reduce((s, v, k) => s + (v - A[dims[k]]) * u[k], 0) / uu; return Math.hypot(...P.map((v, k) => v - (A[dims[k]] + t * u[k]))); }) }; })(%s)"""
+              % (json.dumps(line), json.dumps(w)))
+    zs = all(abs(line['xyz'][str(i)][2] - before['xyz'][str(i)][2]) < 1e-9 for i in w)
+    r.check('a real click on Straight line: the nine on the line through the two ends (within 0.001 um: in 3-D where the sections '
+            'climb one way, else seen from above), Z unchanged, the ends unmoved', max(onl['off']) < 1e-3 and zs
+            and js(c, "window.sbfsem.moves.goal") == 'line' and line['xyz'][str(w[0])] == before['xyz'][str(w[0])],
+            [onl['crossing'], max(onl['off']), zs])
+    # Intensity: a real click halfway along the slider.
+    full = js(c, _MOVED % (q, tag))
+    sl = rect(c, '#move-panel .mv-strength')
+    _click(c, round((sl[0] + sl[2]) / 2), round((sl[1] + sl[3]) / 2))
+    half = js(c, _MOVED % (q, tag))
+    k = js(c, 'window.sbfsem.moves.intensity')
+    ratio = [half[i][0] / full[i][0] for i in full if abs(full[i][0]) > 0.01]
+    r.check('a click halfway along Intensity: about half of each move toward the line, from the start',
+            0.4 <= k <= 0.6 and ratio and all(abs(x - k) < 0.01 for x in ratio), [k, ratio[:4]])
+    js(c, 'window.sbfsem.moves.setIntensity(1); true')
+    # A guide is drawn looking along Z (from above: the stretch's sections face the screen), the stretch up the screen.
+    js(c, """(async () => { const R = window.sbfsem.renderer; const rec = window.sbfsem.state.neurons.get(%s); const m = window.sbfsem.moves;
+      const p = new Map(m._positions(rec, m.cachedNodes(rec)).map((x) => [x.id, x.xyz])); const w = %s;
+      const e0 = R.toWorld(p.get(w[0]), rec.source); const e1 = R.toWorld(p.get(w.at(-1)), rec.source);
+      let up = [e1[0] - e0[0], e1[1] - e0[1], 0]; const n = Math.hypot(...up); up = n > 1e-6 ? up.map((v) => v / n) : [0, 1, 0];
+      await R.turnTo([0, 0, -1], up, { duration: 0 }); return true; })()""" % (q, json.dumps(w)), wait=True)
+    c.settle(3)
+    pts = js(c, """((ids) => { const R = window.sbfsem.renderer; const m = window.sbfsem.moves; const rec = window.sbfsem.state.neurons.get(%s);
+      return R.screenPoints(rec.key, m._positions(rec, m.cachedNodes(rec))).filter((p) => ids.includes(p.id)); })(%s)""" % (q, json.dumps(w)))
+    at = {p['id']: (p['x'], p['y']) for p in pts}
+    xs = [at[i][0] for i in inner]
+    ys = [at[i][1] for i in inner]
+    # g, then two real clicks: the arrow's tail below the stretch and its head above it, a little to its side.
+    mx = round(sum(xs) / len(xs)) + 12
+    tail = (mx, round(max(ys)) + 25)
+    head = (mx, round(min(ys)) - 25)
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('g')
+    c.settle(1)
+    drawing = js(c, "({ active: !!window.sbfsem.moves._guide?.active, status: document.getElementById('status').textContent, "
+                    "moved: Object.keys(window.sbfsem.state.neurons.get(%s).manualMoves?.[%s] || {}).length })" % (q, tag))
+    r.check('g starts an arrow: the status line says how, the annotations back where the straightening began',
+            drawing['active'] and drawing['status'].startswith('Draw the arrow') and drawing['moved'] == 0, drawing)
+    chosen = js(c, 'window.sbfsem.renderer.slotItem("primary")?.locationId')
+    _click(c, *tail)
+    _click(c, *head)
+    c.settle(2)
+    g = js(c, """(() => { const gd = window.sbfsem.moves._guide; return { done: !!gd?.guide, n: gd?.guide?.points.length,
+      svg: !!document.querySelector('.guide-svg .guide-line'), handles: document.querySelectorAll('.guide-svg .guide-handle.live').length,
+      chosen: window.sbfsem.renderer.slotItem('primary')?.locationId, status: document.getElementById('status').textContent }; })()""")
+    r.check('two real clicks draw the arrow: two handles, drawn over the view; the clicks chose nothing',
+            g['done'] and g['n'] == 2 and g['svg'] and g['handles'] == 2 and g['chosen'] == chosen, g)
+    on = js(c, _ON_GUIDE % (q, json.dumps(inner)))
+    guide = js(c, _WINDOW % (q, json.dumps(w)))
+    r.check('the nine centers sit on the arrow as seen (within 1.5 px), Z unchanged; the status line says so',
+            on and all(abs(v) < 1.5 for v in on.values()) and g['status'].startswith('Put 9 annotations on the guide')
+            and all(abs(guide['xyz'][str(i)][2] - before['xyz'][str(i)][2]) < 1e-9 for i in w), [on, g['status'][:60]])
+    # Left edge: a real click; each disc's left edge on the arrow (pointing up the screen), so each sits to its right.
+    _click(c, *_seg(c, 'mv-align', 'left'))
+    on = js(c, _ON_GUIDE % (q, json.dumps(inner)))
+    reach = js(c, _REACH % (q, json.dumps(inner)))
+    r.check('a real click on Left edge: each annotation\'s left edge on the arrow, the disc to its right (within 1.5 px)',
+            on and all(abs(-on[str(i)] - reach[str(i)]) < 1.5 for i in inner),
+            [{i: [round(on[str(i)], 1), round(reach[str(i)], 1)] for i in inner[:4]}])
+    _click(c, *_seg(c, 'mv-align', 'center'))
+    # A handle dragged: the head 40 px to the right; the guide tilts and the centers follow it.
+    hd = js(c, """(() => { const h = document.querySelectorAll('.guide-svg .guide-handle.live')[1].getBoundingClientRect();
+      return [Math.round(h.left + h.width / 2), Math.round(h.top + h.height / 2)]; })()""")
+    _drag(c, hd, (hd[0] + 40, hd[1]))
+    c.settle(2)
+    on2 = js(c, _ON_GUIDE % (q, json.dumps(inner)))
+    moved_head = js(c, "window.sbfsem.renderer.screenOfVolume(window.sbfsem.moves._guide.guide.points[1], window.sbfsem.state.neurons.get(%s).source)" % q)
+    r.check('a real drag of the head\'s handle moves it and the centers follow onto the tilted arrow (within 1.5 px)',
+            abs(moved_head[0] - (hd[0] + 40)) < 2 and on2 and all(abs(v) < 1.5 for v in on2.values()), [moved_head, hd, on2])
+    # A curve: a real click on Curve starts drawing again; three clicks, then Enter.
+    _click(c, *_seg(c, 'mv-guide-kind', 'true'))
+    started = js(c, 'window.sbfsem.moves._guide.active && window.sbfsem.moves.guideCurved')
+    for p in (tail, (mx - 6, round((min(ys) + max(ys)) / 2)), head):
+        _click(c, *p)
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('Enter')
+    c.settle(2)
+    cg = js(c, '({ n: window.sbfsem.moves._guide?.guide?.points.length, curved: window.sbfsem.moves._guide?.guide?.curved })')
+    on3 = js(c, _ON_GUIDE % (q, json.dumps(inner)))
+    r.check('a real click on Curve, three clicks and Enter: a curved guide through them, the centers on it (within 1.5 px)',
+            started and cg == {'n': 3, 'curved': True} and on3 and all(abs(v) < 1.5 for v in on3.values()), [cg, on3])
+    # Esc puts it back and takes the guide off.
+    c.key('Escape')
+    c.settle(1)
+    gone = js(c, _MOVED % (q, tag))
+    r.check('Esc puts it back: no move, the guide off the view, move mode on',
+            gone == {} and not js(c, "!!document.querySelector('.guide-svg')") and js(c, 'window.sbfsem.moves.active'), gone)
+    print(f"     measured: c{plan['cell']} stretch {w[0]}..{w[-1]}: mean offset from the neighbors' line {before['off']:.3f} um; "
+          f"Smooth curve {curve['off']:.3f}, Straight line {line['off']:.3f}, on an arrow {guide['off']:.3f}")
+    # An arrow again, kept with Enter; Done builds it.
+    js(c, 'window.sbfsem.moves.setGuideCurved(false); true')
+    js(c, 'window.sbfsem.renderer.webgl.domElement.focus(); true')
+    c.key('g')
+    c.settle(1)
+    _click(c, *tail)
+    _click(c, *head)
+    c.settle(2)
+    n = len(js(c, _MOVED % (q, tag)))
+    c.key('Enter')
+    c.settle(1)
+    kept = js(c, _MOVED % (q, tag))
+    r.check('Enter keeps the arrow\'s moves and takes the guide off the view', len(kept) == n and n > 0
+            and not js(c, "!!document.querySelector('.guide-svg')") and js(c, 'window.sbfsem.moves._straight === null'), [n, len(kept)])
+    c.key('Enter', SHIFT)
+    done = c.wait_for("(window.sbfsem.state.neurons.get(%s).summary.copy_tag || '').startsWith(%s)"
+                      " && !window.sbfsem.moves.applying && window.sbfsem.renderer.meshes.has(%s)"
+                      % (q, json.dumps(plan['tag'] + '.m'), q), 240)
+    c.settle(3)
+    fin = js(c, """(() => { const rec = window.sbfsem.state.neurons.get(%s);
+      return { n: rec.summary.manual_moves?.n_moved ?? null, behind: window.sbfsem.moves.pendingOf(rec).length }; })()""" % q)
+    r.check('Done: re-render builds them: the moved copy holds every move, nothing behind', done and fin['n'] == n
+            and fin['behind'] == 0, fin)
+    js(c, """(async () => { await window.sbfsem.moves.reset(window.sbfsem.state.neurons.get(%s)); })()""" % q, wait=True)
+
+
 SECTIONS = {
     'panel': s_panel, 'help': s_help, 'arrows': s_arrows, 'slice': s_slice, 'legend': s_legend,
     'rc1': s_rc1, 'compare': s_compare, 'layout': s_layout, 'focus': s_focus, 'moves': s_moves,
     'slicecolors': s_slicecolors, 'moveset': s_moveset, 'movepick': s_movepick, 'moveplane': s_moveplane,
     'regswitch': s_regswitch, 'moveselect': s_moveselect, 'movedrag': s_movedrag, 'movekeep': s_movekeep,
-    'movestraighten': s_movestraighten,
+    'movestraighten': s_movestraighten, 'moveguide': s_moveguide,
 }
 
 

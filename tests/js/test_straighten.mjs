@@ -24,7 +24,16 @@ const xyzOf = (c) => new Map(Object.entries(c.xyz).map(([id, p]) => [Number(id),
 
 for (const c of CASES) {
   test(`the server's case "${c.name}": the same moves, runs and held`, () => {
-    const r = S.straighten(xyzOf(c), c.links, c.picked, c.strength);
+    let r;
+    if (c.kind === 'guide') {
+      const path = S.guidePath(c.points, c.curved);
+      assert.equal(path.length, c.path.length, 'the same guide path');
+      path.forEach((p, i) => p.forEach((v, k) => assert.ok(Math.abs(v - c.path[i][k]) < 1e-9, `path ${i}`)));
+      const radii = new Map(Object.entries(c.radii).map(([id, v]) => [Number(id), v]));
+      r = S.ontoGuide(xyzOf(c), radii, c.picked, path, c.right, c.up, c.align, c.intensity);
+    } else {
+      r = S.straighten(xyzOf(c), c.links, c.picked, c.intensity, { target: c.target });
+    }
     assert.deepEqual(Object.fromEntries([...r.held].sort((a, b) => a[0] - b[0]).map(([i, w]) => [String(i), w])), c.held);
     assert.deepEqual(r.runs, c.runs);
     assert.deepEqual([...r.moves.keys()].sort((a, b) => a - b).map(String), Object.keys(c.moves).sort((a, b) => a - b));
@@ -77,11 +86,26 @@ test('the words name how many moved, in how many runs, and what was held', () =>
   assert.match(none, /^Nothing to straighten \(held: 1 branch point\)/);
 });
 
-test('strength 0 moves nothing; anchors never appear among the moves', () => {
+test('intensity 0 moves nothing; anchors never appear among the moves', () => {
   const c = CASES.find((x) => x.name === 'zigzag');
   const r = S.straighten(xyzOf(c), c.links, c.picked, 0);
   for (const m of r.moves.values()) assert.deepEqual(m, [0, 0]);
   for (const id of [1, 2, 12, 13]) assert.equal(r.moves.has(id), false);
+});
+
+test('movedStore makes a guide\'s moves on top of the earlier ones; the words say "on the guide"', () => {
+  const c = CASES.find((x) => x.name === 'guide-center');
+  const tag = 'neighbor.1';
+  const base = M.setMoves({}, tag, [[5, { dx: 0.1, dy: 0, dz: 2 }]], 7);
+  const radii = new Map(Object.entries(c.radii).map(([id, v]) => [Number(id), v]));
+  const r = S.ontoGuide(xyzOf(c), radii, c.picked, S.guidePath(c.points, c.curved), c.right, c.up, 'center', 1);
+  const { store, over } = S.movedStore(base, tag, r, { setMoves: M.setMoves });
+  assert.deepEqual(over, []);
+  assert.equal(M.movesOf(store, tag)['5'].dz, 2);
+  assert.match(S.straightenWords(r, { guide: true }), /^Put 11 annotations on the guide: /);
+  const none = S.ontoGuide(xyzOf(c), radii, [999], S.guidePath(c.points, false), c.right, c.up);
+  assert.match(S.straightenWords(none, { guide: true }), /^Nothing to put on the guide \(held: 1 not in the cell\)/);
+  assert.throws(() => S.straighten(xyzOf(c), [], [3], 1, { target: 'spline' }), RangeError);
 });
 
 let failed = 0;

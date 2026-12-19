@@ -346,6 +346,32 @@ function zigSetup() {
 }
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
+/** A stand-in for guidedraw.js's GuideDraw: what a person would draw, without a page. */
+function fakeGuides(moves) {
+  const made = [];
+  moves.guideDrawFor = (handlers) => {
+    const g = {
+      ...handlers, drawing: null, guide: null, started: [],
+      get active() { return !!this.drawing; },
+      get shown() { return !!this.drawing || !!this.guide; },
+      start(opts) { this.guide = null; this.drawing = { ...opts, points: [] }; this.started.push(opts); },
+      finish() {
+        if (!this.drawing || this.drawing.points.length < 2) return false;
+        this.guide = { points: this.drawing.points, curved: this.drawing.curved, source: this.drawing.source,
+          right: [1, 0, 0], up: [0, 1, 0] };
+        this.drawing = null;
+        this.onDone(this.guide);
+        return true;
+      },
+      cancel({ quiet = false } = {}) { if (!this.drawing) return false; this.drawing = null; if (!quiet) this.onCancel(); return true; },
+      clear() { this.drawing = null; this.guide = null; },
+    };
+    made.push(g);
+    return g;
+  };
+  return made;
+}
+
 test('s straightens what a step moves: anchors stay, Z stays, the moves are ordinary moves', async () => {
   const { moves, choose, record, moved, said } = zigSetup();
   choose(6);
@@ -360,22 +386,22 @@ test('s straightens what a step moves: anchors stay, Z stays, the moves are ordi
     assert.ok(Math.hypot(m.dx, m.dy) < 0.36);
   }
   assert.ok(Object.values(set).some((m) => Math.hypot(m.dx, m.dy) > 0.2), 'the far side moves about the swing');
-  assert.match(said.at(-1), /^Straightened 7 annotations in 1 run: .* Strength 100 % · Enter keeps · Esc puts it back/);
+  assert.match(said.at(-1), /^Straightened 7 annotations in 1 run: .* Intensity 100 % · Enter keeps · Esc puts it back/);
   assert.equal(moves.pendingOf(record).length, 7, 'drawn ahead of the surface, not built');
 });
 
-test('Strength does it again from where it began; 0 % moves nothing', async () => {
+test('Intensity does it again from where it began; 0 % moves nothing', async () => {
   const { moves, choose, record } = zigSetup();
   choose(6);
   await moves.start();
   moves.setRange(202, 208);
   await moves.straighten();
   const full = M.movesOf(record.manualMoves, TAG)['5'].dx;
-  moves.setStrength(0.5);
+  moves.setIntensity(0.5);
   assert.ok(Math.abs(M.movesOf(record.manualMoves, TAG)['5'].dx - full / 2) < 2e-4, 'half, not half of the full');
-  moves.setStrength(0);
+  moves.setIntensity(0);
   assert.deepEqual(Object.keys(M.movesOf(record.manualMoves, TAG)), [], 'nothing moved');
-  moves.setStrength(1);
+  moves.setIntensity(1);
   assert.ok(Math.abs(M.movesOf(record.manualMoves, TAG)['5'].dx - full) < 2e-4);
   await moves.straighten();                     // again on the same set: the same, not twice
   assert.ok(Math.abs(M.movesOf(record.manualMoves, TAG)['5'].dx - full) < 2e-4);
@@ -448,6 +474,91 @@ test('one annotation at a tip, or nothing linked, straightens nothing and says w
   assert.deepEqual(moved(), []);
   assert.match(said.at(-1), /^Nothing to straighten \(held: 1 tip\)/);
   assert.equal(moves._straight, null);
+});
+
+test('Target Straight line: the run on the line through its anchors in X and Y; switching redoes it from the start', async () => {
+  const { moves, choose, record, moved } = zigSetup();
+  choose(6);
+  await moves.start();
+  moves.setRange(202, 208);                      // 3 to 9; anchors 2 and 10, both at x 1.15
+  moves.setGoal('line');
+  assert.equal(moves.goal, 'line');
+  await moves.straighten();
+  assert.deepEqual(moved(), [3, 5, 7, 9], 'those off the line; 4, 6 and 8 are on it already');
+  const nodes = new Map(moves.cachedNodes(record).map((n) => [n.id, n]));
+  for (const [id, m] of Object.entries(M.movesOf(record.manualMoves, TAG))) {
+    assert.ok(Math.abs(nodes.get(Number(id)).xyz_um[0] + m.dx - 1.15) < 2e-4, `${id} on the line`);
+    assert.ok(Math.abs(m.dy) < 2e-4);
+    assert.equal(m.dz, 0);
+  }
+  moves.setGoal('curve');                        // back to the curve: from where it began, not on top
+  const curve = M.movesOf(record.manualMoves, TAG);
+  assert.ok(Math.hypot(curve['3'].dx, curve['3'].dy) < 0.36);
+  assert.ok(Object.values(curve).some((m) => Math.abs(nodes.get(3).xyz_um[0] + m.dx - 1.15) > 1e-3)
+    || Math.abs(curve['3'].dx) !== Math.abs(1.15 - nodes.get(3).xyz_um[0]));
+});
+
+test('g draws a guide: Esc lets go of it, an arrow then puts the centers on it, Align and Intensity redo it', async () => {
+  const { moves, choose, record, moved, said } = zigSetup();
+  const made = fakeGuides(moves);
+  choose(6);
+  await moves.start();
+  moves.setRange(202, 208);
+  assert.equal(moves.onKey(key('g')), true);
+  await settle();
+  const g = made[0];
+  assert.equal(moves.goal, 'guide');
+  assert.ok(g.active && moved().length === 0, 'drawing, nothing moved yet');
+  assert.match(said.at(-1), /^Draw the arrow: click where it starts/);
+  const z = 205 * 0.09;
+  assert.ok(Math.abs(g.started[0].anchor[2] - z) < 1e-9, 'at the depth of the set (its center)');
+  moves.onKey(key('Enter'));                     // one point is not a guide
+  assert.match(said.at(-1), /two points/);
+  moves.onKey(key('Escape'));                    // lets go of the drawing, not of move mode
+  assert.equal(g.active, false);
+  assert.equal(moves.active, true);
+  moves.onKey(key('g'));
+  await settle();
+  g.drawing.points.push([1.0, 0, z], [1.0, 4, z]);
+  g.finish();                                    // an arrow along +Y at x 1
+  assert.deepEqual(moved(), [3, 4, 5, 6, 7, 8, 9]);
+  const nodes = new Map(moves.cachedNodes(record).map((n) => [n.id, n]));
+  const xs = () => Object.fromEntries(Object.entries(M.movesOf(record.manualMoves, TAG))
+    .map(([id, m]) => [id, nodes.get(Number(id)).xyz_um[0] + m.dx]));
+  for (const x of Object.values(xs())) assert.ok(Math.abs(x - 1.0) < 2e-4, 'centers on the guide');
+  assert.match(said.at(-1), /^Put 7 annotations on the guide: .* Intensity 100 % · drag a handle/);
+  moves.setAlign('left');                        // the left edge on it: each disc to its right
+  for (const x of Object.values(xs())) assert.ok(Math.abs(x - 1.3) < 2e-4, `left edge ${x}`);
+  moves.setIntensity(0.5);
+  const half = M.movesOf(record.manualMoves, TAG)['3'];
+  assert.ok(Math.abs(half.dx - (1.3 - nodes.get(3).xyz_um[0]) / 2) < 2e-4, 'half of the way, from the start');
+  moves.onKey(key('Escape'));                    // put back
+  assert.deepEqual(moved(), []);
+  assert.equal(g.shown, false, 'the guide goes with the straightening');
+});
+
+test('Enter keeps a guide\'s moves and takes the guide off; another target lets go of the guide', async () => {
+  const { moves, choose, record, moved } = zigSetup();
+  const made = fakeGuides(moves);
+  choose(6);
+  await moves.start();
+  moves.setRange(202, 208);
+  await moves.drawGuide();
+  const z = 205 * 0.09;
+  made[0].drawing.points.push([1.0, 0, z], [1.0, 4, z]);
+  made[0].finish();
+  assert.equal(moved().length, 7);
+  moves.setGoal('curve');                        // the guide goes; straightened toward the curve instead
+  assert.equal(made[0].shown, false);
+  assert.equal(moved().length, 7);
+  await moves.drawGuide();
+  made[0].drawing.points.push([1.0, 0, z], [1.0, 4, z]);
+  made[0].finish();
+  moves.onKey(key('Enter'));
+  assert.equal(moved().length, 7, 'kept');
+  assert.equal(made[0].shown, false, 'the guide taken off');
+  assert.equal(moves._straight, null);
+  assert.equal(record.manualMoves !== null, true);
 });
 
 let failed = 0;

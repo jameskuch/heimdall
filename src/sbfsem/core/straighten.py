@@ -39,8 +39,25 @@ The rule, for the picked annotations of one cell:
    curve left it (Tukey's biweight): a section misregistered by tens of microns is a sharp
    bend whose annotation moves back alone, its neighbors staying where they are; and an
    anchor on such a section is left out of the curve rather than followed.
-4. **Strength.** Each annotation moves ``strength`` of the way to the curve:
-   0 moves nothing, 1 all the way.
+4. **Intensity.** Each annotation moves ``intensity`` of the way to its target: 0 moves
+   nothing, 1 all the way.  The target is the curve (``target="curve"``, the default), or
+   (``target="line"``) the straight line through the run's two anchors, each annotation moved
+   in X and Y on its own section.  Where the run's sections climb (or fall) one way from anchor to
+   anchor, each goes to where the line crosses its section, so the run lies on the line exactly;
+   otherwise (a run that lies in a section, or turns back in Z) each goes to the nearest point of
+   the line seen from above.
+   (James, 2026-12-18: "intensity of straighten ... 0 ... no movement ... 1 ... a perfectly
+   straight line in that plane".  Seen from above alone was tried first: a process running in
+   Z has its anchors at one place in X and Y, and no line.)  A run with its two anchors at one
+   place has no line: it is held (``"no line"``).
+
+**Guides.** :func:`onto_guide` moves picked annotations onto a guide a person drew in the 3D
+view instead (James, 2026-12-18: "draw a vector arrow and a vector curve on which to straighten
+the centers (or outside edges) of the annotations"): an arrow (two points, the straight line
+through them) or a curve (a centripetal Catmull-Rom spline through the points clicked,
+:func:`guide_path`), drawn on the screen's plane.  The guide holds as it is seen from where it
+was drawn: each annotation moves in X and Y, at its own section, the least that puts its
+center (or the edge chosen) on the guide as seen along that view.  See :func:`onto_guide`.
 
 **Z never changes.**  An annotation is a disc (or an outline) in its section's plane
 (CLAUDE.md ground rule 2); a section number is where Viking put it, not a coordinate a
@@ -57,16 +74,27 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 __all__ = [
-    "ANCHOR_WEIGHT", "CONTEXT", "JUMP_LINKS", "PASSES", "REACH_LINKS", "STRENGTH_DEFAULT", "TUKEY", "MIN_LINK_UM", "Run", "Straightened",
-    "straighten", "jaggedness", "chain_length",
+    "ALIGNS", "ANCHOR_WEIGHT", "CONTEXT", "EDGE_ON", "GUIDE_SAMPLES", "INTENSITY_DEFAULT", "JUMP_LINKS", "PASSES",
+    "REACH_LINKS", "TARGETS", "TUKEY", "MIN_LINK_UM", "Run", "Straightened",
+    "straighten", "guide_path", "onto_guide", "jaggedness", "chain_length",
 ]
 
 #: The reach ``L`` in links of the chain (its median link): a bend over fewer goes, one
 #: over many more stays.  The c8 measurements in the module's tests and the move-straighten
 #: session's record chose it.
 REACH_LINKS = 2.0
-#: How far toward the curve by default: all the way.  The person asked for it.
-STRENGTH_DEFAULT = 1.0
+#: How far toward the target by default: all the way.  The person asked for it.
+INTENSITY_DEFAULT = 1.0
+#: What a run is straightened toward: the smooth curve, or the straight line through its anchors.
+TARGETS = ("curve", "line")
+#: What of an annotation a guide lines up: its center, the edge facing the guide, or the edge on
+#: the guide's left or right as it was drawn (from its first point to its last).
+ALIGNS = ("center", "facing", "left", "right")
+#: Points per span of a curved guide's spline.
+GUIDE_SAMPLES = 16
+#: A guide that crosses an annotation's section this nearly edge-on (|the guide's normal in
+#: X and Y| under this, of 1) cannot be reached by a move in X and Y: the annotation is held.
+EDGE_ON = 0.2
 #: A link longer than this many times the chain's median link counts as that long in the
 #: distance along the chain: a misregistered section's jump is a sharp bend to take out, not a
 #: long stretch the curve may wander over.
@@ -230,8 +258,9 @@ def straighten(
     xyz: Mapping[int, Xyz],
     links: Iterable[tuple[int, int]],
     picked: Iterable[int],
-    strength: float = STRENGTH_DEFAULT,
+    intensity: float = INTENSITY_DEFAULT,
     *,
+    target: str = "curve",
     reach_links: float = REACH_LINKS,
 ) -> Straightened:
     """Moves that take the picked annotations toward a smooth curve (the module's rule).
@@ -239,11 +268,14 @@ def straighten(
     ``xyz`` maps every annotation of the cell (Location ID) to where it is drawn now, um
     (its earlier manual moves included); ``links`` are the cell's links (Viking's
     ``LocationLinks``), each pair once or both ways; ``picked`` the IDs to straighten;
-    ``strength`` 0 to 1; ``reach_links`` the reach (:data:`REACH_LINKS`), more than 0.
+    ``intensity`` 0 to 1; ``target`` one of :data:`TARGETS`; ``reach_links`` the reach
+    (:data:`REACH_LINKS`), more than 0.
     """
     if not reach_links > 0:
         raise ValueError(f"reach_links must be more than 0, not {reach_links}")
-    strength = min(1.0, max(0.0, float(strength))) if math.isfinite(strength) else 0.0
+    if target not in TARGETS:
+        raise ValueError(f"target must be one of {TARGETS}, not {target!r}")
+    intensity = _unit(intensity)
     adj: dict[int, set[int]] = {i: set() for i in xyz}
     for a, b in links:
         if a != b and a in adj and b in adj:
@@ -326,14 +358,175 @@ def straighten(
         if free_hi <= free_lo:
             continue
         points = [[float(xyz[i][0]), float(xyz[i][1]), float(xyz[i][2])] for i in chain]
-        target = _smooth_chain(points, weight, reach_links)
+        if target == "line":
+            # The straight line through the run's two ends beyond it: the anchors, or a held tip.
+            pa = xyz[left if left is not None else first]
+            pb = xyz[right if right is not None else last]
+            line = [pb[k] - pa[k] for k in range(3)]
+            # The run's sections, anchor to anchor: climbing one way, each annotation goes where the
+            # line crosses its section; else onto the line seen from above.
+            zs = [pa[2], *(points[j][2] for j in range(free_lo, free_hi)), pb[2]]
+            steps = [z1 - z0 for z0, z1 in zip(zs, zs[1:], strict=False)]
+            crossing = all(d > 0 for d in steps) or all(d < 0 for d in steps)
+            flat = line[0] * line[0] + line[1] * line[1]
+            if not crossing and flat < MIN_LINK_UM * MIN_LINK_UM:
+                for j in range(free_lo, free_hi):
+                    out.held[chain[j]] = "no line"
+                continue
+            goal = []
+            for p in points:
+                if crossing:
+                    t = (p[2] - pa[2]) / line[2]
+                else:
+                    t = ((p[0] - pa[0]) * line[0] + (p[1] - pa[1]) * line[1]) / flat
+                goal.append([pa[0] + t * line[0], pa[1] + t * line[1]])
+        else:
+            goal = _smooth_chain(points, weight, reach_links)
         for j in range(free_lo, free_hi):
             i = chain[j]
             run.free.append(i)
-            dx = strength * (target[j][0] - points[j][0])
-            dy = strength * (target[j][1] - points[j][1])
-            out.moves[i] = (dx, dy)
+            dx = intensity * (goal[j][0] - points[j][0])
+            dy = intensity * (goal[j][1] - points[j][1])
+            out.moves[i] = (dx + 0.0, dy + 0.0)
     return out
+
+
+def _unit(value: float) -> float:
+    """A fraction from 0 to 1; NaN is 0."""
+    value = float(value)
+    return min(1.0, max(0.0, value)) if math.isfinite(value) else 0.0
+
+
+def guide_path(points: Sequence[Xyz], curved: bool, per_span: int = GUIDE_SAMPLES) -> list[list[float]]:
+    """The guide's line through the points a person clicked, um.
+
+    An arrow (``curved`` false) is its two ends.  A curve is a centripetal Catmull-Rom spline
+    (alpha 0.5, which never loops or cusps between close points) through every point,
+    ``per_span`` points to a span, the ends' phantom points mirrored.  Points closer than
+    :data:`MIN_LINK_UM` to the one before are dropped.
+    """
+    pts: list[list[float]] = []
+    for p in points:
+        q = [float(p[0]), float(p[1]), float(p[2])]
+        if not pts or _dist(pts[-1], q) >= MIN_LINK_UM:
+            pts.append(q)
+    if not curved or len(pts) < 3:
+        return [pts[0], pts[-1]] if len(pts) >= 2 else pts
+    ext = [[2 * pts[0][k] - pts[1][k] for k in range(3)], *pts,
+           [2 * pts[-1][k] - pts[-2][k] for k in range(3)]]
+    out = [pts[0]]
+    for i in range(1, len(ext) - 2):
+        p0, p1, p2, p3 = ext[i - 1], ext[i], ext[i + 1], ext[i + 2]
+        t0 = 0.0
+        t1 = t0 + max(_dist(p0, p1), MIN_LINK_UM) ** 0.5
+        t2 = t1 + max(_dist(p1, p2), MIN_LINK_UM) ** 0.5
+        t3 = t2 + max(_dist(p2, p3), MIN_LINK_UM) ** 0.5
+        for k in range(1, per_span + 1):
+            t = t1 + (t2 - t1) * k / per_span
+
+            def lerp(a: Sequence[float], b: Sequence[float], ta: float, tb: float, tt: float = t) -> list[float]:
+                return [((tb - tt) * a[m] + (tt - ta) * b[m]) / (tb - ta) for m in range(3)]
+
+            a1 = lerp(p0, p1, t0, t1)
+            a2 = lerp(p1, p2, t1, t2)
+            a3 = lerp(p2, p3, t2, t3)
+            b1 = lerp(a1, a2, t0, t2)
+            b2 = lerp(a2, a3, t1, t3)
+            out.append(lerp(b1, b2, t1, t2))
+    out[-1] = pts[-1]
+    return out
+
+
+def _nearest_on(path2: list[tuple[float, float]], x: float, y: float) -> tuple[float, float, float, float]:
+    """The nearest point of a polyline (its two end spans going on without end) to (x, y),
+    and the polyline's unit direction there: ``(qx, qy, tx, ty)``."""
+    best = None
+    n = len(path2)
+    for i in range(n - 1):
+        ax, ay = path2[i]
+        bx, by = path2[i + 1]
+        dx, dy = bx - ax, by - ay
+        ll = dx * dx + dy * dy
+        if ll <= 0:
+            continue
+        t = ((x - ax) * dx + (y - ay) * dy) / ll
+        if i > 0:
+            t = max(t, 0.0)
+        if i < n - 2:
+            t = min(t, 1.0)
+        qx, qy = ax + t * dx, ay + t * dy
+        d2 = (x - qx) ** 2 + (y - qy) ** 2
+        if best is None or d2 < best[0]:
+            ln = math.sqrt(ll)
+            best = (d2, qx, qy, dx / ln, dy / ln)
+    if best is None:
+        raise ValueError("a guide needs two points apart")
+    return best[1], best[2], best[3], best[4]
+
+
+def onto_guide(
+    xyz: Mapping[int, Xyz],
+    radii: Mapping[int, float],
+    picked: Iterable[int],
+    path: Sequence[Xyz],
+    right: Xyz,
+    up: Xyz,
+    align: str = "center",
+    intensity: float = INTENSITY_DEFAULT,
+) -> Straightened:
+    """Moves that put the picked annotations on a drawn guide, as seen along the view it was drawn in.
+
+    ``path`` is the guide (:func:`guide_path`), um in the volume's frame; ``right`` and ``up``
+    the screen's directions when it was drawn, in the same frame (unit, at right angles): the
+    guide is the line on that screen, seen along ``right x up``.  Seen so, an annotation's
+    center at signed distance ``s`` from the guide (positive on the guide's left, from its first
+    point to its last) must come to ``0`` (``align="center"``), ``-e`` (``"left"``: its left
+    edge on the guide), ``+e`` (``"right"``) or ``sign(s) e`` (``"facing"``: the edge facing
+    the guide on it, the annotation staying on its side), where ``e = r |n_xy|`` is how far its
+    disc of radius ``r`` (``radii``, um) reaches across the guide and ``n_xy`` the X and Y of
+    the guide's normal on the screen.  The least move in X and Y that does so is
+    ``(goal - s) n_xy / |n_xy|^2``; it is found three times, the guide's nearest point
+    measured again each time, and ``intensity`` of it is made.  An annotation the guide
+    crosses nearly edge-on (``|n_xy| <`` :data:`EDGE_ON`) cannot be reached in X and Y and is
+    held (``"edge-on"``); one not in ``xyz`` is ``"unknown"``.  Z never changes.
+    """
+    if align not in ALIGNS:
+        raise ValueError(f"align must be one of {ALIGNS}, not {align!r}")
+    intensity = _unit(intensity)
+    path2 = [(_dot(p, right), _dot(p, up)) for p in path]
+    out = Straightened()
+    for i in sorted({int(v) for v in picked}):
+        if i not in xyz:
+            out.held[i] = "unknown"
+            continue
+        p0 = [float(xyz[i][0]), float(xyz[i][1]), float(xyz[i][2])]
+        r = max(float(radii.get(i, 0.0) or 0.0), 0.0)
+        p = list(p0)
+        held = False
+        for _ in range(3):
+            x, y = _dot(p, right), _dot(p, up)
+            qx, qy, tx, ty = _nearest_on(path2, x, y)
+            nx2, ny2 = -ty, tx                       # the guide's left on the screen
+            n = [nx2 * right[k] + ny2 * up[k] for k in range(3)]
+            g2 = n[0] * n[0] + n[1] * n[1]
+            if g2 < EDGE_ON * EDGE_ON:
+                held = True
+                break
+            s = (x - qx) * nx2 + (y - qy) * ny2
+            e = r * math.sqrt(g2)
+            goal = {"center": 0.0, "left": -e, "right": e, "facing": math.copysign(e, s) if s else 0.0}[align]
+            step = (goal - s) / g2
+            p[0] += step * n[0]
+            p[1] += step * n[1]
+        if held:
+            out.held[i] = "edge-on"
+            continue
+        out.moves[i] = (intensity * (p[0] - p0[0]) + 0.0, intensity * (p[1] - p0[1]) + 0.0)
+    return out
+
+
+def _dot(a: Xyz, b: Xyz) -> float:
+    return float(a[0]) * float(b[0]) + float(a[1]) * float(b[1]) + float(a[2]) * float(b[2])
 
 
 def jaggedness(xyz: Mapping[int, Xyz], chain: Sequence[int]) -> list[float]:

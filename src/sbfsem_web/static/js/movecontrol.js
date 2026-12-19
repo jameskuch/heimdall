@@ -7,8 +7,10 @@
 //
 // Straighten (2.204.0, James, 2026-12-18: "Build Straighten"): s, or the panel's 〰 Straighten,
 // moves what a step moves toward a smooth curve through its neighbors along the skeleton
-// (straighten.js), as ordinary moves drawn ahead of the surface; the panel's Strength redoes it
-// from where it began, Esc puts it back, Enter keeps it.
+// (straighten.js), as ordinary moves drawn ahead of the surface; the panel's Intensity redoes it
+// from where it began, Esc puts it back, Enter keeps it.  Round 2 (James, 2026-12-18): a Target,
+// the smooth curve, the straight line through the stretch's anchors, or a guide drawn over the
+// view (g: an arrow or a curve, guidedraw.js), its centers or an edge put on it.
 //
 // Keep and Done (2.180.0, James: "'accept move' is different from 'exit manual move and
 // re-render'"): Enter keeps the set's moves and starts a fresh set, with no build; the
@@ -29,7 +31,29 @@ import {
   setMoves, signedMove, stepSet, tagWords, tiltFromSections,
 } from './manualmoves.js';
 import { correctedXyz, pairEnds } from './shifts.js';
-import { STRENGTH_DEFAULT, straightenSet, straightenWords } from './straighten.js';
+import { GuideDraw } from './guidedraw.js';
+import {
+  INTENSITY_DEFAULT, guidePath, movedStore, ontoGuide, straightenSet, straightenWords,
+} from './straighten.js';
+
+/** Straighten's targets, in the panel's order, with their words. */
+export const GOALS = Object.freeze([
+  ['curve', 'Smooth curve', 'Toward a smooth curve through the neighbors along the skeleton: a zigzag goes, '
+    + 'the process\'s own curve stays'],
+  ['line', 'Straight line', 'Toward the straight line through the stretch\'s two neighbors beyond it: each annotation '
+    + 'moves in X and Y, on its own section, to that line; at 100 % the stretch lies on it exactly (Z never changes)'],
+  ['guide', 'Guide', 'Onto a guide you draw over the view (g): an arrow or a curve, the annotations\' centers '
+    + 'or an edge put on it as you see it'],
+]);
+/** What of each annotation a guide lines up, with its words. */
+export const ALIGN_WORDS = Object.freeze([
+  ['center', 'Centers', 'Each annotation\'s center on the guide'],
+  ['facing', 'Facing edge', 'The edge of each annotation that faces the guide on it: each stays on its own side'],
+  ['left', 'Left edge', 'Each annotation\'s left edge on the guide, left as the guide runs from its first point '
+    + 'to its arrowhead: the annotations sit to its right'],
+  ['right', 'Right edge', 'Each annotation\'s right edge on the guide (as the guide runs to its arrowhead): '
+    + 'the annotations sit to its left'],
+]);
 
 const SLOTS = ['primary', 'above', 'below'];
 const SLOT_WORDS = { primary: 'yellow', above: 'red', below: 'blue' };
@@ -120,9 +144,10 @@ export class MoveController {
   constructor({
     renderer, state, nodesFor, cachedNodes, shiftPair = () => null, activeSlot, hooks, dom,
     adjacencyFor = async () => new Map(),
+    guideDrawFor = (handlers) => new GuideDraw({ renderer, ...handlers }),
   }) {
     Object.assign(this, {
-      renderer, state, nodesFor, cachedNodes, shiftPair, activeSlot, hooks, dom, adjacencyFor,
+      renderer, state, nodesFor, cachedNodes, shiftPair, activeSlot, hooks, dom, adjacencyFor, guideDrawFor,
     });
     this.active = false;
     this.axis = 'x';
@@ -141,10 +166,15 @@ export class MoveController {
     this.dragOn = false;
     this._drag = null;          // a drag under way: { t, tag, ids, base, had, moved, held }
     this._redrawing = 0;        // Applies under way (apply)
-    // Straighten: how far toward the curve (0 to 1), and a straightening the Strength can still
-    // redo or Esc put back: { t, tag, ids, base, had, result } (from `straighten`), or null.
-    this.strength = STRENGTH_DEFAULT;
+    // Straighten: how far toward its target (0 to 1), the target ('curve', 'line', 'guide'), a
+    // guide's kind and what it lines up, and a straightening the Intensity can still redo or Esc
+    // put back: { t, tag, ids, base, had, result } (from `straighten` or `ontoGuide`), or null.
+    this.intensity = INTENSITY_DEFAULT;
+    this.goal = 'curve';
+    this.guideCurved = false;
+    this.align = 'center';
     this._straight = null;
+    this._guide = null;         // the GuideDraw, made at the first guide
     this._links = new Map();    // cell key -> [[a, b]]: its links, once fetched
     this._build();
     // The panel's gizmo follows the camera while move mode is on.
@@ -222,7 +252,7 @@ export class MoveController {
   async stop({ apply = true } = {}) {
     if (!this.active) return;
     this.renderer.cancelDrag?.();
-    this._straight = null;
+    this._closeStraighten();
     this.active = false;
     this.renderer.disarmBox?.();
     this.dragOn = false;
@@ -274,6 +304,15 @@ export class MoveController {
       if (!event.repeat) this.straighten();
       return true;
     }
+    if ((event.key === 'g' || event.key === 'G') && !event.altKey) {
+      if (!event.repeat) this.drawGuide();
+      return true;
+    }
+    // A curve being drawn ends with Enter.
+    if (event.key === 'Enter' && this._guide?.active) {
+      if (!event.repeat && !this._guide.finish()) this.hooks.flare('A guide needs two points: click another');
+      return true;
+    }
     if (event.key === 'Enter') {
       if (!event.repeat) {
         if (event.shiftKey) this.stop();
@@ -283,6 +322,7 @@ export class MoveController {
     }
     if (event.key === 'Escape') {
       if (this.renderer.boxArmed) this.renderer.disarmBox();
+      else if (this._guide?.active) this._guide.cancel();
       else if (this._drag) this.renderer.cancelDrag?.();
       else if (this._straight) this.putBackStraighten();
       else if (this.hasSet()) {
@@ -396,7 +436,7 @@ export class MoveController {
    * hand goes, and the scope is This one again.
    */
   clearPicks() {
-    this._straight = null;
+    this._closeStraighten();
     this.picks = new Map();
     this.scope = 'one';
     this.range = null;
@@ -415,7 +455,7 @@ export class MoveController {
     if (owner === this._owner) return;
     this._owner = owner;
     this.renderer.cancelDrag?.();
-    this._straight = null;
+    this._closeStraighten();
     this.picks = new Map();
     this.scope = 'one';
     this.range = null;
@@ -483,7 +523,7 @@ export class MoveController {
     if (!t || !nodes || !tag) return null;
     const anchor = this._positions(t.record, nodes).find((p) => p.id === t.item.locationId)?.xyz;
     if (!anchor) return null;
-    this._straight = null;
+    this._closeStraighten();
     this._drag = {
       t, tag, ids: this.members(t), base: this.storeOf(t.record), had: t.record.manualMoves, moved: [0, 0, 0], held: false,
     };
@@ -544,7 +584,7 @@ export class MoveController {
       this.update();
       return;
     }
-    this._straight = null;
+    this._closeStraighten();
     const { added, removed } = this._edit(t, ids, remove ? 'remove' : 'add');
     const n = this.members(t).length;
     const changed = remove ? `${removed} taken out` : `${added} added`;
@@ -583,8 +623,9 @@ export class MoveController {
   /**
    * Straighten (s, 〰 Straighten): what a step moves, taken toward a smooth curve through its
    * neighbors along the skeleton (straighten.js), each in X and Y on its own section, by
-   * `strength`.  The moves are ordinary moves, drawn ahead of the surface as any is; until
-   * something else is done, the Strength redoes it from where it began and Esc puts it back.
+   * `intensity`, toward the Target (`goal`: the curve, the straight line, a drawn guide).  The
+   * moves are ordinary moves, drawn ahead of the surface as any is; until something else is done,
+   * the Intensity and Target redo it from where it began and Esc puts it back.
    * Pressed again on the same set, it straightens from where the set began.
    */
   async straighten() {
@@ -602,21 +643,95 @@ export class MoveController {
       && this._straight.ids.length === ids.length && this._straight.ids.every((id, i) => id === ids[i]);
     if (!same) {
       this.renderer.cancelDrag?.();
+      const guide = this._guide?.guide ?? null;
+      this._closeStraighten({ keepGuide: true });
       this._straight = { t, tag, ids, base: this.storeOf(t.record), had: t.record.manualMoves, result: null };
+      if (guide && this._guide) this._guide.guide = guide;
+    }
+    // A guide not drawn yet: draw it first; it straightens when done.
+    if (this.goal === 'guide' && !this._guide?.guide) {
+      if (!this._guide?.active) this._startGuide(t);
+      return;
     }
     this._redoStraighten();
   }
 
-  /** The straightening done again from where it began, at the Strength now. */
+  /**
+   * Draw a guide (g): an arrow, two clicks, or a curve, clicks until Enter or a double click,
+   * on the view at the chosen annotation's depth; then what a step moves is put on it (the
+   * Target becomes Guide).  Pressed while one is shown, it is drawn again.
+   */
+  async drawGuide() {
+    if (!this.active) return;
+    const t = this.target();
+    if (!t) {
+      this.hooks.flare('Select an annotation first (triple click a ring), then g draws a guide for it');
+      return;
+    }
+    this.goal = 'guide';
+    if (this._straight) {
+      // Drawn again: the annotations back where the straightening began until the new guide is done.
+      this._straight.t.record.manualMoves = this._straight.had;
+      this._straight.result = null;
+      this.hooks.persist();
+    }
+    this._guide?.clear();
+    await this.straighten();
+    this.update();
+  }
+
+  _startGuide(t) {
+    const nodes = this.cachedNodes(t.record);
+    const ids = new Set(this.members(t));
+    const at = this._positions(t.record, nodes).filter((p) => ids.has(p.id)).map((p) => p.xyz);
+    if (!at.length) return;
+    const anchor = [0, 1, 2].map((k) => at.reduce((sum, p) => sum + p[k], 0) / at.length);
+    if (!this._guide) {
+      this._guide = this.guideDrawFor({
+        onDone: () => { this._redoStraighten(); this._renderPanel(); },
+        onEdit: () => this._redoStraighten(),
+        onCancel: () => {
+          this.hooks.status('Guide let go of');
+          if (this._straight && !this._straight.result) this._closeStraighten();
+          this.update();
+        },
+      });
+    }
+    this._guide.start({ curved: this.guideCurved, anchor, source: t.record.source });
+    this.hooks.status(this.guideCurved
+      ? 'Draw the curve: click its points along the stretch, Enter (or a double click) ends it · a drag turns the view · Esc lets go'
+      : 'Draw the arrow: click where it starts, then where it ends · a drag turns the view · Esc lets go');
+    this._renderPanel();
+  }
+
+  /** The straightening let go of (kept as it is) and any guide taken off the view. */
+  _closeStraighten({ keepGuide = false } = {}) {
+    this._straight = null;
+    if (!keepGuide) this._guide?.clear();
+  }
+
+  /** The straightening done again from where it began, at the Intensity and Target now. */
   _redoStraighten() {
     const s = this._straight;
     if (!s) return;
     const nodes = this.cachedNodes(s.t.record);
     const links = this._links.get(s.t.record.key) ?? [];
     const positions = new Map(this._positions(s.t.record, nodes, s.base).map((p) => [p.id, p.xyz]));
-    const { store, result, over } = straightenSet(s.base, s.tag, positions, links, s.ids, this.strength, {
-      setMoves, maxUm: MAX_MOVE_UM,
-    });
+    const guide = this.goal === 'guide' ? this._guide?.guide : null;
+    if (this.goal === 'guide' && !guide) return;
+    let store;
+    let result;
+    let over;
+    if (guide) {
+      const radii = new Map(nodes.map((n) => [n.id, n.radius_um]));
+      result = ontoGuide(positions, radii, s.ids, guidePath(guide.points, guide.curved), guide.right, guide.up,
+        this.align, this.intensity);
+      ({ store, over } = movedStore(s.base, s.tag, result, { setMoves, maxUm: MAX_MOVE_UM }));
+    } else {
+      ({ store, result, over } = straightenSet(s.base, s.tag, positions, links, s.ids, this.intensity, {
+        setMoves, maxUm: MAX_MOVE_UM, target: this.goal,
+      }));
+    }
     s.result = result;
     if (over.length) {
       this.hooks.flare(`A manual move is at most ${MAX_MOVE_UM} µm in X and Y: straightening would take `
@@ -624,7 +739,14 @@ export class MoveController {
       return;
     }
     if (!result.moves.size) {
-      this._straight = null;
+      if (guide) {
+        // The guide stays to be drawn again or moved; nothing moved.
+        s.t.record.manualMoves = s.had;
+        this.update();
+        this.hooks.flare(straightenWords(result, { guide: true }));
+        return;
+      }
+      this._closeStraighten();
       this.hooks.flare(straightenWords(result));
       this.update();
       return;
@@ -632,23 +754,50 @@ export class MoveController {
     s.t.record.manualMoves = store;
     this.hooks.persist();
     this.update();
-    this.hooks.status(`${straightenWords(result)} · Strength ${Math.round(this.strength * 100)} % · `
-      + 'Enter keeps · Esc puts it back · ⇧Enter: done, re-render');
+    this.hooks.status(`${straightenWords(result, { guide: !!guide })} · Intensity ${Math.round(this.intensity * 100)} % · `
+      + `${guide ? 'drag a handle to move the guide · ' : ''}Enter keeps · Esc puts it back · ⇧Enter: done, re-render`);
   }
 
-  /** How far toward the curve, 0 to 1: the straightening still open is done again. */
-  setStrength(value) {
+  /** How far toward the target, 0 to 1: the straightening still open is done again. */
+  setIntensity(value) {
     if (!Number.isFinite(value)) return;
-    this.strength = Math.min(1, Math.max(0, value));
+    this.intensity = Math.min(1, Math.max(0, value));
     if (this._straight) this._redoStraighten();
     else this.update();
+  }
+
+  /** What Straighten moves toward (GOALS): the straightening still open is done again toward it. */
+  setGoal(goal) {
+    if (!GOALS.some(([g]) => g === goal)) return;
+    this.goal = goal;
+    if (goal !== 'guide') {
+      this._guide?.cancel({ quiet: true });
+      this._guide?.clear();
+    }
+    if (this._straight) this.straighten();
+    else this.update();
+  }
+
+  /** A guide's kind: a curve (true) or an arrow; with a guide shown or being drawn, one of it is drawn now. */
+  setGuideCurved(curved) {
+    this.guideCurved = !!curved;
+    if (this._guide?.shown) this.drawGuide();
+    else this._renderPanel();
+  }
+
+  /** What a guide lines up (ALIGN_WORDS): the straightening still open is done again. */
+  setAlign(align) {
+    if (!ALIGN_WORDS.some(([a]) => a === align)) return;
+    this.align = align;
+    if (this._straight) this._redoStraighten();
+    else this._renderPanel();
   }
 
   /** The straightening put back (Esc): the moves as they were before it. */
   putBackStraighten() {
     const s = this._straight;
     if (!s) return;
-    this._straight = null;
+    this._closeStraighten();
     s.t.record.manualMoves = s.had;
     this.hooks.persist();
     this.update();
@@ -706,7 +855,7 @@ export class MoveController {
         + (ids.length > 1 ? ` (${over.length} of the ${ids.length} would go past it)` : ''));
       return;
     }
-    this._straight = null;
+    this._closeStraighten();
     t.record.manualMoves = store;
     this.hooks.persist();
     this.update();
@@ -723,7 +872,7 @@ export class MoveController {
     if (!this.active || !t) return;
     this.renderer.cancelDrag?.();
     if (this.renderer.boxArmed) this.renderer.disarmBox?.();
-    this._straight = null;
+    this._closeStraighten();
     const members = this.members(t).length;
     this.picks = new Map();
     this.scope = 'one';
@@ -789,7 +938,7 @@ export class MoveController {
   async remove(record, ids, { apply = !this.active } = {}) {
     const tag = this.tagOf(record);
     if (!tag || !ids.length) return;
-    this._straight = null;
+    this._closeStraighten();
     record.manualMoves = deleteMoves(this.storeOf(record), tag, ids);
     this.hooks.persist();
     this.update();
@@ -800,7 +949,7 @@ export class MoveController {
   async reset(record, { apply = !this.active } = {}) {
     const tag = this.tagOf(record);
     if (!tag) return;
-    this._straight = null;
+    this._closeStraighten();
     record.manualMoves = resetMoves(this.storeOf(record), tag);
     this.hooks.persist();
     this.update();
@@ -888,6 +1037,9 @@ export class MoveController {
     // Not while the cell's annotations are fetched again (Done's build): the rings stay where
     // they are drawn until the moved copy's own replace them.
     if (nodes) this.renderer.nudgeDiscs?.(record.key, deltas, sectionUm(record));
+    // The annotation wireframe too: it was left where the annotations were until Done or a
+    // reload (James, 2026-12-18).
+    if (nodes) this.renderer.nudgeAnnoWire?.(record.key, deltas, nodes, sectionUm(record));
     const show = record.display?.showMoves !== false || this.active;
     if (!nodes || !tag || !show || !Object.keys(movesOf(store, tag)).length) {
       this.renderer.removeMoveArrows?.(record.key);
@@ -1023,33 +1175,65 @@ export class MoveController {
     this._dragButton.addEventListener('click', () => { this.toggleDrag(); this._refocus(); });
     this._straightButton = el('button', 'mv-scope-btn mv-straighten-btn', '〰 Straighten');
     this._straightButton.type = 'button';
-    this._straightButton.title = 'Move what the arrows move toward a smooth curve through its neighbors along the '
-      + 'skeleton: a zigzag between neighboring annotations goes, the process\'s own curve stays. Each moves in X '
-      + 'and Y on its own section; branch points and the ends at a tip stay put, as do the annotations around the '
-      + 'stretch. Pick the stretch first (a box, ⌘-click, Its section, Sections). Then Strength sets how far, '
-      + 'Enter keeps, Esc puts it back (s)';
+    this._straightButton.title = 'Move what the arrows move toward the Target: a smooth curve through its neighbors '
+      + 'along the skeleton (a zigzag goes, the process\'s own curve stays), the straight line through the stretch\'s '
+      + 'neighbors, or a guide you draw (g). Each moves in X and Y on its own section; branch points and the ends at a '
+      + 'tip stay put, as do the annotations around the stretch. Pick the stretch first (a box, ⌘-click, Its section, '
+      + 'Sections). Then Intensity sets how far, Enter keeps, Esc puts it back (s)';
     this._straightButton.addEventListener('click', () => { this.straighten(); this._refocus(); });
-    picks.append(this._boxButton, this._dragButton, this._straightButton, this._clear);
-    // The Strength of a straightening, shown while it can still be done again.
+    this._guideButton = el('button', 'mv-scope-btn mv-guide-btn', '↗ Guide');
+    this._guideButton.type = 'button';
+    this._guideButton.title = 'Draw a guide over the view and put what the arrows move on it: an arrow (two clicks) or '
+      + 'a curve (clicks, then Enter or a double click), at the chosen annotation\'s depth; a drag still turns the view. '
+      + 'Then drag its handles to move it, and choose Centers or an edge. Esc lets go of a drawing (g)';
+    this._guideButton.addEventListener('click', () => { this.drawGuide(); this._refocus(); });
+    picks.append(this._boxButton, this._dragButton, this._straightButton, this._guideButton, this._clear);
+    // The Target, Intensity and a guide's choices, shown while a straightening is open.
     this._straightRow = el('div', 'mv-straighten');
-    const strengthLabel = el('label', 'mv-strength-label', 'Strength');
+    const seg = (cls, items, pick) => {
+      const box = el('div', `mv-seg ${cls}`);
+      box.setAttribute('role', 'group');
+      const buttons = items.map(([value, label, help]) => {
+        const b = el('button', 'mv-seg-btn', label);
+        b.type = 'button';
+        b.title = help;
+        b.dataset.value = String(value);
+        b.addEventListener('click', () => { pick(value); this._refocus(); });
+        box.append(b);
+        return b;
+      });
+      return { box, buttons };
+    };
+    this._goalSeg = seg('mv-goal', GOALS, (g) => this.setGoal(g));
+    const intensityLabel = el('label', 'mv-strength-label', 'Intensity');
     this._strength = el('input', 'mv-strength');
     this._strength.type = 'range';
     this._strength.min = '0';
     this._strength.max = '100';
     this._strength.step = '5';
-    this._strength.setAttribute('aria-label', 'Straighten strength, percent');
-    this._strength.title = 'How far toward the smooth curve: 0 % moves nothing, 100 % all the way. The straightening '
-      + 'is done again from where it began';
+    this._strength.setAttribute('aria-label', 'Straighten intensity, percent');
+    this._strength.title = 'How far toward the Target: 0 % moves nothing, 100 % all the way (with Straight line, '
+      + 'exactly on it). Done again from where the straightening began';
     this._strengthOut = el('span', 'mv-strength-out');
-    this._strength.addEventListener('input', () => this.setStrength(Number(this._strength.value) / 100));
+    this._strength.addEventListener('input', () => this.setIntensity(Number(this._strength.value) / 100));
     this._strength.addEventListener('change', () => this._refocus());
-    strengthLabel.append(this._strength);
+    intensityLabel.append(this._strength);
     this._putBack = el('button', 'mv-scope-btn', 'Put back (Esc)');
     this._putBack.type = 'button';
     this._putBack.title = 'Undo the straightening: the annotations go back where they were before it';
     this._putBack.addEventListener('click', () => { this.putBackStraighten(); this._refocus(); });
-    this._straightRow.append(strengthLabel, this._strengthOut, this._putBack);
+    this._guideRow = el('div', 'mv-guide-row');
+    this._kindSeg = seg('mv-guide-kind', [
+      [false, 'Arrow', 'A straight guide: click its tail, then its head'],
+      [true, 'Curve', 'A curved guide: click its points along the stretch, then Enter or a double click'],
+    ], (curved) => this.setGuideCurved(curved));
+    this._alignSeg = seg('mv-align', ALIGN_WORDS, (a) => this.setAlign(a));
+    this._redraw = el('button', 'mv-scope-btn', 'Draw again (g)');
+    this._redraw.type = 'button';
+    this._redraw.title = 'Draw the guide again: the annotations go back to where the straightening began until it is done';
+    this._redraw.addEventListener('click', () => { this.drawGuide(); this._refocus(); });
+    this._guideRow.append(this._kindSeg.box, this._alignSeg.box, this._redraw);
+    this._straightRow.append(this._goalSeg.box, intensityLabel, this._strengthOut, this._putBack, this._guideRow);
     this._count = el('div', 'mv-count');
 
     const foot = el('div', 'mv-foot');
@@ -1137,9 +1321,15 @@ export class MoveController {
     this._boxButton.classList.toggle('on', !!this.renderer.boxArmed);
     this._dragButton.classList.toggle('on', this.dragOn);
     this._straightButton.classList.toggle('on', !!this._straight);
-    this._straightRow.hidden = !this._straight;
-    if (document.activeElement !== this._strength) this._strength.value = String(Math.round(this.strength * 100));
-    this._strengthOut.textContent = `${Math.round(this.strength * 100)} %${this._straight?.result
+    const open = !!this._straight || !!this._guide?.shown;
+    this._straightRow.hidden = !open;
+    this._guideButton.classList.toggle('on', !!this._guide?.shown);
+    for (const b of this._goalSeg.buttons) b.classList.toggle('on', b.dataset.value === this.goal);
+    for (const b of this._kindSeg.buttons) b.classList.toggle('on', b.dataset.value === String(this.guideCurved));
+    for (const b of this._alignSeg.buttons) b.classList.toggle('on', b.dataset.value === this.align);
+    this._guideRow.hidden = this.goal !== 'guide';
+    if (document.activeElement !== this._strength) this._strength.value = String(Math.round(this.intensity * 100));
+    this._strengthOut.textContent = `${Math.round(this.intensity * 100)} %${this._straight?.result
       ? ` · ${this._straight.result.moves.size} straightened` : ''}`;
     this._clear.disabled = !this.hasSet();
     if (document.activeElement !== this._stepSelect) this._stepSelect.value = String(this.step);

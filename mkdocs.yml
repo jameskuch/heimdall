@@ -43,6 +43,7 @@ nav:
           - The Connectivity tab: tutorials/intermediate/connectivity.md
       - Advanced:
           - Check a cell's skeleton: tutorials/advanced/skeleton-check.md
+          - Straighten and guides: tutorials/advanced/straighten.md
           - Synapse analyses: tutorials/advanced/synapse-analyses.md
           - Dendritic length and branching: tutorials/advanced/dendrites.md
           - Compare groups of cells: tutorials/advanced/statistics.md
