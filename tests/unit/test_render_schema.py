@@ -200,7 +200,7 @@ def test_the_apps_different_defaults_are_the_pathway_join_bodies_tube_depth_and_
     """Ground rule 1: parity first in the library, product defaults in the app.
     The app starts on the Voxel remesh pathway, joins a Closed curve surface's
     bodies up to 5 um apart (the user's choice, 2026-10-16), caps a disc tube's
-    depth at 0.33 um (James, 2026-12-17) and measures IPL depth along the
+    depth at 0.25 um (James, 2026-12-19; 0.33 from 2.197.0) and measures IPL depth along the
     layers' normals (James Anderson's request, 2026-10-22); the library and the
     API keep MATLAB's. A fifth silent product default fails here."""
     assert [f.key for f in schema.FIELDS if f.app_default is not schema.SAME] == [
@@ -210,7 +210,7 @@ def test_the_apps_different_defaults_are_the_pathway_join_bodies_tube_depth_and_
     assert schema.api_defaults()["curve_tie_um"] == 0.0
     assert schema.app_defaults()["curve_tie_um"] == 5.0
     assert schema.api_defaults()["tube_depth_um"] == 0.0
-    assert schema.app_defaults()["tube_depth_um"] == 0.33
+    assert schema.app_defaults()["tube_depth_um"] == 0.25
     assert schema.api_defaults()["ipl_method"] == "column"
     assert schema.app_defaults()["ipl_method"] == "normal"
     differing = {k for k in schema.api_defaults() if schema.api_defaults()[k] != schema.app_defaults()[k]}
@@ -604,7 +604,7 @@ def test_tube_depth_is_live_where_a_build_reads_it():
             assert state.inert and "ignores it" in state.why, (method, pathway)
     assert not any(depth(method=m).hidden for m in ("cylinder", "curvemesh", "closedcurve", "hybrid"))
     f = BY_KEY["tube_depth_um"]
-    assert (f.default, f.app_value(), f.min, f.max) == (0.0, 0.33, 0, 5)
+    assert (f.default, f.app_value(), f.min, f.max) == (0.0, 0.25, 0, 5)
     # Most accurate builds without it, whatever the app's default (2.197.0).
     assert schema.MOST_ACCURATE["tube_depth_um"] == 0.0
     assert "TUBE_DEPTH_NUMBERS" not in f.help

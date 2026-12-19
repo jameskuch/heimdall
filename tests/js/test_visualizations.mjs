@@ -149,7 +149,7 @@ test('a file to share: only what differs from the defaults, read back the same; 
     discStroke: 0.1, discThrough: true,
   }, 'only the keys that differ (width 0 is the default; stroke 0.1 and Through were until version 2)');
   // Tube depth is named even at the default (version 3), so the look does not move when the default does.
-  assert.deepEqual(doc.visualizations[1].render, { tube_depth_um: 0.33 });
+  assert.deepEqual(doc.visualizations[1].render, { tube_depth_um: 0.25 });
   const { items, skipped } = V.fromFile(text);
   assert.equal(skipped, 0);
   assert.equal(items.length, 2);
@@ -213,8 +213,9 @@ test('a file from before version 3 opens with Tube depth 0, the default it was w
   assert.equal(V.fromFile(JSON.stringify([{ name: 'A', render: {} }])).items[0].render.tube_depth_um, 0);
   // Version 3 leaves it to today's default when it names none, and names it when it saves.
   const v3 = JSON.stringify({ kind: V.FILE_KIND, version: 3, visualizations: [{ name: 'New', render: {} }] });
-  assert.equal(V.fromFile(v3).items[0].render.tube_depth_um, 0.33);
-  for (const depth of [0, 0.33, 1.2]) {
+  assert.equal(V.fromFile(v3).items[0].render.tube_depth_um, 0.25);
+  // One saved at 2.197.0's 0.33 keeps it now the default is 0.25.
+  for (const depth of [0, 0.25, 0.33, 1.2]) {
     const mine = V.normalizeVisualization({ name: 'Mine', render: { tube_depth_um: depth } });
     const doc = JSON.parse(V.toFile([mine]));
     assert.equal(doc.visualizations[0].render.tube_depth_um, depth, 'the file names its own Tube depth');

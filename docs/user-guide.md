@@ -1959,7 +1959,7 @@ cones' extra lands near the traced size on average. Exact tubes are closer to th
 annotations, not necessarily to the cell.
 
 **Tube depth µm** (0 to 5, under Voxel remesh, Ultraliser and Closed curve; since
-2.49.0; the app starts at 0.33 µm since 2.197.0, the library and the API at 0) sets how far a tube between two linked discs may reach above and
+2.49.0; the app starts at 0.25 µm since 2.209.0, 0.33 from 2.197.0, the library and the API at 0) sets how far a tube between two linked discs may reach above and
 below its own axis. A disc says how wide a process is, never how deep, and the methods
 read the depth two ways. Voxel remesh draws every tube round, as deep as it is wide, so
 a fat process that crosses the sections at a slant rises a full radius above and below
@@ -1981,27 +1981,30 @@ disc link, per width of its discs (a round tube is about 1):
 | thin links climbing under 20° (150) | 0.44 | 0.89 | 1.01 | 1.00 |
 | the left process (67 links) | 0.87 | 0.98 | 1.21 | 1.00 |
 
-At the app's 0.33 µm (James's choice of 2026-12-17), measured against 0 with
+The app started at 0.33 µm in 2.197.0 (James's choice of 2026-12-17) and at 0.25 µm
+since 2.209.0 (his choice of 2026-12-19). Measured against 0 and 0.33 with
 `sbfsem-measure` (Closed curve at Outline detail 0.25 µm; Hybrid on a cell of discs alone
 builds as Voxel remesh):
 
-| cell | technique | bodies | mean distance µm | build s |
+| cell | technique | bodies 0 / 0.25 / 0.33 | mean distance µm 0 / 0.25 / 0.33 | build s 0 / 0.25 |
 |---|---|---|---|---|
-| Inferior c943 | Voxel remesh | 1 → 1 | 0.260 → 0.197 | 0.4 → 0.4 |
-| Inferior c943 | Closed curve | 6 → 6 | 0.107 → 0.158 | 0.1 → 0.2 |
-| Inferior c16137 | Voxel remesh | 1 → 1 | 0.414 → 0.409 | 4.7 → 4.7 |
-| Inferior c16137 | Closed curve | 98 → 50 | 0.093 → 0.098 | 1.2 → 2.1 |
-| Inferior c16137 | Hybrid | 1 → 1 | 0.094 → 0.091 | 6.0 → 5.9 |
-| Temporal c118 | Voxel remesh | 1 → 1 | 0.108 → 0.088 | 5.9 → 5.8 |
-| Temporal c118 | Closed curve | 52 → 44 | 0.152 → 0.154 | 1.1 → 2.3 |
-| RC1 c476 | Voxel remesh | 1 → 1 | 0.209 → 0.162 | 4.2 → 4.4 |
-| RC1 c476 | Closed curve | 58 → 41 | 0.160 → 0.184 | 1.5 → 3.7 |
-| RC1 c476 | Hybrid | 1 → 1 | 0.207 → 0.162 | 4.6 → 4.5 |
+| Inferior c943 | Voxel remesh | 1 / 1 / 1 | 0.260 / 0.181 / 0.197 | 0.5 / 0.4 |
+| Inferior c943 | Closed curve | 6 / 7 / 6 | 0.107 / 0.134 / 0.158 | 0.1 / 0.2 |
+| Inferior c16137 | Voxel remesh | 1 / 1 / 1 | 0.414 / 0.406 / 0.409 | 5.6 / 5.1 |
+| Inferior c16137 | Closed curve | 98 / 52 / 50 | 0.093 / 0.095 / 0.098 | 1.3 / 2.1 |
+| Inferior c16137 | Hybrid | 1 / 1 / 1 | 0.094 / 0.087 / 0.091 | 6.9 / 6.1 |
+| Temporal c118 | Voxel remesh | 1 / 1 / 1 | 0.108 / 0.083 / 0.088 | 6.3 / 5.7 |
+| Temporal c118 | Closed curve | 52 / 45 / 44 | 0.152 / 0.149 / 0.154 | 1.1 / 2.0 |
+| RC1 c476 | Voxel remesh | 1 / 1 / 1 | 0.209 / 0.152 / 0.162 | 4.8 / 4.5 |
+| RC1 c476 | Closed curve | 58 / 42 / 41 | 0.160 / 0.172 / 0.184 | 1.7 / 3.3 |
+| RC1 c476 | Hybrid | 1 / 1 / 1 | 0.207 / 0.149 / 0.162 | 6.0 / 4.1 |
 
-Screened Poisson moves 0.008 to 0.045 µm further from the annotations (c943 0.119 →
-0.164, c476 0.125 → 0.161) and builds 0.5 to 6.8 s longer; **Most accurate** keeps
-Tube depth at 0. A render saved before keeps the Tube depth it was saved with (0 for one
-saved before 2.197.0, a shared Look file too); **Reset to default** and a new cell take 0.33.
+0.25 is closer to the annotations than 0.33 under every technique on every cell, and
+Closed curve comes apart about as little. Screened Poisson moves 0.005 to 0.025 µm further
+from the annotations than at 0 (c943 0.119 → 0.144, c476 0.125 → 0.144; at 0.33 it was
+0.164 and 0.161); **Most accurate** keeps Tube depth at 0. A render saved before keeps the
+Tube depth it was saved with (0 for one saved before 2.197.0, 0.33 for one saved since,
+a shared Look file too); **Reset to default** and a new cell take 0.25.
 
 With 0.6 µm, Closed curve comes apart less (c1178 42 → 32 separate bodies, Inferior
 c16137, traced with discs alone, 98 → 50) and has half the creases (c1178 1.19 → 0.57

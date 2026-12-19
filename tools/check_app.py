@@ -6829,7 +6829,7 @@ def visualizations(c: Chrome, r: Report, ctx):
         })()""", wait=True)
     r.check('the file is version 3 and names its Tube depth; a file from before opens at Tube depth 0',
             doc.get('version') == 3 and 'tube_depth_um' in doc['visualizations'][0].get('render', {})
-            and old == [0, 0.33], [doc.get('version'), doc['visualizations'][0].get('render'), old])
+            and old == [0, 0.25], [doc.get('version'), doc['visualizations'][0].get('render'), old])
     js(c, "window.sbfsem.serverCopy.settled()", wait=True)
     server = js(c, "fetch('/api/personal').then((r) => r.json()).then((d) => d.items.looks.value.map((v) => v.name))",
                 wait=True)

@@ -45,8 +45,9 @@ const OLDER_DISPLAY_DEFAULTS = Object.freeze({
 /**
  * The render defaults a file of an older version was written against, where they differ
  * from today's (the same rule as the display's above). Version 3 (2.197.0): the app's
- * Tube depth is 0.33 um; a file saved before it named no Tube depth and meant 0, and
- * opens at 0 (James's word of 2026-12-18, "Open them at 0").
+ * Tube depth became 0.33 um (0.25 since 2.209.0); a file saved before it named no Tube
+ * depth and meant 0, and opens at 0 (James's word of 2026-12-18, "Open them at 0"). A
+ * version 3 file names its own, so a later change of the default needs no new version.
  */
 const OLDER_RENDER_DEFAULTS = Object.freeze({
   1: Object.freeze({ tube_depth_um: 0 }),

@@ -55,8 +55,9 @@ const BASELINE_KEYS = [
 // as Voxel remesh (2.57.0: only method and pathway changed, on 4,308 of the 5,000 inputs),
 // and when Closed curve's Outline blur joined the keys (2.74.0: 84a37bb9...; 41c91434... before it),
 // and when the app's Tube depth became 0.33 um (2.197.0: 29126076...; only the inputs that leave
-// tube_depth_um out or give it junk read 0.33 where they read 0).
-const GOLDEN = '29126076e1812d3ae4587c4ad635ca56868253837ff97592a377b2347600e1ac';
+// tube_depth_um out or give it junk read 0.33 where they read 0), and when it became 0.25 um
+// (2.209.0: 439a325e...; the same inputs read 0.25).
+const GOLDEN = '439a325e7633b225af0cf5740fc3f5f9f66b22975fe3337c993b4bc3e6449d75';
 
 function mulberry32(a) {
   return () => {
@@ -124,8 +125,8 @@ test('DEFAULT_RENDER has the old 29 keys in the old order with the six closed-cu
 test('the app default differs from the API default only in the pathway, Tube depth, Join bodies and IPL depth', () => {
   assert.equal(DEFAULT_RENDER.pathway, 'voxel2');
   assert.equal(DEFAULT_RENDER.curve_tie_um, 5);
-  // James, 2026-12-17: "tube depth make 0.33"; the API keeps 0.
-  assert.equal(DEFAULT_RENDER.tube_depth_um, 0.33);
+  // James, 2026-12-19: "make the tube depth default 0.25" (0.33 from 2.197.0); the API keeps 0.
+  assert.equal(DEFAULT_RENDER.tube_depth_um, 0.25);
   assert.equal(ro.FIELD_BY_KEY.tube_depth_um.default, 0);
   // The IPL depth method is the page's (Settings), never a cell's render: in no record's defaults.
   assert.deepEqual(RENDER_FIELDS.filter((f) => f.hasAppDefault).map((f) => f.key),
@@ -317,9 +318,9 @@ test('effectiveSignature: an option the technique ignores is not a difference', 
 
 test('knobSummary names the parameters of the technique in use, and only those', () => {
   const { knobSummary } = ro;
-  // The app's Tube depth is on (0.33 um since 2.197.0), so a default summary names it.
+  // The app's Tube depth is on (0.25 um since 2.209.0, 0.33 from 2.197.0), so a default summary names it.
   const v2 = ['Envelope σ 0.5', 'Join gaps µm 20', 'Detail µm auto', 'Face cap 400000', 'Junction fillet 0',
-    'Tube depth µm 0.33'];
+    'Tube depth µm 0.25'];
   // A retired technique is summarized as the Voxel remesh it is built as (2.57.0).
   assert.deepEqual(knobSummary({ pathway: 'voxel' }), v2);
   assert.deepEqual(knobSummary({ pathway: 'voxel2' }), v2);
@@ -336,7 +337,7 @@ test('knobSummary names the parameters of the technique in use, and only those',
   // The closed-curve methods report their voxel size, their averaging, the curved links,
   // the joined bodies and the bridges (Hybrid's outlines only: its discs are the pathway's);
   // the closed-curve method reads no pathway.
-  const depth = 'Tube depth µm 0.33';
+  const depth = 'Tube depth µm 0.25';
   const reaches = ['Curve links µm 0', 'Join gaps µm 5', 'Bridge skips µm 1', 'Follow links µm 5'];
   assert.deepEqual(knobSummary({ method: 'closedcurve', pathway: 'voxel2', pixel_size_um: 0.25 }),
     [depth, 'Outline detail 0.25', 'Smooth discs ×r 0', 'Smooth outlines µm 0', ...reaches]);
