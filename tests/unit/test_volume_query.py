@@ -1021,6 +1021,19 @@ class StandInSegmentation:
     def frame(self, volume):
         return (5.0, 5.0, 50.0), {"x0": 0.0, "y0": 0.0, "z0": 0.0, "x1": 20000.0, "y1": 20000.0, "z1": 200.0}, "Agglomerate"
 
+    near_asked: list = []
+
+    def near_blocks(self, volume, ref_id, reach_um):
+        return 400
+
+    def near(self, volume, ref_id, reach_um):
+        """Around cell 81: 500 touching it, 501 at 1.5 µm with little of it near, 777 at 3 µm."""
+        self.near_asked = [*self.near_asked, (ref_id, reach_um)]
+        found = pd.DataFrame({"ID": [500, 501, 777], "Closest_um": [0.0, 1.5, 3.0], "NearVolume_um3": [12.0, 0.1, 4.0]})
+        found = found[found["Closest_um"] <= reach_um].reset_index(drop=True)
+        return found, {"ref_blocks": 4, "blocks": 60, "read_blocks": 60, "ref_voxels": 999, "segments": len(found),
+                       "voxel_nm": [80.0, 80.0, 100.0], "seconds": 1.0, "mag": [16, 16, 2]}
+
 
 @pytest.fixture
 def wk_volume():
@@ -1103,8 +1116,14 @@ def test_a_search_of_both_kinds_keeps_each_id_with_its_volume_and_says_what_it_l
 
 def test_a_segmentation_search_that_cannot_run_is_refused_in_words(wk_volume, monkeypatch):
     tables = VolumeTables(lambda source: FakeViking(), lambda volume: FakeBoundaries(), segmentation=StandInSegmentation())
-    with pytest.raises(vq.QueryError, match="Near a cell places Viking"):
-        tables.query(["WkRetina"], {"near": {"source": "WkRetina", "id": 81, "within_um": 50}})
+    base = {"source": "WkRetina", "id": 81, "in": "3d", "closest": True, "closest_um": 2}
+    for near, words in (({**base, "within_um": 50}, "no soma can be placed"),
+                        ({**base, "field": True}, "not across its whole field"),
+                        ({**base, "closest": False}, "tick Comes within"),
+                        ({**base, "in": "xy"}, "in 3-D only"),
+                        ({**base, "closest_um": 6}, "at most 5 µm")):
+        with pytest.raises(vq.QueryError, match=words):
+            tables.query(["WkRetina"], {"near": near})
     with pytest.raises(vq.QueryError, match="at most 3 IDs"):
         monkeypatch.setattr(vq, "SEGMENT_IDS_MAX", 3)
         tables.query(["WkRetina"], {"ids": [1, 2, 3, 4]})
@@ -1152,3 +1171,91 @@ def test_a_viking_table_and_its_files_carry_no_webknossos_column(table):
     assert not set(vq.SEGMENTATION_ONLY) & set(table.columns)
     result = vq.run_query([table], {})
     assert b"webKnossos" not in vq.to_xlsx(result) or "webKnossos" not in vq.to_csv(result.rows)
+
+
+# -- a segmentation's Near a cell (James's "B", stage 2) ------------------------------------------
+
+def test_a_segmentation_s_near_a_cell_lists_the_segments_within_reach_nearest_first(wk_volume):
+    seg = StandInSegmentation()
+    tables = VolumeTables(lambda source: FakeViking(), lambda volume: FakeBoundaries(), segmentation=seg)
+    near = {"source": "WkRetina", "id": 81, "in": "3d", "closest": True, "closest_um": 2}
+    result, (about,) = tables.query(["WkRetina"], {"near": near})
+    rows = result.rows
+    assert list(rows["ID"]) == [500], "501 has under 0.5 µm³ within reach; 777 is past 2 µm; the reference is no row"
+    assert rows["Closest_um"].tolist() == [0.0] and rows["NearVolume_um3"].tolist() == [12.0]
+    assert rows["ClosestRank"].tolist() == [1.0] and rows["Source"].tolist() == ["WkRetina"]
+    assert pd.isna(rows["Sections"]).all() and seg.asked == [], "its box not asked: a large agglomerate's is slow"
+    g = about["near"]["segmentation"]
+    assert (g["within"], g["small"], g["cut"], g["listed"], g["kept"]) == (2, 1, 0, 1, False)
+    again, (about,) = tables.query(["WkRetina"], {"near": {**near, "min_um3": 0}})
+    assert list(again.rows["ID"]) == [500, 501] and about["near"]["segmentation"]["kept"]
+    assert seg.near_asked == [(81, 2.0)], "the segmentation is read once for a cell and a distance"
+    assert pd.isna(again.rows["Distance_um"]).all() and pd.isna(again.rows["WithRef"]).all()
+    tables.query(["WkRetina"], {"ids": [500]})                          # 500's box asked for a typed ID...
+    boxed, _ = tables.query(["WkRetina"], {"near": near})
+    assert boxed.rows["Sections"].tolist() == [20] and seg.asked == [[500]], "...is used once known"
+    files = VolumeQueryAnswer(result=again, abouts=[about], query={"near": near}).file("xlsx")
+    assert files[2] == "advanced-find-WkRetina-near-c81.xlsx"
+
+
+def test_a_segmentation_s_near_a_cell_finds_what_a_whole_distance_transform_finds():
+    from scipy import ndimage
+
+    from sbfsem.analysis import segment_near as sn
+
+    rng = np.random.default_rng(7)
+    shape = (5 * sn.BLOCK, 4 * sn.BLOCK, 6 * sn.BLOCK)   # x, y, z voxels: 6 x 4 x 5 blocks... as [z, y, x]
+    labels = rng.integers(1, 40, size=(6 * sn.BLOCK // 8, 4 * sn.BLOCK // 8, 5 * sn.BLOCK // 8), dtype=np.uint32)
+    labels = labels.repeat(8, 0).repeat(8, 1).repeat(8, 2)              # [z, y, x], pieces of 8³ voxels
+    labels[labels == 7] = 0                                              # no data there
+    ref = 1000
+    labels[70:90, 50:70, 60:100] = ref                                   # the reference cell
+    assert labels.shape == shape[::-1]
+    voxel = (0.08, 0.08, 0.1)
+    reach = 1.5
+    present = {(x, y, z) for z in range(6) for y in range(4) for x in range(5)} - {(4, 3, 5)}   # one block missing
+
+    def read(blocks):
+        return [labels[z * 32:(z + 1) * 32, y * 32:(y + 1) * 32, x * 32:(x + 1) * 32].copy()
+                if (x, y, z) in present else None for x, y, z in blocks.tolist()]
+
+    ref_blocks = np.unique(np.argwhere(labels == ref)[:, ::-1] // sn.BLOCK, axis=0)
+    got, about = sn.segment_near(ref, ref_blocks, read, voxel, reach, cache_blocks=8)
+    whole = labels.copy()
+    whole[160:192, 96:128, 128:160] = 0                                  # as read: the missing block empty
+    dist = ndimage.distance_transform_edt(whole != ref, sampling=voxel[::-1])
+    near = (dist <= reach) & (whole != 0) & (whole != ref)
+    want = pd.DataFrame({"ID": whole[near].astype(np.int64), "d": dist[near]}).groupby("ID")["d"].agg(["min", "size"])
+    assert sorted(got["ID"]) == sorted(want.index)
+    at = got.set_index("ID")
+    assert np.allclose(at.loc[want.index, "Closest_um"], np.maximum(0, want["min"] - 0.08).round(3), atol=2e-3)
+    assert np.allclose(at.loc[want.index, "NearVolume_um3"], (want["size"] * 0.08 * 0.08 * 0.1).round(4))
+    assert about["ref_voxels"] == int((labels == ref).sum()) and about["read_blocks"] >= about["blocks"] - 1
+    assert list(got["Closest_um"]) == sorted(got["Closest_um"]), "nearest first"
+    with pytest.raises(ValueError, match="no voxel of it"):
+        sn.segment_near(4242, ref_blocks, read, voxel, reach)
+    with pytest.raises(ValueError, match="at most 3 a search"):
+        sn.segment_near(ref, ref_blocks, read, voxel, reach, max_blocks=3)
+
+
+def test_a_segmentation_s_near_a_cell_keeps_the_segments_with_most_within_reach():
+    from sbfsem.analysis import segment_near as sn
+
+    found = pd.DataFrame({"ID": [1, 2, 3, 4], "Closest_um": [0.0, 0.5, 1.0, 2.0], "NearVolume_um3": [0.1, 9.0, 3.0, 5.0]})
+    kept, counts = sn.keep_near(found, min_um3=0.5, max_rows=2)
+    assert list(kept["ID"]) == [2, 4] and counts == {"within": 4, "small": 1, "cut": 1}
+    assert list(sn.grow_blocks(5.0, (0.08, 0.08, 0.1))) == [2, 2, 2]
+    assert list(sn.grow_blocks(2.56, (0.08, 0.08, 0.1))) == [1, 1, 1]
+
+
+def test_a_segmentation_s_near_a_cell_is_priced_for_the_build_gate_from_its_blocks(wk_volume):
+    from sbfsem.analysis import segment_near as sn
+
+    tables = VolumeTables(lambda source: FakeViking(), lambda volume: FakeBoundaries(), segmentation=StandInSegmentation())
+    near = {"source": "WkRetina", "id": 81, "in": "3d", "closest": True, "closest_um": 2}
+    assert tables.near_weight_mb("WkRetina", near) == pytest.approx(1050 + 0.21 * 400)
+    assert tables.near_weight_mb("WkRetina", {**near, "closest": False}) is None
+    tables.query(["WkRetina"], {"near": near})
+    assert tables.near_weight_mb("WkRetina", near) is None, "a kept answer reads nothing"
+    assert sn.near_peak_mb(None) == sn.NEAR_PEAK_CAP_MB and sn.near_peak_mb(10**6) == sn.NEAR_PEAK_CAP_MB
+    assert sn.near_blocks(np.array([[0, 0, 0]]), (0.08, 0.08, 0.1), 2.0) == 27

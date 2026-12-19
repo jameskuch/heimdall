@@ -46,6 +46,7 @@ import numpy as np
 import pandas as pd
 
 from .. import progress
+from ..analysis import segment_near as sn
 from ..analysis import volume_query as vq
 from ..analysis.soma import MIN_SOMA_UM
 from ..core.external import ExternalVolume
@@ -65,6 +66,8 @@ MEASURED_KEPT = 50_000
 CLOSEST_KEPT = 20
 #: The webKnossos segments' boxes kept (each a few numbers), the oldest let go first.
 BOXES_KEPT = 20_000
+#: A segmentation's Near a cell searches kept (each a table of every segment found, at most a few MB).
+SEG_NEAR_KEPT = 20
 
 #: The most annotations one closest approach search asks of Viking (each held as a row while it is
 #: measured, a few hundred bytes).  Inferior c1178, a large ganglion cell, within 10 µm in 3-D asks
@@ -101,6 +104,13 @@ class SegmentationSource(Protocol):
 
     def frame(self, volume) -> tuple[tuple[float, float, float], Mapping[str, float] | None, str]:
         """The voxel size (nm), the segmentation's box in the same voxels, and what a cell is called."""
+
+    def near(self, volume, ref_id: int, reach_um: float) -> tuple[pd.DataFrame, Mapping[str, Any]]:
+        """Every segment within ``reach_um`` of ``ref_id`` in 3-D
+        (:func:`~sbfsem.analysis.segment_near.segment_near`'s table and what was read)."""
+
+    def near_blocks(self, volume, ref_id: int, reach_um: float) -> int | None:
+        """How many blocks :meth:`near` would read, or None when it cannot be told."""
 
 
 @dataclass
@@ -146,6 +156,8 @@ class VolumeTables:
         self._segmentation = segmentation
         #: ``(source, id) -> box or None`` (None: not in the segmentation), the oldest let go first.
         self._boxes: OrderedDict[tuple[str, int], tuple[float, ...] | None] = OrderedDict()
+        #: A segmentation's Near a cell, by (source, reference, reach): the segmentation does not change.
+        self._seg_near: OrderedDict[tuple[str, int, float], tuple[pd.DataFrame, dict[str, Any]]] = OrderedDict()
         self._field_of = field_of
         #: ``source -> (built_at, settings, somata, frame)``; ``(source, id) -> (stamp, field)``.
         self._somata: dict[str, tuple[float, str, pd.DataFrame, str]] = {}
@@ -171,10 +183,12 @@ class VolumeTables:
         """A volume whose cells are segments of a segmentation (webKnossos), not Viking's structures."""
         return isinstance(volume, ExternalVolume)
 
-    def segmentation_table(self, source, ids: Iterable[int] = ()) -> tuple[pd.DataFrame, dict[str, Any]]:
+    def segmentation_table(self, source, ids: Iterable[int] = (), *, most: int | None = None,
+                           bare: Iterable[int] = ()) -> tuple[pd.DataFrame, dict[str, Any]]:
         """A webKnossos volume's table: the cells traced on this server and the IDs ``ids`` names
         (at most :data:`~sbfsem.analysis.volume_query.SEGMENT_IDS_MAX` not traced here), each one's
-        box asked of webKnossos once and kept (:func:`~sbfsem.analysis.volume_query.segmentation_table`)."""
+        box asked of webKnossos once and kept (:func:`~sbfsem.analysis.volume_query.segmentation_table`);
+        and ``bare``, rows whose box is not asked (taken from the kept boxes when known)."""
         volume = self.volume(source)
         seg = self._segmentation
         assert seg is not None   # volume() refuses a segmentation without one
@@ -183,8 +197,9 @@ class VolumeTables:
         progress.report(f"{name}: the cells traced on this server")
         traced = dict(seg.traced(volume))
         wanted = sorted({int(i) for i in ids if int(i) > 0} - set(traced))
-        if len(wanted) > vq.SEGMENT_IDS_MAX:
-            raise vq.QueryError(f"{name}: at most {vq.SEGMENT_IDS_MAX} IDs not traced on this server in one search "
+        most = vq.SEGMENT_IDS_MAX if most is None else most
+        if len(wanted) > most:
+            raise vq.QueryError(f"{name}: at most {most} IDs not traced on this server in one search "
                                 f"(this one names {len(wanted)}): webKnossos is asked for each one's box")
         with self._guard:
             known = {i: self._boxes[(volume.source, i)] for i in wanted if (volume.source, i) in self._boxes}
@@ -199,11 +214,15 @@ class VolumeTables:
                 while len(self._boxes) > BOXES_KEPT:
                     self._boxes.popitem(last=False)
             known.update({i: got.get(i) for i in ask})
+        with self._guard:
+            known.update({int(i): self._boxes[(volume.source, int(i))] for i in bare
+                          if (volume.source, int(i)) in self._boxes and int(i) not in traced})
         boxes = {i: b for i, b in known.items() if b is not None}
-        missing = sorted(i for i, b in known.items() if b is None)
+        missing = sorted(i for i, b in known.items() if b is None and i in wanted)
         scale_nm, extent, kind_label = seg.frame(volume)
         table = vq.segmentation_table(source=volume.source, volume_name=name, scale_nm=scale_nm, extent=extent,
-                                      traced=traced, boxes=boxes, kind_label=kind_label)
+                                      traced=traced, boxes=boxes, kind_label=kind_label,
+                                      bare=[int(i) for i in bare if int(i) not in traced])
         seconds = time.time() - start
         log.info("Advanced Find: %s segmentation table, %d traced, %d named, %d not in it, %.1f s", volume.source,
                  len(traced), len(boxes), len(missing), seconds)
@@ -350,7 +369,10 @@ class VolumeTables:
             volume = self.volume(source)
             if self.is_segmentation(volume):
                 if near:
-                    raise vq.QueryError(f"{volume.display_name}: {vq.SEGMENTATION_NEAR_TEXT}")
+                    table, about = self.segmentation_near(volume.source, near)
+                    tables.append(table)
+                    abouts.append(about)
+                    continue
                 table, about = self.segmentation_table(volume.source, query.get("ids") or ())
                 table = vq.with_measures(table, {})
                 conflicts = vq.segmentation_conflicts(query)
@@ -377,6 +399,78 @@ class VolumeTables:
         return vq.run_query(tables, query), abouts
 
     # -- Near cell ---------------------------------------------------------------------------
+
+    def near_weight_mb(self, source, near: Mapping[str, Any]) -> float | None:
+        """The peak memory a query's Near a cell will take, for the build gate it waits on: for a
+        segmentation's, from the blocks it will read (:func:`~sbfsem.analysis.segment_near.near_peak_mb`),
+        little when its answer is kept; None for a Viking volume's (the query's own price holds)."""
+        volume = self.volume(source)
+        if not self.is_segmentation(volume) or not near.get("closest"):
+            return None
+        reach = min(float(near.get("closest_um") or 0.0), sn.NEAR_MAX_UM)
+        with self._guard:
+            if (volume.source, int(near["id"]), round(reach, 3)) in self._seg_near:
+                return None
+        seg = self._segmentation
+        assert seg is not None
+        return sn.near_peak_mb(seg.near_blocks(volume, int(near["id"]), reach))
+
+    def segmentation_near(self, source, near: Mapping[str, Any]) -> tuple[pd.DataFrame, dict[str, Any]]:
+        """A webKnossos volume's Near a cell (James's "B", stage 2, 2026-12-18): the segments within
+        ``near["closest_um"]`` of the reference cell in 3-D, read from the segmentation around it
+        (:func:`~sbfsem.analysis.segment_near.segment_near`), those with at least ``min_um3`` within
+        reach (:func:`~sbfsem.analysis.segment_near.keep_near`), each a row of
+        :meth:`segmentation_table`, with ``Closest_um``, ``ClosestRank`` and ``NearVolume_um3``."""
+        volume = self.volume(source)
+        name = volume.display_name
+        seg = self._segmentation
+        assert seg is not None
+        ref_id = int(near["id"])
+        if near.get("within_um") is not None or near.get("field"):
+            raise vq.QueryError(f"{name}: {vq.SEGMENTATION_UNAVAILABLE['Distance_um' if near.get('within_um') is not None else 'InField']}")
+        if not near.get("closest"):
+            raise vq.QueryError(f"{name}: Near a cell in a segmentation finds the segments that come within reach of the "
+                                "cell: tick Comes within, and give the distance")
+        if near.get("in", "xy") != "3d":
+            raise vq.QueryError(f"{name}: Near a cell in a segmentation measures in 3-D only (across the retina would "
+                                "read every section above and below the cell)")
+        reach = float(near["closest_um"])
+        if reach > sn.NEAR_MAX_UM:
+            raise vq.QueryError(f"{name}: Near a cell in a segmentation reaches at most {sn.NEAR_MAX_UM:g} µm")
+        min_um3 = float(near["min_um3"]) if near.get("min_um3") is not None else sn.NEAR_MIN_UM3
+        key = (volume.source, ref_id, round(reach, 3))
+        with self._guard:
+            held = self._seg_near.get(key)
+            if held is not None:
+                self._seg_near.move_to_end(key)
+        if held is not None:
+            found, read = held[0], {**held[1], "kept": True}
+        else:
+            progress.report(f"{name}: reading the segmentation within {reach:g} µm of c{ref_id}")
+            found, got = seg.near(volume, ref_id, reach)
+            read = {**dict(got), "kept": False}
+            with self._guard:
+                self._seg_near[key] = (found, dict(got))
+                while len(self._seg_near) > SEG_NEAR_KEPT:
+                    self._seg_near.popitem(last=False)
+        kept, counts = sn.keep_near(found, min_um3=min_um3)
+        # The segments' boxes are not asked: a segment touching a cell is often a whole large agglomerate,
+        # whose box webKnossos is slow to give (281 around c1311001 timed out at 120 s).
+        table, about = self.segmentation_table(volume.source, [ref_id], bare=kept["ID"].astype(int).tolist())
+        table = vq.without_near(table)
+        at = kept.set_index("ID")
+        ids = pd.Index(table["ID"].astype(int))
+        table["Closest_um"] = at["Closest_um"].reindex(ids).to_numpy(dtype=float)
+        table["NearVolume_um3"] = at["NearVolume_um3"].reindex(ids).to_numpy(dtype=float)
+        table["ClosestRank"] = table["Closest_um"].rank(method="min")
+        about = {**about, "near": {
+            "id": ref_id, "frame": "from the segmentation's voxels", "has_soma": False, "has_field": False,
+            "no_soma": 0, "segmentation": {
+                "within_um": reach, "min_um3": min_um3, **counts, "listed": int(len(kept)), **read,
+                "text": vq.SEGMENTATION_NEAR_TEXT}}}
+        log.info("Advanced Find: %s near c%d within %g µm: %d segments, %d listed, %s blocks, %.1f s", volume.source,
+                 ref_id, reach, counts["within"], len(kept), read.get("blocks"), float(read.get("seconds") or 0.0))
+        return table, about
 
     def somata(self, source: str) -> tuple[pd.DataFrame, str]:
         """``(ID, X_um, Y_um, Z_um)`` of every soma of a kept table, placed as the 3D render
@@ -653,6 +747,37 @@ class WebKnossosCells:
         except WebKnossosError as exc:
             raise vq.QueryError(f"{volume.display_name}: webKnossos did not answer ({exc})") from exc
 
+    def near_blocks(self, volume, ref_id: int, reach_um: float) -> int | None:
+        from ..sources.webknossos import WebKnossosError
+        try:
+            return self._client(volume).near_blocks(int(ref_id), float(reach_um))
+        except WebKnossosError as exc:   # the search says why; the gate reserves the most
+            log.info("Advanced Find: %s c%d's blocks not counted (%s)", volume.source, ref_id, exc)
+            return None
+
+    def near(self, volume, ref_id: int, reach_um: float) -> tuple[pd.DataFrame, dict[str, Any]]:
+        from ..sources.webknossos import WebKnossosError
+        try:
+            return self._client(volume).segment_near(int(ref_id), float(reach_um), report=progress.report)
+        except WebKnossosError as exc:
+            if exc.status == 404:
+                raise vq.QueryError(f"c{ref_id} is not a segment of {volume.display_name}") from exc
+            raise vq.QueryError(f"{volume.display_name}: reading the segmentation around c{ref_id} failed ({exc})") from exc
+
+
+def _segmentation_near_line(about: Mapping[str, Any]) -> str:
+    """A segmentation's Near a cell in words, for the files and the page."""
+    n = about["near"]
+    g = n["segmentation"]
+    voxel = " × ".join(f"{float(v):g}" for v in g.get("voxel_nm") or ())
+    kept = ", kept from an earlier search" if g.get("kept") else ""
+    cut = f", and {g['cut']:,} past the {sn.NEAR_ROWS_MAX} with most" if g.get("cut") else ""
+    return (f"c{n['id']} of {about['volume']}: every segment within {float(g['within_um']):g} µm of it in 3-D, read from "
+            f"the segmentation around it ({g.get('blocks', 0):,} blocks of 32³ voxels of {voxel} nm{kept}); "
+            f"{g['within']:,} segments within reach, {g['small']:,} with under {float(g['min_um3']):g} µm³ of them within "
+            f"reach left out{cut}; {g['listed']:,} listed. Closest approach is between voxel centers less one voxel, "
+            "so 0 where they touch")
+
 
 def _stored_somata(volume, somata: pd.DataFrame, scale_nm) -> tuple[pd.DataFrame, str]:
     """The somata at Viking's stored positions (``VolumeX``/``VolumeY``): a volume read without its
@@ -717,7 +842,8 @@ class VolumeQueryAnswer:
                 *[(f"{a['volume']}: rows left out", "; ".join(a["left_out"])) for a in self.abouts if a.get("left_out")],
                 *[("Near cell", f"c{a['near']['id']} of {a['volume']}; somata placed {a['near']['frame']}; "
                    f"{a['near']['no_soma']} cells of the volume have no soma and are not placed")
-                  for a in near],
+                  for a in near if not a["near"].get("segmentation")],
+                *[("Near cell", _segmentation_near_line(a)) for a in near if a["near"].get("segmentation")],
                 *[("Closest approach", f"every annotation within {a['near']['closest']['within_um']:g} µm of c"
                    f"{a['near']['id']}'s, edge to edge, each a disc in its section, "
                    f"{'in 3-D' if a['near']['closest']['in_3d'] else 'across the retina'}: "

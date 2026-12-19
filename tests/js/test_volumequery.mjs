@@ -12,7 +12,7 @@ const {
   readSaved, saveNamed, deleteNamed, cellText, sortRows, foundText, builtText, defaultColumns,
   measureText, durationText, withMeasuredColumns, MEASURED_SHOWN,
   emptyNear, nearFromForm, withNearColumns, NEAR_SHOWN, CLOSEST_SHOWN, CLOSEST_DEFAULT_UM, CLOSEST_MAX_UM, nearText, rowCells, nearestRows, mosaicPick, groupCount, FILES,
-  isSegmentation, segmentationText, segmentationConflicts,
+  isSegmentation, segmentationText, segmentationConflicts, segmentationNear, SEGMENTATION_NEAR_SHOWN, jobText,
 } = await import(pathToFileURL(path.join(jsDir, 'volumequery.js')).href);
 
 let failed = 0;
@@ -354,10 +354,38 @@ test('what was found and where the tables came from, in words', () => {
     assert.match(segmentationText({ volume: 'W', build_seconds: 0.7, segmentation: { traced: 1, named: 0, missing: [] } }),
       /^W: the 1 cell traced on this server, from webKnossos in 0.7 s$/);
   });
+
+  test('Near a cell in a segmentation: closest approach in 3-D, no soma or field, within its most', () => {
+    const near = { ...emptyNear(), source: 'WkRetina', id: 'c1311001', within_um: '20', field: true, closest_um: '40', min_um3: '2' };
+    segmentationNear(near, { maxUm: 5 });
+    assert.deepEqual(nearFromForm({ near }), { source: 'WkRetina', id: 1311001, in: '3d', soma: true, field: false,
+      closest: true, closest_um: 2, min_um3: 2 });
+    near.closest_um = '4.5';
+    assert.equal(segmentationNear(near).closest_um, '4.5', 'a distance within its most is kept');
+    assert.deepEqual(withNearColumns(['ID', 'Label', 'Width_um'], { closest: true, segmentation: true }),
+      ['ID', 'Label', ...SEGMENTATION_NEAR_SHOWN, 'Width_um']);
+  });
+
+  test('what a segmentation\'s Near a cell read and left out, in words', () => {
+    const answer = { volumes: [{ volume: 'Retina (webKnossos)', near: { id: 1311001, segmentation: {
+      within_um: 2, within: 8083, small: 7802, cut: 0, listed: 281, min_um3: 0.5, blocks: 377, voxel_nm: [80, 80, 100],
+      seconds: 15, kept: false } } }] };
+    assert.equal(nearText(answer), 'Within 2 µm of c1311001 of Retina (webKnossos) in 3-D: 8,083 segments, read from the '
+      + 'segmentation around it (377 blocks of 80 × 80 × 100 nm voxels, 15 s); 7,802 with under 0.5 µm³ of them within reach '
+      + 'left out as fragments. Closest approach is from voxel to voxel, 0 where they touch.');
+  });
+
+  test('a search\'s poll in words: waiting for server memory as a build does, else its stage', () => {
+    assert.equal(jobText({ status: 'queued', waiting: 'memory' }), 'Waiting for server memory: other builds or searches are using it…');
+    assert.equal(jobText({ status: 'queued', waiting: 'worker' }), 'Queued on the server…');
+    assert.equal(jobText({ status: 'running', progress: { stage: 'reading the segmentation around it: tile 1 of 9' } }),
+      'Reading the segmentation around it: tile 1 of 9…');
+    assert.equal(jobText({ status: 'running' }), 'Working…');
+    assert.equal(jobText('Measuring…'), 'Measuring…');
+  });
 }
 
 if (failed) {
   console.log(`\n${failed} failed`);
   process.exit(1);
 }
-

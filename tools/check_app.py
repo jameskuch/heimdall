@@ -12791,8 +12791,9 @@ def advfindwk(c: Chrome, r: Report, ctx):
     alone, what a segmentation cannot answer is greyed out with its reason (label, annotator, soma layer, synapses);
     an open search lists the cells traced on this server, every row of that volume, no score; IDs named add each
     one's box from webKnossos and say which are not in it; with a Viking volume too, a condition on synapses says it
-    leaves the webKnossos rows out; and a real click on + loads a traced cell into the 3D render."""
-    r.start('advfindwk: Advanced Find on a webKnossos volume: offered, greyed out, traced cells, IDs named, +')
+    leaves the webKnossos rows out; a real click on + loads a traced cell into the 3D render; and Near a cell on
+    that cell lists the segments within 2 µm of it, read from the segmentation (stage 2)."""
+    r.start('advfindwk: Advanced Find on a webKnossos volume: offered, greyed out, traced cells, IDs named, +, Near a cell')
     c.emulate('mac', 1440, 900)
     boot(c, ctx.url)
     _dismiss_offer(c)
@@ -12904,6 +12905,38 @@ def advfindwk(c: Chrome, r: Report, ctx):
     shown = js(c, "document.getElementById('view-render').classList.contains('active')")
     r.check(f'+ (a real click) loads c{first["id"]} of {first["source"]} from its kept outlines and shows the 3D render',
             loaded and shown is True, [first, loaded, shown])
+
+    # Near a cell in the segmentation (stage 2): the segments within 2 µm of that cell, in 3-D.
+    js(c, "document.querySelector('.tab[data-view=advfind]').click()")
+    form = js(c, """(() => { const q = document.getElementById('view-advfind');
+        const ids = q.querySelector('.vq-ids'); ids.value = ''; ids.dispatchEvent(new Event('input'));   // the IDs typed above
+        q.querySelector('.af-near').open = true;
+        const v = q.querySelector('.af-near-volume'); v.value = %s; v.dispatchEvent(new Event('change'));
+        const id = q.querySelector('.af-near-id'); id.value = 'c%d'; id.dispatchEvent(new Event('input'));
+        const um = q.querySelector('.af-near-closest-um'); um.value = '2'; um.dispatchEvent(new Event('input'));
+        return { offered: [...v.options].map((o) => o.value), way: q.querySelector('.af-near-in').value,
+          wayOff: q.querySelector('.af-near-in').disabled, soma: q.querySelector('.af-near-soma').disabled,
+          field: q.querySelector('.af-near-field').disabled, closest: q.querySelector('.af-near-closest').checked,
+          somaWhy: q.querySelector('.af-near-soma').closest('label').title, least: !!q.querySelector('.af-near-min'),
+          note: q.querySelector('.af-near-seg')?.textContent || '' }; })()""" % (src, first['id']))
+    r.check(f'Near a cell offers {wk}: in 3-D, closest approach on, the soma and field greyed out with their reason',
+            wk in form['offered'] and form['way'] == '3d' and form['wayOff'] and form['soma'] and form['field']
+            and form['closest'] and 'no soma can be placed' in form['somaWhy'] and form['least']
+            and 'reads the segmentation around' in form['note'], form)
+    near = run(300)
+    cells = js(c, r"""(() => { const q = document.getElementById('view-advfind');
+        const heads = [...q.querySelectorAll('.vq-cells thead th')].map((h) => h.dataset.key || '');
+        const rows = [...q.querySelectorAll('.vq-cells tbody tr')];
+        const col = (k) => rows.map((tr) => tr.children[heads.indexOf(k)]?.textContent ?? '');
+        return { closest: col('Closest_um'), volume: col('NearVolume_um3'), note: q.querySelector('.af-near-note').textContent }; })()""")
+    nums = [float(x.replace(',', '')) for x in cells['closest'] if x.strip()]
+    r.check(f'the segments within 2 µm of c{first["id"]}, nearest first, each with its volume within reach, read in words',
+            near['done'] and near['rows'] > 0 and set(near['sources']) == {wk} and str(first['id']) not in near['ids']
+            and 'Closest_um' in near['heads'] and 'NearVolume_um3' in near['heads'] and len(nums) == near['rows']
+            and nums == sorted(nums) and max(nums) <= 2 and cells['note'].startswith('Within 2 µm of c')
+            and 'left out as fragments' in cells['note'],
+            {**{k: near[k] for k in ('found', 'status', 'rows')}, 'closest': cells['closest'][:5],
+             'volume': cells['volume'][:5], 'note': cells['note']})
 
 
 SECTIONS = {

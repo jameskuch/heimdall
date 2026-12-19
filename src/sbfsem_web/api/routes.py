@@ -3322,11 +3322,13 @@ def volume_query_columns(request: Request):
     first), the score's formula and the label and notes matching modes; and, only for an
     account that may open a webKnossos volume (James's word of 2026-12-18: "only for me"),
     what such a volume's rows cannot answer."""
+    from sbfsem.analysis import segment_near as sn
     from sbfsem.analysis import volume_query as vq
     segmentation = {"segmentation": {
         "unavailable": dict(vq.SEGMENTATION_UNAVAILABLE), "near": vq.SEGMENTATION_NEAR_TEXT,
         "measure": vq.SEGMENTATION_MEASURE_TEXT, "list": vq.SEGMENTATION_LIST_TEXT,
-        "text_fields": dict(vq.SEGMENTATION_TEXT_FIELDS), "ids_max": vq.SEGMENT_IDS_MAX}} \
+        "text_fields": dict(vq.SEGMENTATION_TEXT_FIELDS), "ids_max": vq.SEGMENT_IDS_MAX,
+        "near_max_um": sn.NEAR_MAX_UM, "near_min_um3": sn.NEAR_MIN_UM3, "near_rows_max": sn.NEAR_ROWS_MAX}} \
         if _reads_a_segmentation(request) else {}
     return {"columns": [c.as_dict() for c in vq.COLUMNS if segmentation or c.key not in vq.SEGMENTATION_ONLY],
             "score_text": vq.SCORE_TEXT,
@@ -3374,9 +3376,17 @@ def start_volume_query_job(request: Request, body: VolumeQueryBody):
         return svc.volume_query(sources, body.query, columns=body.columns, rebuild=body.rebuild,
                                 measure=body.measure)
 
-    # Measure exactly holds two cells' annotations at a time beside the tables.
+    # Measure exactly holds two cells' annotations at a time beside the tables.  A webKnossos
+    # volume's Near a cell reads the segmentation around the cell: its peak, priced from the blocks
+    # it will read, is reserved through the gate the mesh builds wait on, so it waits rather than
+    # running on top of them (the job card says it is waiting for memory, as a build's does).
+    weight = 300.0 if body.measure else 150.0
+    if isinstance(near, dict) and near.get("source"):
+        near_mb = svc.volume_tables.near_weight_mb(sources[0], near)
+        if near_mb is not None:
+            weight = max(weight, near_mb)
     job = request.app.state.mesh_jobs.submit(
-        ("volume-query", ",".join(sources), uuid.uuid4().hex), run, weight_mb=300.0 if body.measure else 150.0,
+        ("volume-query", ",".join(sources), uuid.uuid4().hex), run, weight_mb=weight,
         kind="volume-query", user=_asker(request),
         label=f"Advanced Find{', measuring' if body.measure else ''}, {', '.join(sources)}",
     )

@@ -6556,12 +6556,41 @@ What a segmentation cannot answer is **greyed out** while only webKnossos volume
 as the tip: Label, Notes and Verified (webKnossos names no cells), Annotator and the dates (no edit
 history), the score, end marks and the label's averages (no Terminal or Off Edge marks, no labels), the
 soma's layer (no IPL boundary markers), synapses and partners (the dataset has no connectome), and
-**Measure exactly** (it reads the tips and marks people drew in Viking). **Near a cell** offers Viking's
-volumes only. With a Viking volume ticked too, these stay open, and the note under the volumes says which
+**Measure exactly** (it reads the tips and marks people drew in Viking). **Near a cell** works differently
+(below). With a Viking volume ticked too, these stay open, and the note under the volumes says which
 of them leave the webKnossos rows out; the line above the table says it again after the search, and the
 .xlsx's About sheet keeps it. **+**, **Add to 3D render** and the files work as for a Viking cell, the
 volume beside every ID. **Send to Mosaic** places the webKnossos cells loaded in the 3D render: add them
 first.
+
+#### Near a cell in a webKnossos volume
+
+Since 2.207.0 **Near a cell** offers a webKnossos volume too. A segmentation lists no cells, so
+no soma can be placed against the reference cell's. Instead the server reads **the segmentation around the
+reference cell** and lists **the segments that come within reach of it, in 3-D**. Any agglomerate ID
+works as the reference, traced here or not.
+
+- **Comes within … µm** is the distance, at most 5 µm (2 µm when left blank). It is always on, and always
+  in 3-D: across the retina would read every section above and below the cell. *Soma within* and *inside
+  its field* are greyed out, with their reason as the tip.
+- The segmentation is read in blocks of 32³ voxels at 80 × 80 × 100 nm (mag 16-16-2 of WkPrimateRetina,
+  the coarsest at which the agglomerate mapping applies). Every block within reach of one the cell touches
+  is read, and each segment's nearest voxel is found by a distance transform.
+- **Closest approach** is from voxel center to voxel center, less one voxel: 0 where they touch.
+  **Volume within reach** (µm³) is how much of the segment lies within the distance.
+- A segmentation is mostly fragments: about 8,000 segments lie within 2 µm of a small cell. **At least …
+  µm³ of it within reach** (0.5 when left blank) leaves the fragments out, and the line above the table
+  says how many. At most 500 are listed, those with most within reach.
+- It takes about 15 s for a small cell within 2 µm (c1311001, 377 blocks), a minute or two within 5 µm,
+  and about five minutes for a large cell (c5163688, 5,643 blocks within 2 µm). The answer is kept, so the
+  same cell and distance again reads nothing.
+- The search holds up to about 3 GB of the server's memory while it reads (1.1 GB for a small cell, 2.2 GB
+  for c5163688). It waits for that memory as the 3D render's builds do, so it does not run on top of
+  them; while it waits, the line above the table says *Waiting for server memory*.
+- A row's box, sections, edge and region are blank unless the cell is traced here or its ID was typed
+  in a search before: webKnossos is not asked, because a segment touching a cell is often a whole large
+  agglomerate, whose box it is slow to give (281 around c1311001 took over two minutes). **Load nearest**
+  and **+** load them.
 
 ## Settings
 

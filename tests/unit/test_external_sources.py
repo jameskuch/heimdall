@@ -663,8 +663,86 @@ def test_advanced_find_s_webknossos_volume_is_its_readers_alone(signed_in, monke
     assert client.get(f"/api/mesh-jobs/{job_id}").status_code == 404, "an answer already made is not read back"
     assert client.get(f"/api/volume-query-files/{job_id}/xlsx").status_code == 404
     for body in ({"sources": ["WkRetina"]}, {"sources": ["RC1", "WkRetina"]}, {"sources": ["RC1"], "measure": True,
-                 "query": {"near": {"source": "WkRetina", "id": 81, "within_um": 10}}}):
+                 "query": {"near": {"source": "WkRetina", "id": 81, "within_um": 10}}},
+                 {"sources": ["WkRetina"], "query": {"near": {"source": "WkRetina", "id": 81, "in": "3d",
+                                                              "closest": True, "closest_um": 2}}}):
         refused = client.post("/api/volume-query-job", json=body)
         assert refused.status_code == 404 and "WkRetina" in refused.json()["detail"], body
         assert "Retina (webKnossos)" not in refused.text
     assert client.post("/api/mosaic-job", json={"source": "WkRetina", "cells": [81, 82, 83]}).status_code == 404
+
+
+def test_a_webknossos_near_search_reserves_its_peak_through_the_build_gate(signed_in, monkeypatch, tmp_path):
+    """Stage 2 (the oversight session's word of 2026-12-18): a segmentation's Near a cell is priced from
+    the blocks it will read and waits on the gate the mesh builds wait on; its reservation is let go of
+    when it ends, failed or stopped, as a build's is."""
+    import threading
+
+    from sbfsem import progress
+    from sbfsem.analysis import segment_near as sn
+    from sbfsem.analysis import volume_query as vq
+    from sbfsem.service.volume_query import WebKnossosCells
+
+    _use_fake(monkeypatch, [])
+    monkeypatch.setenv("SBFSEM_CACHE_DIR", str(tmp_path / "cache"))
+    from sbfsem_web.jobs import MeshJobStore
+
+    client = signed_in(_sources(tmp_path))
+    price = sn.near_peak_mb(1000)
+    # Two workers, room under the gate for one search: the second waits for memory, not for a thread.
+    store = client.app.state.mesh_jobs = MeshJobStore(workers=2, memory_mb=price + 100.0, available_mb=lambda: None)
+    asked: list[tuple[int, float]] = []
+    started, stop_seen = threading.Event(), threading.Event()
+
+    def near_blocks(self, volume, ref_id, reach_um):
+        asked.append((ref_id, reach_um))
+        return 1000
+
+    def near(self, volume, ref_id, reach_um):
+        if ref_id == 13:
+            raise vq.QueryError("webKnossos did not answer")
+        started.set()
+        try:
+            while True:   # a long read, stopped at its next step
+                progress.check_stop()
+                time.sleep(0.01)
+        finally:
+            stop_seen.set()
+
+    monkeypatch.setattr(WebKnossosCells, "near_blocks", near_blocks)
+    monkeypatch.setattr(WebKnossosCells, "near", near)
+    body = {"sources": ["WkRetina"], "query": {"near": {"source": "WkRetina", "id": 13, "in": "3d", "closest": True,
+                                                        "closest_um": 2}}}
+    assert price == pytest.approx(1260.0)
+
+    # A failed search: priced, run, and its reservation let go of.
+    job_id, state = _job(client, client.post("/api/volume-query-job", json=body))
+    assert state["status"] == "error" and asked == [(13, 2.0)]
+    assert store.get(job_id).weight_mb == pytest.approx(price)
+    assert store.load()["running_mb"] == 0
+
+    # A running search holds its price; another waits for memory beside it; a stop lets go of both.
+    body["query"]["near"]["id"] = 14
+    first = client.post("/api/volume-query-job", json=body).json()["job_id"]
+    second = None
+    try:
+        assert started.wait(10)
+        assert store.load()["running_mb"] == round(price)
+        second = client.post("/api/volume-query-job", json=body).json()["job_id"]
+        for _ in range(200):
+            if store.get(second).waiting == "memory":
+                break
+            time.sleep(0.02)
+        assert store.get(second).waiting == "memory", "the second waits on the gate rather than stacking"
+    finally:
+        if second:
+            client.delete(f"/api/mesh-jobs/{second}")
+        client.delete(f"/api/mesh-jobs/{first}")
+    assert stop_seen.wait(10)
+    for _ in range(200):
+        if store.get(first).status == "cancelled" and store.load()["running_mb"] == 0:
+            break
+        time.sleep(0.02)
+    assert store.get(first).status == "cancelled" and store.get(second).status == "cancelled"
+    assert store.load()["running_mb"] == 0
+    store.close()

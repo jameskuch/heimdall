@@ -35,10 +35,42 @@ export const CHOICES = Object.freeze({
 /** A condition on one measure: between two values, or between two percentiles within its volume. */
 export const CONDITION_WAYS = Object.freeze({ range: 'between', percentile: 'percentile within its volume' });
 
+/**
+ * What a search's poll says, in words for the status line: waiting for memory under the server's build
+ * gate (a webKnossos Near a cell reserves its peak there, 2.207.0), queued, or its stage.  `job` is the
+ * poll's answer (api.js pollJob), or a text.
+ */
+export function jobText(job) {
+  if (!job || typeof job === 'string') return job || 'Working…';
+  if (job.reconnecting) return 'No answer from the server, retrying…';
+  if (job.status === 'queued') {
+    if (job.waiting === 'memory') return 'Waiting for server memory: other builds or searches are using it…';
+    if (job.waiting === 'machine') return 'Waiting for the server machine to have memory free…';
+    return 'Queued on the server…';
+  }
+  const stage = job.progress?.stage;
+  return stage ? `${stage.charAt(0).toUpperCase()}${stage.slice(1)}…` : 'Working…';
+}
+
 /** Near a cell, empty: no reference cell. */
 export function emptyNear() {
   return { source: '', id: '', soma: true, within_um: '', in: 'xy', field: false, field_margin_um: '',
-    closest: false, closest_um: '' };
+    closest: false, closest_um: '', min_um3: '' };
+}
+
+/**
+ * The Near a cell form for a webKnossos segmentation (stage 2): the segments within reach in 3-D, so
+ * closest approach on, in 3-D, no soma distance or field, the distance within `maxUm` (`defaultUm`
+ * when blank).  Changes `near` in place and returns it.
+ */
+export function segmentationNear(near, { maxUm = 5, defaultUm = 2 } = {}) {
+  near.closest = true;
+  near.in = '3d';
+  near.within_um = '';
+  near.field = false;
+  const um = number(near.closest_um);
+  if (um == null || um > maxUm || um < 0) near.closest_um = String(Math.min(maxUm, defaultUm));
+  return near;
 }
 
 /** The form a new query starts from. */
@@ -123,6 +155,8 @@ export function nearFromForm(form) {
     out.closest = true;
     out.closest_um = Math.min(CLOSEST_MAX_UM, Math.max(0, number(n.closest_um) ?? CLOSEST_DEFAULT_UM));
   }
+  const least = number(n.min_um3);   // a segmentation's: the least of a segment within reach
+  if (least != null) out.min_um3 = Math.max(0, least);
   return out;
 }
 
@@ -366,13 +400,21 @@ export const NEAR_SHOWN = Object.freeze(['Distance_um', 'InField', 'DepthFromRef
 /** The closest approach columns shown once a search asks for it. */
 export const CLOSEST_SHOWN = Object.freeze(['Closest_um']);
 
+/** A segmentation's Near a cell columns: it has no soma, field, depth or synapses to show. */
+export const SEGMENTATION_NEAR_SHOWN = Object.freeze(['Closest_um', 'NearVolume_um3']);
+
 /**
  * `shown` with NEAR_SHOWN put after Label (after ID when it has none), unless one is already chosen;
  * with `closest`, CLOSEST_SHOWN first among them, unless already chosen.
  */
-export function withNearColumns(shown, { closest = false } = {}) {
+export function withNearColumns(shown, { closest = false, segmentation = false } = {}) {
   const list = [...(shown || [])];
   const at = () => (list.indexOf('Label') >= 0 ? list.indexOf('Label') : list.indexOf('ID'));
+  if (segmentation) {
+    const missing = SEGMENTATION_NEAR_SHOWN.filter((k) => !list.includes(k));
+    list.splice(at() < 0 ? list.length : at() + 1, 0, ...missing);
+    return list;
+  }
   if (!NEAR_SHOWN.some((k) => list.includes(k))) list.splice(at() < 0 ? list.length : at() + 1, 0, ...NEAR_SHOWN);
   if (closest && !CLOSEST_SHOWN.some((k) => list.includes(k))) list.splice(at() < 0 ? list.length : at() + 1, 0, ...CLOSEST_SHOWN);
   return list;
@@ -383,6 +425,16 @@ export function nearText(answer) {
   const v = (answer?.volumes || []).find((x) => x.near);
   if (!v) return '';
   const n = v.near;
+  const g = n.segmentation;
+  if (g) {
+    const count = (x) => Number(x || 0).toLocaleString('en-US');
+    const voxel = (g.voxel_nm || []).join(' × ');
+    return `Within ${g.within_um} µm of c${n.id} of ${v.volume} in 3-D: ${count(g.within)} segments, read from the `
+      + `segmentation around it (${count(g.blocks)} blocks of ${voxel} nm voxels, ${g.kept ? 'kept from the last search'
+        : `${g.seconds} s`}); ${count(g.small)} with under ${g.min_um3} µm³ of them within reach left out as fragments`
+      + `${g.cut ? `, and ${count(g.cut)} past the ${count(g.listed)} with most` : ''}. Closest approach is from voxel to voxel, `
+      + '0 where they touch.';
+  }
   const left = n.no_soma ? ` ${n.no_soma.toLocaleString('en-US')} cells of ${v.volume} have no soma (no annotation `
     + '5 µm across): the soma distances and the field leave them out' + (n.closest ? '.' : '; closest approach does not.') : '';
   const c = n.closest;
@@ -471,7 +523,7 @@ function el(doc, tag, props = {}, children = []) {
 
 /**
  * The Advanced Find tab.  `api`: api.js's.  `volumes()`: the page's volume list (`/api/volumes`);
- * Viking's and webKnossos's are offered (Near a cell: Viking's only).  `load(cells)`: add `[{ source, id }]` to the 3D render.
+ * Viking's and webKnossos's are offered (Near a cell too: in a segmentation, the segments within reach of the cell).  `load(cells)`: add `[{ source, id }]` to the 3D render.
  * `focused()`: the 3D render's focused cell `{ source, id }` or null (Near a cell's "Focused cell").
  * `sendToMosaic(source, ids, note)`: hand cells to the Analyses tab's Mosaic card.  `storage`: where
  * the form and the named searches are kept (localStorage).  `onSummary(text)`: a line for the tab.
@@ -512,6 +564,17 @@ export class VolumeQueryPanel {
   _searchVolumes() {
     return (this.volumes() || []).filter((v) => ((v.kind ?? 'viking') === 'viking' && v.is_odata !== false)
       || isSegmentation(v));
+  }
+
+  /** The volumes Near a cell offers: Viking's, and webKnossos segmentations when the server says what they answer. */
+  _nearVolumes() {
+    return this.segmentation ? this._searchVolumes() : this._vikingVolumes();
+  }
+
+  /** Whether Near a cell's reference cell is in a webKnossos segmentation. */
+  _nearSegmentation() {
+    const v = this._nearVolumes().find((x) => x.name === this.form.near?.source);
+    return !!v && isSegmentation(v) && !!this.segmentation;
   }
 
   /** The webKnossos volumes chosen, and whether every volume chosen is one. */
@@ -688,7 +751,7 @@ export class VolumeQueryPanel {
       ? (filledCount(this.form, this.columns) ? `${filledCount(this.form, this.columns)} field(s) set` : 'open search') : '';
     for (const [key, node] of Object.entries(this.counts || {})) node.textContent = groupCount(this.form, key, this.columns);
     const near = nearFromForm(this.form);
-    const name = near && this._vikingVolumes().find((v) => v.name === near.source)?.display_name;
+    const name = near && this._nearVolumes().find((v) => v.name === near.source)?.display_name;
     this.volumeNote.hidden = !near;
     this.volumeNote.textContent = near ? `Near a cell searches ${name || near.source} only: an ID is numbered per volume.` : '';
     this.volumeRow.classList.toggle('af-dimmed', !!near);
@@ -716,10 +779,12 @@ export class VolumeQueryPanel {
   _drawNear() {
     const e = this._el.bind(this);
     const near = this.form.near;
-    const vols = this._vikingVolumes();
+    const vols = this._nearVolumes();
+    const seg = this._nearSegmentation();
+    if (seg) segmentationNear(near, { maxUm: this.segmentation?.near_max_um ?? 5 });
     if (!near.source && vols.length) near.source = this.form.sources[0] || vols[0].name;
     const volume = e('select', { class: 'af-near-volume', 'aria-label': 'The reference cell\'s volume',
-      onchange: () => { near.source = volume.value; this._changed(); } },
+      onchange: () => { near.source = volume.value; this._drawNear(); this._changed(); } },
     vols.map((v) => e('option', { value: v.name, text: v.display_name })));
     volume.value = near.source;
     const id = e('input', { type: 'text', class: 'af-near-id', 'aria-label': 'The reference cell\'s ID', placeholder: 'c1178',
@@ -759,6 +824,34 @@ export class VolumeQueryPanel {
       onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
     const clear = e('button', { type: 'button', class: 'af-near-clear', text: '✕', title: 'No reference cell',
       onclick: () => { this.form.near = { ...emptyNear(), source: near.source }; this._drawNear(); this._changed(); } });
+    if (seg) {   // a segmentation: the segments within reach in 3-D, and the least of each to count
+      const why = this.segmentation?.unavailable || {};
+      const maxUm = this.segmentation?.near_max_um ?? 5;
+      way.disabled = true;
+      way.title = 'A segmentation is read within reach of the cell, in 3-D: across the retina would read every section above and below it';
+      for (const [box, input] of [[somaBox, within], [fieldBox, margin]]) { box.disabled = true; input.disabled = true; }
+      closestBox.disabled = true;
+      closestUm.max = String(maxUm);
+      closestUm.placeholder = '2';
+      const least = e('input', { type: 'number', min: '0', step: 'any', class: 'af-near-min',
+        'aria-label': 'The least of a segment within reach, µm³', placeholder: String(this.segmentation?.near_min_um3 ?? 0.5),
+        value: near.min_um3, oninput: () => { near.min_um3 = least.value; this._changed(); },
+        onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
+      const grey = (text, reason) => e('label', { class: 'af-line af-unavailable', title: reason, 'data-unavailable': '1' }, text);
+      this.nearBox.replaceChildren(
+        e('div', { class: 'af-line' }, [e('span', { class: 'vq-name', text: 'Cell' }), volume, id, useFocused, clear]),
+        e('label', { class: 'af-line', title: way.title }, [e('span', { class: 'vq-name', text: 'Measured' }), way]),
+        grey([somaBox, ' Soma within ', within, ' µm of its soma'], why.Distance_um),
+        grey([fieldBox, ' Soma inside its field, or within ', margin, ' µm'], why.InField),
+        e('label', { class: 'af-line', title: `Any of its voxels within this distance of any of the reference cell's, in 3-D (at most ${maxUm} µm). `
+          + 'The segmentation around the cell is read: about 15 s for a small cell within 2 µm, a minute or two within 5 µm, kept for the next search' },
+        [closestBox, ' Comes within ', closestUm, ' µm of it (closest approach)']),
+        e('label', { class: 'af-line', title: 'A segmentation is mostly fragments: a segment counts when at least this much of it lies within reach' },
+          [' At least ', least, ' µm³ of it within reach']),
+        e('p', { class: 'af-note af-near-seg', text: `${this._nearVolumes().find((v) => v.name === near.source)?.display_name || near.source}: `
+          + `${this.segmentation?.near || ''}.` }));
+      return;
+    }
     this.nearBox.replaceChildren(
       e('div', { class: 'af-line' }, [e('span', { class: 'vq-name', text: 'Cell' }), volume, id, useFocused, clear]),
       e('label', { class: 'af-line' }, [e('span', { class: 'vq-name', text: 'Measured' }), way]),
@@ -962,7 +1055,7 @@ export class VolumeQueryPanel {
       columns: this.form.columns || undefined, rebuild: !!this.rebuild.checked, ...(measure ? { measure: true } : {}) };
     try {
       const { answer, jobId } = await this.api.volumeQuery(body, {
-        signal: control.signal, onStatus: (text) => { this.status.textContent = text || 'Working…'; } });
+        signal: control.signal, onStatus: (job) => { this.status.textContent = jobText(job); } });
       if (this.running !== control) return;
       this.answer = answer;
       this.jobId = jobId;
@@ -977,7 +1070,8 @@ export class VolumeQueryPanel {
         this._drawColumns();
       }
       if (near) {
-        this.form.columns = withNearColumns(this.form.columns || defaultColumns(this.columns), { closest: !!near.closest });
+        this.form.columns = withNearColumns(this.form.columns || defaultColumns(this.columns),
+          { closest: !!near.closest, segmentation: this._nearSegmentation() });
         this._keep();
         this._drawColumns();
       }

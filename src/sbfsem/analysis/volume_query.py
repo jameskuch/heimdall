@@ -59,6 +59,7 @@ import pandas as pd
 
 from ..core.frames import TYPECODE_CLOSED_CURVE, TYPECODE_DISC, TYPECODE_POLYGON
 from ..core.types import StructureTypes, VikingStructureTypes
+from .segment_near import NEAR_MAX_UM
 from .soma import MIN_SOMA_UM
 
 __all__ = [
@@ -266,6 +267,10 @@ NEAR_COLUMNS: tuple[Column, ...] = (
        help="The Location ID of its annotation nearest the reference cell (in this volume)"),
     _C("ClosestRefLocation", "Reference's closest annotation", "int", NEAR_GROUP,
        help="The Location ID of the reference cell's annotation nearest it (in this volume)"),
+    # A segmentation's Near a cell (webKnossos, 2.207.0): how much of a segment lies within reach.
+    _C("NearVolume_um3", "Volume within reach", "num", NEAR_GROUP, "µm³",
+       "How much of it lies within the distance searched of the reference cell, from the segmentation's voxels "
+       "(a webKnossos volume's Near a cell only)"),
 )
 #: The most a closest approach searches, µm: the annotations within it of the reference cell's
 #: box are asked of Viking in one query.
@@ -685,7 +690,7 @@ def run_query(tables: Sequence[pd.DataFrame], query: Mapping[str, Any]) -> Query
     frames = [place(t, margin) for t in tables if t is not None and not t.empty]
     t = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["ID"])
     for c in NEAR_COLUMNS:   # a table searched with no reference: its Near cell columns blank
-        if c.key not in t:
+        if c.key not in t and c.key not in SEGMENTATION_ONLY:
             t[c.key] = None if c.kind == "bool" else np.nan
     types = query.get("types", [int(VikingStructureTypes.Cell)])
     if types:
@@ -844,7 +849,7 @@ def rows_json(rows: pd.DataFrame, columns: Iterable[str] | None = None) -> list[
 QUERY_KEYS = frozenset({"types", "ids", "label", "notes", "annotator", "ranges", "percentiles", "choices",
                         "edge_margin_um", "near", "sort", "limit"})
 NEAR_KEYS_ALLOWED = frozenset({"source", "id", "within_um", "in", "soma", "field", "field_margin_um",
-                               "closest", "closest_um"})
+                               "closest", "closest_um", "min_um3"})
 
 
 def check_query(query: Mapping[str, Any]) -> None:
@@ -907,12 +912,14 @@ def check_near(near: Any) -> None:
         raise QueryError("near: the reference cell's Structure ID, a whole number") from None
     if near.get("in", "xy") not in ("xy", "3d"):
         raise QueryError("near: in is xy (across the retina) or 3d")
-    for key in ("within_um", "field_margin_um"):
+    for key in ("within_um", "field_margin_um", "min_um3"):
         v = near.get(key)
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v))):
             raise QueryError(f"near: {key} is a number of µm")
     if near.get("within_um") is not None and float(near["within_um"]) < 0:
         raise QueryError("near: within_um is 0 or more")
+    if near.get("min_um3") is not None and float(near["min_um3"]) < 0:
+        raise QueryError("near: min_um3 is 0 or more")
     if near.get("closest"):
         v = near.get("closest_um")
         if v is None or isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
@@ -1307,7 +1314,8 @@ def without_near(table: pd.DataFrame) -> pd.DataFrame:
     """``table`` with the :data:`NEAR_COLUMNS` columns, blank: a volume searched with no reference."""
     t = table.copy()
     for c in NEAR_COLUMNS:
-        t[c.key] = None if c.kind == "bool" else np.nan
+        if c.key not in SEGMENTATION_ONLY:   # a segmentation's search adds its own
+            t[c.key] = None if c.kind == "bool" else np.nan
     return t
 
 
@@ -1322,7 +1330,7 @@ def without_near(table: pd.DataFrame) -> pd.DataFrame:
 
 #: The columns only a segmentation's rows have: a Viking-only table, its files and the column list
 #: of an account that may open no webKnossos volume leave them out (James: "only for me").
-SEGMENTATION_ONLY = ("Traced", "CellVolume_um3")
+SEGMENTATION_ONLY = ("Traced", "CellVolume_um3", "NearVolume_um3")
 
 #: The most IDs one search of a segmentation may name that are not traced here.
 SEGMENT_IDS_MAX = 200
@@ -1335,6 +1343,10 @@ _NO_MARKS = ("A segmentation has no Terminal or Off Edge marks and no labels to 
              "completeness score is made of")
 _NO_MARKERS = "The volume has no IPL boundary markers"
 _NO_SYNAPSES = "The dataset has no synapses (no connectome file)"
+_NEAR_SOMA = ("A segmentation lists no cells, so no soma can be placed against the reference cell's: Near a cell "
+              "in a webKnossos volume finds the segments that come within reach of it, in 3-D")
+_NEAR_FIELD = ("A segmentation's Near a cell reads the segmentation within reach of the cell, not across its whole "
+               "field")
 SEGMENTATION_UNAVAILABLE: dict[str, str] = {
     **dict.fromkeys(("Label", "Notes", "Verified"), _NO_NAMES),
     **dict.fromkeys(("Created", "Creator", "LastEdit", "DaysSinceEdit", "Annotators", "TopAnnotator", "AnnotatorList"), _NO_HISTORY),
@@ -1343,11 +1355,19 @@ SEGMENTATION_UNAVAILABLE: dict[str, str] = {
     **dict.fromkeys(("Synapses", "Inputs", "Outputs", "GapJunctions", "GlialContacts", "OtherChildren", "Partners", "InputPartners", "OutputPartners"), _NO_SYNAPSES),
     **{c.key: ("Measure exactly reads the tips, marks and skeleton people drew in Viking; a webKnossos cell's "
                "outlines are traced from the segmentation") for c in MEASURED_COLUMNS},
-    **{c.key: ("Near a cell places Viking's annotations; for a webKnossos volume it is not built (a search of the "
-               "segmentation around the cell would be)") for c in NEAR_COLUMNS},
+    **dict.fromkeys(("Distance_um", "DistanceXY_um", "Distance3D_um", "NearRank"), _NEAR_SOMA),
+    **dict.fromkeys(("InField", "FieldGap_um"), _NEAR_FIELD),
+    "DepthFromRef_pct": _NO_MARKERS,
+    **dict.fromkeys(("WithRef", "FromRef", "ToRef", "GapWithRef"), _NO_SYNAPSES),
+    **dict.fromkeys(("ClosestLocation", "ClosestRefLocation"), "A segmentation has no annotations: a segment has no "
+                    "Location IDs"),
 }
-#: The same, for the parts of the form that are not a column.
-SEGMENTATION_NEAR_TEXT = SEGMENTATION_UNAVAILABLE["Distance_um"]
+#: What Near a cell is in a segmentation (stage 2, James's "B, but only for me" of 2026-12-18), for
+#: the page's note and the answer.
+SEGMENTATION_NEAR_TEXT = (
+    "Near a cell reads the segmentation around the reference cell and lists the segments that come within reach "
+    f"of it in 3-D (at most {NEAR_MAX_UM:g} µm), nearest first, with how much of each lies within reach; fragments under the "
+    "volume given are left out. The soma distances, the field, depth and synapses are Viking's only")
 SEGMENTATION_MEASURE_TEXT = SEGMENTATION_UNAVAILABLE["Measured"]
 SEGMENTATION_LIST_TEXT = (
     "A webKnossos volume has no list of its cells (the dataset holds millions of segments, nearly all fragments): "
@@ -1396,7 +1416,8 @@ def outline_summary(outlines) -> dict[str, Any]:
 
 def segmentation_table(*, source: str, volume_name: str, scale_nm: Sequence[float],
                        extent: Mapping[str, float] | None, traced: Mapping[int, Mapping[str, Any]],
-                       boxes: Mapping[int, Sequence[float]], kind_label: str = "Segment") -> pd.DataFrame:
+                       boxes: Mapping[int, Sequence[float]], kind_label: str = "Segment",
+                       bare: Iterable[int] = ()) -> pd.DataFrame:
     """One row per cell of a segmentation's volume, every column :func:`survey_table` gives, those of
     :data:`SEGMENTATION_UNAVAILABLE` blank.
 
@@ -1404,14 +1425,17 @@ def segmentation_table(*, source: str, volume_name: str, scale_nm: Sequence[floa
     box ``(x0, y0, z0, x1, y1, z1)`` in the dataset's finest voxels (``z`` in sections), from the
     source, for a named ID not traced here (and for a traced one, ignored: the outlines say more);
     ``extent``: the segmentation's box in the same voxels (``x0`` … ``z1``), or None.  Every row is
-    a cell (``TypeID`` 1) of type ``kind_label`` (``Agglomerate`` under a mapping)."""
+    a cell (``TypeID`` 1) of type ``kind_label`` (``Agglomerate`` under a mapping).  ``bare``: IDs
+    with a row though neither traced nor boxed (a Near a cell search's segments: their place unknown)."""
     sx, sy, sz = (float(v) / 1000.0 for v in scale_nm)
-    ids = sorted({int(i) for i in traced} | {int(i) for i in boxes})
+    ids = sorted({int(i) for i in traced} | {int(i) for i in boxes} | {int(i) for i in bare})
     rows = []
     for i in ids:
         row: dict[str, Any] = {"ID": i, "Traced": False}
         if i in traced:
             row.update(dict(traced[i]))
+        elif i not in boxes:
+            pass   # a bare row: its ID alone
         else:
             x0, y0, z0, x1, y1, z1 = (float(v) for v in boxes[i])
             row.update(X0_um=x0 * sx, X1_um=x1 * sx, Y0_um=y0 * sy, Y1_um=y1 * sy, ZFirst=z0, ZLast=z1 - 1,
@@ -1484,6 +1508,4 @@ def segmentation_conflicts(query: Mapping[str, Any]) -> list[str]:
         for key, value in (query.get(part) or {}).items():
             if key in SEGMENTATION_UNAVAILABLE and value not in (None, [], [None, None]):
                 out.append(f"{_BY_KEY[key].label}: {SEGMENTATION_UNAVAILABLE[key]}")
-    if query.get("near"):
-        out.append(f"Near a cell: {SEGMENTATION_NEAR_TEXT}")
     return list(dict.fromkeys(out))

@@ -286,12 +286,12 @@ class WebKnossosClient:
             raise WebKnossosError("the segment index answer is not a list of positions") from exc
         return np.unique(corners, axis=0) if len(corners) else corners
 
-    def read_blocks(self, positions: np.ndarray, mag, segment_id: int) -> np.ndarray:
-        """Whether each voxel of each block (corners in ``mag``'s voxels) is the
-        cell, ``[block, z, y, x]``, read with the mapping applied."""
+    def read_labels(self, positions: np.ndarray, mag) -> list[np.ndarray | None]:
+        """Each block's labels (corners in ``mag``'s voxels), ``[z, y, x]`` arrays of the layer's
+        type, read with the mapping applied; None for a block the store has no data for."""
         dtype = self.element_dtype()
         mag = [int(m) for m in mag]
-        out = np.zeros((len(positions), BLOCK, BLOCK, BLOCK), dtype=bool)
+        out: list[np.ndarray | None] = [None] * len(positions)
         size = BLOCK ** 3 * dtype.itemsize
         for start in range(0, len(positions), BLOCKS_PER_REQUEST):
             chunk = positions[start:start + BLOCKS_PER_REQUEST]
@@ -312,8 +312,45 @@ class WebKnossosClient:
                     f"{len(present)} blocks need {len(present) * size:,} bytes, the reply has {len(reply.content):,}")
             voxels = np.frombuffer(reply.content, dtype=dtype).reshape(-1, BLOCK, BLOCK, BLOCK)
             for slot, i in enumerate(present):
-                out[start + i] = voxels[slot] == segment_id
+                # A copy: a view would hold the whole reply (64 blocks) for as long as one block is kept.
+                out[start + i] = voxels[slot].copy()
         return out
+
+    def read_blocks(self, positions: np.ndarray, mag, segment_id: int) -> np.ndarray:
+        """Whether each voxel of each block (corners in ``mag``'s voxels) is the
+        cell, ``[block, z, y, x]``, read with the mapping applied."""
+        out = np.zeros((len(positions), BLOCK, BLOCK, BLOCK), dtype=bool)
+        for i, labels in enumerate(self.read_labels(positions, mag)):
+            if labels is not None:
+                out[i] = labels == segment_id
+        return out
+
+    def near_blocks(self, segment_id: int, reach_um: float) -> int:
+        """How many blocks :meth:`segment_near` would read (one segment-index request, under a second)."""
+        from sbfsem.analysis.segment_near import near_blocks
+
+        mag = self.box_mag()
+        corners = self.segment_blocks(segment_id, mag)
+        voxel_um = [float(s) * float(m) / 1000.0 for s, m in zip(self.scale_nm(), mag, strict=True)]
+        return near_blocks(corners // BLOCK, voxel_um, float(reach_um))
+
+    def segment_near(self, segment_id: int, reach_um: float, *, report=None):
+        """Every segment within ``reach_um`` of ``segment_id`` in 3-D, read from the segmentation
+        around it at :meth:`box_mag` (:func:`sbfsem.analysis.segment_near.segment_near`)."""
+        from sbfsem.analysis.segment_near import segment_near
+
+        mag = self.box_mag()
+        corners = self.segment_blocks(segment_id, mag)
+        if not len(corners):
+            raise WebKnossosError(f"segment {segment_id} is not in the dataset's segment index", status=404)
+        voxel_um = [float(s) * float(m) / 1000.0 for s, m in zip(self.scale_nm(), mag, strict=True)]
+        try:
+            table, about = segment_near(
+                int(segment_id), corners // BLOCK, lambda blocks: self.read_labels(blocks * BLOCK, mag), voxel_um,
+                float(reach_um), report=report, check_stop=progress.check_stop)
+        except ValueError as exc:
+            raise WebKnossosError(str(exc)) from None
+        return table, {**about, "mag": list(mag)}
 
     def trace(self, segment_id: int, *, mag=None, report=None) -> OutlineSet:
         """The cell's section outlines (:func:`sbfsem.sources.outlines.trace`), its
