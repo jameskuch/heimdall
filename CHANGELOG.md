@@ -94,6 +94,12 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.210.0 — 2026-12-19
+
+### The render options' hover movies show Tube depth 0.25
+
+- Every option's hover movie is built at the app's defaults, so after 2.209.0 the 40 built under Voxel remesh, Hybrid, Closed curve or Screened Poisson still showed 2.197.0's Tube depth 0.33. They are recorded again at 0.25 (`tools/help_movies.py`, one at a time, 3,354 s on the Mac; the largest peaked at 5.0 GB, `curve_blur`, the rest 1.0 to 2.9 GB). 37 WebPs and `movies.json`'s numbers changed; `surface_smooth_um`, `curve_blur` and `curve_link_bridge_um@hybrid` show no disc tube and came out the same. `static/help` stays 3.8 MB of its 6 MB budget. Tube depth's own four movies set the knob themselves and are unchanged.
+
 ## 2.209.0 — 2026-12-19
 
 ### Tube depth µm starts at 0.25 in the app

@@ -20,16 +20,16 @@
    400000
   ],
   "seconds": [
-   5.2,
-   5.3,
-   5.3,
-   5.3
+   6.1,
+   6.0,
+   6.2,
+   5.8
   ],
   "deviation_um": [
-   0.089,
-   0.099,
-   0.129,
-   0.149
+   0.084,
+   0.094,
+   0.125,
+   0.146
   ],
   "less": "the union of every annotated wobble",
   "more": "tubes through the discs, moved toward their neighbors",
@@ -63,22 +63,22 @@
    2.0
   ],
   "faces": [
-   370506,
-   315484,
-   309364,
-   306974
+   364758,
+   309860,
+   303924,
+   301482
   ],
   "seconds": [
-   3.5,
-   4.1,
-   4.1,
+   3.7,
+   4.2,
+   4.2,
    4.1
   ],
   "deviation_um": [
-   0.087,
-   0.1,
-   0.135,
-   0.155
+   0.081,
+   0.097,
+   0.131,
+   0.152
   ],
   "less": "the stack of plates, as drawn",
   "more": "the discs moved: the staircase averaged out",
@@ -112,22 +112,22 @@
    2.0
   ],
   "faces": [
-   853920,
+   853919,
    853920,
    853920,
    853920
   ],
   "seconds": [
-   6.1,
-   6.2,
-   6.3,
-   6.2
+   7.2,
+   7.1,
+   7.3,
+   7.2
   ],
   "deviation_um": [
-   0.091,
-   0.091,
-   0.092,
-   0.093
+   0.085,
+   0.087,
+   0.088,
+   0.09
   ],
   "less": "the union of every annotated wobble",
   "more": "tubes through the discs, moved toward their neighbors",
@@ -167,10 +167,10 @@
    168360
   ],
   "seconds": [
+   3.3,
    3.2,
-   3.0,
-   2.9,
-   2.9
+   3.1,
+   3.0
   ],
   "deviation_um": [
    0.148,
@@ -216,16 +216,16 @@
    1000000
   ],
   "seconds": [
-   21.8,
-   21.5,
-   21.5,
-   21.2
+   23.0,
+   23.2,
+   23.6,
+   24.1
   ],
   "deviation_um": [
-   0.073,
-   0.073,
-   0.074,
-   0.075
+   0.067,
+   0.068,
+   0.069,
+   0.07
   ],
   "less": "fitted to the discs as annotated",
   "more": "fitted to the moved discs",
@@ -265,10 +265,10 @@
    70838
   ],
   "seconds": [
+   0.0,
    0.1,
    0.1,
-   0.1,
-   0.1
+   0.2
   ],
   "deviation_um": [
    0.136,
@@ -309,25 +309,25 @@
    1.0
   ],
   "faces": [
-   1200708,
-   1190792,
-   1178020,
-   1173380,
-   1166444
+   1162012,
+   1152060,
+   1139288,
+   1134648,
+   1127712
   ],
   "seconds": [
-   6.2,
+   6.3,
    7.3,
-   7.2,
-   7.2,
-   7.2
+   7.3,
+   7.3,
+   7.3
   ],
   "deviation_um": [
-   0.081,
-   0.084,
-   0.093,
-   0.107,
-   0.134
+   0.075,
+   0.078,
+   0.087,
+   0.101,
+   0.128
   ],
   "less": "the traced outlines' staircase",
   "more": "the outlines moved along their chain: smoothed",
@@ -362,22 +362,22 @@
    1.0
   ],
   "faces": [
-   853920,
-   831051,
+   853919,
+   831052,
    826280,
    819328
   ],
   "seconds": [
-   6.2,
-   7.0,
-   7.0,
-   7.0
+   7.6,
+   8.5,
+   8.5,
+   8.6
   ],
   "deviation_um": [
-   0.091,
-   0.103,
-   0.116,
-   0.143
+   0.085,
+   0.097,
+   0.11,
+   0.137
   ],
   "less": "the outlines as traced",
   "more": "the outlines moved along their chain, then joined to the discs",
@@ -417,16 +417,16 @@
    1000000
   ],
   "seconds": [
-   21.9,
-   21.5,
-   21.3,
-   21.3
+   33.0,
+   28.8,
+   29.2,
+   28.6
   ],
   "deviation_um": [
-   0.073,
-   0.094,
-   0.109,
-   0.135
+   0.067,
+   0.088,
+   0.102,
+   0.129
   ],
   "less": "fitted to the outlines as traced",
   "more": "fitted to the moved outlines",
@@ -459,19 +459,19 @@
    "none"
   ],
   "faces": [
-   3543596,
-   4082834,
-   4087674
+   3471660,
+   4024928,
+   4029118
   ],
   "seconds": [
-   12.7,
-   13.1,
-   12.7
+   12.3,
+   12.8,
+   12.5
   ],
   "deviation_um": [
-   0.07,
-   0.049,
-   0.047
+   0.064,
+   0.043,
+   0.041
   ],
   "less": "each outline averaged with the sections either side: smooth, off the tracing",
   "more": "each outline through its own section, as traced: a step at every section",
@@ -502,16 +502,16 @@
    1.0
   ],
   "faces": [
-   185404,
-   185404
+   184192,
+   184192
   ],
   "seconds": [
    1.4,
    1.4
   ],
   "deviation_um": [
-   0.068,
-   0.068
+   0.067,
+   0.067
   ],
   "less": "a skipped section is a gap: the outlines either side stay apart",
   "more": "a skip this short is filled between the outlines either side",
@@ -545,12 +545,12 @@
    468770
   ],
   "seconds": [
-   4.9,
+   5.0,
    4.8
   ],
   "deviation_um": [
-   0.067,
-   0.067
+   0.065,
+   0.065
   ],
   "less": "the traced outlines end; the discs carry on",
   "more": "the outlines blended across the sections drawn with discs",
@@ -584,12 +584,12 @@
    1000000
   ],
   "seconds": [
-   10.9,
-   11.0
+   11.0,
+   11.1
   ],
   "deviation_um": [
-   0.036,
-   0.036
+   0.034,
+   0.034
   ],
   "less": "lids either side of the skipped section",
   "more": "no lids: the solve carries the surface across",
@@ -619,16 +619,16 @@
    5.0
   ],
   "faces": [
-   1187760,
-   1200708
+   1148484,
+   1162012
   ],
   "seconds": [
-   6.2,
-   6.1
+   5.9,
+   5.8
   ],
   "deviation_um": [
-   0.08,
-   0.081
+   0.074,
+   0.075
   ],
   "less": "a link across untraced sections is not drawn: the process stops either side",
   "more": "each link drawn through the untraced sections, joining the pieces",
@@ -662,8 +662,8 @@
    713827
   ],
   "seconds": [
-   13.0,
-   13.0
+   13.2,
+   13.2
   ],
   "deviation_um": [
    0.316,
@@ -701,12 +701,12 @@
    1000000
   ],
   "seconds": [
-   21.6,
-   22.0
+   21.4,
+   21.7
   ],
   "deviation_um": [
-   0.072,
-   0.073
+   0.066,
+   0.067
   ],
   "less": "nothing fitted across the untraced sections: separate pieces",
   "more": "the links' circles fitted through them, joining the pieces",
@@ -737,19 +737,19 @@
    3.0
   ],
   "faces": [
-   1200708,
-   1202168,
-   1201188
+   1162012,
+   1163544,
+   1162408
   ],
   "seconds": [
-   6.3,
-   6.7,
-   6.3
+   6.2,
+   6.2,
+   5.8
   ],
   "deviation_um": [
-   0.081,
-   0.081,
-   0.081
+   0.075,
+   0.075,
+   0.075
   ],
   "less": "a straight band from disc to disc",
   "more": "long links curve through the chain",
@@ -786,14 +786,14 @@
    1000000
   ],
   "seconds": [
-   21.9,
-   22.6,
-   22.1
+   21.7,
+   22.2,
+   21.6
   ],
   "deviation_um": [
-   0.073,
-   0.073,
-   0.073
+   0.067,
+   0.067,
+   0.067
   ],
   "less": "fitted to straight bands",
   "more": "fitted to links curved through the chain",
@@ -825,19 +825,19 @@
    5.0
   ],
   "faces": [
-   326664,
-   331412,
-   335572
+   312336,
+   316996,
+   321464
   ],
   "seconds": [
-   2.9,
-   3.3,
-   3.3
+   2.7,
+   3.1,
+   3.2
   ],
   "deviation_um": [
-   0.109,
-   0.109,
-   0.106
+   0.104,
+   0.104,
+   0.101
   ],
   "less": "separate bodies stay apart",
   "more": "bodies this close are joined",
@@ -874,14 +874,14 @@
    400000
   ],
   "seconds": [
-   5.1,
-   4.8,
-   5.0
+   5.6,
+   5.5,
+   5.3
   ],
   "deviation_um": [
-   0.089,
-   0.087,
-   0.084
+   0.084,
+   0.082,
+   0.081
   ],
   "less": "round cones: the outer edge of every wobble",
   "more": "steep stretches exact to each disc, with a ring at each section",
@@ -916,18 +916,18 @@
   ],
   "faces": [
    400000,
-   50018,
+   50608,
    100000
   ],
   "seconds": [
-   5.1,
-   27.0,
-   9.8
+   5.3,
+   28.0,
+   10.2
   ],
   "deviation_um": [
-   0.089,
-   0.102,
-   0.098
+   0.084,
+   0.096,
+   0.092
   ],
   "less": "the technique's own triangles",
   "more": "the same surface, its triangles remade by MeshLab",
@@ -969,19 +969,19 @@
    0.5
   ],
   "faces": [
-   215150,
-   50018,
-   22324
+   214666,
+   50608,
+   23052
   ],
   "seconds": [
-   24.5,
-   26.8,
-   26.8
+   25.6,
+   27.9,
+   28.0
   ],
   "deviation_um": [
-   0.092,
-   0.102,
-   0.107
+   0.086,
+   0.096,
+   0.103
   ],
   "less": "short edges: many triangles",
   "more": "long edges: few triangles",
@@ -1028,14 +1028,14 @@
    240000
   ],
   "seconds": [
-   10.4,
-   9.7,
-   8.5
+   11.0,
+   10.2,
+   8.8
   ],
   "deviation_um": [
-   0.11,
-   0.098,
-   0.092
+   0.106,
+   0.092,
+   0.086
   ],
   "less": "few triangles kept",
   "more": "most triangles kept",
@@ -1079,25 +1079,25 @@
    0.05
   ],
   "faces": [
-   46588,
-   134532,
-   335572,
-   1200708,
-   3543596
+   41842,
+   131216,
+   321464,
+   1162012,
+   3471660
   ],
   "seconds": [
-   2.1,
-   2.6,
+   1.9,
+   2.4,
    3.4,
-   6.1,
-   12.5
+   6.2,
+   12.9
   ],
   "deviation_um": [
-   1.274,
-   0.174,
-   0.106,
-   0.081,
-   0.07
+   1.567,
+   0.173,
+   0.101,
+   0.075,
+   0.064
   ],
   "less": "a coarse raster: blocky, fast",
   "more": "a fine raster: section-by-section detail",
@@ -1135,19 +1135,19 @@
    424024,
    453592,
    527036,
-   853920
+   853919
   ],
   "seconds": [
-   4.1,
-   5.3,
-   5.4,
-   6.2
+   4.5,
+   6.0,
+   6.0,
+   7.0
   ],
   "deviation_um": [
-   0.155,
-   0.116,
-   0.104,
-   0.091
+   0.149,
+   0.109,
+   0.098,
+   0.085
   ],
   "less": "the traced outlines blocky; the discs' tubes as they were",
   "more": "the traced outlines in section-by-section detail",
@@ -1184,19 +1184,19 @@
    50000,
    200000,
    1000000,
-   1982116
+   1933624
   ],
   "seconds": [
    11.7,
-   11.7,
-   22.1,
-   20.8
+   11.8,
+   22.3,
+   20.3
   ],
   "deviation_um": [
-   0.159,
-   0.114,
-   0.073,
-   0.067
+   0.154,
+   0.108,
+   0.067,
+   0.061
   ],
   "less": "few triangles: facets",
   "more": "every triangle the solver drew",
@@ -1230,22 +1230,22 @@
    0.0
   ],
   "faces": [
-   68920,
-   279504,
+   67630,
+   272464,
    1000000,
    1000000
   ],
   "seconds": [
-   7.2,
-   9.2,
-   16.4,
-   22.0
+   7.0,
+   9.1,
+   16.2,
+   21.5
   ],
   "deviation_um": [
-   0.182,
-   0.115,
-   0.079,
-   0.073
+   0.181,
+   0.11,
+   0.073,
+   0.067
   ],
   "less": "coarse cells: thin processes rounded or lost",
   "more": "cells sized to the thinnest processes",
@@ -1285,16 +1285,16 @@
    1000000
   ],
   "seconds": [
-   20.8,
-   21.9,
-   22.0,
-   22.2
+   20.2,
+   21.4,
+   22.3,
+   21.7
   ],
   "deviation_um": [
-   0.085,
    0.079,
    0.073,
-   0.07
+   0.067,
+   0.063
   ],
   "less": "averaged: thin processes thinned or broken",
   "more": "held to the outlines, their steps kept as ridges",
@@ -1326,16 +1326,16 @@
    "decimate_first"
   ],
   "faces": [
-   285266,
-   285266
+   281788,
+   281788
   ],
   "seconds": [
-   5.1,
-   4.9
+   6.3,
+   6.5
   ],
   "deviation_um": [
-   0.091,
-   0.09
+   0.085,
+   0.085
   ],
   "less": "smoothing on the full mesh",
   "more": "cheaper, coarser facets",
@@ -1371,8 +1371,8 @@
    50508
   ],
   "seconds": [
-   3.3,
-   3.2
+   3.5,
+   3.5
   ],
   "deviation_um": [
    0.155,
@@ -1409,21 +1409,21 @@
   ],
   "faces": [
    400000,
-   285266,
-   95088,
-   28526
+   281788,
+   93928,
+   28178
   ],
   "seconds": [
-   5.1,
-   5.0,
-   5.1,
-   5.1
+   6.0,
+   5.6,
+   5.4,
+   5.4
   ],
   "deviation_um": [
-   0.089,
-   0.091,
-   0.098,
-   0.108
+   0.084,
+   0.085,
+   0.093,
+   0.103
   ],
   "less": "every triangle",
   "more": "fewer, larger triangles; the shape holds until ~10%",
@@ -1463,9 +1463,9 @@
    16836
   ],
   "seconds": [
-   3.2,
-   3.2,
-   3.2
+   3.4,
+   3.3,
+   3.3
   ],
   "deviation_um": [
    0.148,
@@ -1555,18 +1555,18 @@
    400000
   ],
   "seconds": [
-   5.4,
-   5.4,
-   5.5,
-   5.8,
-   6.3
+   4.9,
+   5.1,
+   5.2,
+   5.7,
+   6.0
   ],
   "deviation_um": [
-   0.089,
-   0.089,
-   0.089,
-   0.089,
-   0.09
+   0.084,
+   0.084,
+   0.084,
+   0.084,
+   0.084
   ],
   "less": "the contour as marched",
   "more": "smoother facets; Taubin keeps the volume",
@@ -1609,10 +1609,10 @@
    168360
   ],
   "seconds": [
+   3.4,
+   3.4,
    3.3,
-   3.3,
-   3.3,
-   3.3
+   3.6
   ],
   "deviation_um": [
    0.118,
@@ -1653,25 +1653,25 @@
    1.0
   ],
   "faces": [
-   1200708,
-   1200708,
-   1200708,
-   1200708,
-   1200708
+   1162012,
+   1162012,
+   1162012,
+   1162012,
+   1162012
   ],
   "seconds": [
-   6.1,
-   16.3,
-   16.3,
-   16.9,
-   17.2
+   5.9,
+   15.9,
+   15.8,
+   16.1,
+   16.5
   ],
   "deviation_um": [
-   0.081,
-   0.08,
-   0.08,
-   0.08,
-   0.08
+   0.075,
+   0.074,
+   0.074,
+   0.074,
+   0.074
   ],
   "less": "the surface as the method drew it: a pixel-wide grain",
   "more": "the grain smoothed, the traced steps kept; from ~0.65 µm at this Outline detail, no further",
@@ -1706,22 +1706,22 @@
    1.0
   ],
   "faces": [
-   853920,
-   853920,
-   853920,
-   853920
+   853919,
+   853919,
+   853919,
+   853919
   ],
   "seconds": [
-   6.1,
-   14.0,
-   14.3,
-   14.6
+   6.5,
+   15.0,
+   15.3,
+   15.9
   ],
   "deviation_um": [
-   0.091,
-   0.09,
-   0.09,
-   0.091
+   0.085,
+   0.085,
+   0.085,
+   0.086
   ],
   "less": "the surface as built",
   "more": "smoothed; the traced steps kept",
@@ -1761,9 +1761,9 @@
    168360
   ],
   "seconds": [
-   3.2,
    3.3,
-   3.2,
+   3.4,
+   3.4,
    3.4
   ],
   "deviation_um": [
@@ -1810,16 +1810,16 @@
    1000000
   ],
   "seconds": [
-   21.8,
-   29.6,
-   30.0,
-   30.5
+   25.7,
+   35.3,
+   32.3,
+   32.4
   ],
   "deviation_um": [
-   0.073,
-   0.073,
-   0.075,
-   0.076
+   0.067,
+   0.068,
+   0.069,
+   0.07
   ],
   "less": "the solve's surface, decimated",
   "more": "what the decimation left, smoothed",
@@ -1909,15 +1909,15 @@
   ],
   "seconds": [
    5.4,
-   5.7,
-   5.9,
-   6.0
+   5.6,
+   5.8,
+   5.9
   ],
   "deviation_um": [
-   0.087,
-   0.087,
-   0.088,
-   0.088
+   0.082,
+   0.082,
+   0.082,
+   0.082
   ],
   "less": "with Exact tubes at 35°: a ring at each section",
   "more": "the sharpest creases softened; each hull's bulge stays",
@@ -1957,24 +1957,24 @@
   "faces": [
    400000,
    1000000,
-   335572,
+   321464,
    527036,
    193620,
    77326
   ],
   "seconds": [
-   4.9,
-   21.8,
+   5.3,
+   21.4,
+   3.2,
+   5.4,
    3.4,
-   5.2,
-   3.4,
-   0.0
+   0.1
   ],
   "deviation_um": [
-   0.633,
-   0.073,
-   0.106,
-   0.104,
+   0.632,
+   0.067,
+   0.101,
+   0.098,
    0.593,
    0.624
   ],
@@ -2010,12 +2010,12 @@
    400000
   ],
   "seconds": [
-   4.1,
-   4.8
+   5.0,
+   5.6
   ],
   "deviation_um": [
-   0.719,
-   0.633
+   0.711,
+   0.632
   ],
   "less": "the pieces apart",
   "more": "gaps up to this wide are tied",
@@ -2045,16 +2045,16 @@
    20.0
   ],
   "faces": [
-   853920,
-   853920
+   853919,
+   853919
   ],
   "seconds": [
-   5.5,
-   6.0
+   6.8,
+   6.8
   ],
   "deviation_um": [
-   0.091,
-   0.091
+   0.085,
+   0.085
   ],
   "less": "the pieces apart",
   "more": "gaps up to this wide are tied",
@@ -2285,19 +2285,19 @@
    400000,
    400000,
    400000,
-   309068
+   320876
   ],
   "seconds": [
-   5.2,
-   7.1,
-   6.0,
-   4.1
+   5.7,
+   7.4,
+   6.5,
+   4.3
   ],
   "deviation_um": [
-   0.089,
-   0.096,
-   0.111,
-   0.173
+   0.084,
+   0.09,
+   0.108,
+   0.182
   ],
   "less": "an exact crease where branches meet",
   "more": "a rounded fillet, the way tissue joins",
@@ -2338,21 +2338,21 @@
    60000,
    150000,
    400000,
-   1642960
+   1620618
   ],
   "seconds": [
-   2.9,
-   2.9,
-   2.8,
-   5.1,
-   7.7
+   3.1,
+   3.1,
+   3.0,
+   5.5,
+   8.1
   ],
   "deviation_um": [
-   0.108,
-   0.101,
-   0.095,
+   0.104,
+   0.096,
    0.089,
-   0.085
+   0.084,
+   0.08
   ],
   "less": "few triangles, kept where the shape bends",
   "more": "every triangle the grid made",
@@ -2390,25 +2390,25 @@
    0.0
   ],
   "faces": [
-   30554,
-   70158,
-   181336,
+   30100,
+   69452,
+   178564,
    400000,
    400000
   ],
   "seconds": [
-   1.1,
    1.2,
-   1.3,
-   2.6,
-   5.1
+   1.2,
+   1.4,
+   2.8,
+   5.4
   ],
   "deviation_um": [
-   0.124,
-   0.113,
-   0.094,
+   0.121,
+   0.108,
    0.089,
-   0.089
+   0.084,
+   0.084
   ],
   "less": "a coarse grid: thin processes go lumpy",
   "more": "a fine grid follows the thinnest discs",
@@ -2453,18 +2453,18 @@
    400000
   ],
   "seconds": [
-   5.7,
-   5.1,
-   5.0,
-   5.1,
-   5.4
+   6.7,
+   5.9,
+   5.9,
+   5.9,
+   6.0
   ],
   "deviation_um": [
-   0.15,
-   0.086,
-   0.089,
-   0.099,
-   0.116
+   0.146,
+   0.08,
+   0.084,
+   0.108,
+   0.11
   ],
   "less": "the literal disc stack: terraces",
   "more": "a smooth envelope; past 1 µm features soften",
