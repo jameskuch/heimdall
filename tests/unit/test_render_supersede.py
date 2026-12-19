@@ -57,7 +57,9 @@ def test_three_quick_changes_leave_one_build_the_newest(store):
     jobs = [store.submit(("c1178", i), _steps(), holder="p1", slot=_slot("p1")) for i in range(3)]
     assert _until(lambda: all(j.status == "cancelled" for j in jobs[:2]))
     assert jobs[2].status in ("queued", "running") and not jobs[2].stop_asked
-    assert _until(lambda: jobs[2].status == "done", 10)
+    # 500 steps of 10 ms: about 5 s here, but over 10 s on a busy macOS runner (Heimdall's
+    # daily job, 2026-12-19), whose sleeps overshoot; the wait is a bound, not a measure.
+    assert _until(lambda: jobs[2].status == "done", 60)
 
 
 def test_a_queued_build_replaced_is_cancelled_at_once():
