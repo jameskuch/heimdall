@@ -78,4 +78,4 @@ Who is on the other side? [The Network tab](network.md).
 
 **Next:** [The Network tab: a cell's partners](network.md)
 
-<small>Walked through on release 2.199.0, 2026-12-18.</small>
+<small>Walked through on release 2.207.0, 2026-12-18.</small>

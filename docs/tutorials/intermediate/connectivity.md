@@ -58,4 +58,4 @@ A first query asks Viking hop by hop: about 3 minutes here. Again, it is quick.
 
 **Next level:** [Check a cell's skeleton](../advanced/skeleton-check.md)
 
-<small>Walked through on release 2.199.0, 2026-12-18.</small>
+<small>Walked through on release 2.207.0, 2026-12-18.</small>

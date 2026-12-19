@@ -105,6 +105,19 @@ Point at the cell.
    loading and building tasks above it.
 </div>
 
+## While cells load and build
+
+<div class="step" markdown>
+![The render queue: four cells loading](../img/r3-queue.webp){ width="432" }
+
+1. Each cell's task, in its own color, with its own bar.
+2. The whole queue's bar, what is left and how long.
+3. What the 3D view is waiting on.
+4. **Stop**, in red: stops every build and error map under way or waiting. Cells already drawn stay.
+</div>
+
+The list grows up from the status line, and goes when nothing is waiting.
+
 ## The hint
 
 <div class="step" markdown>
@@ -116,4 +129,4 @@ Point at the cell.
 
 **Next level:** [Choose an annotation](../intermediate/select-annotation.md)
 
-<small>Walked through on release 2.199.0, 2026-12-18; the status line on 2.203.0.</small>
+<small>Walked through on release 2.207.0, 2026-12-18.</small>

@@ -56,4 +56,4 @@ built.
 
 **You have finished the tutorials.** The [User guide](../../user-guide.md) covers everything else.
 
-<small>Walked through on release 2.199.0, 2026-12-18.</small>
+<small>Walked through on release 2.207.0, 2026-12-18.</small>

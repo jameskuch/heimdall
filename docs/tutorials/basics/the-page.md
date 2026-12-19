@@ -33,4 +33,4 @@
 
 **Next:** [Choose a volume and load a cell](load-a-cell.md)
 
-<small>Walked through on release 2.199.0, 2026-12-18; the status line on 2.203.0.</small>
+<small>Walked through on release 2.207.0, 2026-12-18.</small>

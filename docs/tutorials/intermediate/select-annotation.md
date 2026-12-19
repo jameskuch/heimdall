@@ -63,7 +63,7 @@ Press again to keep walking. Click a ring to make it the one the arrows move.
 ## Right-click: hide, deselect
 
 <div class="step" markdown>
-![The right-click menu with markers set](../img/sel-rightclick.webp){ width="441" }
+![The right-click menu with markers set](../img/sel-rightclick.webp){ width="551" }
 
 1. **Hide** the cell above red and below blue: just the slab between them stays.
 2. **Deselect**. <kbd>Esc</kbd> takes off one marker at a time.
@@ -83,4 +83,4 @@ Press again to keep walking. Click a ring to make it the one the arrows move.
 
 **Next:** [Links between annotations](links.md)
 
-<small>Walked through on release 2.199.0, 2026-12-18.</small>
+<small>Walked through on release 2.207.0, 2026-12-18.</small>

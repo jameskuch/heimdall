@@ -114,4 +114,4 @@ Top: the dendritic cable in each bin. Bottom: synapses per µm there.
 
 **Next:** [Dendritic length, branching and field shape](dendrites.md)
 
-<small>Walked through on release 2.199.0, 2026-12-18.</small>
+<small>Walked through on release 2.207.0, 2026-12-18.</small>

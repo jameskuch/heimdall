@@ -111,4 +111,4 @@ A press off a panel folds it. **⧉** moves it into a window of its own.
 
 **Next:** [What the 3D render shows](3d-render.md)
 
-<small>Walked through on release 2.199.0, 2026-12-18.</small>
+<small>Walked through on release 2.207.0, 2026-12-18.</small>
