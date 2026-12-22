@@ -6801,6 +6801,8 @@ class SbfsemService:
                                                      self.default_registration(volume)),
                             place_somata=self._volume_place_somata, field_of=self._volume_field_of,
                             segmentation=WebKnossosCells(Path(self._cache_dir) / "outlines"
+                                                         if self._cache_dir else None,
+                                                         Path(self._cache_dir) / "cell-surveys"
                                                          if self._cache_dir else None))
 
     def _volume_place_somata(self, volume, somata, scale_nm) -> tuple[Any, str]:

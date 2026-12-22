@@ -94,6 +94,34 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.212.0 — 2026-12-21
+
+### Advanced Find: Mostly complete cells, in Viking and webKnossos volumes alike
+
+- **James asked for "the simple option of returning mostly annotated cells" from Advanced Find, to know which cells might be complete enough to render, and for it to work especially well on webKnossos.** **Mostly complete cells** is a tick beside *Cells only* and the first quick search. It lists the cells likely to be whole, most likely first, each with its volume, **+** and **Add to 3D render**. The columns are the same in every volume: **Likely complete** (0 to 100), **Ranked by**, Soma, Width and Depth, plus Cell volume and **Cut off** for a webKnossos cell. A line under the tick says how each volume ranks its cells. It cannot be used with Near a cell.
+- **A Viking volume** ranks by the completeness score it already had. A cell is listed with a soma, a score of at least 80, at most 2 linked pieces and at least 100 annotations; the last rule keeps out placeholder cells of one annotation, which score 80. Measured on 2026-12-21:
+  - RC1: 220 of 18,101 rows pass; Inferior: 371 of 8,119.
+  - Known cells: c476 and c514 (RC1) score 100; c1178 scores 90 and c16137 99.8 (Inferior); c943, with no soma, scores 26.
+  - Measure exactly's tip share is shown but not required. RC1's annotators rarely mark tips, so it reads 7 % on c476 and 20 % on c514, against 88 % and 82 % on c1178 and c16137.
+  - The box's edge is not used. On RC1 every large cell spans the volume's whole 21 µm of depth, so only 105 of 1,044 cells with a soma count as "whole" by it.
+- **A webKnossos volume** ranks by its **cell survey** (`sbfsem.analysis.segment_survey`, `WebKnossosClient.survey`, `POST /api/volume-query/survey-job`).
+  - What it reads: the whole segmentation once, at the finest resolution whose box fits in 100 million voxels (64-64-8 for WkPrimateRetina).
+  - Mapping: webKnossos applies no agglomerate mapping at 32-32-4 or coarser (c1311001 reads 4535195 there, mapped or not), so the survey reads raw supervoxels and maps them through `agglomeratesForSegments` (new; a million IDs a request, 19.5 s each).
+  - What it measures, for each agglomerate of 50 µm³ or more: its volume, its widest point (a soma at 5 µm), how far its thick core spans (2 µm deep or more; over 25 µm is a vessel, glia or a merge), how much touches the edge or a hole with no data, and its box.
+  - Its whole-cell score is five parts of 20 points: soma and one body, not cut, and volume, depth and width, each against the 90th percentile of the segments with one soma.
+  - It runs as a stoppable job behind the build gate, priced at 2,767 MB. Its table is kept per dataset and mapping (`<cache>/cell-surveys/`), a search only reads that table, and a reader refreshes it with **Make it again**. Readers-only, as every webKnossos route is.
+- **Measured on WkPrimateRetina, 2026-12-21, from the Mac:**
+  - Cost: 145 s (read 54 s, mapping 53 s, measures about 40 s); peak 2.6 GB.
+  - Counts: 5,710,880 segments; 7,232 listed; 1,492 with one soma; 348 pass.
+  - Top results: c7722882, c6865406, c2447851 and c9562329 (100), c10596, c9706911, c12888595, c204517, c1288227, c6740161. Their projections look like whole neurons (a soma and its arbor).
+  - c8605791 ranks 19th.
+  - Left out:
+    - c5163688, a blood vessel by eye: 16,545 µm³, its core spanning 84 µm, the next largest 20.
+    - c1311001: its agglomerate is a soma alone (636 µm³, score 75).
+  - The SOFIMA dataset was not measured: its token was not available to this session.
+- An empty search of a volume with nothing to list (a webKnossos volume with no survey and nothing traced) no longer fails on a missing column.
+- Tests: `tests/unit/test_segment_survey.py` (new, 7, with its own stand-in datastore: a neuron, a vessel, an edge-cut soma, fragments and a missing block; the survey on disk; the job readers-only), +1 in `test_volume_query.py`, +3 in `tests/js/test_volumequery.mjs`.
+
 ## 2.211.0 — 2026-12-21
 
 ### A webKnossos dataset with no segment index loads its cells

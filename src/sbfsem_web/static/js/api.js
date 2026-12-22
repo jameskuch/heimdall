@@ -1456,6 +1456,16 @@ export const api = {
     });
     return { answer: job.result, jobId: jobId ?? job.job_id };
   },
+  /**
+   * Make a webKnossos volume's cell survey again (Advanced Find's Mostly complete cells): a server job of
+   * minutes, its readers only.  Resolves with what was made (`{ source, volume, mag, rows, seconds, … }`).
+   */
+  cellSurvey: async (source, { signal, onStatus } = {}) => {
+    const job = await pollJob(() => postJSON('/api/volume-query/survey-job', { source }, 'cell survey…'), {
+      label: 'cell survey…', what: 'the cell survey', signal, onStatus,
+    });
+    return job.result;
+  },
   /** A finished Volume Query's file (`cells.csv`, `labels.csv`, `xlsx`), saved. */
   volumeQueryFile: (jobId, name, filename) => downloadFile(`/api/volume-query-files/${jobId}/${name}`, filename),
   /** How the cell's tips end and what its synapses are attached to (completeness.js, 2.136.0). */

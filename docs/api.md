@@ -940,6 +940,7 @@ library is `sbfsem.network.motifs` (`motifs`, `motif_tables`,
 | GET | `/api/volume-query/columns` |
 | POST | `/api/volume-query-job` |
 | GET | `/api/volume-query-files/{job_id}/{name}` |
+| POST | `/api/volume-query/survey-job` |
 
 2.183.0 (Settings → Volume Query; the Advanced Find tab since 2.190.0): every top-level structure of one or more Viking
 volumes as a row of measures, and the rows a query finds
@@ -1005,6 +1006,37 @@ keeps the rows within `closest_um`, and sorts by `Closest_um`, then `Distance_um
 says otherwise; `near.closest` in each volume's answer is `{"within_um", "in_3d", "structures",
 "boxes", "annotations", "seconds", "frame", "kept"}`. A reference without annotations is a 400, and so is a search that would ask for more than
 `CLOSEST_MAX_ANNOTATIONS` (a million) annotations.
+
+`"complete": true` (2.212.0, Advanced Find's *Mostly complete cells*) keeps the cells likely to be
+whole (`volume_query.complete_mask`, words in `COMPLETE_TEXT`) and sorts by `Likely_pct`, then
+`CellVolume_um3`, then `Annotations`, unless `sort` says otherwise. It cannot be sent with `near`
+(a 400). Every row has `Likely_pct` (0 to 100) and `RankedBy`, which says how its volume ranked it:
+`Viking annotations` or `webKnossos cell survey`.
+- A Viking row: `Likely_pct` is its `Score`. The row passes with a soma, a score of at least 80, at most
+  2 `Pieces` and at least 100 annotations.
+- A webKnossos row: `Likely_pct` is the cell survey's whole-cell score (`segment_survey.whole_score`,
+  words in `segmentation.survey` of `columns`), with `Cut_pct` and `CoreSpan_um` beside it. The row
+  passes with one soma, a score of at least 80 and a core spanning at most 25 µm. With `complete`, a
+  webKnossos volume lists every row of its survey (not only its traced cells and the IDs named).
+- `columns` gives the two sources' rules as `complete_text` and `segmentation.complete`.
+
+`POST /api/volume-query/survey-job` with `{"source"}` makes a webKnossos volume's cell survey
+(2.212.0; `WebKnossosClient.survey`, `sbfsem.analysis.segment_survey`). It reads the whole
+segmentation once:
+- at the finest resolution whose box fits in `SURVEY_MAX_VOXELS` (100 million);
+- as raw supervoxels, since webKnossos applies no mapping at 32-32-4 or coarser;
+- mapped through `agglomeratesForSegments`, a million IDs a request.
+
+It measures each agglomerate of 50 µm³ or more. The job (kind `cell-survey`, stoppable) waits on the
+build gate for `segment_survey.survey_peak_mb` (2,767 MB for WkPrimateRetina, which took 2,617 MB).
+Its result is the survey's `about`: `{"mag", "voxel_nm", "mapping", "voxels", "segments", "rows",
+"soma", "read_s", "map_s", "seconds", "version", "made", "dataset"}`.
+
+The table is kept in `<SBFSEM_CACHE_DIR>/cell-surveys/<dataset>/<mapping>/survey-v<N>.csv.gz` with its
+`.json`. Each volume's answer carries it as `segmentation.survey` (null before the first), and a search
+never reads the segmentation itself. Like every webKnossos route, the job and its poll answer the
+volume's readers only: anyone else gets the 404 of a volume that does not exist. A Viking volume is a
+400.
 
 A job: poll `/api/mesh-jobs/{job_id}`; its `result` once done is `{"matched",
 "total", "shown", "keys", "rows", "summary", "per_volume", "volumes",

@@ -6552,6 +6552,63 @@ registration and section correction), and adds a group of columns, **Measured ex
   **Measured** yes or no. A condition on a measured column finds only measured cells.
 - Cells that could not be measured are named, with the reason, on the line beside the button.
 
+### Mostly complete cells
+
+Since 2.212.0, **Mostly complete cells** answers *which cells could I render whole?* It is the tick
+beside *Cells only* and also the first quick search. It lists the cells likely to be whole, most likely
+first, in every volume ticked, Viking's and webKnossos's alike. Each row gives the cell's volume and ID,
+and **+** or **Add to 3D render** loads it. The same columns mean the same thing in every volume:
+
+- **Likely complete** (0 to 100);
+- **Ranked by**, which says how that volume's cells were ranked;
+- **Soma** and its width;
+- **Width** and **Depth**;
+- for a webKnossos cell, **Cell volume** and **Cut off**.
+
+While the tick is on, a line under it says how each volume ranks its cells. The tick can't be used with
+**Near a cell**, which searches around one cell rather than a whole volume.
+
+- **A Viking volume** ranks by its cells' completeness score (*Score*: soma, one piece, and how many
+  annotations, sections and end marks against its peers). A cell is listed when it has a soma, a score of
+  at least 80, at most 2 linked pieces and at least 100 annotations. The last rule keeps out the
+  placeholder cells of one annotation that score 80. The tip share that **Measure exactly** gives is shown
+  but not required. RC1's annotators rarely mark tips Terminal, so on RC1 that share is low even for
+  finished cells (c476 7 %, c514 20 %); on Inferior it follows the score (c1178 88 %, c16137 82 %).
+  On 2026-12-21 the rule kept 220 of RC1's 18,101 rows and 371 of Inferior's 8,119.
+- **A webKnossos volume** ranks by its **cell survey**. The survey reads the whole segmentation once, at
+  the finest resolution whose whole box fits in 100 million voxels. For WkPrimateRetina that is
+  64-64-8, 320 × 320 × 400 nm. webKnossos applies no agglomerate mapping that coarse, so the survey
+  reads the raw supervoxels and asks webKnossos which agglomerate each belongs to (a few requests of a
+  million each). It then measures each agglomerate of 50 µm³ or more:
+  - its volume;
+  - its widest point (a soma when 5 µm across or more);
+  - how far its thick core (2 µm deep or more) spans: a span over 25 µm is a blood vessel, glia or cells
+    merged, not one body;
+  - how much of it touches the volume's edge or a hole with no data;
+  - its box.
+
+  Its **whole-cell score** gives five parts of 20 points:
+  - soma: one soma and one body;
+  - not cut;
+  - volume, depth and width, each against the 90th percentile of the volume's segments with one soma.
+
+  A segment is listed with one soma, one body and a score of at least 80.
+  - The survey runs on the server as a job behind the build gate. On WkPrimateRetina it took 145 s and
+    2.6 GB, priced at 2.8 GB.
+  - Its table is kept on disk per dataset and mapping. A search reads that table and never the
+    segmentation.
+  - Under the results, each webKnossos volume has its line: when its survey was made and what it found,
+    with **Make the cell survey** (or **Make it again** after the volume changes).
+  - A volume with no survey yet lists only its traced cells, with no score.
+  - On WkPrimateRetina the survey found 5,710,880 segments, listed 7,232 of 50 µm³ or more, 1,492 of them
+    with one soma, and passed 348. The top dozen look like whole neurons by eye (a soma and its arbor).
+  - c5163688, a blood vessel (16,545 µm³, its core spanning 84 µm), is left out. c1311001 reads as a soma
+    alone in its agglomerate (636 µm³), so it scores 75 and is left out too.
+  - A segmentation can split one cell or merge two, so render a cell and look before trusting it.
+
+The survey is only made when a reader asks for it, and its job and table follow the volume's readers
+like the rest of [A webKnossos volume](#a-webknossos-volume-in-advanced-find).
+
 ### A webKnossos volume in Advanced Find
 
 Since 2.206.0 a webKnossos volume can be ticked beside Viking's, by the people allowed to read it (the

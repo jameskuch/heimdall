@@ -1494,7 +1494,7 @@ async def mesh_job_status(
     if job is None:
         raise HTTPException(status_code=404, detail="No such mesh job (it may "
                             "have expired, or the server restarted)")
-    if job.kind in ("volume-query", "mosaic"):
+    if job.kind in ("volume-query", "mosaic", "cell-survey"):
         # Its answer names its volumes' cells: only to a request that may open every one of them,
         # as its files are (a webKnossos volume answers 404 to anyone its readers do not name).
         for src in str(job.key[1]).split(","):
@@ -3324,9 +3324,11 @@ def volume_query_columns(request: Request):
     widened to abordt on 2026-12-21),
     what such a volume's rows cannot answer."""
     from sbfsem.analysis import segment_near as sn
+    from sbfsem.analysis import segment_survey as ss
     from sbfsem.analysis import volume_query as vq
     segmentation = {"segmentation": {
         "unavailable": dict(vq.SEGMENTATION_UNAVAILABLE), "near": vq.SEGMENTATION_NEAR_TEXT,
+        "survey": ss.WHOLE_TEXT, "complete": vq.COMPLETE_TEXT["webknossos"],
         "measure": vq.SEGMENTATION_MEASURE_TEXT, "list": vq.SEGMENTATION_LIST_TEXT,
         "text_fields": dict(vq.SEGMENTATION_TEXT_FIELDS), "ids_max": vq.SEGMENT_IDS_MAX,
         "near_max_um": sn.NEAR_MAX_UM, "near_min_um3": sn.NEAR_MIN_UM3, "near_rows_max": sn.NEAR_ROWS_MAX}} \
@@ -3334,6 +3336,7 @@ def volume_query_columns(request: Request):
     return {"columns": [c.as_dict() for c in vq.COLUMNS if segmentation or c.key not in vq.SEGMENTATION_ONLY],
             "score_text": vq.SCORE_TEXT,
             "exact_score_text": vq.EXACT_SCORE_TEXT, "text_modes": list(vq.TEXT_MODES), "max_rows": vq.MAX_ROWS,
+            "complete_text": vq.COMPLETE_TEXT["viking"],
             "measure_cap": vq.MEASURE_MAX, "measure_workers": vq.MEASURE_WORKERS, **segmentation}
 
 
@@ -3392,6 +3395,38 @@ def start_volume_query_job(request: Request, body: VolumeQueryBody):
         label=f"Advanced Find{', measuring' if body.measure else ''}, {', '.join(sources)}",
     )
     return {"job_id": job.id, "status": job.status, "kind": job.kind}
+
+
+class CellSurveyBody(BaseModel):
+    """The webKnossos volume whose cell survey to make again."""
+
+    source: str = Field(min_length=1, max_length=120)
+
+
+@router.post("/volume-query/survey-job")
+def start_cell_survey_job(request: Request, body: CellSurveyBody):
+    """Make a webKnossos volume's cell survey again (Advanced Find's Mostly complete cells, 2.212.0):
+    the whole segmentation read once at its coarsest affordable resolution, every large segment
+    measured, kept on the server until made again (:mod:`sbfsem.analysis.segment_survey`).  Its
+    readers only, like the volume itself (404 to anyone else).  It waits on the build gate, priced
+    from the volume's size (about 2.4 GB for the primate retina's 75 M voxels).  Poll
+    ``/api/mesh-jobs/{id}``; the result says what was made."""
+    svc = service(request)
+    src = _source(body.source)
+    _require_volume(request, src)
+    try:
+        weight = svc.volume_tables.survey_weight_mb(src)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    volume = svc.volume_tables.volume(src)
+
+    def run():
+        return svc.volume_tables.run_survey(src)
+
+    job = request.app.state.mesh_jobs.submit(
+        ("cell-survey", src), run, weight_mb=weight, kind="cell-survey", user=_asker(request),
+        label=f"Cell survey, {volume.display_name}")
+    return {"job_id": job.id, "status": job.status, "kind": job.kind, "weight_mb": round(weight)}
 
 
 @router.get("/volume-query-files/{job_id}/{name}")

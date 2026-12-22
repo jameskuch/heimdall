@@ -13,6 +13,7 @@ const {
   measureText, durationText, withMeasuredColumns, MEASURED_SHOWN,
   emptyNear, nearFromForm, withNearColumns, NEAR_SHOWN, CLOSEST_SHOWN, CLOSEST_DEFAULT_UM, CLOSEST_MAX_UM, nearText, rowCells, nearestRows, mosaicPick, groupCount, FILES,
   isSegmentation, segmentationText, segmentationConflicts, segmentationNear, SEGMENTATION_NEAR_SHOWN, jobText,
+  COMPLETE_SORT, COMPLETE_SHOWN, COMPLETE_SEGMENTATION_SHOWN, withCompleteColumns, surveyText,
 } = await import(pathToFileURL(path.join(jsDir, 'volumequery.js')).href);
 
 let failed = 0;
@@ -384,6 +385,47 @@ test('what was found and where the tables came from, in words', () => {
     assert.equal(jobText('Measuring…'), 'Measuring…');
   });
 }
+
+test('Mostly complete cells: one tick, most likely first, never with Near a cell', () => {
+  const form = emptyForm(['RC1', 'WkPrimateRetina']);
+  assert.equal(form.complete, false);
+  assert.equal(queryFromForm(form, COLUMNS).complete, undefined, 'off: not sent');
+  const preset = PRESETS[0];
+  assert.equal(preset.id, 'complete', 'the first quick query');
+  const out = applyPreset(form, preset);
+  assert.deepEqual(out.sources, ['RC1', 'WkPrimateRetina']);
+  const q = queryFromForm(out, COLUMNS);
+  assert.equal(q.complete, true);
+  assert.deepEqual(q.sort, COMPLETE_SORT.map((s) => ({ ...s })));
+  assert.equal(filledCount(out), 1);
+  // A sort the person chose is kept; the default Score is replaced by Likely complete.
+  out.sort = [{ column: 'Annotations', desc: false }];
+  assert.deepEqual(queryFromForm(out, COLUMNS).sort, [{ column: 'Annotations', desc: false }]);
+  out.sort = [{ column: 'Score', desc: true }];
+  assert.equal(queryFromForm(out, COLUMNS).sort[0].column, 'Likely_pct');
+  assert.equal(cleanForm({ ...out, complete: true }).complete, true, 'kept with the form');
+  assert.equal(cleanForm({ complete: 'yes' }).complete, false);
+  // Near a cell searches around one cell: Mostly complete cells is not sent with it.
+  const near = { ...out, near: { ...emptyNear(), source: 'RC1', id: '476' } };
+  assert.equal(queryFromForm(near, COLUMNS).complete, undefined);
+});
+
+test('Mostly complete cells shows its columns after Volume and ID, the person\'s own kept once', () => {
+  assert.deepEqual(withCompleteColumns(['Volume', 'ID', 'Score', 'HasSoma']),
+    ['Volume', 'ID', ...COMPLETE_SHOWN, 'Score']);
+  assert.deepEqual(withCompleteColumns(['Volume', 'ID'], { segmentation: true }),
+    ['Volume', 'ID', ...COMPLETE_SHOWN, ...COMPLETE_SEGMENTATION_SHOWN]);
+  assert.deepEqual(withCompleteColumns([]), [...COMPLETE_SHOWN]);
+});
+
+test('a cell survey in words, or the want of one', () => {
+  assert.match(surveyText('Primate retina', null), /^Primate retina: no cell survey yet/);
+  const text = surveyText('Primate retina', { made: '2026-12-21T10:04:33+00:00', mag: [64, 64, 8], voxel_nm: [320, 320, 400],
+    segments: 5710880, rows: 7232, soma: 1492, seconds: 144.8 });
+  assert.match(text, /2026-12-21 10:04 UTC/);
+  assert.match(text, /64-64-8 \(320 × 320 × 400 nm\)/);
+  assert.match(text, /5,710,880 segments, 7,232 of them large enough to list, 1,492 with one soma/);
+});
 
 if (failed) {
   console.log(`\n${failed} failed`);

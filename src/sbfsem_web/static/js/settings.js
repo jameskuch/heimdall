@@ -1667,7 +1667,7 @@ export function activityVisitors(report) {
 }
 
 const JOB_KINDS = Object.freeze({ mesh: 'render', grid: 'move grid', deviation: 'error map', diff: 'difference',
-  report: 'report', mosaic: 'mosaic', 'volume-query': 'volume query' });
+  report: 'report', mosaic: 'mosaic', 'volume-query': 'volume query', 'cell-survey': 'cell survey' });
 
 /** A job's state in words: what it is doing or waiting for, or how it ended. */
 function jobState(j) {

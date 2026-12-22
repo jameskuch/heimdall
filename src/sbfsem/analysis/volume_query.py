@@ -60,6 +60,7 @@ import pandas as pd
 from ..core.frames import TYPECODE_CLOSED_CURVE, TYPECODE_DISC, TYPECODE_POLYGON
 from ..core.types import StructureTypes, VikingStructureTypes
 from .segment_near import NEAR_MAX_UM
+from .segment_survey import CORE_SPAN_MAX_UM
 from .soma import MIN_SOMA_UM
 
 __all__ = [
@@ -110,6 +111,33 @@ SCORE_TEXT = (
     "else every cell of its volume that has one."
 )
 
+#: Mostly complete cells (Advanced Find, 2.212.0, James: "I want to know cells numbers to render that might be
+#: complete"): the rules a row must meet, by its source.  Measured on RC1 and Inferior, 2026-12-21: the quick score
+#: tracks the exact (tip-ending) score on Inferior (score 90 or more: 52 to 98 % of tips ended; 75 to 80: 0 to 74 %),
+#: but RC1's annotators rarely mark a tip (c476 and c514 score 100, their tips 7 % and 20 % marked), so the quick
+#: score ranks and the exact score only shows; a cell of one annotation scored 80 among its label's placeholders
+#: (Inferior's "TRACE" cells), so a cell needs annotations too.  RC1: 220 cells pass, Inferior 371.
+COMPLETE_MIN_SCORE = 80.0
+COMPLETE_MAX_PIECES = 2
+COMPLETE_MIN_ANNOTATIONS = 100
+#: A webKnossos segment passes with a whole-cell score this high, one soma and a survey row.
+COMPLETE_MIN_WHOLE = 80.0
+RANKED_BY_VIKING = "Viking annotations"
+RANKED_BY_SURVEY = "webKnossos cell survey"
+COMPLETE_TEXT: dict[str, str] = {
+    "viking": (f"A Viking volume's cells with a soma, a completeness score of at least {COMPLETE_MIN_SCORE:g}, at most "
+               f"{COMPLETE_MAX_PIECES} linked pieces and at least {COMPLETE_MIN_ANNOTATIONS} annotations, the highest "
+               "score first. The score is drawn from how much was annotated against the cell's peers; a volume whose "
+               "annotators rarely mark Terminal tips (RC1) scores well without them, so Measure exactly's tip share "
+               "is shown, not required."),
+    "webknossos": (f"A webKnossos volume's segments from its cell survey (the whole segmentation read once at a coarse "
+                   f"resolution, kept on the server): those with one soma at least {MIN_SOMA_UM:g} µm across, a thick "
+                   f"core spanning at most {CORE_SPAN_MAX_UM:g} µm (one body, not a blood vessel, glia or cells "
+                   f"merged) and a whole-cell score of at least {COMPLETE_MIN_WHOLE:g}, the highest first. The score is drawn from "
+                   "the segment's size, depth and width against the volume's other somata and how little of it the "
+                   "volume's edge cuts. A segmentation can split a cell or merge two: render it and look."),
+}
+
 _C = Column
 COLUMNS: tuple[Column, ...] = (
     # Identity
@@ -138,6 +166,17 @@ COLUMNS: tuple[Column, ...] = (
     _C("Score", "Score", "num", "Completeness", "", "The completeness score (its formula is under the table)",
        shown=True),
     _C("ScoreBasis", "Compared with", "text", "Completeness", help="The peers the score was measured against"),
+    _C("Likely_pct", "Likely complete", "num", "Completeness", "",
+       "How likely it is a whole cell, 0 to 100, as its volume can say: from the cell's annotations, its "
+       "completeness score (Ranked by says how; the formulas are under the table)", shown=True),
+    _C("RankedBy", "Ranked by", "cat", "Completeness",
+       help="How Likely complete was made for the cell's volume"),
+    _C("Cut_pct", "Cut off", "num", "Completeness", "%",
+       "A webKnossos segment's voxels next to the volume's edge or a hole with no data, as a share of its voxels "
+       "(from the cell survey)"),
+    _C("CoreSpan_um", "Thick span", "num", "Completeness", "µm",
+       "How far a webKnossos segment's thick core (its voxels at least 2 µm inside it) spans, from the cell survey: a "
+       "soma's is under about 15 µm, a blood vessel's or two merged cells' much more"),
     _C("HasSoma", "Soma", "bool", "Completeness", help=f"An annotation at least {MIN_SOMA_UM:g} µm across",
        shown=True),
     _C("Sections", "Sections", "int", "Completeness", help="Sections the cell has an annotation on", shown=True),
@@ -561,6 +600,8 @@ def _score(t: pd.DataFrame) -> None:
         scores.append(round(total, 1) if t.at[i, "Annotations"] > 0 else 0.0)
     t["Score"] = scores
     t["ScoreBasis"] = basis
+    t["Likely_pct"] = t["Score"]
+    t["RankedBy"] = RANKED_BY_VIKING
     by_label = t.groupby(keys)
     t["LabelCells"] = by_label["ID"].transform("count") if "ID" in t.columns else by_label["Score"].transform("count")
     t["LabelMeanScore"] = by_label["Score"].transform("mean").round(1)
@@ -680,15 +721,22 @@ def run_query(tables: Sequence[pd.DataFrame], query: Mapping[str, Any]) -> Query
                                             (across the retina, the default) or 3d; ``field``: its
                                             soma inside the reference's field, or within
                                             ``field_margin_um`` of it
+        complete     bool                   Mostly complete cells: only the rows :func:`complete_mask`
+                                            passes (:data:`COMPLETE_TEXT`), Likely complete first
         sort         [{column, desc}]       default Score, then Annotations, highest first; with
-                                            near, Distance, nearest first
+                                            near, Distance, nearest first; with complete, Likely
+                                            complete, then Cell volume, then Annotations
         limit        rows returned          default and most MAX_ROWS
     """
     margin = float(query.get("edge_margin_um", 2.0) or 0.0)
     if not math.isfinite(margin) or margin < 0:
         raise QueryError("edge_margin_um: a distance of 0 or more")
     frames = [place(t, margin) for t in tables if t is not None and not t.empty]
-    t = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["ID"])
+    # Nothing to search (a segmentation with no cell traced and no survey): no row, every column.
+    empty = ["ID", "Volume", "Source", "TypeID", *(c.key for c in COLUMNS if c.key not in ("ID", "Volume", "Source"))]
+    t = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=empty)
+    if "Likely_pct" not in t:   # a table built before Likely complete: its score
+        t["Likely_pct"] = t.get("Score", np.nan)
     for c in NEAR_COLUMNS:   # a table searched with no reference: its Near cell columns blank
         if c.key not in t and c.key not in SEGMENTATION_ONLY:
             t[c.key] = None if c.kind == "bool" else np.nan
@@ -706,6 +754,8 @@ def run_query(tables: Sequence[pd.DataFrame], query: Mapping[str, Any]) -> Query
     mask = pd.Series(True, index=t.index)
     if near:
         mask &= _near_mask(t, near)
+    if query.get("complete"):
+        mask &= complete_mask(t)
     if query.get("ids"):
         mask &= t["ID"].isin([int(x) for x in query["ids"]])
     mask &= _text_mask(t["Label"], query.get("label"), "Label")
@@ -749,13 +799,18 @@ def run_query(tables: Sequence[pd.DataFrame], query: Mapping[str, Any]) -> Query
     nearest = [{"column": "Distance_um", "desc": False}]
     if near and near.get("closest"):   # every cell that comes close has an approach; not every one a soma
         nearest = [{"column": "Closest_um", "desc": False}, *nearest]
-    sort = query.get("sort") or (nearest if near else
+    likely = [{"column": "Likely_pct", "desc": True}, {"column": "CellVolume_um3", "desc": True},
+              {"column": "Annotations", "desc": True}]
+    sort = query.get("sort") or (nearest if near else likely if query.get("complete") else
                                  [{"column": "Score", "desc": True}, {"column": "Annotations", "desc": True}])
     by, ascending = [], []
     for s in sort:
         _check_column(str(s.get("column")))
         by.append(str(s["column"]))
         ascending.append(not s.get("desc", False))
+    for key in by:   # a column no table of this search has (Cell volume with Viking's alone): blank
+        if key not in found:
+            found = found.assign(**{key: np.nan})
     if by:
         found = found.sort_values(by, ascending=ascending, na_position="last", kind="mergesort")
     limit = int(query.get("limit") or MAX_ROWS)
@@ -845,9 +900,25 @@ def rows_json(rows: pd.DataFrame, columns: Iterable[str] | None = None) -> list[
     return out
 
 
+def complete_mask(t: pd.DataFrame) -> pd.Series:
+    """The rows Mostly complete cells keeps (:data:`COMPLETE_TEXT`): a Viking cell by its annotations, a
+    webKnossos segment by its cell survey (a row with no survey score never passes)."""
+    ranked = t["RankedBy"] if "RankedBy" in t else pd.Series("", index=t.index)
+
+    def num(key: str) -> pd.Series:
+        return pd.to_numeric(t[key], errors="coerce") if key in t else pd.Series(np.nan, index=t.index)
+
+    soma = t["HasSoma"].fillna(False).astype(bool) if "HasSoma" in t else pd.Series(False, index=t.index)
+    viking = (ranked == RANKED_BY_VIKING) & soma & (num("Score") >= COMPLETE_MIN_SCORE) \
+        & (num("Pieces") <= COMPLETE_MAX_PIECES) & (num("Annotations") >= COMPLETE_MIN_ANNOTATIONS)
+    survey = (ranked == RANKED_BY_SURVEY) & soma & (num("Likely_pct") >= COMPLETE_MIN_WHOLE) \
+        & (num("CoreSpan_um") <= CORE_SPAN_MAX_UM)
+    return (viking | survey).fillna(False)
+
+
 #: The keys a query may have.
 QUERY_KEYS = frozenset({"types", "ids", "label", "notes", "annotator", "ranges", "percentiles", "choices",
-                        "edge_margin_um", "near", "sort", "limit"})
+                        "edge_margin_um", "near", "sort", "limit", "complete"})
 NEAR_KEYS_ALLOWED = frozenset({"source", "id", "within_um", "in", "soma", "field", "field_margin_um",
                                "closest", "closest_um", "min_um3"})
 
@@ -893,6 +964,10 @@ def check_query(query: Mapping[str, Any]) -> None:
         raise QueryError("edge_margin_um: a distance of 0 or more")
     if query.get("near") is not None:
         check_near(query["near"])
+    if not isinstance(query.get("complete", False), bool):
+        raise QueryError("complete: true or false (Mostly complete cells)")
+    if query.get("complete") and query.get("near"):
+        raise QueryError("Mostly complete cells searches whole volumes: it cannot be combined with Near a cell")
 
 
 def check_near(near: Any) -> None:
@@ -1330,7 +1405,7 @@ def without_near(table: pd.DataFrame) -> pd.DataFrame:
 
 #: The columns only a segmentation's rows have: a Viking-only table, its files and the column list
 #: of an account that may open no webKnossos volume leave them out (James: "only for me").
-SEGMENTATION_ONLY = ("Traced", "CellVolume_um3", "NearVolume_um3")
+SEGMENTATION_ONLY = ("Traced", "CellVolume_um3", "NearVolume_um3", "Cut_pct", "CoreSpan_um")
 
 #: The most IDs one search of a segmentation may name that are not traced here.
 SEGMENT_IDS_MAX = 200
@@ -1417,7 +1492,8 @@ def outline_summary(outlines) -> dict[str, Any]:
 def segmentation_table(*, source: str, volume_name: str, scale_nm: Sequence[float],
                        extent: Mapping[str, float] | None, traced: Mapping[int, Mapping[str, Any]],
                        boxes: Mapping[int, Sequence[float]], kind_label: str = "Segment",
-                       bare: Iterable[int] = ()) -> pd.DataFrame:
+                       bare: Iterable[int] = (), survey: pd.DataFrame | None = None,
+                       survey_rows: bool = False) -> pd.DataFrame:
     """One row per cell of a segmentation's volume, every column :func:`survey_table` gives, those of
     :data:`SEGMENTATION_UNAVAILABLE` blank.
 
@@ -1426,14 +1502,32 @@ def segmentation_table(*, source: str, volume_name: str, scale_nm: Sequence[floa
     source, for a named ID not traced here (and for a traced one, ignored: the outlines say more);
     ``extent``: the segmentation's box in the same voxels (``x0`` … ``z1``), or None.  Every row is
     a cell (``TypeID`` 1) of type ``kind_label`` (``Agglomerate`` under a mapping).  ``bare``: IDs
-    with a row though neither traced nor boxed (a Near a cell search's segments: their place unknown)."""
+    with a row though neither traced nor boxed (a Near a cell search's segments: their place unknown).
+    ``survey``: the volume's cell survey (:mod:`sbfsem.analysis.segment_survey`, its ``Whole`` score
+    included), whose values every row it lists takes (``Likely_pct``, ``Cut_pct``, ``CoreSpan_um``; and
+    its box, volume and soma where the cell is not traced here); ``survey_rows``: every row of the survey
+    listed too (Mostly complete cells)."""
     sx, sy, sz = (float(v) / 1000.0 for v in scale_nm)
-    ids = sorted({int(i) for i in traced} | {int(i) for i in boxes} | {int(i) for i in bare})
+    surveyed: dict[int, dict[str, Any]] = {}
+    if survey is not None and len(survey):
+        surveyed = {int(r["ID"]): r for r in survey.to_dict(orient="records")}
+    ids = sorted({int(i) for i in traced} | {int(i) for i in boxes} | {int(i) for i in bare}
+                 | (set(surveyed) if survey_rows else set()))
     rows = []
     for i in ids:
         row: dict[str, Any] = {"ID": i, "Traced": False}
+        sv = surveyed.get(i)
+        if sv is not None:
+            row.update(Likely_pct=float(sv["Whole"]), Cut_pct=float(sv["Cut_pct"]),
+                       CoreSpan_um=float(sv["CoreSpan_um"]), RankedBy=RANKED_BY_SURVEY,
+                       _SurveySoma=bool(sv["HasSoma"]))
         if i in traced:
             row.update(dict(traced[i]))
+        elif sv is not None:
+            row.update(X0_um=float(sv["X0_um"]), X1_um=float(sv["X1_um"]), Y0_um=float(sv["Y0_um"]),
+                       Y1_um=float(sv["Y1_um"]), ZFirst=float(sv["ZFirst"]), ZLast=float(sv["ZLast"]),
+                       Sections=float(sv["SectionsSpanned"]), CellVolume_um3=float(sv["CellVolume_um3"]),
+                       Soma_um=float(sv["SomaDiameter_um"]))
         elif i not in boxes:
             pass   # a bare row: its ID alone
         else:
@@ -1443,7 +1537,11 @@ def segmentation_table(*, source: str, volume_name: str, scale_nm: Sequence[floa
         rows.append(row)
     numeric = ("Annotations", "Discs", "ClosedCurves", "Polygons", "OtherShapes", "Sections", "ZFirst", "ZLast",
                "Pieces", "X0_um", "X1_um", "Y0_um", "Y1_um", "Soma_um", "RadiusSum_um", "CellVolume_um3")
-    t = pd.DataFrame(rows, columns=["ID", "Traced", *numeric, "_SomaXYZ"])
+    t = pd.DataFrame(rows, columns=["ID", "Traced", *numeric, "_SomaXYZ", "Likely_pct", "Cut_pct", "CoreSpan_um",
+                                    "RankedBy", "_SurveySoma"])
+    for k in ("Likely_pct", "Cut_pct", "CoreSpan_um"):
+        t[k] = pd.to_numeric(t[k], errors="coerce").astype(float)
+    t["RankedBy"] = t["RankedBy"].fillna("")
     for k in numeric:
         t[k] = pd.to_numeric(t[k], errors="coerce").astype(float)
     t["Volume"], t["Source"] = volume_name, source
@@ -1459,8 +1557,10 @@ def segmentation_table(*, source: str, volume_name: str, scale_nm: Sequence[floa
     t["Width_um"] = np.fmax(x1 - x0, y1 - y0)
     t["BoxArea_um2"] = (x1 - x0) * (y1 - y0)
     # A soma only where the outlines were traced: an untraced cell's is unknown, not "no".
-    t["HasSoma"] = [bool(s >= MIN_SOMA_UM) if tr else None for s, tr in zip(t["Soma_um"].fillna(0), t["Traced"],
-                                                                            strict=True)]
+    # The survey's (its widest point, from the voxels) where it is not traced here.
+    t["HasSoma"] = [bool(s >= MIN_SOMA_UM) if tr else (bool(ss) if isinstance(ss, bool) else None)
+                    for s, tr, ss in zip(t["Soma_um"].fillna(0), t["Traced"], t["_SurveySoma"], strict=True)]
+    t = t.drop(columns=["_SurveySoma"])
     soma = [xyz if isinstance(xyz, tuple) and has else None for xyz, has in zip(t["_SomaXYZ"], t["HasSoma"],
                                                                                  strict=True)]
     for k, axis in (("SomaX_um", 0), ("SomaY_um", 1), ("SomaZ_um", 2)):

@@ -79,9 +79,39 @@ export function emptyForm(sources = []) {
     sources: [...sources], types: 'cells', ids: '', near: emptyNear(),
     label: { mode: 'contains', text: '', negate: false },
     notes: { mode: 'contains', text: '', negate: false },
-    annotator: '', conditions: [], choices: {}, edge_margin_um: 2,
+    annotator: '', conditions: [], choices: {}, edge_margin_um: 2, complete: false,
     sort: [{ column: 'Score', desc: true }, { column: 'Annotations', desc: true }], columns: null,
   };
+}
+
+/**
+ * Mostly complete cells (2.212.0, James: "I want to know cells numbers to render that might be complete"):
+ * the order a search with it ticked takes unless the person chose another, and the columns it brings into
+ * view (the webKnossos ones only when a webKnossos volume is searched).
+ */
+export const COMPLETE_SORT = Object.freeze([{ column: 'Likely_pct', desc: true },
+  { column: 'CellVolume_um3', desc: true }, { column: 'Annotations', desc: true }]);
+export const COMPLETE_SHOWN = Object.freeze(['Likely_pct', 'RankedBy', 'HasSoma', 'Soma_um', 'Width_um', 'Depth_um']);
+export const COMPLETE_SEGMENTATION_SHOWN = Object.freeze(['CellVolume_um3', 'Cut_pct']);
+
+/** `shown` with Mostly complete cells' columns added after Volume and ID (each once, the person's own kept). */
+export function withCompleteColumns(shown, { segmentation = false } = {}) {
+  const add = [...COMPLETE_SHOWN, ...(segmentation ? COMPLETE_SEGMENTATION_SHOWN : [])];
+  const out = (shown || []).filter((k) => !add.includes(k));
+  const at = Math.max(out.indexOf('ID'), out.indexOf('Volume')) + 1;
+  out.splice(at, 0, ...add);
+  return out;
+}
+
+/** What a webKnossos volume's cell survey is, in words (`about.segmentation.survey` of an answer, or null). */
+export function surveyText(volume, survey) {
+  if (!survey) return `${volume}: no cell survey yet, so none of its segments can be ranked. Make it once (a few minutes `
+    + 'on the server); it is kept until made again.';
+  const n = (x) => Number(x || 0).toLocaleString('en-US');
+  const when = String(survey.made || '').replace('T', ' ').slice(0, 16);
+  return `${volume}: cell survey of ${when} UTC, the segmentation read at ${(survey.mag || []).join('-')} `
+    + `(${(survey.voxel_nm || []).map((v) => Number(v).toFixed(0)).join(' × ')} nm): ${n(survey.segments)} segments, `
+    + `${n(survey.rows)} of them large enough to list, ${n(survey.soma)} with one soma; made in ${durationText(survey.seconds)}.`;
 }
 
 /**
@@ -89,6 +119,9 @@ export function emptyForm(sources = []) {
  * columns are left as they are).  Each is an ordinary query the person can change afterward.
  */
 export const PRESETS = Object.freeze([
+  { id: 'complete', name: 'Mostly complete cells', help: 'Cells likely to be whole, most likely first, in every volume chosen: '
+    + 'each ranked as its source allows (see How the scores are worked out)',
+  set: { complete: true, sort: COMPLETE_SORT.map((s) => ({ ...s })) } },
   { id: 'closed95', name: '≥ 95 % closed curve', help: 'Cells with 95 % or more of their annotations closed curves',
     set: { conditions: [{ column: 'ClosedCurve_pct', way: 'range', min: 95, max: null }] } },
   { id: 'finished', name: 'Looks finished', help: 'A soma, one linked piece, score 80 or more',
@@ -198,7 +231,10 @@ export function queryFromForm(form, columns = []) {
   if (margin != null && margin !== 2) q.edge_margin_um = Math.max(0, margin);
   const near = nearFromForm(form);
   if (near) q.near = near;
+  if (form.complete && !near) q.complete = true;
   if (form.sort?.length) q.sort = form.sort.map((s) => ({ column: s.column, desc: !!s.desc }));
+  // Mostly complete cells: most likely first, unless the person chose another order than the default.
+  if (q.complete && (!form.sort?.length || form.sort[0].column === 'Score')) q.sort = COMPLETE_SORT.map((s) => ({ ...s }));
   // Near a cell: nearest first, unless the person chose another order than the default; by closest approach
   // when the search asks for it (every cell that comes close has one, not every one a soma).
   if (near && (!form.sort?.length || form.sort[0].column === 'Score')) {
@@ -210,7 +246,7 @@ export function queryFromForm(form, columns = []) {
 /** How many fields the form fills in: 0 is an open query. */
 export function filledCount(form, columns = []) {
   const q = queryFromForm(form, columns);
-  return ['ids', 'label', 'notes', 'annotator', 'near'].filter((k) => k in q).length
+  return ['ids', 'label', 'notes', 'annotator', 'near', 'complete'].filter((k) => k in q).length
     + Object.keys(q.ranges || {}).length + Object.keys(q.percentiles || {}).length
     + Object.keys(q.choices || {}).length + (q.types ? 1 : 0);
 }
@@ -228,6 +264,7 @@ export function cleanForm(raw, sources = []) {
   out.near = { ...emptyNear(), ...(raw.near && typeof raw.near === 'object' ? raw.near : {}) };
   out.sort = Array.isArray(raw.sort) && raw.sort.length ? raw.sort : base.sort;
   out.columns = Array.isArray(raw.columns) ? raw.columns : null;
+  out.complete = raw.complete === true;
   return out;
 }
 
@@ -319,7 +356,8 @@ export function segmentationText(v) {
     + `${s.missing.length > 10 ? ', …' : ''}` : '';
   const left = v.left_out?.length ? `. Its rows are left out by: ${v.left_out.join('; ')}` : '';
   return `${v.volume}: the ${n(s.traced)} cell${s.traced === 1 ? '' : 's'} traced on this server`
-    + `${s.named ? ` and ${n(s.named)} named` : ''}, from webKnossos in ${v.build_seconds} s${missing}${left}`;
+    + `${s.named ? ` and ${n(s.named)} named` : ''}${s.survey ? `, ranked by its cell survey of `
+    + `${String(s.survey.made || '').slice(0, 10)}` : ''}, from webKnossos in ${v.build_seconds} s${missing}${left}`;
 }
 
 /**
@@ -662,9 +700,25 @@ export class VolumeQueryPanel {
       e('option', { value: 'cells', text: 'Cells only' }), e('option', { value: 'all', text: 'Every type' })]);
     this.volumeNote = e('p', { class: 'af-note af-volume-note', hidden: true });
     this.segNote = e('p', { class: 'af-note af-seg-note', hidden: true });
+    // Mostly complete cells (2.212.0): one tick, the same in a Viking and a webKnossos volume; each source's rule
+    // is said under it.
+    this.completeBox = e('input', { type: 'checkbox', class: 'af-complete', 'data-testid': 'af-complete',
+      onchange: () => {
+        this.form.complete = this.completeBox.checked;
+        if (this.form.complete && (!this.form.sort?.length || this.form.sort[0].column === 'Score')) {
+          this.form.sort = COMPLETE_SORT.map((x) => ({ ...x }));
+        }
+        this._changed();
+      } });
+    this.completeLabel = e('label', { class: 'af-complete-label',
+      title: 'Only the cells likely to be whole, most likely first, with their volume, each volume ranked as its '
+        + 'source allows (the line below says how). Load one with + or Add to 3D render' },
+    [this.completeBox, ' Mostly complete cells']);
+    this.completeNote = e('div', { class: 'af-note af-complete-note', hidden: true });
     const volumes = e('div', { class: 'af-group af-volumes-group' }, [
-      e('div', { class: 'af-title', text: 'Search' }), this.volumeRow, e('div', { class: 'af-line' }, [this.typeSelect]),
-      this.volumeNote, this.segNote]);
+      e('div', { class: 'af-title', text: 'Search' }), this.volumeRow,
+      e('div', { class: 'af-line' }, [this.typeSelect, this.completeLabel]),
+      this.completeNote, this.volumeNote, this.segNote]);
 
     this.nearBox = e('div', { class: 'af-near-body' });
     this.fields = e('div', { class: 'vq-fields' });
@@ -688,6 +742,7 @@ export class VolumeQueryPanel {
     this.found = e('div', { class: 'vq-found', role: 'status' });
     this.nearNote = e('div', { class: 'af-near-note' });
     this.built = e('div', { class: 'vq-built' });
+    this.surveyRow = e('div', { class: 'af-surveys', hidden: true });
     this.pickedText = e('span', { class: 'af-picked' });
     this.addButton = e('button', { type: 'button', class: 'af-add primary', text: 'Add to 3D render',
       title: 'Load the rows ticked, or every row shown when none is, into the 3D render', onclick: () => this._addPicked() });
@@ -718,7 +773,8 @@ export class VolumeQueryPanel {
     this.table = e('div', { class: 'vq-table-wrap' });
     this.summary = e('details', { class: 'vq-summary' });
     this.formula = e('p', { class: 'vq-formula' });
-    this.resultsPane = e('div', { class: 'af-results' }, [this.status, this.found, this.nearNote, this.built, this.actions,
+    this.resultsPane = e('div', { class: 'af-results' }, [this.status, this.found, this.nearNote, this.built, this.surveyRow,
+      this.actions,
       this.measureRow, this.empty, this.table, this.summary,
       e('details', { class: 'af-formula' }, [e('summary', { text: 'How the scores are worked out' }), this.formula])]);
 
@@ -729,7 +785,8 @@ export class VolumeQueryPanel {
     this.api.volumeQueryColumns?.().then((answer) => {
       this.columns = answer.columns || [];
       this.segmentation = answer.segmentation || null;
-      this.scoreText = [answer.score_text, answer.exact_score_text].filter(Boolean).join(' ');
+      this.completeText = answer.complete_text || '';
+      this.scoreText = [answer.score_text, answer.exact_score_text, answer.segmentation?.survey].filter(Boolean).join(' ');
       this.formula.textContent = this.scoreText;
       if (!this.form.columns) this.form.columns = defaultColumns(this.columns);
       this._drawForm();
@@ -755,8 +812,67 @@ export class VolumeQueryPanel {
     this.volumeNote.hidden = !near;
     this.volumeNote.textContent = near ? `Near a cell searches ${name || near.source} only: an ID is numbered per volume.` : '';
     this.volumeRow.classList.toggle('af-dimmed', !!near);
+    this._drawComplete(near);
     this._markUnavailable();
     this.onSummary?.(this.summaryText());
+  }
+
+  /** The Mostly complete cells tick and, while it is ticked, how each source chosen ranks its cells. */
+  _drawComplete(near = nearFromForm(this.form)) {
+    if (!this.completeBox) return;
+    this.completeBox.checked = !!this.form.complete;
+    this.completeBox.disabled = !!near;
+    this.completeLabel.classList.toggle('af-unavailable', !!near);
+    const chosen = this._segmentationChosen();
+    const lines = [];
+    if (this.form.complete && !near) {
+      if (!chosen.only && this.completeText) lines.push(`Viking: ${this.completeText}`);
+      if (chosen.any && this.segmentation?.complete) lines.push(`webKnossos: ${this.segmentation.complete}`);
+    } else if (this.form.complete && near) {
+      lines.push('Mostly complete cells searches whole volumes: clear Near a cell to use it.');
+    }
+    this.completeNote.replaceChildren(...lines.map((text) => this._el('p', { text })));
+    this.completeNote.hidden = !lines.length;
+  }
+
+  /** A cell survey line and its button for each webKnossos volume an answer searched with Mostly complete cells. */
+  _drawSurveys() {
+    const a = this.answer;
+    const seg = (a?.volumes || []).filter((v) => v.segmentation && (a.query_complete || !v.segmentation.survey));
+    const shown = !!a && !!a.query_complete && seg.length > 0;
+    this.surveyRow.hidden = !shown;
+    if (!shown) { this.surveyRow.replaceChildren(); return; }
+    this.surveyRow.replaceChildren(...seg.map((v) => {
+      const survey = v.segmentation.survey;
+      const button = this._el('button', { type: 'button', class: 'af-survey-run', 'data-source': v.source,
+        text: survey ? 'Make it again' : 'Make the cell survey',
+        title: 'Read the whole segmentation once at a coarse resolution and measure every large segment (a few minutes on '
+          + 'the server, waiting for memory like a render); kept until made again',
+        onclick: () => this.runSurvey(v.source, button) });
+      return this._el('p', { class: 'af-survey', 'data-source': v.source }, [
+        this._el('span', { class: 'af-survey-text', text: `${surveyText(v.volume, survey)} ` }), button]);
+    }));
+  }
+
+  /** Make a webKnossos volume's cell survey, then search again. */
+  async runSurvey(source, button = null) {
+    if (this.surveying) return;
+    const control = new AbortController();
+    this.surveying = control;
+    if (button) button.disabled = true;
+    this.status.textContent = 'Making the cell survey…';
+    try {
+      const made = await this.api.cellSurvey(source, { signal: control.signal,
+        onStatus: (job) => { this.status.textContent = `Cell survey: ${jobText(job)}`; } });
+      this.status.textContent = `Cell survey made: ${Number(made?.rows || 0).toLocaleString('en-US')} segments listed.`;
+      this.surveying = null;
+      await this.run();
+    } catch (error) {
+      this.status.textContent = control.signal.aborted ? 'Stopped.' : `The cell survey failed: ${error.message}`;
+    } finally {
+      this.surveying = null;
+      if (button) button.disabled = false;
+    }
   }
 
   _drawVolumes() {
@@ -1057,7 +1173,7 @@ export class VolumeQueryPanel {
       const { answer, jobId } = await this.api.volumeQuery(body, {
         signal: control.signal, onStatus: (job) => { this.status.textContent = jobText(job); } });
       if (this.running !== control) return;
-      this.answer = answer;
+      this.answer = answer ? { ...answer, query_complete: !!body.query.complete } : answer;
       this.jobId = jobId;
       this.view = { key: null, desc: false };
       this.picked = new Set();
@@ -1066,6 +1182,12 @@ export class VolumeQueryPanel {
       if (answer?.measure_run?.measured) {
         // The measured columns come into view the first time something is measured.
         this.form.columns = withMeasuredColumns(this.form.columns || defaultColumns(this.columns));
+        this._keep();
+        this._drawColumns();
+      }
+      if (body.query.complete) {
+        this.form.columns = withCompleteColumns(this.form.columns || defaultColumns(this.columns),
+          { segmentation: !!this.segmentation && (answer?.volumes || []).some((v) => v.segmentation) });
         this._keep();
         this._drawColumns();
       }
@@ -1094,6 +1216,7 @@ export class VolumeQueryPanel {
     this.found.textContent = foundText(a);
     this.nearNote.textContent = nearText(a);
     this.built.textContent = builtText(a);
+    this._drawSurveys();
     this.actions.hidden = !a;
     this.empty.hidden = !!a;
     this.nearestGroup.hidden = !a?.keys?.includes('Distance_um') || !(a.volumes || []).some((v) => v.near);

@@ -112,6 +112,16 @@ class SegmentationSource(Protocol):
     def near_blocks(self, volume, ref_id: int, reach_um: float) -> int | None:
         """How many blocks :meth:`near` would read, or None when it cannot be told."""
 
+    # Mostly complete cells (2.212.0); a source without them has no cell survey.
+    def kept_survey(self, volume) -> tuple[pd.DataFrame, Mapping[str, Any]] | None:
+        """The volume's cell survey kept on the server, and what it was made from; None when none is."""
+
+    def run_survey(self, volume) -> Mapping[str, Any]:
+        """Make the volume's cell survey again and keep it; what it was made from."""
+
+    def survey_weight_mb(self, volume) -> float:
+        """The cell survey's expected peak memory, MB, for the build gate."""
+
 
 @dataclass
 class _Kept:
@@ -184,11 +194,13 @@ class VolumeTables:
         return isinstance(volume, ExternalVolume)
 
     def segmentation_table(self, source, ids: Iterable[int] = (), *, most: int | None = None,
-                           bare: Iterable[int] = ()) -> tuple[pd.DataFrame, dict[str, Any]]:
+                           bare: Iterable[int] = (), complete: bool = False) -> tuple[pd.DataFrame, dict[str, Any]]:
         """A webKnossos volume's table: the cells traced on this server and the IDs ``ids`` names
         (at most :data:`~sbfsem.analysis.volume_query.SEGMENT_IDS_MAX` not traced here), each one's
         box asked of webKnossos once and kept (:func:`~sbfsem.analysis.volume_query.segmentation_table`);
-        and ``bare``, rows whose box is not asked (taken from the kept boxes when known)."""
+        and ``bare``, rows whose box is not asked (taken from the kept boxes when known).  Every row takes
+        the volume's kept cell survey's values; with ``complete`` (Mostly complete cells) every segment of
+        the survey is a row too."""
         volume = self.volume(source)
         seg = self._segmentation
         assert seg is not None   # volume() refuses a segmentation without one
@@ -220,9 +232,12 @@ class VolumeTables:
         boxes = {i: b for i, b in known.items() if b is not None}
         missing = sorted(i for i, b in known.items() if b is None and i in wanted)
         scale_nm, extent, kind_label = seg.frame(volume)
+        kept_survey = self.kept_survey(volume)
+        survey_table, survey_about = kept_survey if kept_survey is not None else (None, None)
         table = vq.segmentation_table(source=volume.source, volume_name=name, scale_nm=scale_nm, extent=extent,
                                       traced=traced, boxes=boxes, kind_label=kind_label,
-                                      bare=[int(i) for i in bare if int(i) not in traced])
+                                      bare=[int(i) for i in bare if int(i) not in traced],
+                                      survey=survey_table, survey_rows=complete)
         seconds = time.time() - start
         log.info("Advanced Find: %s segmentation table, %d traced, %d named, %d not in it, %.1f s", volume.source,
                  len(traced), len(boxes), len(missing), seconds)
@@ -231,8 +246,36 @@ class VolumeTables:
                  "build_seconds": round(seconds, 1), "how": "segmentation", "reused": False, "has_boundaries": False,
                  "fingerprint": {}, "kind": volume.kind, "segmentation": {
                      "traced": len(traced), "named": len(boxes), "asked": len(ask), "missing": missing,
-                     "text": vq.SEGMENTATION_LIST_TEXT}}
+                     "text": vq.SEGMENTATION_LIST_TEXT, "survey": dict(survey_about) if survey_about else None}}
         return table, about
+
+    # -- Mostly complete cells: a segmentation's cell survey ------------------------------------
+
+    def kept_survey(self, volume) -> tuple[pd.DataFrame, Mapping[str, Any]] | None:
+        """A webKnossos volume's cell survey as kept on the server, or None (none made yet, or a source
+        that cannot make one)."""
+        seg = self._segmentation
+        kept = getattr(seg, "kept_survey", None)
+        return kept(volume) if kept is not None and self.is_segmentation(volume) else None
+
+    def survey_weight_mb(self, source) -> float:
+        """The peak a cell survey of ``source`` is priced at for the build gate."""
+        volume = self.volume(source)
+        seg = self._segmentation
+        price = getattr(seg, "survey_weight_mb", None)
+        if not self.is_segmentation(volume) or price is None:
+            raise ValueError(f"{volume.display_name} is not a segmentation: a cell survey reads a webKnossos volume")
+        return float(price(volume))
+
+    def run_survey(self, source) -> dict[str, Any]:
+        """Make ``source``'s cell survey again and keep it on the server (a job's work: minutes)."""
+        volume = self.volume(source)
+        seg = self._segmentation
+        run = getattr(seg, "run_survey", None)
+        if not self.is_segmentation(volume) or run is None:
+            raise ValueError(f"{volume.display_name} is not a segmentation: a cell survey reads a webKnossos volume")
+        about = dict(run(volume))
+        return {"source": volume.source, "volume": volume.display_name, **about}
 
     def table(self, source, *, rebuild: bool = False) -> tuple[pd.DataFrame, dict[str, Any]]:
         """``(table, about)`` for a volume: kept, or built now (reported to :mod:`sbfsem.progress`)."""
@@ -373,7 +416,8 @@ class VolumeTables:
                     tables.append(table)
                     abouts.append(about)
                     continue
-                table, about = self.segmentation_table(volume.source, query.get("ids") or ())
+                table, about = self.segmentation_table(volume.source, query.get("ids") or (),
+                                                       complete=bool(query.get("complete")))
                 table = vq.with_measures(table, {})
                 conflicts = vq.segmentation_conflicts(query)
                 if conflicts:
@@ -692,10 +736,15 @@ class WebKnossosCells:
     (each file read once and its row kept while the file is unchanged) and the boxes of named
     segments, asked of webKnossos (:meth:`~sbfsem.sources.webknossos.WebKnossosClient.segment_boxes`)."""
 
-    def __init__(self, outlines_dir: Path | None):
+    def __init__(self, outlines_dir: Path | None, survey_dir: Path | None = None):
         self._dir = Path(outlines_dir) if outlines_dir else None
         self._rows: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
         self._lock = threading.Lock()
+        #: Each volume's cell survey, one file per dataset, mapping and survey version (minutes to make,
+        #: so made on a reader's word, never by a search); the last read kept while the file is unchanged.
+        self._survey_dir = Path(survey_dir) if survey_dir else None
+        self._surveys: dict[Path, tuple[tuple[int, int], pd.DataFrame, dict[str, Any]]] = {}
+        self._survey_locks: dict[str, threading.Lock] = {}
 
     @staticmethod
     def _client(volume):
@@ -732,6 +781,72 @@ class WebKnossosCells:
             out[sid] = held[1]
         return out
 
+    def survey_path(self, volume) -> Path | None:
+        """Where ``volume``'s cell survey is kept: ``<dir>/<dataset>/<mapping>/survey-v<N>.csv.gz``."""
+        from ..analysis.segment_survey import SURVEY_VERSION
+        if self._survey_dir is None:
+            return None
+        return (self._survey_dir / _safe_name(volume.dataset) / _safe_name(volume.mapping or "no-mapping")
+                / f"survey-v{SURVEY_VERSION}.csv.gz")
+
+    def kept_survey(self, volume) -> tuple[pd.DataFrame, dict[str, Any]] | None:
+        path = self.survey_path(volume)
+        if path is None:
+            return None
+        try:
+            stat = path.stat()
+            about = json.loads(path.with_suffix("").with_suffix(".json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        with self._lock:
+            held = self._surveys.get(path)
+        if held is None or held[0] != stamp:
+            try:
+                table = pd.read_csv(path)
+            except (OSError, ValueError) as exc:
+                log.warning("Advanced Find: %s's cell survey unreadable (%s): make it again", volume.source, exc)
+                return None
+            held = (stamp, table, about)
+            with self._lock:
+                self._surveys[path] = held
+        return held[1], held[2]
+
+    def survey_weight_mb(self, volume) -> float:
+        from ..analysis import segment_survey as ss
+        from ..sources.webknossos import WebKnossosError
+        try:
+            client = self._client(volume)
+            box = client.layer_box()
+            return ss.survey_peak_mb(box, ss.survey_mag(client.layer_mags(), box), client.element_dtype().itemsize)
+        except (WebKnossosError, ValueError) as exc:
+            log.info("Advanced Find: %s survey not priced (%s): the most reserved", volume.source, exc)
+            return ss.SURVEY_CAP_MB
+
+    def run_survey(self, volume) -> dict[str, Any]:
+        from ..sources.webknossos import WebKnossosError
+        path = self.survey_path(volume)
+        if path is None:
+            raise vq.QueryError("This server keeps no cell surveys (it has no cache folder)")
+        with self._lock:
+            lock = self._survey_locks.setdefault(str(path), threading.Lock())
+        with lock:   # one survey of a volume at a time; a second asked meanwhile waits and makes it again
+            try:
+                table, about = self._client(volume).survey(report=progress.report)
+            except WebKnossosError as exc:
+                raise vq.QueryError(f"{volume.display_name}: the cell survey failed ({exc})") from exc
+            about = {**about, "made": datetime.now(UTC).isoformat(timespec="seconds"),
+                     "dataset": volume.dataset}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
+            table.to_csv(tmp, index=False, compression="gzip")
+            side = path.with_suffix("").with_suffix(".json")
+            side_tmp = side.with_name(side.name + ".tmp")
+            side_tmp.write_text(json.dumps(about, indent=1), encoding="utf-8")
+            side_tmp.replace(side)
+            tmp.replace(path)
+            return about
+
     def boxes(self, volume, ids: list[int]) -> dict[int, tuple[float, ...] | None]:
         from ..sources.webknossos import WebKnossosError
         try:
@@ -765,6 +880,11 @@ class WebKnossosCells:
             if exc.status == 404:
                 raise vq.QueryError(f"c{ref_id} is not a segment of {volume.display_name}") from exc
             raise vq.QueryError(f"{volume.display_name}: reading the segmentation around c{ref_id} failed ({exc})") from exc
+
+
+def _safe_name(text: Any) -> str:
+    """``text`` as one folder name: letters, digits, ``-``, ``_`` and ``.``, anything else ``_``."""
+    return "".join(c if c.isalnum() or c in "-_." else "_" for c in str(text)) or "_"
 
 
 def _segmentation_near_line(about: Mapping[str, Any]) -> str:

@@ -312,6 +312,24 @@ def test_an_open_query_lists_every_cell_and_every_type_on_request(table):
     assert vq.run_query([table], {"types": []}).total == 7
 
 
+def test_mostly_complete_cells_keep_a_soma_a_high_score_and_few_pieces_most_likely_first(table, monkeypatch):
+    """Advanced Find's Mostly complete cells on a Viking volume: the quick score as Likely complete, kept
+    at 80 or more with a soma, at most two pieces and enough annotations to be traced at all."""
+    assert set(table["RankedBy"]) == {vq.RANKED_BY_VIKING}
+    assert (table["Likely_pct"] == table["Score"]).all()
+    monkeypatch.setattr(vq, "COMPLETE_MIN_ANNOTATIONS", 10**6)
+    assert vq.run_query([table], {"complete": True}).matched == 0, "too few annotations to be traced at all"
+    monkeypatch.setattr(vq, "COMPLETE_MIN_ANNOTATIONS", 1)
+    found = vq.run_query([table], {"complete": True})
+    keep = table[(table["TypeID"] == 1) & table["HasSoma"].fillna(False).astype(bool) & (table["Score"] >= 80)
+                 & (table["Pieces"] <= 2)]
+    assert _ids(found) == sorted(keep["ID"]) and found.matched > 0
+    assert list(found.rows["Likely_pct"]) == sorted(found.rows["Likely_pct"], reverse=True)
+    # A row of a table built before Likely complete takes its score.
+    old = table.drop(columns=["Likely_pct"])
+    assert _ids(vq.run_query([old], {"complete": True})) == _ids(found)
+
+
 def test_95_percent_closed_curve(table):
     assert _ids(vq.run_query([table], {"ranges": {"ClosedCurve_pct": [95, None]}})) == [2]
     assert _ids(vq.run_query([table], {"ranges": {"ClosedCurve_pct": [None, 94.9]}})) == [1, 3, 6, 7]

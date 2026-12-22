@@ -12939,6 +12939,133 @@ def advfindwk(c: Chrome, r: Report, ctx):
              'volume': cells['volume'][:5], 'note': cells['note']})
 
 
+
+def advfindcomplete(c: Chrome, r: Report, ctx):
+    """Advanced Find's Mostly complete cells (2.212.0): the tick beside Cells only (a real click), its line saying
+    how a Viking volume ranks, a search of --source listing only likely-whole cells with a soma, most likely first,
+    Ranked by Viking annotations, its columns shown; greyed out while Near a cell is set; and, where this server
+    lists a webKnossos volume, that volume's cell survey line and button under the results, and its segments ranked
+    by the survey once one is kept (``--make-survey`` makes it with a real click: minutes and about 2.6 GB on the
+    server, so not by default)."""
+    r.start('advfindcomplete: Mostly complete cells, Viking and webKnossos, ranked, its columns, its survey line')
+    c.emulate('mac', 1440, 900)
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    AF = '#view-advfind'
+    js(c, "document.querySelector('.tab[data-view=advfind]').click()")
+    ready = c.wait_for(f"!!document.querySelector('{AF}.active .vq-run')"
+                       f" && document.querySelectorAll('{AF} .vq-add').length > 0"
+                       f" && !document.querySelector('{AF} .vq-add').disabled", 20)
+    r.check('the Advanced Find tab shows its search', ready)
+    if not ready:
+        return
+
+    def choose(names: list[str]) -> list[str]:
+        return js(c, """(() => { const want = %s; const boxes = [...document.querySelectorAll('#view-advfind .vq-volumes input')];
+            for (const b of boxes) if (b.checked !== want.includes(b.value)) b.click();
+            return boxes.filter((b) => b.checked).map((b) => b.value); })()""" % json.dumps(names))
+
+    chosen = choose([ctx.source])
+    js(c, f"document.querySelector('{AF} .vq-clear').click()")
+    quick = js(c, """(() => { const q = document.getElementById('view-advfind');
+        const box = q.querySelector('.af-complete');
+        return { box: !!box, checked: box?.checked, line: box?.closest('.af-line')?.textContent || '',
+          tip: box?.closest('label')?.title || '' }; })()""")
+    r.check('the tick sits beside Cells only, off after Clear, its hover saying what it lists',
+            chosen == [ctx.source] and quick['box'] and quick['checked'] is False and 'Cells only' in quick['line']
+            and 'likely to be whole' in quick['tip'], quick)
+    js(c, f"document.querySelector('{AF} .af-complete').scrollIntoView({{ block: 'center' }})")
+    c.settle(2)
+    at = c.center(f'{AF} .af-complete')
+    if at:
+        c.click(at[0], at[1])
+    ticked = js(c, """(() => { const q = document.getElementById('view-advfind');
+        const note = q.querySelector('.af-complete-note');
+        return { checked: q.querySelector('.af-complete').checked, note: note.textContent, shown: !note.hidden,
+          filled: q.querySelector('.vq-filled').textContent }; })()""")
+    r.check('a real click ticks it, and the line under it says how a Viking volume ranks its cells',
+            ticked['checked'] and ticked['shown'] and ticked['note'].startswith('Viking: ')
+            and 'completeness score of at least 80' in ticked['note'] and 'webKnossos' not in ticked['note'], ticked)
+
+    def run(seconds: float = 300) -> dict:
+        js(c, f"document.querySelector('{AF} .vq-run').click()")
+        done = c.wait_for(f"!document.querySelector('{AF} .vq-run').disabled"
+                          f" && document.querySelector('{AF} .vq-status').textContent === ''"
+                          f" && document.querySelector('{AF} .vq-found').textContent !== ''", seconds)
+        out = js(c, r"""(() => { const q = document.getElementById('view-advfind');
+            const heads = [...q.querySelectorAll('.vq-cells thead th')].map((h) => h.dataset.key || '');
+            const rows = [...q.querySelectorAll('.vq-cells tbody tr')];
+            const col = (k) => rows.map((tr) => tr.children[heads.indexOf(k)]?.textContent ?? null);
+            const surveys = [...q.querySelectorAll('.af-surveys .af-survey')].map((p) => ({ source: p.dataset.source,
+              text: p.querySelector('.af-survey-text')?.textContent || '', button: p.querySelector('button')?.textContent || '' }));
+            return { found: q.querySelector('.vq-found').textContent, status: q.querySelector('.vq-status').textContent,
+              rows: rows.length, heads, ids: rows.map((tr) => tr.dataset.id), sources: rows.map((tr) => tr.dataset.source),
+              likely: col('Likely_pct'), ranked: col('RankedBy'), soma: col('HasSoma'), loads: q.querySelectorAll('.vq-cells .vq-load').length,
+              surveys, surveysShown: !q.querySelector('.af-surveys').hidden }; })()""")
+        out['done'] = done
+        return out
+
+    viking = run()
+    likely = [float(x.replace(',', '')) for x in viking['likely'] if x and x.strip()]
+    r.check(f'{ctx.source}: only likely-whole cells with a soma, most likely first, ranked by Viking annotations, '
+            'each with +, the columns shown', viking['done'] and viking['rows'] > 0 and len(likely) == viking['rows']
+            and min(likely) >= 80 and likely == sorted(likely, reverse=True)
+            and set(viking['ranked']) == {'Viking annotations'} and set(viking['soma']) == {'yes'}
+            and viking['loads'] == viking['rows'] and [h for h in viking['heads'] if h][:3] == ['Volume', 'ID', 'Likely_pct']
+            and {'Likely_pct', 'RankedBy', 'HasSoma', 'Width_um', 'Depth_um'} <= set(viking['heads'])
+            and not viking['surveysShown'],
+            {k: viking[k] for k in ('found', 'status', 'rows', 'heads')} | {'likely': viking['likely'][:5],
+                                                                             'ids': viking['ids'][:10]})
+
+    near = js(c, """(() => { const q = document.getElementById('view-advfind');
+        q.querySelector('.af-near').open = true;
+        const id = q.querySelector('.af-near-id'); id.value = 'c%d'; id.dispatchEvent(new Event('input'));
+        const out = { disabled: q.querySelector('.af-complete').disabled, note: q.querySelector('.af-complete-note').textContent };
+        id.value = ''; id.dispatchEvent(new Event('input'));
+        out.after = q.querySelector('.af-complete').disabled;
+        return out; })()""" % ctx.cell)
+    r.check('greyed out while Near a cell is set, and open again once it is cleared',
+            near['disabled'] and 'clear Near a cell' in near['note'] and near['after'] is False, near)
+
+    wk = js(c, f"({STATE}.volumes || []).find((v) => v.kind === 'webknossos')?.name || null")
+    if not wk:
+        r.check('no webKnossos volume on this server (SBFSEM_SOURCES_FILE): the survey is not checked', True)
+        return
+    choose([wk])
+    note = js(c, "document.querySelector('#view-advfind .af-complete-note').textContent")
+    r.check(f'{wk} chosen alone: the line says how its segments are ranked, by the cell survey',
+            note.startswith('webKnossos: ') and 'cell survey' in note and 'Viking:' not in note, note)
+    seg = run()
+    line = next((s for s in seg['surveys'] if s['source'] == wk), None)
+    r.check(f'{wk}: a line under the results says what its cell survey is, with a button to make it',
+            seg['done'] and seg['surveysShown'] and line is not None
+            and line['button'] in ('Make the cell survey', 'Make it again'), seg['surveys'])
+    if line and line['button'] == 'Make the cell survey' and ctx.make_survey:
+        js(c, f"document.querySelector('{AF} .af-survey-run').scrollIntoView({{ block: 'center' }})")
+        c.settle(2)
+        at = c.center(f'{AF} .af-survey-run')
+        if at:
+            c.click(at[0], at[1])
+        made = c.wait_for(f"!!document.querySelector('{AF} .af-survey-run')"
+                          f" && document.querySelector('{AF} .af-survey-run').textContent === 'Make it again'"
+                          f" && document.querySelector('{AF} .vq-status').textContent === ''", 900)
+        seg = run()
+        line = next((s for s in seg['surveys'] if s['source'] == wk), None)
+        r.check('a real click on Make the cell survey makes it on the server and searches again', made, seg['surveys'])
+    if line and line['button'] == 'Make it again':
+        likely = [float(x.replace(',', '')) for x in seg['likely'] if x and x.strip()]
+        r.check(f'{wk}: its segments ranked by the survey, most likely first, each with a soma and +',
+                seg['rows'] > 0 and set(seg['sources']) == {wk} and set(seg['ranked']) == {'webKnossos cell survey'}
+                and len(likely) == seg['rows'] and min(likely) >= 80 and likely == sorted(likely, reverse=True)
+                and set(seg['soma']) == {'yes'} and {'CellVolume_um3', 'Cut_pct'} <= set(seg['heads'])
+                and 'cell survey of' in line['text'],
+                {k: seg[k] for k in ('found', 'rows')} | {'ids': seg['ids'][:12], 'likely': seg['likely'][:12],
+                                                          'line': line['text']})
+    else:
+        r.check(f'{wk} has no cell survey yet (--make-survey makes one): no segment ranked',
+                seg['rows'] == 0 or set(seg['ranked']) <= {''}, {k: seg[k] for k in ('found', 'rows')})
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -13022,6 +13149,7 @@ SECTIONS = {
     'alignmentprivate': alignmentprivate,
     'restartreload': restartreload,
     'advfindwk': advfindwk,
+    'advfindcomplete': advfindcomplete,
 }
 
 
@@ -13058,6 +13186,9 @@ def main() -> int:
     parser.add_argument('--admin-login', help='alignmentprivate: name:password of a built-in account the server '
                         'names in SBFSEM_ADMIN_USERS (its requests marked as from elsewhere)')
     parser.add_argument('--other-login', help='alignmentprivate: name:password of a built-in account that is not an admin')
+    parser.add_argument('--make-survey', action='store_true',
+                        help='advfindcomplete: make the webKnossos volume\'s cell survey with a real click when it has '
+                             'none (minutes and about 2.6 GB on the server)')
     parser.add_argument('--only', help='comma list of: ' + ', '.join(SECTIONS))
     parser.add_argument('--shots', help='sidepanels, annodepth, sectionstrip, difffaint, errordisplay, rendererror, legendstages, placement, skeletoncheck and comparesave: write their pictures (and comparesave its file) into this folder')
     parser.add_argument('--launch-real-viking', action='store_true',

@@ -93,6 +93,10 @@ _ELEMENT_DTYPES = {"uint8": "<u1", "uint16": "<u2", "uint32": "<u4", "uint64": "
                    "int8": "<i1", "int16": "<i2", "int32": "<i4", "int64": "<i8"}
 
 
+#: Supervoxels mapped to their agglomerates in one request (a million in 19.5 s, 3.9 MB asked).
+AGGLOMERATES_PER_REQUEST = 1_000_000
+
+
 class WebKnossosError(ValueError):
     """webKnossos refused or failed a request.  The message never holds a token."""
 
@@ -218,6 +222,39 @@ def _proto_fields(data: bytes) -> list[tuple[int, int | bytes]]:
         else:
             raise WebKnossosError(f"unreadable protobuf (wire type {wire})")
     return out
+
+
+def encode_longs(values) -> bytes:
+    """A protobuf ``ListOfLong`` (``repeated int64 items = 1``, packed) of non-negative integers."""
+    payload = bytearray()
+    for v in np.asarray(values, dtype=np.uint64).tolist():
+        while v >= 0x80:
+            payload.append((v & 0x7F) | 0x80)
+            v >>= 7
+        payload.append(v)
+    head = bytearray([0x0A])
+    n = len(payload)
+    while n >= 0x80:
+        head.append((n & 0x7F) | 0x80)
+        n >>= 7
+    head.append(n)
+    return bytes(head) + bytes(payload)
+
+
+def decode_longs(data: bytes) -> np.ndarray:
+    """The integers of a protobuf ``ListOfLong``, packed or not (the datastore sends them unpacked)."""
+    out: list[int] = []
+    for number, value in _proto_fields(data):
+        if number != 1:
+            continue
+        if isinstance(value, int):
+            out.append(value)
+            continue
+        at = 0
+        while at < len(value):
+            item, at = _varint(value, at)
+            out.append(item)
+    return np.asarray(out, dtype=np.int64)
 
 
 def _int32(value: int) -> int:
@@ -568,9 +605,10 @@ class WebKnossosClient:
             self.found_by[segment_id] = source
         return grown
 
-    def read_labels(self, positions: np.ndarray, mag) -> list[np.ndarray | None]:
+    def read_labels(self, positions: np.ndarray, mag, *, mapped: bool = True) -> list[np.ndarray | None]:
         """Each block's labels (corners in ``mag``'s voxels), ``[z, y, x]`` arrays of the layer's
-        type, read with the mapping applied; None for a block the store has no data for."""
+        type, read with the mapping applied (``mapped``; else the raw supervoxels); None for a
+        block the store has no data for."""
         dtype = self.element_dtype()
         mag = [int(m) for m in mag]
         out: list[np.ndarray | None] = [None] * len(positions)
@@ -579,7 +617,7 @@ class WebKnossosClient:
             chunk = positions[start:start + BLOCKS_PER_REQUEST]
             body = [{"position": [int(c) * m for c, m in zip(corner, mag, strict=True)], "mag": mag,
                      "cubeSize": BLOCK, "fourBit": False,
-                     **({"applyAgglomerate": self.volume.mapping} if self.volume.mapping else {})}
+                     **({"applyAgglomerate": self.volume.mapping} if self.volume.mapping and mapped else {})}
                     for corner in chunk]
             reply = self._request("POST", self._layer("data"), token_param="token",
                                   json_body=body, accept="application/octet-stream")
@@ -677,6 +715,73 @@ class WebKnossosClient:
         return outlines
 
     # -- a cell ------------------------------------------------------------
+    # -- the whole segmentation (Advanced Find's Mostly complete cells) ------
+    def agglomerates_for(self, segment_ids: np.ndarray, *, report=None) -> np.ndarray:
+        """Each supervoxel's agglomerate under the volume's mapping (``POST agglomerates/{mapping}/
+        agglomeratesForSegments``, protobuf ``ListOfLong`` both ways), :data:`AGGLOMERATES_PER_REQUEST`
+        at a time (a million answered in 19.5 s, 2026-12-21); the IDs themselves with no mapping."""
+        ids = np.asarray(segment_ids, dtype=np.uint64).ravel()
+        if not self.volume.mapping:
+            return ids.astype(np.int64)
+        out = np.zeros(len(ids), dtype=np.int64)
+        url = self._layer(f"agglomerates/{self.volume.mapping}/agglomeratesForSegments")
+        for start in range(0, len(ids), AGGLOMERATES_PER_REQUEST):
+            progress.check_stop()
+            chunk = ids[start:start + AGGLOMERATES_PER_REQUEST]
+            params = {"token": self.volume.token} if self.volume.token else {}
+            try:
+                reply = self._http.post(url, params=params, content=encode_longs(chunk),
+                                        headers={"Content-Type": "application/x-protobuf",
+                                                 "Accept": "application/x-protobuf"},
+                                        timeout=max(TIMEOUT_S, 600.0))
+            except httpx.HTTPError as exc:
+                raise WebKnossosError(f"POST {url}: {type(exc).__name__}") from None
+            if reply.status_code >= 400:
+                raise WebKnossosError(f"POST {url}: {reply.status_code} {redact(reply.text[:300].strip())}".rstrip(),
+                                      status=reply.status_code)
+            got = decode_longs(reply.content)
+            if len(got) != len(chunk):
+                raise WebKnossosError(f"the mapping answered {len(got):,} agglomerates for {len(chunk):,} segments")
+            out[start:start + len(chunk)] = got
+            if report is not None:
+                report("mapping the segments to cells", min(start + len(chunk), len(ids)), len(ids))
+        return out
+
+    def survey(self, *, report=None) -> tuple[Any, dict[str, Any]]:
+        """Every large agglomerate of the dataset measured from one read of its coarsest affordable
+        resolution (:mod:`sbfsem.analysis.segment_survey`): ``(table, about)``, the table with its
+        whole-cell score (``Whole``)."""
+        from ..analysis import segment_survey as ss
+
+        started = time.time()
+        box = self.layer_box()
+        if box is None:
+            raise WebKnossosError("the segmentation layer has no bounding box to survey")
+        mag = ss.survey_mag(self.layer_mags(), box)
+        # Raw supervoxels: at 32-32-4 and coarser webKnossos leaves the mapping unapplied whatever is asked.
+        def read(corners: np.ndarray) -> list[np.ndarray | None]:
+            progress.check_stop()
+            return self.read_labels(corners, mag, mapped=False)
+
+        volume, origin, box_vox = ss.read_volume(read, box, mag, self.element_dtype(), report=report)
+        read_s = time.time() - started
+        ids, counts = ss.count_ids(volume)
+        agg = self.agglomerates_for(ids, report=report)
+        map_s = time.time() - started - read_s
+        voxel_um = [float(v) * float(m) / 1000.0 for v, m in zip(self.scale_nm(), mag, strict=True)]
+        table = ss.survey(volume, box_vox, ids, counts, agg, voxel_um, origin=origin, section_step=int(mag[2]),
+                          report=report)
+        del volume
+        table["Whole"] = ss.whole_score(table)
+        about = {"mag": list(mag), "voxel_nm": [round(v * 1000.0, 3) for v in voxel_um], "mapping": self.volume.mapping,
+                 "voxels": int(np.prod(box_vox[1] - box_vox[0])), "segments": int(len(ids)),
+                 "rows": int(len(table)), "soma": int((table["HasSoma"] & table["OneBody"]).sum()),
+                 "read_s": round(read_s, 1), "map_s": round(map_s, 1), "seconds": round(time.time() - started, 1),
+                 "version": ss.SURVEY_VERSION}
+        log.info("%s: surveyed at %s, %s segments, %d listed, %.0f s", self.volume.name, "-".join(map(str, mag)),
+                 f"{len(ids):,}", len(table), about["seconds"])
+        return table, about
+
     def full_mesh_stl(self, segment_id: int, *, lod: int = 0) -> bytes:
         """The cell's whole surface from the mesh file, as webKnossos writes it (binary STL)."""
         v = self.volume
