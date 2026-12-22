@@ -71,8 +71,12 @@ _Z, _Y, _X = np.mgrid[0:64, 0:96, 0:96]
 CELL = (((_X - 40) / 20) ** 2 + ((_Y - 40) / 15) ** 2 + ((_Z - 20) / 12) ** 2) <= 1
 CELL &= ~(((_X - 40) ** 2 + (_Y - 40) ** 2 <= 16) & (_Z >= 16) & (_Z <= 24))
 CELL |= (_X >= 70) & (_X < 80) & (_Y >= 70) & (_Y < 80) & (_Z >= 40) & (_Z < 48)
-#: Its supervoxels, which the mapping joins into agglomerate 81; 7 is another cell.
-SUPERVOXELS = np.where(CELL, np.where(_X < 40, 1001, 1002), 7).astype("<u4")
+#: Its supervoxels, which the mapping joins into agglomerate 81 (the box apart is a supervoxel
+#: of its own, as a supervoxel is one connected piece); 7 is another cell.
+SUPERVOXELS = np.where(CELL, np.where(_Z >= 40, 1003, np.where(_X < 40, 1001, 1002)), 7).astype("<u4")
+#: A point inside each supervoxel of agglomerate 81, in the finest voxels (mag 1: x and y times 8),
+#: as the agglomerate file gives them.
+SEED_POINTS = [(30 * 8 + 3, 40 * 8, 20), (50 * 8, 40 * 8 + 5, 20), (75 * 8, 75 * 8, 44)]
 #: A block the segment index names that the store has no data for.
 MISSING = (64, 0, 32)
 
@@ -90,19 +94,47 @@ def _data(requests: list[dict], mapping: str) -> httpx.Response:
     for index, request in enumerate(requests):
         assert request["cubeSize"] == 32 and request["mag"] == [8, 8, 1] and not request["fourBit"]
         x, y, z = (p // m for p, m in zip(request["position"], request["mag"], strict=True))
-        if (x, y, z) == MISSING:
+        block = SUPERVOXELS[max(z, 0):z + 32, max(y, 0):y + 32, max(x, 0):x + 32]
+        if (x, y, z) == MISSING or block.shape != (32, 32, 32):   # outside the stand-in: no data
             missing.append(index)
             continue
-        block = SUPERVOXELS[z:z + 32, y:y + 32, x:x + 32]
         if request.get("applyAgglomerate") == mapping:
-            block = np.where(np.isin(block, (1001, 1002)), 81, block).astype("<u4")
+            block = np.where(np.isin(block, (1001, 1002, 1003)), 81, block).astype("<u4")
         blocks.append(block.tobytes())  # x fastest, as the datastore sends them
     return httpx.Response(200, content=b"".join(blocks),
                           headers={"MISSING-BUCKETS": json.dumps(missing)})
 
 
-def _fake_webknossos(seen: list[httpx.Request], *, mesh=TETRA, dataset_status=200):
+def _varint(value: int) -> bytes:
+    value &= (1 << 64) - 1
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def _agglomerate_graph(points) -> bytes:
+    """An ``AgglomerateGraph`` protobuf: segments = 1, positions = 3 (``Vec3IntProto`` x/y/z = 1/2/3),
+    affinities = 4 (floats, which a reader skips)."""
+    out = bytearray()
+    for i, point in enumerate(points):
+        out += _varint(1 << 3) + _varint(1001 + i)
+        vec = b"".join(_varint((n << 3) | 0) + _varint(int(v)) for n, v in zip((1, 2, 3), point, strict=True))
+        out += _varint((3 << 3) | 2) + _varint(len(vec)) + vec
+        out += _varint((4 << 3) | 5) + struct.pack("<f", 0.5)
+    return bytes(out)
+
+
+def _fake_webknossos(seen: list[httpx.Request], *, mesh=TETRA, dataset_status=200, index=True,
+                     graph=True):
+    """A stand-in webKnossos.  ``index=False``: a dataset with no segment index (``hasSegmentIndex``
+    false, ``segmentIndex`` and ``segmentStatistics`` refused, as the SOFIMA dataset answers); then
+    ``graph`` says whether the agglomerate graph answers."""
     layer = f"/data/v16/datasets/{DATASET}/layers/segmentation/"
+    box = {"topLeft": [0, 0, 0], "width": 96 * 8, "height": 96 * 8, "depth": 64}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
@@ -115,11 +147,20 @@ def _fake_webknossos(seen: list[httpx.Request], *, mesh=TETRA, dataset_status=20
                 "dataSource": {"scale": {"factor": [5, 5, 50], "unit": "nanometer"},
                                "dataLayers": [{"name": "color"}, {
                                    "name": "segmentation", "elementClass": "uint32",
+                                   **({} if index else {"boundingBox": box}),
                                    "mags": [{"mag": m} for m in ([1, 1, 1], [2, 2, 1], [4, 4, 1],
                                                                  [8, 8, 1], [16, 16, 2])]}]},
             })
         if path.startswith(layer) and request.url.params.get("token") != TOKEN:
             return httpx.Response(403, text="Access forbidden: No read access on dataset")
+        if path == layer + "hasSegmentIndex" and not index:
+            return httpx.Response(200, json=False)
+        if not index and (path.startswith(layer + "segmentIndex") or path.startswith(layer + "segmentStatistics")):
+            return httpx.Response(404, text="No segment index file found")
+        if path == layer + "agglomerates/agglomerate_view_70/agglomerateGraph/81" and graph:
+            return httpx.Response(200, content=_agglomerate_graph(SEED_POINTS))
+        if path == layer + "agglomerates/agglomerate_view_70/agglomerateGraph/81":
+            return httpx.Response(400, text="agglomerate has too many edges")
         if path.startswith(layer + "segmentIndex/"):
             return httpx.Response(200, json=_segment_index(json.loads(request.content),
                                                            int(path.rsplit("/", 1)[1])))
@@ -397,6 +438,133 @@ def test_a_cell_the_index_or_the_mapping_does_not_find_is_refused(monkeypatch, t
         wk.load_cell(bare, 81)
 
 
+# --- a dataset with no segment index (the SOFIMA dataset, 2026-12-21) -----------------
+
+
+def _loaded_without_index(monkeypatch, tmp_path, seen, **fake):
+    (volume,) = load_sources_file(_sources(tmp_path))
+    external.register(volume)
+    transport = httpx.MockTransport(_fake_webknossos(seen, index=False, **fake))
+
+    def client_for(v):
+        held = wk._clients.get(v.name)
+        if held is None or held.volume is not v:
+            held = wk._clients[v.name] = wk.WebKnossosClient(v, client=httpx.Client(transport=transport))
+        return held
+
+    monkeypatch.setattr(wk, "client_for", client_for)
+    return volume
+
+
+def _outline_rows(neuron):
+    return neuron.nodes[["Z", "Xum", "Yum", "Rum"]].sort_values(["Z", "Xum", "Yum"]).reset_index(drop=True)
+
+
+def test_without_a_segment_index_a_cell_is_grown_from_its_seeds_into_the_same_outlines(monkeypatch, tmp_path):
+    indexed: list[httpx.Request] = []
+    truth = wk.load_cell(_loaded(monkeypatch, tmp_path, indexed), 81)
+    external.clear()
+    wk.close_clients()
+
+    seen: list[httpx.Request] = []
+    volume = _loaded_without_index(monkeypatch, tmp_path, seen)
+    reports: list[tuple] = []
+    neuron = wk.load_cell(volume, 81, report=lambda *a: reports.append(a))
+    # The same outlines, links and volume as from the index: the indexed volume's geometry is untouched.
+    assert _outline_rows(neuron).equals(_outline_rows(truth))
+    assert len(neuron.edges) == len(truth.edges)
+    assert neuron.analysis["traced_from"]["volume_um3"] == truth.analysis["traced_from"]["volume_um3"]
+    assert neuron.analysis["traced_from"]["found_by"] == "agglomerate graph"
+    assert truth.analysis["traced_from"]["found_by"] == wk.FOUND_BY_INDEX
+
+    # Asked once whether there is an index; the index itself never.
+    assert len(_requests(seen, "hasSegmentIndex")) == 1 and not _requests(seen, "segmentIndex")
+    assert len(_requests(seen, "agglomerates")) == 1 and not _requests(seen, "meshes")
+    # Every block read once, with the mapping, and the trace read none again; the cell's own
+    # blocks and only those around them that it touches.
+    asked = [tuple(b["position"]) for r in _requests(seen, "data") for b in json.loads(r.content)]
+    assert len(asked) == len(set(asked)) and all(
+        b["applyAgglomerate"] == "agglomerate_view_70" for r in _requests(seen, "data") for b in json.loads(r.content))
+    cell_blocks = {(x * 8, y * 8, z) for z in range(0, 64, 32) for y in range(0, 96, 32) for x in range(0, 96, 32)
+                   if CELL[z:z + 32, y:y + 32, x:x + 32].any()}
+    assert cell_blocks <= set(asked) and len(asked) <= 27
+    assert reports[0][0] == wk.GROW_STAGE and reports[-1] == (traced.TRACE_STAGE, len(cell_blocks), len(cell_blocks))
+
+    # A second load in the same server: the answer kept.
+    wk.load_cell(volume, 81, refresh=True)
+    assert len(_requests(seen, "hasSegmentIndex")) == 1
+
+
+def test_without_a_segment_index_or_seeds_the_load_says_why(monkeypatch, tmp_path):
+    seen: list[httpx.Request] = []
+    volume = _loaded_without_index(monkeypatch, tmp_path, seen, graph=False)
+    with pytest.raises(wk.WebKnossosError) as failed:
+        wk.load_cell(volume, 81)
+    text = str(failed.value)
+    assert failed.value.status == 400 and "no segment index" in text and "agglomerate graph did not answer" in text
+    assert TOKEN not in text and not _requests(seen, "data")
+    # A cell the graph does not know.
+    with pytest.raises(wk.WebKnossosError, match="no segment index") as unknown:
+        wk.load_cell(volume, 404)
+    assert unknown.value.status == 404
+    # Without a mapping there is no graph to ask.
+    external.clear()
+    wk.close_clients()
+    (bare,) = load_sources_file(_sources(tmp_path, mapping=None))
+    external.register(bare)
+    with pytest.raises(wk.WebKnossosError, match="without a mapping"):
+        wk.load_cell(bare, 81)
+
+
+def test_without_a_segment_index_find_s_boxes_refuse_and_the_gate_is_not_priced_by_reading(monkeypatch, tmp_path):
+    from sbfsem.analysis import segment_near as sn
+    from sbfsem.analysis import volume_query as vqa
+    from sbfsem.service.volume_query import WebKnossosCells
+
+    seen: list[httpx.Request] = []
+    volume = _loaded_without_index(monkeypatch, tmp_path, seen)
+    cells = WebKnossosCells(tmp_path / "outlines")
+    # Advanced Find's boxes come from the segment index: refused in words, not left blank.
+    with pytest.raises(vqa.QueryError, match="no segment index.*until it is loaded"):
+        cells.boxes(volume, [81])
+    assert not _requests(seen, "segmentStatistics")
+    # Near a cell's price: not by growing the cell (the gate then reserves the most).
+    client = wk.client_for(volume)
+    monkeypatch.setattr(client, "box_mag", lambda: (8, 8, 1))
+    assert cells.near_blocks(volume, 81, 0.5) is None and not _requests(seen, "data")
+    assert sn.near_peak_mb(None) == sn.NEAR_PEAK_CAP_MB
+    # The search itself grows the cell, and its blocks are counted after.
+    table, about = cells.near(volume, 81, 0.2)
+    assert about["found_by"] == "agglomerate graph" and 7 in set(table["ID"])
+    assert cells.near_blocks(volume, 81, 0.5) is not None
+
+
+def test_agglomerate_graph_positions_and_the_neighbors_a_block_touches():
+    data = _agglomerate_graph([(1, 2, 3), (-4, 0, 70000)])
+    assert wk.graph_positions(data).tolist() == [[1, 2, 3], [-4, 0, 70000]]
+    assert wk.graph_positions(b"").shape == (0, 3)
+    with pytest.raises(wk.WebKnossosError):
+        wk.graph_positions(data[:-3])
+    mask = np.zeros((32, 32, 32), dtype=bool)
+    assert wk.touched_neighbors(mask) == []
+    mask[10, 10, 31] = True          # [z, y, x]: on the +x face only
+    assert wk.touched_neighbors(mask) == [(1, 0, 0)]
+    mask[:] = False
+    mask[0, 31, 31] = True           # the corner at -z, +y, +x
+    assert set(wk.touched_neighbors(mask)) == {(1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 0, -1), (1, 0, -1),
+                                               (0, 1, -1), (1, 1, -1)}
+
+
+def test_a_seed_position_in_neither_unit_is_refused(monkeypatch, tmp_path):
+    seen: list[httpx.Request] = []
+    volume = _loaded_without_index(monkeypatch, tmp_path, seen)
+    client = wk.client_for(volume)
+    with pytest.raises(wk.WebKnossosError, match="unit is not known"):
+        client._as_mag1(np.array([[1e9, 0.0, 0.0]]), "agglomerate graph positions")
+    assert client._as_mag1(np.array([[400.0, 300.0, 50.0]]), "x").tolist() == [[400, 300, 50]]
+    assert client._as_mag1(np.array([[2000.0, 1500.0, 2500.0]]), "x").tolist() == [[400, 300, 50]]
+
+
 def test_the_traced_resolution_is_the_finest_30_nm_voxel_or_the_one_named(tmp_path):
     mags = [(1, 1, 1), (2, 2, 1), (4, 4, 1), (8, 8, 1), (16, 16, 2)]
     assert wk.choose_trace_mag(mags, (5, 5, 50)) == (8, 8, 1)
@@ -637,7 +805,8 @@ def _job(client, start):
 
 
 def test_advanced_find_s_webknossos_volume_is_its_readers_alone(signed_in, monkeypatch, tmp_path):
-    """James's word of 2026-12-18 ("only for me"): Advanced Find on a webKnossos volume answers the
+    """James's word of 2026-12-18 ("only for me"; abordt added to the readers on 2026-12-21): Advanced
+    Find on a webKnossos volume answers the
     accounts its ``readers`` name and nobody else, a site admin included, and says nothing about it."""
     from sbfsem_web import sources
     from sbfsem_web.api import admin

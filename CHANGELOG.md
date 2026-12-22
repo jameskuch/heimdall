@@ -94,6 +94,29 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.211.0 — 2026-12-21
+
+### A webKnossos dataset with no segment index loads its cells
+
+- **Every load from the SOFIMA primate retina dataset (`WkPrimateRetinaSofima`) failed at once with a 404 on `segmentIndex`.** That dataset was published without a segment index (`hasSegmentIndex` answers false), and the server found a cell's blocks only there.
+- The server asks each volume once whether it has an index (`WebKnossosClient.has_segment_index`, kept for the server's life; a route that gives no clear answer leaves the index tried as before). Without one, a cell's blocks are **grown** (`grow_blocks`). It reads the blocks holding a point in each supervoxel, from the agglomerate file (`agglomerates/{mapping}/agglomerateGraph/{id}`, a protobuf read here by hand). Then it reads every neighbor (face, edge or corner) a found block's voxels reach into, until none is left. Each block is read once, and its mask is kept packed, so the trace reads nothing again. A volume with no index needs a mapping, since the graph comes from its agglomerate file.
+- **Measured on 2026-12-21, from the Mac** (time and peak memory of a first load, nothing kept):
+
+  | Cell | Dataset, how | Load | Peak | Blocks (read) | Outlines, µm³ |
+  |---|---|---|---|---|---|
+  | c5733705 | SOFIMA, grown | 1.8 s | 0.12 GB | 4 (8) | 22, 0.4 |
+  | c10502033 | SOFIMA, grown | 6.6 s | 0.27 GB | 437 (468) | 2,358, 251 |
+  | c216761 (71 µm) | SOFIMA, grown | 22.6 s | 0.62 GB | 1,134 (1,274) | 3,402, 453 |
+  | c1311001 (soma) | original, index / grown | 8.3 / 5.4 s | 0.24 / 0.27 GB | 482 (509) | 1,405, 617.6, identical |
+  | c8605791 (107 µm) | original, index / grown | 42.3 / 24.1 s | 0.49 / 0.73 GB | 2,401 (2,621) | 8,608, 1,909.4, identical |
+  | c5163688 (largest) | original, index / grown | 168.6 / 109.9 s | 1.39 / 1.62 GB | 11,272 (11,752) | 23,891, 16,025.4, identical |
+
+  Grown from the graph, a cell on the original dataset has exactly the outlines its index gives (the same rows, links and volume), in less time, because growing asks for blocks in larger batches, at up to 0.25 GB more peak memory. The graph answered in 1.3 to 1.8 s even for c5163688's 25,631 supervoxels; at most 20,000 seeds are taken, and the outlines were still identical. The mesh file was measured and left out: a chunk of `meshfile_mag_4-4-1` is 1024 mesh voxels across (20 × 20 × 51 µm), its corner given in those voxels (the transform's 20, 20, 50 nm), and a whole small cell has one corner. That's no place to start, and no box worth reading.
+- **Units at the boundary.** The agglomerate file's positions are read as the finest voxels (mag 1) when they fall in the layer's box, as nanometers when dividing by the voxel size puts them there, and refused when neither does. On both datasets they are voxels: c5733705's six lie around (22016, 25944, 898), where the load failure placed the cell.
+- **What a dataset without an index can't do is said in words.** Advanced Find's box for an untraced cell is refused with *no segment index … until it is loaded here*. SOFIMA's `segmentStatistics/boundingBox` answers 404, as webKnossos's source says it would. Near a cell's price for the build gate is not counted by reading the cell, so the gate reserves its largest share. The search itself grows the cell at 16-16-2 (c216761 within 1 µm: 86 s, 1,812 blocks, 1.6 GB peak), and a later search's price is counted from what was grown. A cell the graph does not know, a volume with no mapping, or a cell that would read more than 60,000 blocks is refused with the reason.
+- The indexed volume (`WkPrimateRetina`) is read as before: the same requests plus one `hasSegmentIndex`, and the same outlines (`TRACE_VERSION` and `GEOMETRY_VERSION` unchanged). The cell's `analysis.traced_from` now also says how the blocks were found (`found_by`, not part of any cache key).
+- Tests: `tests/unit/test_external_sources.py`, a stand-in datastore with no segment index: the same outlines as the index, every block read once, the index answer asked once, and the failures in words.
+
 ## 2.210.0 — 2026-12-19
 
 ### The render options' hover movies show Tube depth 0.25

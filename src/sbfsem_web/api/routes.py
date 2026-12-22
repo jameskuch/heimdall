@@ -3320,7 +3320,8 @@ def _reads_a_segmentation(request: Request) -> bool:
 def volume_query_columns(request: Request):
     """Every column a Volume Query row has (key, words, kind, group, unit, help, shown at
     first), the score's formula and the label and notes matching modes; and, only for an
-    account that may open a webKnossos volume (James's word of 2026-12-18: "only for me"),
+    account that may open a webKnossos volume (its ``readers``: James's word of 2026-12-18, "only for me",
+    widened to abordt on 2026-12-21),
     what such a volume's rows cannot answer."""
     from sbfsem.analysis import segment_near as sn
     from sbfsem.analysis import volume_query as vq

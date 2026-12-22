@@ -223,6 +223,22 @@ Viking (Find, Update from Viking, the network, who annotated it, synapses) is no
 offered for such a cell or answers that the volume has none. Its microns are the
 dataset's voxels times its voxel size, as Viking's are.
 
+Since 2.211.0 a dataset with no segment index loads too. webKnossos finds a cell's blocks in
+that index, and a dataset can be published without one (the SOFIMA primate retina dataset was).
+The server asks each volume once whether it has one. Without it, the cell is found by growing:
+the blocks holding a point inside each of its supervoxels (from the dataset's agglomerate file)
+are read first, then every block next to one the cell reaches into, until the cell reaches no
+further. The outlines are the same as from an index, and each block is read once: a soma in
+seconds, a cell 70 µm across in about 20 s, and the largest cell measured in under two minutes.
+Such a volume needs its agglomerate mapping named. The load strip says *finding the cell's blocks (no segment
+index)* while it grows, then reads and traces as before, reading nothing again. Without an index:
+
+- **Advanced Find** cannot ask webKnossos where an untraced cell lies, because webKnossos
+  computes a box from the index. A search that names one says so: load the cell first, and it
+  is then listed with its box.
+- **Near a cell** grows the cell at its own resolution when the search starts, so the build gate
+  reserves its largest share for that search: a search can't be priced without reading the cell.
+
 Since 2.118.0 the cell's panel lists only what its source gives: Surface, Wireframe, Error
 map, Annotations, Annotation wireframe, Skeleton and Skeleton check. Synapses, Registration,
 Position shift and Manual moves are left out, since webKnossos gives no synapses, no section

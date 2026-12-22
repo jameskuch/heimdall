@@ -4,7 +4,9 @@ A webKnossos cell is a segment of the dataset's segmentation layer, or an
 agglomerate of segments under a mapping (the dataset's ``agglomerate_view_*``).
 It is loaded as section outlines traced from the segmentation
 (:mod:`sbfsem.sources.outlines`): the blocks it touches are found in the
-dataset's segment index, read with the mapping applied, and each section's
+dataset's segment index (or, for a dataset without one, grown from a point
+in each supervoxel, :meth:`WebKnossosClient.grow_blocks`), read with the mapping
+applied, and each section's
 regions become polygon annotations, linked where they overlap.  Its surface is
 then built like any traced cell's.  The dataset's precomputed mesh is still
 readable (:meth:`WebKnossosClient.mesh`), but an agglomerate's mesh is its
@@ -28,6 +30,7 @@ import logging
 import re
 import struct
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -64,6 +67,23 @@ BOXES_PER_REQUEST = 100
 
 #: Blocks asked for in one data request: 64 of 32^3 uint32 voxels are 8 MB.
 BLOCKS_PER_REQUEST = 64
+
+#: A cell grown from its seeds (a dataset with no segment index) reads at most this many blocks
+#: (c5163688, the largest traced so far, touches 11,348 at 8-8-1).
+GROW_MAX_BLOCKS = 60_000
+
+#: Blocks read at a time while growing (64 MB of uint32 labels).
+GROW_WAVE_BLOCKS = 512
+
+#: The load's stage while a cell's blocks are grown, reported as blocks found so far.
+GROW_STAGE = "finding the cell's blocks (no segment index)"
+
+#: Seeds from the agglomerate graph taken at most (one point per supervoxel; the rest are found by
+#: growing, since a supervoxel's neighbors share its blocks).
+GROW_MAX_SEEDS = 20_000
+
+#: How a cell's blocks were found: from the dataset's segment index, or grown from seed points.
+FOUND_BY_INDEX = "segment index"
 
 #: The finest resolution traced by default has voxels at least this wide (nm):
 #: a traced outline's own precision, finer than Viking's sections are thick.
@@ -158,6 +178,100 @@ def parse_stl(data: bytes) -> tuple[np.ndarray, np.ndarray]:
     return vertices, faces[keep]
 
 
+def _varint(data: bytes, at: int) -> tuple[int, int]:
+    value = shift = 0
+    while True:
+        if at >= len(data):
+            raise WebKnossosError("a protobuf reply ended inside a number")
+        byte = data[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, at
+        shift += 7
+        if shift > 63:
+            raise WebKnossosError("a protobuf number is longer than 64 bits")
+
+
+def _proto_fields(data: bytes) -> list[tuple[int, int | bytes]]:
+    """A protobuf message's fields in order, ``(number, value)``: a varint as an int, a
+    length-delimited field as its bytes (fixed-width fields are skipped).  Only what the
+    datastore's ``AgglomerateGraph`` needs; webKnossos's own client is AGPL (see the module)."""
+    out: list[tuple[int, int | bytes]] = []
+    at = 0
+    while at < len(data):
+        key, at = _varint(data, at)
+        number, wire = key >> 3, key & 7
+        if wire == 0:
+            value, at = _varint(data, at)
+            out.append((number, value))
+        elif wire == 2:
+            size, at = _varint(data, at)
+            if at + size > len(data):
+                raise WebKnossosError("a protobuf reply ended inside a field")
+            out.append((number, data[at:at + size]))
+            at += size
+        elif wire in (1, 5):
+            at += 8 if wire == 1 else 4
+            if at > len(data):
+                raise WebKnossosError("a protobuf reply ended inside a field")
+        else:
+            raise WebKnossosError(f"unreadable protobuf (wire type {wire})")
+    return out
+
+
+def _int32(value: int) -> int:
+    """A protobuf ``int32`` read as a varint (a negative one is sent in 64 bits)."""
+    value &= (1 << 64) - 1
+    return value - (1 << 64) if value >= 1 << 63 else value
+
+
+def graph_positions(data: bytes) -> np.ndarray:
+    """The supervoxels' positions of an ``AgglomerateGraph`` (``positions = 3``, each a
+    ``Vec3IntProto`` of ``x = 1``, ``y = 2``, ``z = 3``), ``(n, 3)`` int64: the agglomerate
+    file's own numbers, which webKnossos places in its finest voxels (mag 1)."""
+    rows = []
+    for number, value in _proto_fields(data):
+        if number != 3 or not isinstance(value, bytes):
+            continue
+        xyz = {n: _int32(v) for n, v in _proto_fields(value) if isinstance(v, int)}
+        if not {1, 2, 3} <= set(xyz):
+            raise WebKnossosError("an agglomerate graph position lacks x, y or z")
+        rows.append((xyz[1], xyz[2], xyz[3]))
+    return np.asarray(rows, dtype=np.int64).reshape(-1, 3)
+
+
+@dataclass
+class _Grown:
+    """A cell's blocks found by growing (:meth:`WebKnossosClient.grow_blocks`): their corners in
+    the resolution's voxels (x, y, z), sorted by z then y then x, each block's mask packed
+    (:func:`numpy.packbits` of the ``[z, y, x]`` booleans), and what the growth did."""
+    corners: np.ndarray
+    packed: list[np.ndarray]
+    about: dict[str, Any]
+
+    def masks(self, rows: np.ndarray) -> np.ndarray:
+        """The masks of the blocks ``rows`` (indices into :attr:`corners`), unpacked."""
+        out = np.zeros((len(rows), BLOCK, BLOCK, BLOCK), dtype=bool)
+        for i, r in enumerate(rows):
+            out[i] = np.unpackbits(self.packed[int(r)], count=BLOCK ** 3).reshape(BLOCK, BLOCK, BLOCK).astype(bool)
+        return out
+
+
+#: The 26 neighbors of a block, and for each the slice of a block's mask that touches it.
+_NEIGHBORS = [(dx, dy, dz) for dz in (-1, 0, 1) for dy in (-1, 0, 1) for dx in (-1, 0, 1) if (dx, dy, dz) != (0, 0, 0)]
+
+
+def _face(step: int) -> slice:
+    return slice(0, 1) if step < 0 else slice(BLOCK - 1, BLOCK) if step > 0 else slice(None)
+
+
+def touched_neighbors(mask: np.ndarray) -> list[tuple[int, int, int]]:
+    """The neighbors ``(dx, dy, dz)`` of a block whose shared face, edge or corner holds a voxel
+    of the cell (``mask`` indexed ``[z, y, x]``): where the cell may go on."""
+    return [n for n in _NEIGHBORS if mask[_face(n[2]), _face(n[1]), _face(n[0])].any()]
+
+
 @dataclass
 class _Dataset:
     document: dict
@@ -177,6 +291,14 @@ class WebKnossosClient:
         self._owns_http = client is None
         self._lock = threading.Lock()
         self._dataset: _Dataset | None = None
+        #: ``hasSegmentIndex`` as the datastore answered it (None: not asked, or no clear answer).
+        self._has_index: bool | None = None
+        self._index_asked = False
+        #: The blocks last grown per (segment, mag), with their masks packed: a search and a trace
+        #: of one cell grow it once.
+        self._grown: dict[tuple[int, tuple[int, int, int]], _Grown] = {}
+        #: How the last cell's blocks were found (:data:`FOUND_BY_INDEX` or the seeds' source).
+        self.found_by: dict[int, str] = {}
 
     def close(self) -> None:
         if self._owns_http:
@@ -271,10 +393,44 @@ class WebKnossosClient:
         """The resolution a cell's outlines are traced at (:func:`choose_trace_mag`)."""
         return choose_trace_mag(self.layer_mags(), self.scale_nm(), wanted=self.volume.trace_mag)
 
-    def segment_blocks(self, segment_id: int, mag) -> np.ndarray:
+    def has_segment_index(self) -> bool | None:
+        """Whether the datastore keeps a segment index for the layer (``GET hasSegmentIndex``),
+        asked once per client (so once per volume while the server runs).  None when the route
+        gave no clear answer (an older datastore, a failed request): the index is then tried as
+        before, and its own error says what went wrong."""
+        with self._lock:
+            if self._index_asked:
+                return self._has_index
+        try:
+            answer = self._request("GET", self._layer("hasSegmentIndex"), token_param="token").json()
+            found = answer if isinstance(answer, bool) else None
+        except (WebKnossosError, ValueError) as exc:
+            log.info("%s: hasSegmentIndex gave no answer (%s); the segment index is tried",
+                     self.volume.name, redact(str(exc)))
+            found = None
+        with self._lock:
+            self._has_index, self._index_asked = found, True
+        return found
+
+    def _not_found(self) -> str:
+        """Where a cell with no blocks was looked for, in words."""
+        if self.has_segment_index() is False:
+            return "not where its seeds point (the dataset has no segment index)"
+        return "not in the dataset's segment index"
+
+    def segment_blocks(self, segment_id: int, mag, *, report=None) -> np.ndarray:
         """The corners of the 32^3 blocks the cell touches at ``mag``, in that
         resolution's voxels (x, y, z), from the dataset's segment index; under an
-        agglomerate mapping, every block any of its supervoxels touches."""
+        agglomerate mapping, every block any of its supervoxels touches.  A dataset
+        without a segment index has them grown from points inside the cell
+        (:meth:`grow_blocks`), each block read once to know."""
+        if self.has_segment_index() is False:
+            return self.grow_blocks(segment_id, mag, report=report).corners
+        self.found_by[int(segment_id)] = FOUND_BY_INDEX
+        return self._indexed_blocks(segment_id, mag)
+
+    def _indexed_blocks(self, segment_id: int, mag) -> np.ndarray:
+        """The segment index's answer (``POST segmentIndex/{id}``)."""
         body: dict[str, Any] = {"mag": [int(m) for m in mag], "cubeSize": [BLOCK] * 3}
         if self.volume.mapping:
             body["mappingName"] = self.volume.mapping
@@ -285,6 +441,132 @@ class WebKnossosClient:
         except (ValueError, TypeError) as exc:
             raise WebKnossosError("the segment index answer is not a list of positions") from exc
         return np.unique(corners, axis=0) if len(corners) else corners
+
+    # -- a dataset without a segment index ---------------------------------
+    def _mag1_box(self) -> np.ndarray | None:
+        box = self.layer_box()
+        if box is None:
+            return None
+        return np.array([[box["x0"], box["y0"], box["z0"]], [box["x1"], box["y1"], box["z1"]]])
+
+    def graph_seeds(self, segment_id: int) -> np.ndarray:
+        """Points inside the cell, in the finest voxels (mag 1, x, y, z): one per supervoxel of
+        the agglomerate, from the agglomerate file (``GET agglomerates/{mapping}/agglomerateGraph/
+        {id}``, protobuf).  Needs a mapping."""
+        if not self.volume.mapping:
+            raise WebKnossosError("no mapping: a segment has no agglomerate graph")
+        reply = self._request("GET", self._layer(f"agglomerates/{self.volume.mapping}/agglomerateGraph/"
+                                                 f"{int(segment_id)}"),
+                              token_param="token", accept="application/x-protobuf")
+        return graph_positions(reply.content)
+
+    def _as_mag1(self, points: np.ndarray, what: str) -> np.ndarray:
+        """``points`` in the finest voxels, by which unit puts them in the layer's box (the agglomerate
+        file's positions are voxels on both primate retina datasets)."""
+        box = self._mag1_box()
+        if not len(points) or box is None:
+            return np.floor(points).astype(np.int64)
+        scale = np.asarray(self.scale_nm(), dtype=float)
+        for unit, mag1 in (("voxels", points), ("nm", points / scale)):
+            if ((mag1 >= box[0] - 1) & (mag1 <= box[1] + 1)).all():
+                log.info("%s: %s read as %s", self.volume.name, what, unit)
+                return np.floor(mag1).astype(np.int64)
+        raise WebKnossosError(f"the {what} lie outside the layer's box in voxels and in nanometers: "
+                              "their unit is not known")
+
+    def seeds(self, segment_id: int) -> tuple[np.ndarray, str]:
+        """Points inside a cell, mag-1 voxels, and where they came from: a point in each of its
+        supervoxels, from the agglomerate graph.  The mesh file is no help here: on the SOFIMA dataset
+        a chunk is 1024 mesh voxels across (20 x 20 x 51 um at 4-4-1), its corner given in those
+        voxels, and a whole small cell has a single corner (measured 2026-12-21)."""
+        if not self.volume.mapping:
+            raise WebKnossosError(
+                f"segment {segment_id}: the dataset has no segment index, and without a mapping there is no "
+                "agglomerate graph to say where the cell lies", status=404)
+        try:
+            points = self.graph_seeds(segment_id)
+        except WebKnossosError as exc:
+            raise WebKnossosError(
+                f"segment {segment_id}: the dataset has no segment index, and its agglomerate graph did not "
+                f"answer ({exc})", status=exc.status if exc.status in (404, 400) else 502) from None
+        if not len(points):
+            raise WebKnossosError(f"segment {segment_id}: the dataset has no segment index, and the agglomerate "
+                                  "graph has no supervoxel of it", status=404)
+        return self._as_mag1(points.astype(float), "agglomerate graph positions"), "agglomerate graph"
+
+    def grow_blocks(self, segment_id: int, mag, *, report=None, max_blocks: int = GROW_MAX_BLOCKS) -> _Grown:
+        """The blocks a cell touches at ``mag``, for a dataset with no segment index: the blocks
+        holding its seed points (:meth:`seeds`) are read, and from each that holds a voxel of the
+        cell, every neighbor whose shared face, edge or corner it touches, until none is left.
+        Every block the cell's voxels reach from a seed is found, and a block is read once; a piece
+        of the cell with no seed in it would be missed, so seeds are a point in every supervoxel.
+        Kept per (cell, resolution) for the next asker (a trace after a search)."""
+        segment_id = int(segment_id)
+        mag = (int(mag[0]), int(mag[1]), int(mag[2]))
+        key = (segment_id, mag)
+        with self._lock:
+            held = self._grown.get(key)
+        if held is not None:
+            return held
+        start = time.time()
+        points, source = self.seeds(segment_id)
+        if len(points) > GROW_MAX_SEEDS:
+            points = points[np.linspace(0, len(points) - 1, GROW_MAX_SEEDS).astype(np.int64)]
+        size = np.asarray(mag, dtype=np.int64) * BLOCK
+        seeds = np.unique(points // size, axis=0)
+        limit = None
+        box = self._mag1_box()
+        if box is not None:
+            limit = (np.floor(box[0] / size).astype(np.int64), np.ceil(box[1] / size).astype(np.int64) - 1)
+        seen: set[tuple[int, int, int]] = set()
+        kept: dict[tuple[int, int, int], np.ndarray] = {}
+        frontier: list[tuple[int, int, int]] = [(int(b[0]), int(b[1]), int(b[2])) for b in seeds]
+        seen.update(frontier)
+        reads = 0
+        while frontier:
+            progress.check_stop()
+            if len(seen) > max_blocks:
+                raise WebKnossosError(
+                    f"segment {segment_id}: growing it from its seeds would read more than {max_blocks:,} blocks "
+                    f"at {'-'.join(map(str, mag))}", status=413)
+            following: list[tuple[int, int, int]] = []
+            # A wave read GROW_WAVE_BLOCKS at a time, so its labels (128 kB a block) never all
+            # sit in memory at once.
+            for at in range(0, len(frontier), GROW_WAVE_BLOCKS):
+                progress.check_stop()
+                wave = frontier[at:at + GROW_WAVE_BLOCKS]
+                labels = self.read_labels(np.asarray(wave, dtype=np.int64) * BLOCK, mag)
+                reads += len(wave)
+                for block, lab in zip(wave, labels, strict=True):
+                    if lab is None:
+                        continue
+                    mask = lab == segment_id
+                    if not mask.any():
+                        continue
+                    kept[block] = np.packbits(mask.ravel())
+                    for dx, dy, dz in touched_neighbors(mask):
+                        n = (block[0] + dx, block[1] + dy, block[2] + dz)
+                        if n in seen:
+                            continue
+                        if limit is not None and not all(limit[0][i] <= n[i] <= limit[1][i] for i in range(3)):
+                            continue
+                        seen.add(n)
+                        following.append(n)
+                if report is not None:
+                    report(GROW_STAGE, len(kept), None)
+            frontier = following
+        order = sorted(kept, key=lambda b: (b[2], b[1], b[0]))
+        corners = np.asarray(order, dtype=np.int64).reshape(-1, 3) * BLOCK
+        about = {"found_by": source, "seeds": int(len(points)), "seed_blocks": int(len(seeds)),
+                 "blocks": len(order), "read": reads, "seconds": round(time.time() - start, 2)}
+        log.info("%s: segment %d grown at %s from %d %s seeds: %d blocks of %d read, %.1f s", self.volume.name,
+                 segment_id, "-".join(map(str, mag)), len(points), source, len(order), reads, about["seconds"])
+        grown = _Grown(corners=corners, packed=[kept[b] for b in order], about=about)
+        with self._lock:
+            # One cell at a time is enough: a trace follows the search or load that grew it.
+            self._grown = {key: grown}
+            self.found_by[segment_id] = source
+        return grown
 
     def read_labels(self, positions: np.ndarray, mag) -> list[np.ndarray | None]:
         """Each block's labels (corners in ``mag``'s voxels), ``[z, y, x]`` arrays of the layer's
@@ -330,7 +612,15 @@ class WebKnossosClient:
         from sbfsem.analysis.segment_near import near_blocks
 
         mag = self.box_mag()
-        corners = self.segment_blocks(segment_id, mag)
+        if self.has_segment_index() is False:
+            with self._lock:
+                held = self._grown.get((int(segment_id), mag))
+            if held is None:
+                # Counting would mean growing the cell (reading every block of it): not for a price.
+                raise WebKnossosError("the dataset has no segment index: its blocks are counted only by reading them")
+            corners = held.corners
+        else:
+            corners = self.segment_blocks(segment_id, mag)
         voxel_um = [float(s) * float(m) / 1000.0 for s, m in zip(self.scale_nm(), mag, strict=True)]
         return near_blocks(corners // BLOCK, voxel_um, float(reach_um))
 
@@ -340,9 +630,9 @@ class WebKnossosClient:
         from sbfsem.analysis.segment_near import segment_near
 
         mag = self.box_mag()
-        corners = self.segment_blocks(segment_id, mag)
+        corners = self.segment_blocks(segment_id, mag, report=report)
         if not len(corners):
-            raise WebKnossosError(f"segment {segment_id} is not in the dataset's segment index", status=404)
+            raise WebKnossosError(f"segment {segment_id} is {self._not_found()}", status=404)
         voxel_um = [float(s) * float(m) / 1000.0 for s, m in zip(self.scale_nm(), mag, strict=True)]
         try:
             table, about = segment_near(
@@ -350,15 +640,20 @@ class WebKnossosClient:
                 float(reach_um), report=report, check_stop=progress.check_stop)
         except ValueError as exc:
             raise WebKnossosError(str(exc)) from None
-        return table, {**about, "mag": list(mag)}
+        return table, {**about, "mag": list(mag), "found_by": self.found_by.get(int(segment_id), FOUND_BY_INDEX)}
 
     def trace(self, segment_id: int, *, mag=None, report=None) -> OutlineSet:
         """The cell's section outlines (:func:`sbfsem.sources.outlines.trace`), its
         blocks read one row (32 slices) at a time."""
         mag = tuple(int(m) for m in (mag or self.trace_mag()))
-        corners = self.segment_blocks(segment_id, mag)
+        grown = None
+        if self.has_segment_index() is False:
+            grown = self.grow_blocks(segment_id, mag, report=report)
+            corners = grown.corners
+        else:
+            corners = self.segment_blocks(segment_id, mag)
         if not len(corners):
-            raise WebKnossosError(f"segment {segment_id} is not in the dataset's segment index", status=404)
+            raise WebKnossosError(f"segment {segment_id} is {self._not_found()}", status=404)
         rows = sorted({int(z) for z in corners[:, 2]})
         found = [0]
 
@@ -366,8 +661,10 @@ class WebKnossosClient:
             for z in rows:
                 # A load the page stopped ends here, between rows (a load job, 2.102.0).
                 progress.check_stop()
-                positions = corners[corners[:, 2] == z]
-                masks = self.read_blocks(positions, mag, segment_id)
+                here = np.flatnonzero(corners[:, 2] == z)
+                positions = corners[here]
+                # Grown blocks were read while growing: their masks are kept, not read again.
+                masks = grown.masks(here) if grown is not None else self.read_blocks(positions, mag, segment_id)
                 found[0] += int(masks.sum())
                 yield positions, masks
 
@@ -431,6 +728,10 @@ class WebKnossosClient:
         """Each segment's bounding box under the mapping, ``(x0, y0, z0, x1, y1, z1)`` in the finest
         voxels (ends exclusive), None for one the segmentation does not have (an empty box);
         asked :data:`BOXES_PER_REQUEST` at a time (1,000 in one request timed out at 120 s)."""
+        if self.has_segment_index() is False:
+            # webKnossos computes a box from the segment index (segmentStatistics/boundingBox).
+            raise WebKnossosError("the dataset has no segment index, so webKnossos cannot say where a cell lies "
+                                  "until it is loaded here", status=409)
         mag = self.box_mag()
         out: dict[int, tuple[float, ...] | None] = {}
         ids = [int(i) for i in segment_ids]
@@ -555,6 +856,7 @@ def load_cell(volume: ExternalVolume, segment_id: int, *, client: WebKnossosClie
              f"{'-'.join(map(str, outlines.mag))}")
     neuron = outlines.to_neuron(segment_id, volume, label=label, notes=notes)
     neuron.analysis["traced_from"] = {"kind": volume.kind, "mag": list(outlines.mag),
+                                      "found_by": client.found_by.get(segment_id, "kept outlines"),
                                       "outlines": len(outlines), "links": int(len(outlines.links)),
                                       "volume_um3": outlines.volume_um3()}
     return neuron

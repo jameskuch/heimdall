@@ -760,6 +760,8 @@ class WebKnossosCells:
         try:
             return self._client(volume).segment_near(int(ref_id), float(reach_um), report=progress.report)
         except WebKnossosError as exc:
+            if exc.status == 404 and "no segment index" in str(exc):   # where it was looked for, in words
+                raise vq.QueryError(f"{volume.display_name}: c{ref_id} not found: {exc}") from exc
             if exc.status == 404:
                 raise vq.QueryError(f"c{ref_id} is not a segment of {volume.display_name}") from exc
             raise vq.QueryError(f"{volume.display_name}: reading the segmentation around c{ref_id} failed ({exc})") from exc
