@@ -46,12 +46,14 @@ import numpy as np
 import pandas as pd
 
 from .. import progress
+from ..analysis import calibration as cal
 from ..analysis import segment_near as sn
 from ..analysis import volume_query as vq
 from ..analysis.soma import MIN_SOMA_UM
 from ..core.external import ExternalVolume
 from ..core.volumes import Volumes
 from ..io.odata import ODataClient, ODataError, TooManyRows
+from .cell_marks import MARK_WORDS
 
 log = logging.getLogger(__name__)
 
@@ -145,8 +147,12 @@ class VolumeTables:
                  place_somata: Callable[[Any, pd.DataFrame, tuple[float, float, float]],
                                         tuple[pd.DataFrame, str]] | None = None,
                  field_of: Callable[[Any, int], Any] | None = None,
-                 segmentation: SegmentationSource | None = None):
+                 segmentation: SegmentationSource | None = None,
+                 marks: Any = None):
         self._client = client
+        #: The lab's Complete and Incomplete marks (:class:`~sbfsem.service.cell_marks.CellMarkStore`), or
+        #: None: no Confidence.
+        self.marks = marks
         self._boundaries = boundaries
         self._kept: dict[str, _Kept] = {}
         self._locks: dict[str, threading.Lock] = {}
@@ -440,7 +446,154 @@ class VolumeTables:
             abouts.append(about)
         if near:   # the volume as the tables name it ("inferior" is Inferior's key)
             query = {**query, "near": {**near, "source": abouts[0]["source"]}}
+        tables, abouts = self.with_confidence(tables, abouts)
         return vq.run_query(tables, query), abouts
+
+    # -- the marks and Confidence (2.213.0) ------------------------------------------------------
+
+    def kind_of(self, source) -> str | None:
+        """``viking`` or ``webknossos``: which kind of source's marks a volume's Confidence is learned
+        with; None for a volume Advanced Find does not search (or no longer knows)."""
+        try:
+            volume = self.volume(source)
+        except (ValueError, KeyError):
+            return None
+        return "webknossos" if self.is_segmentation(volume) else "viking"
+
+    def kept_rows(self, source: str, ids: Iterable[int]) -> pd.DataFrame:
+        """The rows of ``ids`` from what the server already holds of ``source`` (its kept table, or a
+        webKnossos volume's kept cell survey), with no build and no question to Viking or webKnossos."""
+        ids = [int(i) for i in ids]
+        if not ids:
+            return pd.DataFrame()
+        kept = self._kept.get(source)
+        if kept is not None:
+            return kept.table[kept.table["ID"].isin(ids)]
+        try:
+            volume = self.volume(source)
+        except (ValueError, KeyError):
+            return pd.DataFrame()
+        survey = self.kept_survey(volume) if self.is_segmentation(volume) else None
+        if survey is None:
+            return pd.DataFrame()
+        frame = survey[0]
+        frame = frame[frame["ID"].isin(ids)]
+        return pd.DataFrame({"ID": frame["ID"].astype(int), "Likely_pct": pd.to_numeric(frame["Whole"], errors="coerce"),
+                             "HasSoma": frame["HasSoma"].astype(bool), "Cut_pct": frame["Cut_pct"],
+                             "CoreSpan_um": frame["CoreSpan_um"], "RankedBy": vq.RANKED_BY_SURVEY})
+
+    def _marked(self, source: str, name: str, table: pd.DataFrame | None) -> pd.DataFrame:
+        """``source``'s marked cells with the measures to fit on: from ``table`` (this search's) where it
+        has them, else from what the server holds, else as last seen; ``Complete`` and ``Volume`` beside."""
+        assert self.marks is not None
+        marks = self.marks.marks(source)
+        if not marks:
+            return pd.DataFrame()
+        ids = set(marks)
+        rows: dict[int, dict[str, Any]] = {}
+        fresh: dict[int, dict[str, Any]] = {}
+        if table is not None and len(table):
+            for r in table[table["ID"].isin(list(ids))].to_dict(orient="records"):
+                rows[int(r["ID"])] = r
+                fresh[int(r["ID"])] = r
+        rest = ids - set(rows)
+        if rest:
+            for r in self.kept_rows(source, rest).to_dict(orient="records"):
+                rows[int(r["ID"])] = r
+                fresh[int(r["ID"])] = r
+        if fresh:
+            self.marks.keep_features(source, fresh)
+        for i, held in self.marks.features(source).items():
+            if i in ids and i not in rows:
+                rows[i] = dict(held.get("values") or {})
+        out = []
+        for i, entry in marks.items():
+            row = {k: rows.get(i, {}).get(k) for k in ("Likely_pct", "HasSoma", "Pieces", "Annotations",
+                                                       "OffEdgeMarks", "Cut_pct", "CoreSpan_um")}
+            out.append({"ID": i, "Volume": name, "Complete": entry["mark"] == "complete", **row})
+        return pd.DataFrame(out)
+
+    def calibrations(self, tables: dict[str, pd.DataFrame | None]) -> dict[str, cal.Calibration]:
+        """``source -> Calibration`` for each of ``tables`` (this search's table, or None): the volume's
+        own marks when it has :data:`~sbfsem.analysis.calibration.MIN_PER_CLASS` of each, else every
+        volume of its kind's, else Uncalibrated."""
+        if self.marks is None:
+            return {}
+        kinds = {s: self.kind_of(s) for s in {*tables, *self.marks.volumes()}}
+        marked: dict[str, pd.DataFrame] = {}
+        for source, kind in kinds.items():
+            if kind is None:
+                continue
+            try:
+                name = self.volume(source).display_name
+            except (ValueError, KeyError, AttributeError):
+                name = source
+            marked[source] = self._marked(source, name, tables.get(source))
+        pooled: dict[str, cal.Calibration] = {}
+        for kind in {k for s, k in kinds.items() if s in tables and k}:
+            frames = [m for s, m in marked.items() if kinds[s] == kind and len(m)]
+            pool = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["Complete", "Volume"])
+            pooled[kind] = cal.fit(pool, kind, scope="kind", on=cal.KIND_WORDS[kind])
+        out = {}
+        for source in tables:
+            kind = kinds.get(source)
+            if kind is None:
+                continue
+            own = marked.get(source)
+            name = own["Volume"].iat[0] if own is not None and len(own) else source
+            fitted = cal.fit(own if own is not None and len(own) else pd.DataFrame(columns=["Complete", "Volume"]),
+                             kind, scope="volume", on=str(name))
+            out[source] = cal.choose(fitted, pooled.get(kind))
+        return out
+
+    def apply_confidence(self, table: pd.DataFrame, source: str, fit: cal.Calibration | None) -> pd.DataFrame:
+        """``table`` with its marks and its Confidence columns (:data:`~sbfsem.analysis.volume_query.CONFIDENCE_KEYS`)."""
+        t = table.copy()
+        marks = self.marks.marks(source) if self.marks is not None else {}
+        ids = t["ID"].astype(int).to_numpy() if len(t) else np.zeros(0, dtype=int)
+        t["Mark"] = [MARK_WORDS.get(marks.get(int(i), {}).get("mark", ""), "") for i in ids]
+        t["MarkedBy"] = [marks.get(int(i), {}).get("by", "") for i in ids]
+        t["MarkedAt"] = [marks.get(int(i), {}).get("at", "") for i in ids]
+        if fit is None:
+            for k in ("Confidence_pct", "ConfidenceLow_pct", "ConfidenceHigh_pct"):
+                t[k] = np.nan
+            t["CalibratedOn"] = ""
+            return t
+        p, lo, hi = fit.predict(t)
+        t["Confidence_pct"], t["ConfidenceLow_pct"], t["ConfidenceHigh_pct"] = p, lo, hi
+        scored = pd.to_numeric(t["Likely_pct"], errors="coerce").notna() if "Likely_pct" in t else False
+        t["CalibratedOn"] = np.where(scored, fit.text, "")
+        return t
+
+    def with_confidence(self, tables: list[pd.DataFrame], abouts: list[dict[str, Any]]
+                        ) -> tuple[list[pd.DataFrame], list[dict[str, Any]]]:
+        """Each table with its marks and Confidence, each about with its ``calibration``."""
+        if self.marks is None or not tables:
+            return tables, abouts
+        by_source = {str(a["source"]): t for t, a in zip(tables, abouts, strict=True)}
+        fits = self.calibrations(by_source)
+        out_t, out_a = [], []
+        for t, a in zip(tables, abouts, strict=True):
+            fit = fits.get(str(a["source"]))
+            out_t.append(self.apply_confidence(t, str(a["source"]), fit))
+            out_a.append({**a, "calibration": fit.summary() if fit is not None else None})
+        return out_t, out_a
+
+    def rescore(self, rows: pd.DataFrame, abouts: list[dict[str, Any]]
+                ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+        """A finished search's rows with the marks and Confidence as they stand now (a mark just made
+        refits its volume's and its kind's): no table is built again; the rows keep their order."""
+        if self.marks is None or rows.empty:
+            return rows, abouts
+        sources = [str(a["source"]) for a in abouts]
+        fits = self.calibrations(dict.fromkeys(sources))
+        parts = []
+        for source, group in rows.groupby("Source", sort=False):
+            parts.append(self.apply_confidence(group, str(source), fits.get(str(source))))
+        out = pd.concat(parts).loc[rows.index] if parts else rows
+        new_abouts = [{**a, "calibration": fits[str(a["source"])].summary() if str(a["source"]) in fits else None}
+                      for a in abouts]
+        return out, new_abouts
 
     # -- Near cell ---------------------------------------------------------------------------
 
@@ -947,6 +1100,19 @@ class VolumeQueryAnswer:
             "measure_run": self.measure_run,
         }
 
+    def rescore(self, tables: VolumeTables) -> dict[str, Any]:
+        """The rows' marks and Confidence again, as the marks stand now (:meth:`VolumeTables.rescore`),
+        kept for the files too.  Returns what the panel redraws: the shown rows' marks and Confidence
+        columns, in the rows' order, and each volume's calibration."""
+        rows, abouts = tables.rescore(self.result.rows, self.abouts)
+        self.result.rows = rows
+        self.abouts = abouts
+        keys = ["Source", "ID", *vq.CONFIDENCE_KEYS]
+        shown = rows.head(SHOWN_ROWS)
+        return {"keys": keys, "rows": vq.rows_json(shown[[k for k in keys if k in shown]], keys),
+                "volumes": [{"source": a["source"], "volume": a["volume"], "calibration": a.get("calibration")}
+                            for a in abouts]}
+
     def file(self, name: str) -> tuple[bytes, str, str]:
         """``(bytes, media type, file name)`` of ``cells.csv``, ``labels.csv``, ``xlsx``, ``json`` or
         ``ids.txt``."""
@@ -962,6 +1128,7 @@ class VolumeQueryAnswer:
                    f"traced on this server and {a['segmentation']['named']} named by the search. "
                    f"{a['segmentation']['text']}") for a in self.abouts if a.get("segmentation")],
                 *[(f"{a['volume']}: rows left out", "; ".join(a["left_out"])) for a in self.abouts if a.get("left_out")],
+                *[(f"{a['volume']}: Confidence", a["calibration"]["worth"]) for a in self.abouts if a.get("calibration")],
                 *[("Near cell", f"c{a['near']['id']} of {a['volume']}; somata placed {a['near']['frame']}; "
                    f"{a['near']['no_soma']} cells of the volume have no soma and are not placed")
                   for a in near if not a["near"].get("segmentation")],

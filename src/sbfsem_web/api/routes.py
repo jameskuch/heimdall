@@ -3450,6 +3450,90 @@ def volume_query_file(request: Request, job_id: str, name: str):
         "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
 
+# -- Advanced Find: the lab's marks and Confidence (2.213.0) ---------------------
+class CellMarkBody(BaseModel):
+    """A cell's mark: ``complete``, ``incomplete``, ``not_one_cell`` (a merge or a fragment), or null to clear it."""
+
+    mark: Literal["complete", "incomplete", "not_one_cell"] | None = None
+
+
+def _marks_store(request: Request):
+    store = service(request).cell_marks
+    if store is None:
+        raise HTTPException(status_code=503, detail="This server keeps no marks (it has no settings or cache folder)")
+    return store
+
+
+def _marked_volume(request: Request, source: str):
+    """The volume ``source`` names, refused to anyone who may not read it (a webKnossos volume's readers
+    alone, 404 to anyone else) and when Advanced Find cannot search it."""
+    src = _source(source)
+    _require_volume(request, src)
+    try:
+        return service(request).volume_tables.volume(src)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/cell-marks/{source}")
+def cell_marks(request: Request, source: str,
+               ids: Annotated[str | None, Query(max_length=200_000, pattern=r"^[0-9,]*$",
+                                                description="Only these IDs, comma-separated")] = None,
+               audit: Annotated[int, Query(ge=0, le=500, description="The newest changes too, at most")] = 0):
+    """Every cell of ``source`` marked Complete or Incomplete (Advanced Find's marks, 2.213.0): who marked
+    it and when; the volume beside every ID.  Anyone who may read the volume sees them all."""
+    volume = _marked_volume(request, source)
+    store = _marks_store(request)
+    wanted = [int(i) for i in ids.split(",") if i] if ids else None
+    marks = store.marks(volume.source, wanted)
+    body: dict[str, Any] = {"source": volume.source, "volume": volume.display_name,
+                            "marks": [{"id": i, **e} for i, e in sorted(marks.items())]}
+    if audit:
+        body["audit"] = store.audit(volume.source, limit=audit)
+    return body
+
+
+@router.put("/cell-marks/{source}/{neuron_id}")
+def set_cell_mark(request: Request, source: str, neuron_id: int, body: CellMarkBody):
+    """Mark cell ``neuron_id`` of ``source`` Complete or Incomplete, or clear its mark (``mark`` null),
+    for everyone who may read the volume: the labels Advanced Find's Confidence is learned from.  Anyone
+    who may read the volume may mark; each change is logged with who made it and when."""
+    from sbfsem.service.cell_marks import CellMarkError
+    volume = _marked_volume(request, source)
+    store = _marks_store(request)
+    if not 0 < neuron_id < 2**63:   # a webKnossos segment's ID may pass Viking's 32 bits
+        raise HTTPException(status_code=400, detail="A cell's ID is a whole number above 0")
+    tables = service(request).volume_tables
+    seen = tables.kept_rows(volume.source, [neuron_id]) if body.mark else None
+    features = seen.iloc[0].to_dict() if seen is not None and len(seen) else None
+    try:
+        entry = store.set_mark(volume.source, neuron_id, body.mark, user=_asker(request) or "local",
+                               features=features, viking_name=getattr(getattr(volume, "info", None), "viking_name", None))
+    except CellMarkError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log.info("cell mark: %s c%d %s -> %s by %s", volume.source, neuron_id, entry["old"], entry["new"],
+             entry["user"])
+    held = store.marks(volume.source, [neuron_id]).get(neuron_id)
+    return {"source": volume.source, "volume": volume.display_name, "id": neuron_id,
+            "mark": held, "changed": entry["changed"]}
+
+
+@router.post("/volume-query-jobs/{job_id}/rescore")
+def rescore_volume_query(request: Request, job_id: str):
+    """A finished Advanced Find search's marks and Confidence again, as the marks stand now: a mark just
+    made refits its volume's (and its kind's) Confidence, with no table built again.  Answers the shown
+    rows' mark and Confidence columns, in their order, and each volume's calibration."""
+    job = request.app.state.mesh_jobs.get(job_id)
+    if job is None or job.kind != "volume-query":
+        raise HTTPException(status_code=404, detail="No such query (it may have expired, or the server "
+                            "restarted): run it again")
+    for src in str(job.key[1]).split(","):
+        _require_volume(request, src)
+    if job.status != "done":
+        raise HTTPException(status_code=409, detail=f"The query is not ready: it is {job.status}")
+    return job.result.rescore(service(request).volume_tables)
+
+
 # -- per-type summaries (2.117.0) ------------------------------------------------
 class SummaryMeasureBody(BaseModel):
     name: str = Field(min_length=1, max_length=200)

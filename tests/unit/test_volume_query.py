@@ -217,6 +217,7 @@ def _row(t, sid) -> pd.Series:
 def test_one_row_per_top_level_structure_with_every_column(table):
     assert sorted(table["ID"]) == [1, 2, 3, 4, 5, 6, 7], "a synapse's own annotations are no row"
     measured = {c.key for c in vq.MEASURED_COLUMNS + vq.NEAR_COLUMNS}    # added by the service (with_measures, with_near)
+    measured |= set(vq.CONFIDENCE_KEYS)                                    # ... and with_confidence
     missing = ({c.key for c in vq.COLUMNS} - set(table.columns) - {"Edge", "Region"} - measured
                - set(vq.SEGMENTATION_ONLY))                                     # a webKnossos volume's alone
     assert missing == set()

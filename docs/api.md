@@ -941,6 +941,9 @@ library is `sbfsem.network.motifs` (`motifs`, `motif_tables`,
 | POST | `/api/volume-query-job` |
 | GET | `/api/volume-query-files/{job_id}/{name}` |
 | POST | `/api/volume-query/survey-job` |
+| GET | `/api/cell-marks/{source}` |
+| PUT | `/api/cell-marks/{source}/{neuron_id}` |
+| POST | `/api/volume-query-jobs/{job_id}/rescore` |
 
 2.183.0 (Settings → Volume Query; the Advanced Find tab since 2.190.0): every top-level structure of one or more Viking
 volumes as a row of measures, and the rows a query finds
@@ -1031,6 +1034,24 @@ It measures each agglomerate of 50 µm³ or more. The job (kind `cell-survey`, s
 build gate for `segment_survey.survey_peak_mb` (2,767 MB for WkPrimateRetina, which took 2,617 MB).
 Its result is the survey's `about`: `{"mag", "voxel_nm", "mapping", "voxels", "segments", "rows",
 "soma", "read_s", "map_s", "seconds", "version", "made", "dataset"}`.
+
+**Marks and Confidence (2.213.0).** `PUT /api/cell-marks/{source}/{neuron_id}` with `{"mark": "complete"}`,
+`{"mark": "incomplete"}`, `{"mark": "not_one_cell"}` (a merge or a fragment: counted as not complete, kept as its
+own mark) or `{"mark": null}` (clear) marks a cell for everyone who may read the volume. It answers
+`{"source", "volume", "id", "mark": {"mark", "by", "at"} | null, "changed"}`. `GET /api/cell-marks/{source}`
+(`?ids=1,2,3`, `?audit=N` for the newest N changes) lists `{"marks": [{"id", "mark", "by", "at"}]}`. Both refuse
+anyone who may not read the volume (a webKnossos volume: 404). The marks are kept in
+`<SBFSEM_VOLUME_SETTINGS_DIR>/cell-marks/` (`marks.json`, `audit.jsonl`, and `features.json`, the measures last seen
+of each marked cell).
+
+Every Volume Query row then carries `Mark`, `MarkedBy`, `MarkedAt`, `Confidence_pct`, `ConfidenceLow_pct`,
+`ConfidenceHigh_pct` (a 90 % bootstrap interval) and `CalibratedOn`, and each volume's `about` a `calibration`:
+`{"kind", "scope": "volume" | "kind", "on", "calibrated", "n_complete", "n_incomplete", "volumes", "min_per_class",
+"method": "logistic" | "isotonic", "brier_cv", "brier_base", "reliability": [{"predicted_pct", "observed_pct",
+"n"}], "text", "worth"}` (`sbfsem.analysis.calibration`). Confidence is blank, and `CalibratedOn` reads
+*Uncalibrated*, below 10 marks of each class in the volume and in its kind. `POST
+/api/volume-query-jobs/{job_id}/rescore` fits a finished search again as the marks stand now, and answers the shown
+rows' `["Source", "ID", ...those columns]` and each volume's `calibration`.
 
 The table is kept in `<SBFSEM_CACHE_DIR>/cell-surveys/<dataset>/<mapping>/survey-v<N>.csv.gz` with its
 `.json`. Each volume's answer carries it as `segmentation.survey` (null before the first), and a search

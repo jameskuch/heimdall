@@ -1466,6 +1466,22 @@ export const api = {
     });
     return job.result;
   },
+  /**
+   * Mark a cell Complete or Incomplete for everyone who may read its volume, or clear the mark (`mark`
+   * null): Advanced Find's Confidence is learned from these (2.213.0).  Resolves with
+   * `{ source, volume, id, mark: { mark, by, at } | null, changed }`.
+   */
+  setCellMark: (source, id, mark) =>
+    request(`/api/cell-marks/${encodeURIComponent(source)}/${Number(id)}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mark: mark ?? null }),
+    }, `marking c${id}…`).then((r) => r.json()),
+  /** The marks of `source`'s cells (`ids`, else all): `{ source, volume, marks: [{ id, mark, by, at }] }`. */
+  cellMarks: (source, ids = null) =>
+    getJSON(`/api/cell-marks/${encodeURIComponent(source)}${ids?.length ? `?ids=${ids.map(Number).join(',')}` : ''}`,
+      'marks…'),
+  /** A finished Advanced Find search's marks and Confidence again, as the marks stand now. */
+  volumeQueryRescore: (jobId) => postJSON(`/api/volume-query-jobs/${encodeURIComponent(jobId)}/rescore`, {},
+    'refitting Confidence…'),
   /** A finished Volume Query's file (`cells.csv`, `labels.csv`, `xlsx`), saved. */
   volumeQueryFile: (jobId, name, filename) => downloadFile(`/api/volume-query-files/${jobId}/${name}`, filename),
   /** How the cell's tips end and what its synapses are attached to (completeness.js, 2.136.0). */

@@ -94,6 +94,29 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.213.0 — 2026-12-21
+
+### Advanced Find: mark cells Complete, Incomplete or Not one cell, and a calibrated Confidence learned from the marks
+
+- **James asked to "build the calibrated confidence and let me mark cells".** 2.212.0's **Likely complete** is a score: Viking's completeness score on a Viking volume, the cell survey's whole-cell score on a webKnossos one. Neither is a probability, and the two cannot be compared.
+- **Marks.** Each row of Advanced Find has **✓** (Complete), **✗** (Incomplete) and **⊘** (Not one cell: a merge of cells or a fragment of one); pressing the pressed one again clears it. The 3D render's right-click menu has **Mark ▸ Complete / Incomplete / Not one cell / Clear the mark** for the cell under the pointer.
+  - **Not one cell** was added at James's word ("Add the third mark"). The calibration counts it as not complete, and the incomplete counts include it. It is kept as its own mark, so a webKnossos cell survey can later learn its merges and fragments from it.
+  - A mark is kept on the server for the volume and the cell's ID (`sbfsem.service.cell_marks`, `<SBFSEM_VOLUME_SETTINGS_DIR>/cell-marks/`: `marks.json`, written atomically, and `audit.jsonl`, one line per change), with who made it and when.
+  - Everyone who may read the volume sees the same marks and may mark; a webKnossos volume's marks answer its readers only (404 to anyone else, as its other routes do).
+  - No new directory: the service already writes the volume settings' folder, so the unit, `bootstrap.sh` and the environment are unchanged.
+- **Confidence** (`Confidence_pct`, with `ConfidenceLow_pct` and `ConfidenceHigh_pct`, **Calibrated on**, **Mark**, **Marked by**, **Marked at**) is the probability that a cell is complete, learned from the marked cells (`sbfsem.analysis.calibration`).
+  - Fitted per volume, or, with too few marks there, on every volume of its kind together (Viking volumes, or webKnossos volumes). The two kinds are never pooled. **Calibrated on** says which, with n complete / n incomplete.
+  - Below 10 marks of each class a cell reads **Uncalibrated**, not a number. Ten of each is the usual floor of about ten events per feature for a logistic fit, with a penalty carrying the five features. It also leaves each of five folds two marks of each class to be measured on.
+  - Two models: an L2-penalized logistic regression on the score and the row's few other measures (Viking: soma, pieces, annotations, Off Edge marks; webKnossos: soma, cut off, core span), and isotonic regression on the score alone, held 1/(n+2) off 0 and 1. The one with the lower Brier score on held-out marks (5-fold cross-validation, repeated 5 times) is used.
+  - The interval: a 90 % bootstrap interval from 200 refits, shown as `62 (48–75)`.
+  - What it is worth: a line under the results for each volume gives the held-out Brier score against always guessing the share marked complete, and the held-out reliability (said → marked complete, n). The .xlsx's About sheet keeps the line.
+  - A mark refits at once (`POST /api/volume-query-jobs/{job_id}/rescore`): the rows keep their order, and a sort or a new search reorders them. A fit with its 200 refits takes about 0.02 s, and 18,000 rows take 0.6 s, so no job is needed.
+  - Confidence sorts by its header and filters as a range (Conditions); Mark is a choice (Complete, Incomplete, Not one cell).
+- **Measured on synthetic marks** (scratch, 20 draws each; no real marks exist yet), the held-out choice picks the better model:
+  - When the truth is logistic, logistic is picked in 7 of 20 draws at 24 marks and in 20 of 20 at 200 marks. Its true Brier is 0.136 against isotonic's 0.157.
+  - When the truth is a step in the score, isotonic is picked in 18 of 20 draws at 24 marks. Its true Brier is 0.163 to 0.190, against logistic's 0.179 to 0.219.
+- Tests: `tests/unit/test_cell_confidence.py` (new, 17: Not one cell kept as its own mark and counted as not complete, a known probability learned, the Uncalibrated floor, isotonic's ends, the logistic fill, each kind's features, the store and its audit, refused marks, own, kind-pooled and never-cross-kind fits, sorting and filtering, a reader's mark and a non-reader refused, a rescore). Also 4 node tests in `tests/js/test_volumequery.mjs`, and `tools/check_app.py --only advfindcomplete` marks and clears a row with real clicks (13 of 13).
+
 ## 2.212.0 — 2026-12-21
 
 ### Advanced Find: Mostly complete cells, in Viking and webKnossos volumes alike

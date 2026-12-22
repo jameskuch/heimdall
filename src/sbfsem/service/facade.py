@@ -6803,7 +6803,19 @@ class SbfsemService:
                             segmentation=WebKnossosCells(Path(self._cache_dir) / "outlines"
                                                          if self._cache_dir else None,
                                                          Path(self._cache_dir) / "cell-surveys"
-                                                         if self._cache_dir else None))
+                                                         if self._cache_dir else None),
+                            marks=self.cell_marks)
+
+    @functools.cached_property
+    def cell_marks(self):
+        """The lab's Complete and Incomplete marks (:mod:`sbfsem.service.cell_marks`, 2.213.0): under the
+        volume settings' directory, which the service already writes (ground rule 10), else the cache's;
+        None with neither."""
+        from .cell_marks import CellMarkStore
+        base = getattr(self.volume_settings, "base", None)
+        if base is not None:
+            return CellMarkStore(Path(base) / "cell-marks")
+        return CellMarkStore(Path(self._cache_dir) / "cell-marks") if self._cache_dir else None
 
     def _volume_place_somata(self, volume, somata, scale_nm) -> tuple[Any, str]:
         """Advanced Find's Near cell: every soma of a volume placed as the 3D render draws it,

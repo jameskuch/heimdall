@@ -171,6 +171,22 @@ COLUMNS: tuple[Column, ...] = (
        "completeness score (Ranked by says how; the formulas are under the table)", shown=True),
     _C("RankedBy", "Ranked by", "cat", "Completeness",
        help="How Likely complete was made for the cell's volume"),
+    _C("Confidence_pct", "Confidence", "num", "Completeness", "%",
+       "The probability it is a whole cell, learned from the cells people marked Complete or Incomplete in its "
+       "volume (or, with too few there, in every volume of its kind): blank and Calibrated on says Uncalibrated "
+       "until there are 10 marks of each. Unlike Likely complete, comparable across volumes and sources"),
+    _C("ConfidenceLow_pct", "Confidence low", "num", "Completeness", "%",
+       "The low end of Confidence's 90 % interval: the fit made again on 200 resamples of the marks"),
+    _C("ConfidenceHigh_pct", "Confidence high", "num", "Completeness", "%",
+       "The high end of Confidence's 90 % interval"),
+    _C("CalibratedOn", "Calibrated on", "text", "Completeness",
+       help="The marks Confidence was learned from: the volume's own, or its kind's, n complete / n incomplete"),
+    _C("Mark", "Mark", "cat", "Completeness",
+       help="Complete, Incomplete or Not one cell (a merge or a fragment; counted as not complete), as a person "
+       "who may read the volume marked it (blank: not marked); shared "
+       "by everyone who may read it"),
+    _C("MarkedBy", "Marked by", "text", "Completeness", help="Who marked it"),
+    _C("MarkedAt", "Marked at", "date", "Completeness", "UTC", "When it was marked"),
     _C("Cut_pct", "Cut off", "num", "Completeness", "%",
        "A webKnossos segment's voxels next to the volume's edge or a hole with no data, as a share of its voxels "
        "(from the cell survey)"),
@@ -237,6 +253,9 @@ COLUMNS: tuple[Column, ...] = (
     _C("InputPartners", "Input partners", "int", "Connectivity"),
     _C("OutputPartners", "Output partners", "int", "Connectivity"),
 )
+#: The columns the marks and the calibration add (:mod:`sbfsem.analysis.calibration`, 2.213.0).
+CONFIDENCE_KEYS = ("Confidence_pct", "ConfidenceLow_pct", "ConfidenceHigh_pct", "CalibratedOn", "Mark", "MarkedBy",
+                   "MarkedAt")
 #: Measure exactly (2.184.0, the stage James chose of four measures, 500 cells a run, 2 at a time,
 #: the exact score beside the quick one): each cell's annotations loaded as the 3D render loads
 #: them (the volume's live registration and section correction) and measured.
@@ -737,6 +756,9 @@ def run_query(tables: Sequence[pd.DataFrame], query: Mapping[str, Any]) -> Query
     t = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=empty)
     if "Likely_pct" not in t:   # a table built before Likely complete: its score
         t["Likely_pct"] = t.get("Score", np.nan)
+    for key in CONFIDENCE_KEYS:   # a table no marks were joined to: blank
+        if key not in t:
+            t[key] = np.nan if key.endswith("_pct") else ""
     for c in NEAR_COLUMNS:   # a table searched with no reference: its Near cell columns blank
         if c.key not in t and c.key not in SEGMENTATION_ONLY:
             t[c.key] = None if c.kind == "bool" else np.nan

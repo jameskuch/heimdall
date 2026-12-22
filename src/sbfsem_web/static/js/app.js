@@ -7956,6 +7956,27 @@ function contextMenuFor({
       [`Select only c${record.id}`, () => isolateCell(record.key, 'selected')],
     ]);
   }
+  // The lab's marks (2.213.0): Advanced Find's Confidence is learned from them, shared by the volume's readers.
+  if (!pane) {
+    const markCell = async (mark, word) => {
+      try {
+        const done = await api.setCellMark(record.source, record.id, mark);
+        statusEl.textContent = `c${record.id} of ${done.volume} ${mark ? `marked ${word}` : 'no longer marked'}, for everyone `
+          + 'who may read it: Advanced Find learns its Confidence from these marks.';
+        statusEl.className = 'status';
+        advancedFind?.noteMark?.(record.source, record.id, done.mark);
+      } catch (error) {
+        statusEl.textContent = `c${record.id} was not marked: ${error.message}`;
+        statusEl.className = 'status error';
+      }
+    };
+    submenu('Mark', [
+      ['Complete: a whole cell', () => markCell('complete', 'Complete')],
+      ['Incomplete: not a whole cell', () => markCell('incomplete', 'Incomplete')],
+      ['Not one cell: a merge or a fragment', () => markCell('not_one_cell', 'Not one cell')],
+      ['Clear the mark', () => markCell(null, '')],
+    ]);
+  }
   item('Change Color', () => {
     const input = document.createElement('input');
     input.type = 'color';

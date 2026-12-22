@@ -14,6 +14,7 @@ const {
   emptyNear, nearFromForm, withNearColumns, NEAR_SHOWN, CLOSEST_SHOWN, CLOSEST_DEFAULT_UM, CLOSEST_MAX_UM, nearText, rowCells, nearestRows, mosaicPick, groupCount, FILES,
   isSegmentation, segmentationText, segmentationConflicts, segmentationNear, SEGMENTATION_NEAR_SHOWN, jobText,
   COMPLETE_SORT, COMPLETE_SHOWN, COMPLETE_SEGMENTATION_SHOWN, withCompleteColumns, surveyText,
+  MARKS, markOf, confidenceText, calibrationText, mergeRescore,
 } = await import(pathToFileURL(path.join(jsDir, 'volumequery.js')).href);
 
 let failed = 0;
@@ -425,6 +426,55 @@ test('a cell survey in words, or the want of one', () => {
   assert.match(text, /2026-12-21 10:04 UTC/);
   assert.match(text, /64-64-8 \(320 × 320 × 400 nm\)/);
   assert.match(text, /5,710,880 segments, 7,232 of them large enough to list, 1,492 with one soma/);
+});
+
+test('a row\'s Confidence: the probability and its interval, Uncalibrated, or blank with no score', () => {
+  assert.equal(confidenceText(62.4, 48.2, 75.6, 'RC1: 12 complete / 11 incomplete'), '62 (48–76)');
+  assert.equal(confidenceText(62.4, null, null, 'RC1'), '62');
+  assert.equal(confidenceText(null, null, null, 'Uncalibrated: 3 complete / 1 incomplete marked (10 of each needed)'),
+    'Uncalibrated');
+  assert.equal(confidenceText(null, null, null, ''), '');
+  assert.ok(COMPLETE_SHOWN.includes('Confidence_pct') && COMPLETE_SHOWN.includes('Mark'));
+  assert.deepEqual(CHOICES.Mark, ['Complete', 'Incomplete', 'Not one cell']);
+});
+
+test('the marks: their words, and the word a row\'s Mark column holds', () => {
+  assert.deepEqual(MARKS.map(([m]) => m), ['complete', 'incomplete', 'not_one_cell']);
+  assert.equal(markOf('Not one cell'), 'not_one_cell');
+  assert.equal(markOf('Complete'), 'complete');
+  assert.equal(markOf('Incomplete'), 'incomplete');
+  assert.equal(markOf(''), null);
+});
+
+test('what each volume\'s Confidence is worth, and a volume still uncalibrated', () => {
+  const text = calibrationText({ volumes: [
+    { source: 'RC1', volume: 'RC1', calibration: { calibrated: true, scope: 'volume', kind: 'viking',
+      worth: 'Calibrated on RC1, 12 complete / 11 incomplete (isotonic): held-out Brier score 0.150 against 0.250.',
+      interval: '90 % bootstrap interval, 200 refits',
+      reliability: [{ predicted_pct: 10.2, observed_pct: 8, n: 5 }, { predicted_pct: 80, observed_pct: 83.3, n: 6 }] } },
+    { source: 'WkRetina', volume: 'Retina', calibration: { calibrated: false, scope: 'volume', kind: 'webknossos',
+      text: 'Uncalibrated: 2 complete / 0 incomplete marked (10 of each needed)' } },
+    { source: 'inferior', volume: 'Inferior', calibration: null }] });
+  const [rc1, wk, ...rest] = text.split('\n');
+  assert.equal(rest.length, 0);
+  assert.match(rc1, /^RC1: Calibrated on RC1/);
+  assert.match(rc1, /said → marked complete: 10 % → 8 % \(5\), 80 % → 83 % \(6\)/);
+  assert.match(wk, /^Retina: Confidence uncalibrated: 2 complete \/ 0 incomplete marked .* in webKnossos volumes together/);
+  assert.equal(calibrationText(null), '');
+});
+
+test('a rescore puts its columns into the rows by volume and ID and keeps their order', () => {
+  const answer = { keys: ['Volume', 'Source', 'ID', 'Mark', 'Confidence_pct'],
+    rows: [['RC1', 'RC1', 5, '', 40], ['Inferior', 'inferior', 5, '', 20], ['RC1', 'RC1', 9, '', 70]],
+    volumes: [{ source: 'RC1', calibration: { n_complete: 0 } }, { source: 'inferior', calibration: null }] };
+  const update = { keys: ['Source', 'ID', 'Mark', 'Confidence_pct', 'MarkedBy'],
+    rows: [['RC1', 5, 'Complete', 55, 'jk'], ['RC1', 9, '', 80, '']],
+    volumes: [{ source: 'RC1', calibration: { n_complete: 1 } }] };
+  const out = mergeRescore(answer, update);
+  assert.deepEqual(out.rows, [['RC1', 'RC1', 5, 'Complete', 55], ['Inferior', 'inferior', 5, '', 20], ['RC1', 'RC1', 9, '', 80]]);
+  assert.equal(out.volumes[0].calibration.n_complete, 1);
+  assert.equal(out.volumes[1].calibration, null);
+  assert.equal(answer.rows[0][3], '', 'a copy');
 });
 
 if (failed) {

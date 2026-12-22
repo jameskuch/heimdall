@@ -13017,6 +13017,57 @@ def advfindcomplete(c: Chrome, r: Report, ctx):
             {k: viking[k] for k in ('found', 'status', 'rows', 'heads')} | {'likely': viking['likely'][:5],
                                                                              'ids': viking['ids'][:10]})
 
+    # The lab's marks and Confidence (2.213.0): mark the first row Complete with a real click, then clear it.
+    def mark_state() -> dict:
+        return js(c, r"""(() => { const q = document.getElementById('view-advfind');
+            const heads = [...q.querySelectorAll('.vq-cells thead th')].map((h) => h.dataset.key || '');
+            const tr = q.querySelector('.vq-cells tbody tr');
+            const cell = (k) => tr?.children[heads.indexOf(k)]?.textContent ?? null;
+            const ok = tr?.querySelector('.af-mark-complete');
+            return { id: tr?.dataset.id, source: tr?.dataset.source, mark: cell('Mark'), confidence: cell('Confidence_pct'),
+              pressed: ok?.getAttribute('aria-pressed'), status: q.querySelector('.vq-status').textContent,
+              calibration: q.querySelector('.af-calibration').textContent, shown: !q.querySelector('.af-calibration').hidden,
+              heads }; })()""")
+
+    def click_mark() -> None:
+        sel = f'{AF} .vq-cells tbody tr:first-child .af-mark-complete'
+        js(c, f"document.querySelector('{sel}').scrollIntoView({{ block: 'center' }})")
+        c.settle(2)
+        at = c.center(sel)
+        if at:
+            c.click(at[0], at[1])
+
+    before = mark_state()
+    r.check('each row has ✓ and ✗, and the Confidence and Mark columns are shown with a line on what Confidence is worth',
+            viking['rows'] > 0 and {'Confidence_pct', 'Mark'} <= set(before['heads']) and before['pressed'] in ('true', 'false')
+            and before['shown'] and ('Confidence' in before['calibration'] or 'Calibrated on' in before['calibration'])
+            and (before['confidence'] == 'Uncalibrated' or (before['confidence'] or '').strip() != ''),
+            {k: before[k] for k in ('id', 'mark', 'confidence', 'pressed', 'calibration')})
+    was = before['mark']
+    if before['pressed'] == 'true':   # marked Complete before this check: clear it first, and put it back at the end
+        click_mark()
+        c.wait_for(f"document.querySelector('{AF} .vq-status').textContent.includes('Confidence refit')", 30)
+    click_mark()
+    marked = c.wait_for(f"document.querySelector('{AF} .vq-status').textContent.includes('Confidence refit')"
+                        f" || document.querySelector('{AF} .vq-status').textContent.includes('not marked')", 30)
+    after = mark_state()
+    r.check(f'a real click on ✓ marks c{before["id"]} Complete for everyone, and Confidence is refit',
+            marked and after['id'] == before['id'] and after['mark'] == 'Complete' and after['pressed'] == 'true'
+            and 'Confidence refit' in after['status'] and 'complete' in after['calibration'],
+            {k: after[k] for k in ('id', 'mark', 'pressed', 'status', 'calibration')})
+    server = js(c, f"fetch('/api/cell-marks/{after['source']}?ids={after['id']}').then((r) => r.json())"
+                   ".then((b) => b.marks.map((m) => [m.id, m.mark]))", wait=True)
+    r.check('the server keeps the mark under the volume', server == [[int(after['id']), 'complete']], server)
+    if was != 'Complete':
+        js(c, f"document.querySelector('{AF} .vq-status').textContent = ''")
+        click_mark()
+        c.wait_for(f"document.querySelector('{AF} .vq-status').textContent.includes('Confidence refit')", 30)
+        cleared = mark_state()
+        left = js(c, f"fetch('/api/cell-marks/{after['source']}?ids={after['id']}').then((r) => r.json())"
+                     ".then((b) => b.marks.length)", wait=True)
+        r.check('a second click clears it, here and on the server', cleared['mark'] == '' and cleared['pressed'] == 'false'
+                and left == 0, {k: cleared[k] for k in ('mark', 'pressed', 'status')} | {'left': left})
+
     near = js(c, """(() => { const q = document.getElementById('view-advfind');
         q.querySelector('.af-near').open = true;
         const id = q.querySelector('.af-near-id'); id.value = 'c%d'; id.dispatchEvent(new Event('input'));

@@ -30,6 +30,7 @@ export const CHOICES = Object.freeze({
   HasSoma: [true, false],
   Verified: [true, false],
   Measured: [true, false],
+  Mark: ['Complete', 'Incomplete', 'Not one cell'],
 });
 
 /** A condition on one measure: between two values, or between two percentiles within its volume. */
@@ -91,7 +92,8 @@ export function emptyForm(sources = []) {
  */
 export const COMPLETE_SORT = Object.freeze([{ column: 'Likely_pct', desc: true },
   { column: 'CellVolume_um3', desc: true }, { column: 'Annotations', desc: true }]);
-export const COMPLETE_SHOWN = Object.freeze(['Likely_pct', 'RankedBy', 'HasSoma', 'Soma_um', 'Width_um', 'Depth_um']);
+export const COMPLETE_SHOWN = Object.freeze(['Likely_pct', 'Confidence_pct', 'Mark', 'RankedBy', 'HasSoma', 'Soma_um',
+  'Width_um', 'Depth_um']);
 export const COMPLETE_SEGMENTATION_SHOWN = Object.freeze(['CellVolume_um3', 'Cut_pct']);
 
 /** `shown` with Mostly complete cells' columns added after Volume and ID (each once, the person's own kept). */
@@ -333,6 +335,78 @@ export function foundText(answer) {
   const shown = answer.shown < answer.matched ? ` (the first ${answer.shown.toLocaleString('en-US')} shown; the `
     + 'files have them all)' : '';
   return `Found ${answer.matched.toLocaleString('en-US')} of ${answer.total.toLocaleString('en-US')}${per ? ` (${per})` : ''}${shown}.`;
+}
+
+/**
+ * The marks a person may give a row (2.213.0): the lab's labels Advanced Find's Confidence is learned from,
+ * `[mark, button text, the Mark column's word, help]`.
+ */
+export const MARKS = Object.freeze([
+  ['complete', '✓', 'Complete', 'Mark it Complete: a whole cell, for everyone who may read its volume (again to clear)'],
+  ['incomplete', '✗', 'Incomplete', 'Mark it Incomplete: not a whole cell, for everyone who may read its volume (again to clear)'],
+  ['not_one_cell', '⊘', 'Not one cell', 'Mark it Not one cell: a merge of cells or a fragment of one, for everyone who may '
+    + 'read its volume; Confidence counts it as not complete, and it is kept apart for the survey (again to clear)'],
+]);
+
+/** The mark a row's Mark word stands for (`complete`, `incomplete`, or null). */
+export function markOf(word) {
+  return MARKS.find(([, , w]) => w === word)?.[0] ?? null;
+}
+
+/**
+ * A row's Confidence in words: the probability and its 90 % interval (`62 (48–75)`), or `Uncalibrated` when
+ * too few cells of its volume and kind are marked; blank for a row with no score to calibrate.
+ */
+export function confidenceText(value, low, high, calibratedOn) {
+  const x = Number(value);
+  if (value == null || value === '' || !Number.isFinite(x)) return String(calibratedOn || '').startsWith('Uncalibrated') ? 'Uncalibrated' : '';
+  const r = (v) => Math.round(Number(v));
+  const band = Number.isFinite(Number(low)) && Number.isFinite(Number(high)) && low != null && high != null
+    ? ` (${r(low)}–${r(high)})` : '';
+  return `${r(x)}${band}`;
+}
+
+/**
+ * What each volume's Confidence is worth, a line per volume with marks or a calibration: what it was learned
+ * from, its held-out Brier score against always guessing the share marked complete, and the reliability of
+ * the held-out probabilities (said → marked complete, n).
+ */
+export function calibrationText(answer) {
+  const lines = [];
+  for (const v of answer?.volumes || []) {
+    const c = v.calibration;
+    if (!c) continue;
+    if (!c.calibrated) {
+      lines.push(`${v.volume}: Confidence ${c.text.charAt(0).toLowerCase()}${c.text.slice(1)}${c.scope === 'volume'
+        ? ` in it or in ${c.kind === 'webknossos' ? 'webKnossos' : 'Viking'} volumes together` : ''}. Mark rows ✓, ✗ or ⊘.`);
+      continue;
+    }
+    const bins = (c.reliability || []).map((b) => `${Math.round(b.predicted_pct)} % → ${Math.round(b.observed_pct)} % (${b.n})`)
+      .join(', ');
+    lines.push(`${v.volume}: ${c.worth}${bins ? ` Held out, said → marked complete: ${bins}.` : ''} ${c.interval}.`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * `answer` with a rescore's columns (`/api/volume-query-jobs/{id}/rescore`) put into its rows by volume and ID,
+ * and its volumes' calibrations; a copy.  Rows the rescore did not carry keep what they had.
+ */
+export function mergeRescore(answer, update) {
+  if (!answer || !update?.keys) return answer;
+  const at = Object.fromEntries(answer.keys.map((k, i) => [k, i]));
+  const uAt = Object.fromEntries(update.keys.map((k, i) => [k, i]));
+  const fresh = new Map(update.rows.map((r) => [`${r[uAt.Source]}:${r[uAt.ID]}`, r]));
+  const rows = answer.rows.map((r) => {
+    const u = fresh.get(`${r[at.Source]}:${r[at.ID]}`);
+    if (!u) return r;
+    const out = [...r];
+    for (const k of update.keys) if (k in at && k !== 'Source' && k !== 'ID') out[at[k]] = u[uAt[k]];
+    return out;
+  });
+  const cal = new Map((update.volumes || []).map((v) => [v.source, v.calibration]));
+  const volumes = (answer.volumes || []).map((v) => (cal.has(v.source) ? { ...v, calibration: cal.get(v.source) } : v));
+  return { ...answer, rows, volumes };
 }
 
 /** Where each volume's table came from, in words. */
@@ -742,6 +816,8 @@ export class VolumeQueryPanel {
     this.found = e('div', { class: 'vq-found', role: 'status' });
     this.nearNote = e('div', { class: 'af-near-note' });
     this.built = e('div', { class: 'vq-built' });
+    // What the Confidence column is worth, per volume (2.213.0).
+    this.calibration = e('div', { class: 'af-note af-calibration', 'data-testid': 'af-calibration', hidden: true });
     this.surveyRow = e('div', { class: 'af-surveys', hidden: true });
     this.pickedText = e('span', { class: 'af-picked' });
     this.addButton = e('button', { type: 'button', class: 'af-add primary', text: 'Add to 3D render',
@@ -773,7 +849,7 @@ export class VolumeQueryPanel {
     this.table = e('div', { class: 'vq-table-wrap' });
     this.summary = e('details', { class: 'vq-summary' });
     this.formula = e('p', { class: 'vq-formula' });
-    this.resultsPane = e('div', { class: 'af-results' }, [this.status, this.found, this.nearNote, this.built, this.surveyRow,
+    this.resultsPane = e('div', { class: 'af-results' }, [this.status, this.found, this.nearNote, this.built, this.calibration, this.surveyRow,
       this.actions,
       this.measureRow, this.empty, this.table, this.summary,
       e('details', { class: 'af-formula' }, [e('summary', { text: 'How the scores are worked out' }), this.formula])]);
@@ -1216,6 +1292,7 @@ export class VolumeQueryPanel {
     this.found.textContent = foundText(a);
     this.nearNote.textContent = nearText(a);
     this.built.textContent = builtText(a);
+    this._drawCalibration();
     this._drawSurveys();
     this.actions.hidden = !a;
     this.empty.hidden = !!a;
@@ -1260,7 +1337,11 @@ export class VolumeQueryPanel {
         for (const box of this.table.querySelectorAll('.af-pick')) box.checked = pickAll.checked;
         this._drawPicked();
       } });
-    const head = e('tr', {}, [e('th', { class: 'af-pick-cell' }, [pickAll]), e('th', { text: '' }), ...keys.map((k) => {
+    const marking = a.keys.includes('Mark');
+    const head = e('tr', {}, [e('th', { class: 'af-pick-cell' }, [pickAll]), e('th', { text: '' }),
+      ...(marking ? [e('th', { class: 'af-mark-cell', text: 'Mark', title: 'Mark a cell Complete (✓), Incomplete (✗) or Not one cell '
+        + '(⊘: a merge or a fragment) for everyone who may read its volume; Confidence is learned from these marks. Again to clear' })] : []),
+      ...keys.map((k) => {
       const c = byKey[k] || { label: k };
       const arrow = this.view.key === k ? (this.view.desc ? ' ▾' : ' ▴') : '';
       return e('th', { 'data-key': k, title: `${c.help || ''}${c.unit ? ` (${c.unit})` : ''}. Click to sort`,
@@ -1278,9 +1359,14 @@ export class VolumeQueryPanel {
         e('td', {}, [e('button', { type: 'button', class: 'vq-load', text: '+',
           title: `Add c${id} of ${r[at.Volume]} to the 3D render`, 'aria-label': `Add c${id} to the 3D render`,
           onclick: () => this.load?.([{ source, id: Number(id) }]) })]),
+        ...(marking ? [this._markCell(source, id, r[at.Mark], r[at.MarkedBy], r[at.MarkedAt])] : []),
         ...keys.map((k) => {
           const c = byKey[k] || {};
           const value = r[at[k]];
+          if (k === 'Confidence_pct') {
+            return e('td', { class: 'num af-confidence', title: r[at.CalibratedOn] || null,
+              text: confidenceText(value, r[at.ConfidenceLow_pct], r[at.ConfidenceHigh_pct], r[at.CalibratedOn]) });
+          }
           const full = c.kind === 'text' ? String(value ?? '') : '';
           return e('td', { class: ['num', 'int'].includes(c.kind) ? 'num' : '', title: full.length > 40 ? full : null,
             text: full.length > 80 ? `${full.slice(0, 80)}…` : cellText(value, c) });
@@ -1288,6 +1374,78 @@ export class VolumeQueryPanel {
     });
     this.table.replaceChildren(e('table', { class: 'vq-table vq-cells' }, [e('thead', {}, [head]), e('tbody', {}, body)]));
     this._drawPicked();
+  }
+
+  /** A row's ✓ and ✗: its mark, pressed; who made it and when on hover. */
+  _markCell(source, id, word, by, at) {
+    const e = this._el.bind(this);
+    const now = markOf(word);
+    const who = now && by ? ` (${word} by ${by}${at ? `, ${String(at).replace('T', ' ').slice(0, 16)} UTC` : ''})` : '';
+    return e('td', { class: 'af-mark-cell' }, MARKS.map(([mark, text, label, help]) => e('button', {
+      type: 'button', class: `af-mark af-mark-${mark}`, text, 'data-mark': mark, 'aria-pressed': String(now === mark),
+      'aria-label': `Mark c${id} ${label}`, title: `${help}${who}`,
+      onclick: () => this._mark(source, Number(id), now === mark ? null : mark) })));
+  }
+
+  /** Mark a cell (null: clear it), then refit Confidence for the rows shown, which keep their order. */
+  async _mark(source, id, mark) {
+    const a = this.answer;
+    if (!a) return;
+    try {
+      const done = await this.api.setCellMark(source, id, mark);
+      const at = Object.fromEntries(a.keys.map((k, i) => [k, i]));
+      const word = MARKS.find(([m]) => m === done.mark?.mark)?.[2] ?? '';
+      this.answer = { ...a, rows: a.rows.map((r) => (r[at.Source] === source && Number(r[at.ID]) === id
+        ? Object.assign([...r], { [at.Mark]: word, ...(at.MarkedBy != null ? { [at.MarkedBy]: done.mark?.by ?? '' } : {}),
+          ...(at.MarkedAt != null ? { [at.MarkedAt]: done.mark?.at ?? '' } : {}) }) : r)) };
+      this._drawTable();
+      this.status.textContent = `c${id} of ${done.volume} ${word ? `marked ${word}` : 'no longer marked'}, for everyone who may `
+        + 'read it. Refitting Confidence…';
+    } catch (error) {
+      this.status.textContent = `c${id} was not marked: ${error.message}`;
+      return;
+    }
+    const job = this.jobId;
+    if (!job) return;
+    try {
+      const update = await this.api.volumeQueryRescore(job);
+      if (this.jobId !== job) return;   // another search since
+      this.answer = mergeRescore(this.answer, update);
+      this._drawTable();
+      this._drawCalibration();
+      this.status.textContent = `c${id} ${mark ? 'marked' : 'cleared'}; Confidence refit. Sort again to reorder.`;
+    } catch (error) {
+      this.status.textContent = `c${id} ${mark ? 'marked' : 'cleared'}; search again to refit Confidence (${error.message}).`;
+    }
+  }
+
+  /**
+   * A mark made elsewhere (the 3D render's right-click menu): the row of that cell, if shown, takes it, and
+   * Confidence is refit as a mark made here is.
+   */
+  noteMark(source, id, held) {
+    const a = this.answer;
+    if (!a?.keys?.includes('Mark')) return;
+    const at = Object.fromEntries(a.keys.map((k, i) => [k, i]));
+    if (!a.rows.some((r) => r[at.Source] === source && Number(r[at.ID]) === Number(id))) return;
+    const word = MARKS.find(([m]) => m === held?.mark)?.[2] ?? '';
+    this.answer = { ...a, rows: a.rows.map((r) => (r[at.Source] === source && Number(r[at.ID]) === Number(id)
+      ? Object.assign([...r], { [at.Mark]: word }) : r)) };
+    this._drawTable();
+    const job = this.jobId;
+    if (!job) return;
+    this.api.volumeQueryRescore(job).then((update) => {
+      if (this.jobId !== job) return;
+      this.answer = mergeRescore(this.answer, update);
+      this._drawTable();
+      this._drawCalibration();
+    }).catch(() => {});
+  }
+
+  _drawCalibration() {
+    const text = calibrationText(this.answer);
+    this.calibration.textContent = text;
+    this.calibration.hidden = !text;
   }
 
   /** The cells the actions take: the rows ticked, else every row shown, in the table's order. */

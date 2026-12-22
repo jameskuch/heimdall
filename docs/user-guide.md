@@ -6609,6 +6609,44 @@ While the tick is on, a line under it says how each volume ranks its cells. The 
 The survey is only made when a reader asks for it, and its job and table follow the volume's readers
 like the rest of [A webKnossos volume](#a-webknossos-volume-in-advanced-find).
 
+### Marking cells, and Confidence
+
+Since 2.213.0 the lab can mark cells, and Advanced Find learns from the marks how likely a listed cell is
+to be whole. **Likely complete** is a score: Viking's completeness score in a Viking volume, the cell
+survey's whole-cell score in a webKnossos one. Neither is a probability, and the two cannot be compared.
+
+- **Marking.** Each row has **✓** (Complete: a whole cell), **✗** (Incomplete) and **⊘** (Not one cell: a
+  merge of cells, or a fragment of one). Press the pressed one again to clear the mark; its tip says who made it and when. In the 3D render, right-click a cell and use
+  **Mark ▸**.
+  - A mark is kept on the server for the volume and the cell's ID (an ID is numbered per volume).
+  - Everyone who may read the volume sees the same marks and may mark: the calibration needs the lab's
+    marks together. A webKnossos volume's marks are its readers' alone.
+  - Every change is logged with who made it and when.
+  - **Not one cell** counts as not complete for Confidence (the incomplete counts include it), and is
+    kept as its own mark so a webKnossos cell survey can later learn its merges and fragments.
+- **Confidence** is the probability that the cell is complete, with its 90 % interval: `62 (48–75)`.
+  - It is learned from the volume's own marks once it has **10 marked Complete and 10 marked
+    Incomplete**. Until then it is learned from every volume of the same kind together (all Viking
+    volumes, or all webKnossos volumes; never the two together, as their scores differ).
+  - With fewer than 10 of each even there, the cell reads **Uncalibrated**, not a number. Ten of each is
+    about the fewest a fit on five measures can stand on, and lets every check below be measured on both
+    kinds of mark.
+  - **Calibrated on** says which marks it was learned from, with how many of each.
+  - It reads the score and the row's few other measures: for a Viking cell its soma, pieces, annotations
+    and Off Edge marks; for a webKnossos cell its soma, how much is cut off and its thick span.
+  - Two fits are tried, a penalized logistic regression on those measures and a rising step of the score
+    alone (isotonic). The one that guesses held-out marks better is used.
+- **What it is worth** is the line under the results for each volume:
+  - its **held-out Brier score** (the mean squared error of the probabilities on marks the fit did not
+    see; 0 is perfect) against always guessing the share marked complete;
+  - its **reliability**: for groups of held-out cells, the probability it gave against the share marked
+    complete, with n.
+
+  A fit no better than the guess says so: mark more cells.
+- A mark refits at once. The rows keep their order until you sort or search again. **Confidence** sorts
+  by its header, and filters under **Conditions** like any measure; **Mark** is a choice (Complete,
+  Incomplete, Not one cell).
+
 ### A webKnossos volume in Advanced Find
 
 Since 2.206.0 a webKnossos volume can be ticked beside Viking's, by the people allowed to read it (the

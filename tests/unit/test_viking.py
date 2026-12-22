@@ -1405,6 +1405,8 @@ def test_every_route_with_a_body_is_gated_by_the_guard_or_by_itself(signed_in):
         ("POST", "/api/volume-query-job"),
         # The route checks its volume (_require_volume): a webKnossos volume's readers alone (2.212.0).
         ("POST", "/api/volume-query/survey-job"),
+        # The route checks the job's volumes, as its poll and files do (2.213.0).
+        ("POST", "/api/volume-query-jobs/{job_id}/rescore"),
         # The route checks, once the uploaded file says which volume it holds.
         ("POST", "/api/neurons/import"),
         # No volume: shared documents, shared libraries, and a job already started.
