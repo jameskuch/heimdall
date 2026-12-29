@@ -5660,18 +5660,31 @@ def helpmovie(c: Chrome, r: Report, ctx):
 
 def settings(c: Chrome, r: Report, ctx):
     r.start('settings: the debug tab, in sections, the server\'s live (2.86.0)')
-    c.emulate('mac', 1440, 900)
+    # Where Settings sits is measured where every tab fits: at 1440 x 900 with the cell list docked
+    # the row no longer holds them all (Advanced Find, Tutorials / Guide), and Settings folds first.
+    c.emulate('mac', 1920, 1080)
     boot(c, ctx.url)
     _dismiss_offer(c)
+    c.wait_for("!document.querySelector('.tabs .tab-folded')", 5)
     where = js(c, """(() => {
         const tabs = [...document.querySelectorAll('.tabs .tab')];
         const mine = tabs.find((t) => t.dataset.view === 'settings');
         const before = tabs[tabs.length - 2].getBoundingClientRect();
         const box = mine.getBoundingClientRect(), row = mine.parentElement.getBoundingClientRect();
+        // Since 2.200.0 the Tutorials / Guide link (not a tab) follows Settings at the row's end.
+        const guide = document.getElementById('tutorials-guide'), link = guide?.getBoundingClientRect();
         return { last: tabs[tabs.length - 1] === mine, apart: Math.round(box.left - before.right),
-                 fromEnd: Math.round(row.right - box.right) }; })()""")
-    r.check('Settings is the last tab, set apart at the far end of the row',
-            bool(where['last'] and where['apart'] > 40 and where['fromEnd'] < 24), where)
+                 guideNext: mine.nextElementSibling === guide,
+                 toGuide: link ? Math.round(link.left - box.right) : null,
+                 fromEnd: link ? Math.round(row.right - link.right) : Math.round(row.right - box.right) }; })()""")
+    r.check('Settings is the last tab, set apart at the far end of the row, with only Tutorials / Guide after it',
+            bool(where['last'] and where['apart'] > 40 and where['guideNext'] and where['toGuide'] is not None
+                 and 0 <= where['toGuide'] < 24 and where['fromEnd'] < 24), where)
+    c.emulate('mac', 1440, 900)
+    c.settle(2)
+    folded = js(c, "[...document.querySelectorAll('.tabs .tab-folded')].map((t) => t.dataset.view || t.id)")
+    r.check('at 1440 x 900, if the row cannot hold every tab, Settings is the first into the » menu',
+            not folded or 'settings' in folded, folded)   # in row order, not fold order
     js(c, "document.querySelector('[data-view=settings]').click()")
     shown = c.wait_for("document.querySelectorAll('#settings-panel .card').length >= 4"
                        " && !!document.querySelector('.settings-server table')", 15)
@@ -5949,8 +5962,14 @@ def panels(c: Chrome, r: Report, ctx):
         real_click(a, server_pop)
         a.wait_for("!document.querySelector('.settings-server-body')", 15)
         boot(a, ctx.url, keep=True)
+        # This server is filled once /api/admin/status answers, which walks the loaded cells and the
+        # disk cache: after sections that loaded many cells it took up to 2.7 s, so wait for the text
+        # rather than reading it the moment the panels are back (it failed only after strata,
+        # strataexport and layout, on 2.214.0).
         back = a.wait_for("!document.getElementById('strata-stats-rows') && !document.querySelector('.settings-server-body')"
-                          " && document.querySelectorAll('#taskbar [data-panel]').length === 2", 30)
+                          " && document.querySelectorAll('#taskbar [data-panel]').length === 2"
+                          " && (window.open('', 'sbfsem-panel-settings-server').document"
+                          ".querySelector('.settings-server-body')?.textContent || '').trim().length > 20", 30)
         there = js(a, """(() => { const w = window.open('', 'sbfsem-panel-strata-stats');
             const s = window.open('', 'sbfsem-panel-settings-server');
             return { rows: !!w.document.getElementById('strata-stats-rows'), waiting: w.document.body.className,
