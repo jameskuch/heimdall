@@ -280,6 +280,20 @@ class Chrome:
                 '(--n <= 0 ? resolve(true) : requestAnimationFrame(tick)); '
                 'requestAnimationFrame(tick); setTimeout(resolve, 400); })' % frames, wait=True)
 
+    def calm(self, seconds: float = 30.0) -> bool:
+        """Wait until the page has drawn for a second with no frame over 0.1 s, before timing anything.
+
+        With `--disable-frame-rate-limit` frames are drawn faster than the GPU finishes them.  After Render
+        compare's panes the page then stood still 2 to 15 s, some 0.3 s into the next step, with no script
+        running: a hover help 0.9 s away came seconds late (2026-12-29).  With the limit kept it never did."""
+        self.ev("""(() => { const run = window.__calm = { since: performance.now(), last: performance.now() };
+          (function frame() { if (window.__calm !== run) return;
+            const now = performance.now(); if (now - run.last > 100) run.since = now;
+            run.last = now; requestAnimationFrame(frame); })(); })()""")
+        quiet = self.wait_for('window.__calm.last - window.__calm.since > 1000', seconds)
+        self.ev('window.__calm = null')
+        return quiet
+
     def wait_for(self, expression: str, seconds: float = 10.0) -> bool:
         end = time.time() + seconds
         while time.time() < end:
@@ -1476,11 +1490,14 @@ def s_cell(c: Chrome, r: Report, ctx):
 def s_help(c: Chrome, r: Report, ctx):
     r.start('the help panel and the list')
     prepare(c, 'rp-technique')
+    r.check('the page draws steadily before a hover is timed', c.calm())
     x, y, *_ = c.center('#rp-technique')
     c.move(x, y)
-    time.sleep(1.2)
+    time.sleep(0.4)
+    early = c.ev("document.querySelector('.help-pop') !== null")
+    time.sleep(0.8)
     r.check('control: hovering the Method row\'s select shows its help after a deliberate hover',
-            c.ev("document.querySelector('.help-pop') !== null"))
+            not early and c.ev("document.querySelector('.help-pop') !== null"), {'early': early})
     c.click(x, y)
     r.check('pressing the select hides the help and opens the list',
             c.ev("document.querySelector('.help-pop') === null") and c.pop() is not None)
@@ -1494,7 +1511,10 @@ def s_help(c: Chrome, r: Report, ctx):
     if not ctx.get('cell'):
         r.skip('rows with a description (the finish list)', 'no --cell given: the finish select lives in a cell\'s panel')
         return
-    # A list whose options carry descriptions: the surface finishes in a cell's panel.
+    # A list whose options carry descriptions: the surface finishes in a cell's panel, which the
+    # render options opened above lie over.
+    c.ev("document.getElementById('panel-render').hidden || document.getElementById('bar-render').click()")
+    c.settle(3)
     if not open_cell_panel(c):
         r.check('the cell panel opens', False)
         return
