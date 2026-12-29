@@ -198,11 +198,13 @@ export class Drawer {
     if (this.outNote) this.outNote.hidden = !out;
   }
 
-  /** The line the header shows while folded; also its tooltip, since it may be cut off. */
+  /** The line the header shows while folded; also its tooltip, since it may be cut off,
+   * unless the line has hover help, which then says it whole. */
   summary(text) {
     if (!this.summaryEl) return;
     this.summaryEl.textContent = text;
-    this.summaryEl.title = text;
+    if (this.summaryEl.dataset?.help) this.summaryEl.removeAttribute('title');
+    else this.summaryEl.title = text;
   }
 }
 

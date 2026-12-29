@@ -316,6 +316,16 @@ def popped(c: Chrome, r: Report, ctx) -> None:
         win.send('Input.dispatchMouseEvent', type='mouseMoved', x=x, y=y)
         time.sleep(0.2)
         r.check('moving off the help puts it away', win.ev("!document.querySelector('.help-pop')"))
+        # An Apply button there: its one explanation, with no tooltip of the browser's beside it.
+        win.hover('#apply-selected')
+        time.sleep(1.3)
+        said = win.ev("""(() => { const b = document.getElementById('apply-selected');
+            return [document.querySelector('.help-pop')?.textContent ?? null, b.dataset.help, b.title]; })()""")
+        win.send('Input.dispatchMouseEvent', type='mouseMoved', x=1, y=1)
+        time.sleep(0.2)
+        r.check('an Apply button in the window shows its hover help alone, and it goes when the pointer leaves',
+                bool(said[0]) and said[0] == said[1] and 'Now: c' in said[0] and not said[2]
+                and win.ev("!document.querySelector('.help-pop')"), said)
         # More, in the window.
         win.click('#defaults-menu-btn')
         box = win.ev("""(() => { const m = document.getElementById('defaults-menu');

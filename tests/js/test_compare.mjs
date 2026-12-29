@@ -343,7 +343,7 @@ for (const name of ['compare.js', 'comparelayers.js', 'api.js', 'jobcard.js', 'l
   'shifts.js', 'shiftlayer.js', 'shiftpanel.js', 'shiftlegend.js', 'fatlines.js', 'renderoptions.js',
   'render-schema.js', 'compareoptions.js', 'renderform.js', 'renderestimate.js', 'regstatus.js',
   'renderconflicts.js', 'renderfallback.js', 'conflictpanel.js', 'viewcube.js', 'settings.js', 'celllist.js', 'damaged.js',
-  'drawer.js', 'layout.js',
+  'drawer.js', 'layout.js', 'helphover.js', 'helpfigures.js', 'helpmovies.js', 'appcore.js',
   'registrations.js', 'pivot.js', 'renderpanel.js', 'errorpaint.js', 'errorlook.js', 'comparesettings.js',
   'comparefile.js', 'placement.js', 'alignpanel.js', 'alignment.js', 'flatgrid.js', 'settingslayout.js', 'namedrenders.js', 'volumequery.js']) {
   let text = fs.readFileSync(path.join(jsDir, name), 'utf8');
@@ -1741,7 +1741,8 @@ test('the MeshLab control and the technique that needs it are disabled together,
   caps.meshlabOff = true;
   view.refreshCaps();
   assert.equal(control(view, 'meshlab').disabled, true);
-  assert.match(control(view, 'meshlab').title, /pymeshlab/);
+  assert.match(label(view, 'meshlab').dataset.help, /pymeshlab/, 'said in the label\'s hover help');
+  assert.ok(!control(view, 'meshlab').title, 'and not in a tooltip beside it');
   const poisson = paneSelect(view, 0).options.find((o) => o.value === 'poisson');
   assert.ok(poisson.disabled);
   assert.match(poisson.title, /pymeshlab/);
@@ -2852,7 +2853,8 @@ test('adding a layer copies the layer being edited in the next palette color, tr
   assert.deepEqual(pane.layers.map((l) => l.config.color), ['#ffd400', '#56b4e9', '#cc79a7', '#009e73']);
   assert.deepEqual(pane.layers.map((l) => l.config.opacity), [1, 0.45, 0.45, 0.45]);
   assert.equal(pane.addButton.disabled, true, '+ says four is the most');
-  assert.match(pane.addButton.title, /up to 4 layers/);
+  assert.match(pane.addButton.dataset.help, /up to 4 layers/);
+  assert.ok(!pane.addButton.title, 'one explanation, not the browser\'s tooltip too');
   assert.equal(view.addLayer(pane), null);
   assert.equal(pane.layers.length, 4);
   // Every layer has a key of its own, drawn in list order.

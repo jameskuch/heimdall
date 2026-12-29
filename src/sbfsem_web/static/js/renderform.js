@@ -445,16 +445,13 @@ export function buildRenderForm({
         // Method and Pathway are the technique picker's (2.57.0): read and written, never shown.
         b.label.hidden = plan.hidden || b.field.carried;
         b.label.classList.toggle('inert', plan.inert);
-        b.label.dataset.help = plan.help;
+        b.label.dataset.help = plan.title ? `${plan.help}\n\n${plan.title}` : plan.help;
         // The hover help's movie (helpmovies.js): which option, under which technique,
         // set to what (its frame is marked).
         b.label.dataset.helpMovie = key;
         b.label.dataset.helpTechnique = technique;
         b.label.dataset.helpValue = String(options[key] ?? '');
-        if (b.field.requires) {
-          b.control.disabled = plan.disabled;
-          b.control.title = plan.title;
-        }
+        if (b.field.requires) b.control.disabled = plan.disabled;
       }
     },
 

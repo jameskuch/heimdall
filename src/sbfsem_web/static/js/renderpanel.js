@@ -534,22 +534,24 @@ const APPLY_WORDS = { this: 'this cell', all: 'all cells', selected: 'selected c
 
 /**
  * A choice's button for the cells it would build (`records`, each with an `id`): its text
- * (the count after a group's name once it is more than one), greyed out with none, and a title.
+ * (the count after a group's name once it is more than one), greyed out with none, a title,
+ * and `now`, the same said under the button's hover help (helphover.js `helpNow`).
  * `does(cells)` words the title for what is applied (since 2.198.0 Materials gives a finish).
  */
 export function applyButton(kind, records, does = (cells) => `Build ${cells} under these settings`) {
   const n = records.length;
   const words = APPLY_WORDS[kind];
   if (kind === 'this') {
-    return n ? { text: words, disabled: false, title: does(`c${records[0].id}`) }
-      : { text: words, disabled: true, title: 'No cell is open in the panel' };
+    return n ? { text: words, disabled: false, title: does(`c${records[0].id}`), now: `Now: c${records[0].id}.` }
+      : { text: words, disabled: true, title: 'No cell is open in the panel', now: 'No cell is open in the panel.' };
   }
   const text = n > 1 ? `${words} (${n})` : words;
   if (!n) {
     const none = { all: 'No cell is loaded', selected: 'No cell is selected (its sel box ticked)',
       visible: 'No cell is shown' }[kind];
-    return { text, disabled: true, title: none };
+    return { text, disabled: true, title: none, now: `${none}.` };
   }
-  return { text, disabled: false, title: does(n === 1 ? `c${records[0].id}` : `these ${n} cells`) };
+  const cells = n === 1 ? `c${records[0].id}` : `these ${n} cells`;
+  return { text, disabled: false, title: does(cells), now: `Now: ${cells}.` };
 }
 

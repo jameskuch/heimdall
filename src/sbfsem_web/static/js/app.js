@@ -143,7 +143,7 @@ import { ServerCopy, isCopyKey } from './personalsync.js';
 import { renderItems, renderSelect } from './rendermenu.js';
 import { SHOW_PRESETS, presetChanges, presetForKey, presetShown, presetStatus } from './showpresets.js';
 import { THICK_MAX_UM, THICK_MIN_UM, partColors, partsLegend, thickAsked, thickNote } from './cellparts.js';
-import { bindHelp, hideHelp, setHelp } from './helphover.js';
+import { bindHelp, helpNow, hideHelp, setHelp } from './helphover.js';
 import { ENDED as PIVOT_ENDED, pivotAtPointer } from './pivot.js';
 import { DAMAGED_COLOR, damagedText } from './damaged.js';
 import {
@@ -3464,7 +3464,7 @@ function updateApplyButtons() {
     const plan = applyButton(kind, groups[kind]);
     el.textContent = plan.text;
     el.disabled = plan.disabled;
-    el.title = plan.title;
+    helpNow(el, plan.now);
   }
   paintCellApply(groups);
   // Materials' own "Apply changes to…" (2.198.0): the same groups, giving a finish.
@@ -3474,7 +3474,7 @@ function updateApplyButtons() {
     const plan = applyButton(kind, groups[kind], (cells) => `Give ${cells} this material`);
     el.textContent = plan.text;
     el.disabled = plan.disabled;
-    el.title = plan.title;
+    helpNow(el, plan.now);
   }
 }
 
@@ -11807,7 +11807,6 @@ function renderStrataStats(entries) {
     return row;
   }));
   const modes = entries.map(({ record, result }) => [cellLabel(record), result.mode]);
-  strataPanels?.stats.summary(modeLine(modes, fmt));
   // A line too long for the window ends in …: the hover has them all, a cell a line.
   const line = strataPanels?.stats.head.querySelector('.drawer-summary');
   if (line) {
@@ -11815,6 +11814,7 @@ function renderStrataStats(entries) {
       + '(0 is the INL border, 1 the GCL border).', '',
     ...modes.map(([label, mode]) => `${label}  ${fmt(mode)}`)].join('\n');
   }
+  strataPanels?.stats.summary(modeLine(modes, fmt));
 }
 
 /** The Stratification tab's folding panel (drawer.js): the statistics. */
@@ -12794,10 +12794,6 @@ async function fillLoadedCellsCard(node) {
     }
   };
   const { head, mark } = sortableHead(columns, sort, draw);
-  for (const th of head.children) {
-    const column = columns.find((c) => c.key === th.dataset.key);
-    if (column?.help) th.dataset.help = `${column.help} Click to sort.`;
-  }
   const thead = document.createElement('thead');
   thead.append(head);
   table.append(thead, tbody);

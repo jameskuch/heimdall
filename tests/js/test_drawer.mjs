@@ -125,6 +125,17 @@ test('the summary is the folded line and its tooltip', () => {
   assert.equal(s.summaryEl.title, s.summaryEl.textContent);
 });
 
+test('a summary with hover help takes no tooltip beside it', () => {
+  const s = section();
+  const d = new Drawer(s.el, { store: storage() });
+  d.summary('modes: c476 0.75');
+  s.summaryEl.dataset = { help: 'Mode of each cell' };
+  s.summaryEl.removeAttribute = (name) => { delete s.summaryEl[name]; };
+  d.summary('modes: c476 0.75 · c514 0.76');
+  assert.equal(s.summaryEl.textContent, 'modes: c476 0.75 · c514 0.76');
+  assert.equal(s.summaryEl.title, undefined);
+});
+
 /** A host and a button for a Fold (2.90.0), as much of them as it touches. */
 function part() {
   const classes = new Set();

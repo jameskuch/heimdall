@@ -116,7 +116,9 @@ export function sortableHead(columns, sort, redraw) {
   for (const column of columns) {
     const th = el('th', column.numeric ? '' : 'text', column.label);
     th.dataset.key = column.key;
-    th.title = `Sort by ${column.label}`;
+    // One explanation per heading: the hover help where the column has one, else the tooltip.
+    if (column.help) th.dataset.help = `${column.help} Click to sort.`;
+    else th.title = `Sort by ${column.label}`;
     th.addEventListener('click', () => {
       if (sort.key === column.key) sort.dir = -sort.dir; else { sort.key = column.key; sort.dir = 1; }
       redraw();

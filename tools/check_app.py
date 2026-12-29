@@ -206,6 +206,9 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
   915 to 935, the hole by links only, with a ring for each annotation and link counted, in its section plane; the
   Registration section says so in a line; Render compare's panes draw the same rings (not the Difference pane);
   unticked, every ring and the line go; after a reload it is off again, before and after Restore, and asks nothing.
+* ``dialoghelp`` -- the hover help over an open dialog, with a real mouse: Registrations… and Report… at
+  1440 x 900, 1190 x 620 and 480 x 620, three explained controls each, the help on top of the dialog, inside
+  the window, and gone when the pointer leaves; no control of the page has the browser's tooltip beside it.
 * ``placement`` -- a volume's placement (2.89.0), on c943 of --source and c410 of --other-source: Display &
   context lists a block per volume; a typed Move moves only that volume's objects (the same surface, nothing built)
   and is kept in the browser as the person's; Turn and scale turns and scales it, the chip says "scaled ×(…)" and
@@ -13154,6 +13157,102 @@ def advfindcomplete(c: Chrome, r: Report, ctx):
                 seg['rows'] == 0 or set(seg['ranked']) <= {''}, {k: seg[k] for k in ('found', 'rows')})
 
 
+# -- dialoghelp --------------------------------------------------------------------------
+
+#: Every place that would show the browser's tooltip beside the hover help: a `title` on the control
+#: with the help, on something it sits in, or on something in it.
+TWO_TOOLTIPS = """[...document.querySelectorAll('[data-help]')].flatMap((e) => {
+    const name = (n) => n.id || n.className || n.tagName;
+    const outer = e.closest('[title]:not([title=""])');
+    const inner = [...e.querySelectorAll('[title]:not([title=""])')]
+        .filter((i) => i.tagName !== 'OPTION' && i.closest('[data-help]') === e);
+    return [...(outer ? [outer] : []), ...inner].map((t) => `${name(e)}: ${name(t)}: ${t.title}`); })"""
+
+#: The help shown: its words, whether it is inside the window, and how many of 9 points over it are
+#: its own (asked with the pointer let onto it, which it normally passes through).
+HELP_SHOWN = """(() => { const h = document.querySelector('.help-pop'); if (!h) return null;
+    const b = h.getBoundingClientRect(); const was = h.style.pointerEvents; h.style.pointerEvents = 'auto';
+    let on = 0;
+    for (const u of [0.05, 0.5, 0.95]) for (const v of [0.05, 0.5, 0.95])
+        if (h.contains(document.elementFromPoint(b.left + u * b.width, b.top + v * b.height))) on += 1;
+    h.style.pointerEvents = was;
+    return { text: h.textContent, on, inside: b.left >= 0 && b.top >= 0 && b.right <= innerWidth + 0.5
+        && b.bottom <= innerHeight + 0.5 }; })()"""
+
+
+def _dialog_help(c: Chrome, r: Report, what: str, dialog: str) -> None:
+    """The first, middle and last explained control of an open dialog, each hovered with the mouse, at an
+    ordinary size and in small windows: the help is on top of the dialog, and goes when the pointer leaves."""
+    helped = f"[...{dialog}.querySelectorAll('[data-help]')].filter((e) => e.getClientRects().length)"
+    for width, height in ((1440, 900), (1190, 620), (480, 620)):
+        c.emulate('mac', width, height)
+        c.settle(3)
+        n = js(c, f'{helped}.length')
+        bad = []
+        for k in sorted({0, n // 2, n - 1}):
+            one = f'{helped}[{k}]'
+            _xy(c, one)
+            steady(c, one, interval=0.15)
+            x, y = _xy(c, one, scroll=False)
+            c.move(x - 1, y)
+            c.move(x, y)
+            c.wait_for("!!document.querySelector('.help-pop')", 4)
+            seen = js(c, HELP_SHOWN)
+            if not seen or seen['text'] != js(c, f'{one}.dataset.help') or seen['on'] != 9 or not seen['inside']:
+                bad.append([k, seen])
+            c.move(1, 1)
+            if not c.wait_for("!document.querySelector('.help-pop')", 1):
+                bad.append([k, 'still shown after the pointer left'])
+        r.check(f"{what} at {width} x {height}: a hovered control's help is on top of the dialog, whole, and goes "
+                'when the pointer leaves', n > 0 and not bad, bad or n)
+    c.emulate('mac', 1440, 900)
+    c.settle(3)
+
+
+def dialoghelp(c: Chrome, r: Report, ctx):
+    r.start("dialoghelp: the hover help over an open dialog, and one tooltip a control")
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    r.check('with no cell loaded no control has the browser\'s tooltip beside its hover help',
+            js(c, TWO_TOOLTIPS) == [], js(c, TWO_TOOLTIPS))
+    none = js(c, "document.getElementById('apply-all').dataset.help")
+    load(c, ctx.cell, mesh=False)
+    load(c, ctx.second, mesh=False)
+    said = js(c, "document.getElementById('apply-all').dataset.help")
+    r.check("Apply's hover help says what it is and what it would build now",
+            none.endswith('No cell is loaded.') and said.startswith('Build every loaded cell')
+            and said.endswith('Now: these 2 cells.') and said.count('Now:') == 1, [none, said])
+    js(c, "document.querySelector('[data-view=stats]').click()")
+    heads = c.wait_for("document.querySelectorAll('#view-stats th[data-key][data-help]').length > 5", 120)
+    r.check('the Loaded cells headings are explained once', heads and js(c, TWO_TOOLTIPS) == [], js(c, TWO_TOOLTIPS))
+    _compare_tab(c, 4)
+    _click_js(c, "document.getElementById('compare-build')")
+    c.wait_for(f'{COMPARE}.panes.every((p) => p.state === "ready")', 240)
+    c.settle(3)
+    adds = js(c, f"{COMPARE}.panes.filter((p) => p.addButton).map((p) => [p.addButton.disabled, p.addButton.dataset.help])")
+    r.check('Render compare\'s + says in its help why a Difference pane takes no layer, with no tooltip beside it',
+            any(off for off, _ in adds) and all(('This is a Difference pane.' in t) == off for off, t in adds)
+            and js(c, TWO_TOOLTIPS) == [], [adds, js(c, TWO_TOOLTIPS)])
+    _click_js(c, "document.getElementById('compare-registrations')")
+    c.settle(3)
+    _dialog_help(c, r, 'Registrations…', REG_DIALOG)
+    js(c, f'{REG_DIALOG}.close()')
+    _click_js(c, "document.getElementById('compare-report')")
+    c.settle(3)
+    _dialog_help(c, r, 'Report…', REPORT)
+    # Esc closes the dialog with a help showing: nothing is left, and the page's own help still shows.
+    one = f"[...{REPORT}.querySelectorAll('[data-help]')].find((e) => e.getClientRects().length)"
+    c.move(*_xy(c, one))
+    c.wait_for("!!document.querySelector('.help-pop')", 4)
+    c.key('Escape')
+    c.settle(3)
+    left = js(c, f"[{REPORT}.open, !!document.querySelector('.help-pop')]")
+    c.move(*_xy(c, "document.getElementById('compare-report')"))
+    again = c.wait_for("document.querySelector('.help-pop')?.parentElement === document.body", 4)
+    r.check('Esc takes the dialog and its help together, and the page shows its own again',
+            left == [False, False] and bool(again), [left, again])
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -13238,6 +13337,7 @@ SECTIONS = {
     'restartreload': restartreload,
     'advfindwk': advfindwk,
     'advfindcomplete': advfindcomplete,
+    'dialoghelp': dialoghelp,
 }
 
 

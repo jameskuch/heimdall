@@ -32,6 +32,19 @@ export function setHelp(el, text, figure = null) {
   return el;
 }
 
+// Each control's own words, as `helpNow` first found them.
+const ownWords = new WeakMap();
+
+/**
+ * What is true of a control right now (the cells a button would build, why it is greyed
+ * out), under its own explanation in the one help panel.  A `title` for it showed the
+ * browser's tooltip beside the panel, two at once.  '' leaves the explanation alone.
+ */
+export function helpNow(el, now) {
+  if (!ownWords.has(el)) ownWords.set(el, el.dataset.help ?? '');
+  el.dataset.help = [ownWords.get(el), now].filter(Boolean).join('\n\n');
+}
+
 // One hover per window that shows help: the page, and the render options'
 // own window while it is open (renderdock.js).  Each keeps its timer and panel.
 const hovers = new Set();
@@ -91,7 +104,10 @@ class Hover {
     } else {
       el.textContent = text;
     }
-    doc.body.append(el);
+    // Inside the control's own <dialog> when it has one: a modal dialog is drawn over
+    // everything in the body whatever its z-index, and hid the panel (selectpicker.js
+    // puts its list there too).
+    (target.closest('dialog') ?? doc.body).append(el);
 
     // A long help (the Pathway one is nearly 3,000 characters) is taller than the
     // window in the ordinary column, and its last paragraphs were cut off: lay it

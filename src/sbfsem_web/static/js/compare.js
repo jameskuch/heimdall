@@ -45,6 +45,7 @@
 
 import { api } from './api.js';
 import { renderRequires, savedMatch } from './namedrenders.js';
+import { helpNow } from './helphover.js';
 import { Renderer3D } from './render3d.js';
 import { ViewCube } from './viewcube.js';
 import { isIdentity, normalizePlacement, readPlacement } from './placement.js';
@@ -1515,8 +1516,8 @@ export class CompareView {
     if (pane.addButton) {
       const full = pane.layers.length >= MAX_LAYERS;
       pane.addButton.disabled = diff || full;
-      pane.addButton.title = diff ? 'A Difference pane takes no more layers.'
-        : full ? `A pane holds up to ${MAX_LAYERS} layers.` : '';
+      helpNow(pane.addButton, diff ? 'This is a Difference pane.'
+        : full ? `This pane is full: it holds up to ${MAX_LAYERS} layers.` : '');
     }
     if (pane.maximizeItem) pane.maximizeItem.textContent = this.maximized === pane ? 'Restore' : 'Maximize';
     if (pane.moreButton) pane.moreButton.classList.toggle('active', !!pane.zRange);

@@ -94,6 +94,15 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.215.0 — 2026-12-29
+
+### Hover help shows over an open dialog, and a control explains itself once
+
+- **The help written for Registrations… and Report… could not be read.** A dialog is drawn over everything else in the page, the help panel included, so hovering a control in one showed nothing, or a corner of the panel past the dialog's edge. The panel is now drawn inside the dialog, on top of it, and goes when the pointer leaves, as everywhere else. James's choice from the hover help audit (`docs/context/hover-help-audit-2026-12-29.md`): "Fix dialogs first".
+- **No control shows two tooltips at once.** The **Apply changes to…** buttons (Render settings and Materials), the Loaded cells headings, Render compare's **+**, the folded Statistics line and the options that need the server's MeshLab had the browser's tooltip beside the hover help. What it said is now in the help, under the explanation: the cells a button would build ("Now: these 2 cells."), or why it is greyed out.
+- How long a hover waits is unchanged.
+- `tools/check_app.py --only dialoghelp` hovers controls of both dialogs with a real mouse at 1440 x 900, 1190 x 620 and 480 x 620, and looks for a second tooltip in the page. `tools/check_renderdock.py --only popped` checks an Apply button in the render options' own window.
+
 ## 2.214.0 — 2026-12-29
 
 ### Stratification: every cell's mode, and how depth is measured on hover
