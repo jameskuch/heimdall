@@ -1331,6 +1331,24 @@ def strata(c: Chrome, r: Report, ctx):
     names = js(c, "document.getElementById('strata-stats').textContent")
     r.check('right-click Stratification on a cell loaded after the chart shows that cell',
             f'c{ctx.second}' in names, names[:200])
+    # How depth is measured is the depth axis' hover help (no panel), and the triangle is at the mode.
+    c.wait_for("(document.querySelector('.strata-axis')?.dataset.help || '').includes('thick along')", 60)
+    axis = js(c, """({ help: document.querySelector('.strata-axis').dataset.help,
+        panel: !!document.querySelector('[data-drawer="strata-method"]'),
+        marks: [...document.querySelectorAll('.strata-mode')].map((m) => m.dataset.help) })""")
+    r.check('the depth axis says on hover how depth is measured, with no panel for it',
+            'IPL depth measured' in axis['help'] and not axis['panel'], axis)
+    mode = js(c, """[...document.querySelectorAll('#strata-stats-rows tr')].find((t) => t.textContent.includes('c%d'))
+        .querySelector('[data-stat=mode]').textContent""" % ctx.second)
+    marked = [float(m.split('mode ')[1].split(' %')[0]) for m in axis['marks']]
+    r.check('the triangle is at the mode', len(marked) == 1 and abs(marked[0] - float(mode) * 100) < 0.1, [mode, axis['marks']])
+    box = js(c, "(() => { const b = document.querySelector('.strata-axis').getBoundingClientRect();"
+                " return [b.x + b.width / 2, b.bottom - 8]; })()")
+    c.send('Input.dispatchMouseEvent', type='mouseMoved', x=box[0], y=box[1])
+    shown = c.wait_for("!!document.querySelector('.help-pop')?.textContent.includes('IPL depth measured')", 5)
+    c.send('Input.dispatchMouseEvent', type='mouseMoved', x=box[0], y=box[1] - 200)
+    gone = c.wait_for("!document.querySelector('.help-pop')", 5)
+    r.check('the help shows on hovering the axis and goes when the pointer leaves', bool(shown) and bool(gone))
     # A hidden cell is charted when it is the one asked for.
     js(c, "document.querySelector('.tab[data-view=\"render\"]').click()")
     c.settle(2)
@@ -1862,7 +1880,7 @@ def layout(c: Chrome, r: Report, ctx):
     c.emulate('mac', 1190, 620, scheme='dark')
     c.settle(4)
 
-    # The statistics start folded below Spacious (D3, 2.86.0), to a line of medians; opened, they take the
+    # The statistics start folded below Spacious (D3, 2.86.0), to a line of modes; opened, they take the
     # chart's room; folded again, the fold is kept.
     js(c, "document.querySelector('.tab[data-view=\"strata\"]').click()")
     c.settle(4)
@@ -1870,8 +1888,9 @@ def layout(c: Chrome, r: Report, ctx):
     started = js(c, f"{stats}.classList.contains('open')")
     summary = js(c, f"{stats}.querySelector('.drawer-summary').textContent")
     folded_h = js(c, LAYOUT)['chart']['height']
-    r.check('at 1190 x 620 (Compact) the statistics start folded, their line naming each cell\'s median',
-            started is False and summary.count('median') == 2 and f'c{ctx.cell}' in summary,
+    r.check('at 1190 x 620 (Compact) the statistics start folded, their line naming each cell\'s mode',
+            started is False and summary.startswith('modes: ') and f'c{ctx.cell} ' in summary
+            and f'c{ctx.second} ' in summary,
             {'open': started, 'summary': summary})
     js(c, f"{stats}.querySelector('.drawer-head').click()")
     c.settle(4)
@@ -1883,7 +1902,6 @@ def layout(c: Chrome, r: Report, ctx):
             and js(c, "localStorage.getItem('sbfsem:drawer:strata-stats')") == '0',
             {'folded': folded_h, 'open': open_h})
     # A panel a person has set stays as set when the window moves to Spacious; one they have not opens.
-    js(c, "localStorage.removeItem('sbfsem:drawer:strata-method')")
     c.emulate('mac', 2560, 1300, scheme='dark')
     c.settle(3)
     moved = js(c, """({ stats: document.querySelector('[data-drawer="strata-stats"]').classList.contains('open'),
@@ -5832,11 +5850,11 @@ def panels(c: Chrome, r: Report, ctx):
     c.emulate('mac', 1440, 900)
     boot(c, ctx.url)
     _dismiss_offer(c)
-    # Seven since 2.154.0 took GraphApp's drawer away.
+    # Six since How depth is measured became the depth axis' hover help (seven from 2.154.0, without GraphApp's).
     count = js(c, """(() => { const all = [...document.querySelectorAll('.view .drawer[data-drawer]')];
         return { drawers: all.length,
                  popping: all.filter((d) => d.querySelector(':scope > .drawer-bar > .drawer-pop')).length }; })()""")
-    r.check('every drawer of the page has a ⧉', count['drawers'] >= 7 and count['popping'] == count['drawers'], count)
+    r.check('every drawer of the page has a ⧉', count['drawers'] >= 6 and count['popping'] == count['drawers'], count)
 
     # The Stratification statistics: out, its button by the status line, ↩ on its tab, and $() finding it.
     js(c, "document.querySelector('[data-view=strata]').click()")

@@ -100,6 +100,16 @@ def test_the_workbook_has_a_summary_column_per_cell_and_a_sheet_per_cell(c943, f
     assert any(r and r[0] == "depth measured" and r[1].startswith("depth along Z") for r in summary)
 
 
+def test_the_pdf_marks_each_cells_mode_in_one_row(c943, flat):
+    from sbfsem.export.stratification import _chart_page
+
+    cells = [_cell(c943, flat), _cell(c943, flat, name="c944", color="#1f77b4", include_soma=False)]
+    axes = _chart_page(cells, StrataSettings()).axes[0]
+    marks = [line for line in axes.lines if line.get_marker() == "v"]
+    assert [m.get_xdata()[0] for m in marks] == pytest.approx([c.result.mode * 100 for c in cells])
+    assert len({float(m.get_ydata()[0]) for m in marks}) == 1
+
+
 def test_the_pdf_is_the_chart_as_vectors_then_the_data_when_asked(c943, flat):
     from pypdf import PdfReader
 

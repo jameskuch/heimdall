@@ -49,15 +49,31 @@ export function labeledTicks(ticks, gap, minGap = 26) {
   return out;
 }
 
+/** The fraction of the chart's height every cell's mode triangle points at: one row, whatever the cells. */
+const MODE_ROW = 0.06;
+
 /**
- * Stratification profile: annotation counts against IPL depth.
+ * The Statistics panel's line: every cell's mode, in the chart's order, however many
+ * cells there are (it was a median each up to three cells and their range past that).
+ * `entries` are `[label, mode]`; `format` prints a depth, and says so when there is none.
+ */
+export function modeLine(entries, format = String) {
+  if (!entries.length) return 'none yet: Compute charts the cells shown';
+  const cells = entries.map(([label, mode]) => `${label} ${format(mode)}`).join(' · ');
+  return `${entries.length === 1 ? 'mode' : 'modes'}: ${cells}`;
+}
+
+/**
+ * Stratification profile: annotation counts against IPL depth, with a triangle at
+ * each cell's mode (the center of its fullest bin), all of them in one row.
  * 0 is the INL/IPL border and 1 the IPL/GCL border, so the shaded margins
  * outside [0, 1] are annotations beyond the IPL, exactly as the MATLAB
  * iplDepth plot shaded them.  Gridlines run from the INL to the GCL every
- * `tickPct` percent (iplTicks).
+ * `tickPct` percent (iplTicks).  `depthHelp` is the hover help of the depth axis (how
+ * the depths were measured).
  */
 export function stratificationChart(container, series, {
-  width = 720, height = 340, tickPct = STRATA_TICK_PCT,
+  width = 720, height = 340, tickPct = STRATA_TICK_PCT, depthHelp = '',
 } = {}) {
   container.replaceChildren();
   const usable = series.filter((s) => s.centers.length);
@@ -108,6 +124,14 @@ export function stratificationChart(container, series, {
     stroke: 'currentColor', opacity: 0.35,
   }));
 
+  // The depth axis: its labels and title, and the whole strip under the plot to hover for its help.
+  const axis = el('g', { class: 'strata-axis' });
+  if (depthHelp) axis.dataset.help = depthHelp;
+  svg.append(axis);
+  axis.append(el('rect', {
+    x: m.left, y: m.top + h + 1, width: w, height: m.bottom - 1, fill: 'transparent',
+  }));
+
   const ticks = iplTicks(tickPct);
   const labeled = new Set(labeledTicks(ticks, sx(ticks[1][0]) - sx(ticks[0][0])));
   ticks.forEach(([value, label], i) => {
@@ -116,7 +140,7 @@ export function stratificationChart(container, series, {
       stroke: 'currentColor', opacity: 0.12, 'stroke-dasharray': '3 3',
     }));
     if (!labeled.has(i)) return;
-    svg.append(el('text', {
+    axis.append(el('text', {
       x: sx(value), y: m.top + h + 18, 'text-anchor': 'middle',
       'font-size': 11, fill: 'currentColor', opacity: 0.75,
     }, label));
@@ -127,7 +151,7 @@ export function stratificationChart(container, series, {
       'font-size': 11, fill: 'currentColor', opacity: 0.75,
     }, Math.round(value)));
   }
-  svg.append(el('text', {
+  axis.append(el('text', {
     x: m.left + w / 2, y: height - 6, 'text-anchor': 'middle',
     'font-size': 12, fill: 'currentColor', opacity: 0.8,
   }, 'IPL depth (%)'));
@@ -143,11 +167,14 @@ export function stratificationChart(container, series, {
         cx: sx(s.centers[i]), cy: sy(s.counts[i]), r: 2.6, fill: s.color,
       }));
     }
-    if (Number.isFinite(s.median)) {
-      svg.append(el('path', {
-        d: markerPath(sx(s.median), sy(y1 * 0.06)),
+    if (Number.isFinite(s.mode)) {
+      const marker = el('path', {
+        class: 'strata-mode', d: markerPath(sx(s.mode), sy(y1 * MODE_ROW)),
         fill: s.color, opacity: 0.85,
-      }));
+      });
+      marker.dataset.help = `${s.label}: mode ${(s.mode * 100).toFixed(1)} % of the IPL, `
+        + 'the center of its fullest bin.';
+      svg.append(marker);
     }
   }
 

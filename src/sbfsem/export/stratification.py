@@ -6,7 +6,7 @@ placed in a figure as it is, with one line under it saying how it was made.
 The pages after it are optional: the statistics and the binned counts, and
 each annotation's depth.  The chart is the web page's (``static/js/charts.js``
 ``stratificationChart``): each cell's counts per bin as a line with a dot per
-bin, in the cell's color, a triangle at its median, the margins beyond the IPL
+bin, in the cell's color, a triangle at its mode, the margins beyond the IPL
 shaded, and gridlines with labels from the INL (0 %) to the GCL (100 %) every
 ``tick_pct`` (:func:`ipl_ticks`, the same rule as ``charts.js`` ``iplTicks``).
 
@@ -330,9 +330,9 @@ def _chart_page(cells: Sequence[StrataCell], settings: StrataSettings):
         x = np.asarray(cell.result.centers, dtype=float) * 100
         ax.plot(x, cell.result.counts, color=cell.color, lw=1.4, marker="o", ms=3.2,
                 solid_joinstyle="round", label=cell.label)
-        median = cell.result.stats.median
-        if median is not None and math.isfinite(float(median)):
-            ax.plot([float(median) * 100], [y1 * 0.06], marker="v", ms=7, color=cell.color,
+        mode = cell.result.mode
+        if mode is not None and math.isfinite(float(mode)):
+            ax.plot([float(mode) * 100], [y1 * 0.06], marker="v", ms=7, color=cell.color,
                     alpha=0.85, ls="none")
     if usable:
         legend = ax.legend(loc="upper right", fontsize=8, frameon=False, handlelength=1.2)

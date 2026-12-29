@@ -38,7 +38,7 @@ The count of selected cells (*2 of 2 selected*) stays at the foot of the cell li
 **Panels in windows of their own** (2.109.0). Every panel that folds to a bar can move into a
 window of its own: its **⧉**, at the right of its bar. That is Render
 compare's Position shift, the Network's Link types, Connectivity's Query, Intermediate nodes
-and Paths, Stratification's Statistics and How depth is measured, and every section of the
+and Paths, Stratification's Statistics, and every section of the
 Settings tab (the render options have their own ⧉ since 2.56.0). The panel keeps working in
 its window: its controls, what it shows, its hover help. While it is out, its bar on its tab
 says *in a window of its own*; a click on the bar or on ⧉ brings the window to the front, and
@@ -5225,11 +5225,11 @@ the IPL.
 The chart takes the tab's room and redraws at the size of its box (since 2.85.0;
 it kept a 720 : 340 shape before, so a short window showed none of it). Under it,
 **Statistics** is a table with a row per cell: n, median, mean, SEM, mode, outliers
-and annotations outside the surfaces. **How depth is measured** holds the note on
-the method and each volume's IPL thickness. Each folds to its header with a click,
-the statistics to a line of each cell's median (or their range, past three cells),
-and the browser remembers which are folded: the statistics start open and the
-method note folded.
+and annotations outside the surfaces. It folds with a click to one line with the mode of
+every cell charted (hover the line for the whole list when it is too long for the
+window), and the browser remembers whether it is folded. In the chart, and in the PDF,
+a triangle marks each cell's mode, the center of its fullest bin, all in one row near the
+axis; hover one for its cell and depth. Both showed the median until 2.214.0.
 
 **How depth is measured** (since 2.31.0). Each annotation's depth is measured
 along the layers' normals: from the nearest point of the fitted INL surface and
@@ -5242,8 +5242,9 @@ tilted IPL reads 1/cos(tilt) too thick along Z (on the five volumes with markers
 the IPL moves by about 1 % or less for 95 % of points, and a cell's median by
 0.2 % or less on the cells measured. *IPL depth measured* in Settings switches
 back to the column, for comparing with a figure made before; the line under the
-chart, the PDF and the workbook say which made their numbers. **How depth is
-measured**, under the statistics, gives each shown volume's IPL thickness along the normals
+chart in the PDF, and the workbook, say which made their numbers. Hovering the chart's
+depth axis says how depth was measured (a panel under the chart until 2.214.0) and gives
+each shown volume's IPL thickness along the normals
 (the median, the range of 90 % of it and where it is thinnest) and how much
 thicker it reads along Z (`GET /api/volumes/{source}/ipl-thickness` has the
 whole map). An annotation whose nearest point on a layer lies past the edge of

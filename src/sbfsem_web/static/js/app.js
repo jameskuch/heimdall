@@ -110,7 +110,7 @@ import {
   cellsToLoad, csvFilename, labelOptions, labelsCsv, labelsReadText, matchesCsv, nextSort, sortLabels,
   sortMatches, typeText, typesText, withLabel,
 } from './searchtable.js';
-import { stratificationChart, barChart, STRATA_TICK_PCT } from './charts.js';
+import { stratificationChart, barChart, modeLine, STRATA_TICK_PCT } from './charts.js';
 import * as session from './session.js';
 import { browserShortcut, toggleFullscreen, watchFullscreen } from './fullscreen.js';
 import { Drawer, Fold, foldCard, retierDrawers, setAllIn } from './drawer.js';
@@ -11591,7 +11591,7 @@ async function drawStratification({ cell = null } = {}) {
         color: record.color,
         centers: result.centers,
         counts: result.counts,
-        median: result.stats.median,
+        mode: result.mode,
       });
       stats.push({ record, result });
     } catch (error) {
@@ -11603,6 +11603,7 @@ async function drawStratification({ cell = null } = {}) {
   // Drawn again when this tab is next shown, rather than left looking complete.
   if (failed) strataFor = null;
   strataDrawn = { series, records: stats.map((s) => s.record), opts };
+  strataMethodHelp = strataMethodWords(opts.ipl_method);
   drawStrataChart({ force: true });
   renderStrataStats(stats);
   showStrataMethod(records, opts.ipl_method, run);
@@ -11611,26 +11612,32 @@ async function drawStratification({ cell = null } = {}) {
 /** Each volume's IPL thickness (GET /api/volumes/{source}/ipl-thickness), asked once per volume. */
 const iplThickness = new Map();
 
+/** The depth axis' hover help: how the chart's depths were measured, and each volume's IPL. */
+let strataMethodHelp = '';
+
+const strataMethodWords = (method) => 'Depth in the IPL: 0 % at the INL border, 100 % at the GCL border.\n\n'
+  + `IPL depth measured ${iplMethodWords(method)} (Settings).`;
+
 /**
- * Under the chart: how its depths were measured (the Settings tab's choice), and
- * for each volume of the cells shown, how thick its IPL is along the layers'
- * normals and along Z, and where it is thinnest.
+ * On hovering the depth axis: how the chart's depths were measured (the Settings tab's
+ * choice), and for each volume of the cells shown, how thick its IPL is along the
+ * layers' normals and along Z, and where it is thinnest.  It was a panel under the
+ * chart, How depth is measured, which took a line of a small screen.
  */
 async function showStrataMethod(records, method, run) {
-  const note = $('strata-method');
-  if (!note) return;
-  const lines = [`IPL depth measured ${iplMethodWords(method)} (Settings).`];
+  const lines = [strataMethodWords(method)];
   const sources = [...new Set(records.map((r) => r.source))].filter((src) => volumeHasBoundary(src));
   for (const source of sources) askIplThickness(source).catch(() => {});
-  note.textContent = lines[0];
-  strataPanels?.method.summary(lines[0]);
   for (const source of sources) {
     let t;
     try { t = await askIplThickness(source); } catch { continue; }
     if (run !== strataRun) return;
     lines.push(iplThicknessText(volumeLongName(source), t));
+    // Kept for the next redraw, and put on the axis as it is drawn now.
+    strataMethodHelp = lines.join('\n\n');
+    const axis = $('strata-chart').querySelector('.strata-axis');
+    if (axis) axis.dataset.help = strataMethodHelp;
   }
-  note.textContent = lines.join('\n');
 }
 
 /** One volume's IPL thickness in a line: the normals' median and range, Z's excess, the thinnest place. */
@@ -11799,30 +11806,25 @@ function renderStrataStats(entries) {
     }
     return row;
   }));
-  strataPanels?.stats.summary(strataStatsSummary(entries));
-}
-
-/** The statistics in a line, for their folded panel: each cell's median, or their range. */
-function strataStatsSummary(entries) {
-  if (!entries.length) return 'none yet: Compute charts the cells shown';
-  if (entries.length <= 3) {
-    return entries.map(({ record, result }) => `${cellLabel(record)} median ${fmt(result.stats.median)}`)
-      .join(' · ');
+  const modes = entries.map(({ record, result }) => [cellLabel(record), result.mode]);
+  strataPanels?.stats.summary(modeLine(modes, fmt));
+  // A line too long for the window ends in …: the hover has them all, a cell a line.
+  const line = strataPanels?.stats.head.querySelector('.drawer-summary');
+  if (line) {
+    line.dataset.help = ['Mode of each cell: the IPL depth at the center of its fullest bin '
+      + '(0 is the INL border, 1 the GCL border).', '',
+    ...modes.map(([label, mode]) => `${label}  ${fmt(mode)}`)].join('\n');
   }
-  const medians = entries.map(({ result }) => result.stats.median).filter(Number.isFinite);
-  return medians.length
-    ? `${entries.length} cells · medians ${fmt(Math.min(...medians))} to ${fmt(Math.max(...medians))}`
-    : `${entries.length} cells`;
 }
 
-/** The Stratification tab's folding panels (drawer.js): the statistics and the method note. */
+/** The Stratification tab's folding panel (drawer.js): the statistics. */
 let strataPanels = null;
 let strataChartSize = '';   // "width x height" the chart was last drawn at
 
 function bindStrataPanels() {
   const panel = (name) => poppable(new Drawer(document.querySelector(`[data-drawer="${name}"]`)));
-  strataPanels = { stats: panel('strata-stats'), method: panel('strata-method') };
-  strataPanels.stats.summary(strataStatsSummary([]));
+  strataPanels = { stats: panel('strata-stats') };
+  strataPanels.stats.summary(modeLine([]));
   // The chart follows its box: the window, the cell list's width, a panel opened or folded.
   let queued = false;
   new ResizeObserver(() => {
@@ -11848,7 +11850,9 @@ function drawStrataChart({ force = false } = {}) {
   const size = `${width}x${height}`;
   if (!force && size === strataChartSize) return;
   strataChartSize = size;
-  stratificationChart(box, strataDrawn.series, { tickPct: strataTickPct(), width, height });
+  stratificationChart(box, strataDrawn.series, {
+    tickPct: strataTickPct(), width, height, depthHelp: strataMethodHelp,
+  });
 }
 
 /**

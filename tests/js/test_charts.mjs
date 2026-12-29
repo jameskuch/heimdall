@@ -16,7 +16,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const jsDir = process.env.SBFSEM_JS_DIR
   || path.join(here, '..', '..', 'src', 'sbfsem_web', 'static', 'js');
 const {
-  barLayout, niceTicks, iplTicks, labeledTicks, STRATA_TICK_PCT,
+  barLayout, niceTicks, iplTicks, labeledTicks, modeLine, STRATA_TICK_PCT,
 } = await import(pathToFileURL(path.join(jsDir, 'charts.js')).href);
 
 const cases = [];
@@ -114,6 +114,14 @@ test('labels are thinned when gridlines crowd, and none crowds the GCL', () => {
   for (let i = 1; i < shown.length; i += 1) assert.ok((shown[i] - shown[i - 1]) * 8.6 >= 26 - 1e-9);
   // 30 % steps: 90 is 10 % from the GCL; at 43 px a step, 14 px apart, so 90 goes unlabeled.
   assert.deepEqual(labeledTicks(iplTicks(30), 43).map((i) => iplTicks(30)[i][1]), ['INL', '30', '60', 'GCL']);
+});
+
+test('the statistics line names every cell\'s mode, however many there are', () => {
+  const two = (v) => (Number.isFinite(v) ? v.toFixed(2) : '—');
+  assert.match(modeLine([]), /^none yet/);
+  assert.equal(modeLine([['c1', 0.7692]], two), 'mode: c1 0.77');
+  const five = [0.1, 0.2, NaN, 0.4, 0.5].map((v, i) => [`c${i + 1}`, v]);
+  assert.equal(modeLine(five, two), 'modes: c1 0.10 · c2 0.20 · c3 — · c4 0.40 · c5 0.50');
 });
 
 test('niceTicks', () => {

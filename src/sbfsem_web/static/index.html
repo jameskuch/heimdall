@@ -921,27 +921,17 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
                 <thead>
                   <tr>
                     <th scope="col">Cell</th>
-                    <th scope="col" title="Annotations counted">n</th>
-                    <th scope="col" title="Median IPL depth: 0 is the INL border, 1 the GCL border">median</th>
+                    <th scope="col" data-help="Annotations counted">n</th>
+                    <th scope="col" data-help="Median IPL depth: 0 is the INL border, 1 the GCL border">median</th>
                     <th scope="col">mean</th>
-                    <th scope="col" title="Standard error of the mean">SEM</th>
-                    <th scope="col" title="The center of the fullest bin">mode</th>
-                    <th scope="col" title="Annotations left out as outliers (Omit outliers)">outliers</th>
-                    <th scope="col" title="Annotations not between the fitted IPL boundary surfaces, left out">outside surfaces</th>
+                    <th scope="col" data-help="Standard error of the mean">SEM</th>
+                    <th scope="col" data-help="The center of the fullest bin">mode</th>
+                    <th scope="col" data-help="Annotations left out as outliers (Omit outliers)">outliers</th>
+                    <th scope="col" data-help="Annotations not between the fitted IPL boundary surfaces, left out">outside surfaces</th>
                   </tr>
                 </thead>
                 <tbody id="strata-stats-rows"></tbody>
               </table>
-            </div>
-          </section>
-          <section class="drawer" data-drawer="strata-method" data-open="false">
-            <div class="drawer-bar">
-              <button class="drawer-head" type="button" aria-expanded="false" aria-controls="strata-method-body"><span
-                      class="caret" aria-hidden="true">&#9656;</span><span class="drawer-title">How depth is measured</span><span
-                      id="strata-method-summary" class="drawer-summary muted"></span></button>
-            </div>
-            <div class="drawer-body" id="strata-method-body">
-              <p id="strata-method" class="muted strata-method"></p>
             </div>
           </section>
         </div>

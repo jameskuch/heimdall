@@ -1040,8 +1040,8 @@ body.panel-window .settings-log-scroll { max-height: none; resize: none; }
   font-size: 13px; cursor: pointer;
 }
 .settings-check input { margin: 0; padding: 0; flex: none; }
-/* Under the Stratification chart: how its depths were measured, and each volume's IPL thickness. */
-.strata-method { white-space: pre-line; font-size: 12px; margin: 0 12px 8px 30px; }
+/* The Stratification chart's depth axis: hovering it says how the depths were measured. */
+.strata-axis[data-help] { cursor: help; }
 /* A label and its dropdown, side by side (how IPL depth is measured). */
 .settings-field {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 12px; font-size: 13px;
