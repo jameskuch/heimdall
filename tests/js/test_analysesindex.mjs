@@ -59,12 +59,13 @@ test('the headings name the focused cell with its volume, and what the loaded ce
   const same = T.groupHeadings({ focused, count: 4, sameVolume: 4 });
   assert.equal(same.cell.title, 'This cell: c4555 (Inferior Monkey)');
   assert.equal(same.loaded.title, 'Loaded cells: 4');
-  assert.equal(same.loaded.note, 'About all 4 loaded cells, not only c4555.');
+  assert.equal(same.loaded.help, 'About all 4 loaded cells, not only c4555.');
   const mixed = T.groupHeadings({ focused, count: 3, sameVolume: 1 });
-  assert.match(mixed.loaded.note, /compares all 3, from every volume/);
-  assert.match(mixed.loaded.note, /the 1 loaded cell of Inferior Monkey\.$/);
+  assert.match(mixed.loaded.help, /compares all 3, from every volume/);
+  assert.match(mixed.loaded.help, /the 1 loaded cell of Inferior Monkey\.$/);
   const one = T.groupHeadings({ focused, count: 1, sameVolume: 1 });
   assert.match(one.loaded.note, /need two or more/);
+  assert.equal(same.loaded.note, '');   // nothing to do: nothing on the page
 });
 
 test('the Cell box offers each loaded cell with its label and its volume', () => {

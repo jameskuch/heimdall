@@ -143,7 +143,7 @@ import { ServerCopy, isCopyKey } from './personalsync.js';
 import { renderItems, renderSelect } from './rendermenu.js';
 import { SHOW_PRESETS, presetChanges, presetForKey, presetShown, presetStatus } from './showpresets.js';
 import { THICK_MAX_UM, THICK_MIN_UM, partColors, partsLegend, thickAsked, thickNote } from './cellparts.js';
-import { bindHelp, helpNow, hideHelp, setHelp } from './helphover.js';
+import { bindHelp, explain, helpNow, hideHelp, setHelp } from './helphover.js';
 import { ENDED as PIVOT_ENDED, pivotAtPointer } from './pivot.js';
 import { DAMAGED_COLOR, damagedText } from './damaged.js';
 import {
@@ -9609,16 +9609,10 @@ function cellPanel(record) {
       const strataLabel = document.createElement('label');
       strataLabel.className = `check full${hasBoundary ? '' : ' disabled'}`;
       strataLabel.append(strata, document.createTextNode(' Color by IPL depth'));
-      strataLabel.title = hasBoundary
+      setHelp(strataLabel, hasBoundary
         ? 'Shade each vertex by stratification depth'
-        : `${volume ? volume.display_name : record.source} has no IPL boundary markers`;
+        : `${volume ? volume.display_name : record.source} has no IPL boundary markers`);
       body.append(strataLabel);
-      if (!hasBoundary) {
-        const note = document.createElement('p');
-        note.className = 'note';
-        note.textContent = 'No IPL boundary markers in this volume.';
-        body.append(note);
-      }
       strata.addEventListener('change', async () => {
         setRenderOptions(record.key, { ...record.render, color_by_strata: strata.checked });
         persist();
@@ -9765,14 +9759,12 @@ function cellPanel(record) {
       + 'the surface is too big (outside the annotations), blue where it is too small (inside them, short of '
       + 'their rims), faint where they agree, and the annotations\' rims colored by how far the surface is '
       + 'from them. The server measures the surface on screen, which can take a while on a large cell. '
-      + 'The legend over the view has the scale, the numbers, Hide within and Display, how the error is drawn '
+      + 'The legend at the bottom left of the view has the scale, the numbers, Hide within and Display, how the error is drawn '
       + '(shared with Render compare).');
-    if (!display.showError) return;
+    if (!display.showError || errorState.status === 'ready') return;
     const note = document.createElement('p');
     note.className = errorState.status === 'failed' || errorState.status === 'unavailable' ? 'muted error' : 'muted';
-    note.textContent = errorState.status === 'ready'
-      ? 'Painted from its map: the color bar, Hide within and Display are in the legend at the bottom left of the view.'
-      : errorState.message || 'Waiting for the surface.';
+    note.textContent = errorState.message || 'Waiting for the surface.';
     body.append(note);
     if (errorState.status === 'failed') {
       const retry = document.createElement('button');
@@ -10469,7 +10461,7 @@ function synapseTypeRow(record, entry, display) {
   });
   field(grid, 'Shape', shape);
 
-  slider(grid, 'Size', {
+  const size = slider(grid, 'Size', {
     key: `${record.key}:${name}:size`, min: 0.02, max: 2, step: 0.01,
     value: t.size, unit: 'µm', decimals: 2,
     onSettle: (v) => applyTypeChange(record, name, { size: v }),
@@ -10492,12 +10484,8 @@ function synapseTypeRow(record, entry, display) {
   });
 
   if (t.shape === 'oval') {
-    const note = document.createElement('p');
-    note.className = 'note';
-    note.textContent =
-      'Ovals are drawn at each annotation’s true length along its own axis '
-      + '(~0.1–0.25 µm). Size sets their thickness.';
-    grid.append(note);
+    setHelp(size, 'Ovals are drawn at each annotation’s true length along its own axis '
+      + '(~0.1–0.25 µm). Size sets their thickness.');
   }
   return row;
 }
@@ -12291,16 +12279,23 @@ function followCard(target) {
 }
 
 /** A heading over one of the Analyses tab's two groups of cards (2.108.0). */
-function groupHeading({ title, note }, group) {
+function groupHeading({ title, note, help }, group) {
   const box = document.createElement('div');
   box.className = 'cards-group';
   box.dataset.group = group;
   const h = document.createElement('h2');
-  h.textContent = title;
-  const p = document.createElement('p');
-  p.className = 'muted';
-  p.textContent = note;
-  box.append(h, p);
+  // The words alone, not the heading's whole width, answer the pointer.
+  const words = document.createElement('span');
+  words.textContent = title;
+  if (help) explain(words, help);
+  h.append(words);
+  box.append(h);
+  if (note) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = note;
+    box.append(p);
+  }
   return box;
 }
 
@@ -12619,8 +12614,8 @@ async function fillLoadedCellsCard(node) {
   note.className = 'muted';
   const volumes = new Set(rows.map((r) => r.source)).size;
   note.textContent = `${rows.length} cells from ${volumes} volume${volumes === 1 ? '' : 's'}`
-    + (failures.length ? ` · not measured: ${failures.join(', ')}` : '')
-    + ' · click a heading to sort · hover one for its definition';
+    + (failures.length ? ` · not measured: ${failures.join(', ')}` : '');
+  explain(note, 'Click a heading to sort by it; hover one for its definition.');
   const csvBtn = document.createElement('button');
   csvBtn.type = 'button';
   csvBtn.textContent = 'Download .csv';

@@ -1569,11 +1569,6 @@ export class MoveController {
       wrap.className = 'mv-table-wrap';
       wrap.append(table);
       body.append(wrap);
-    } else {
-      const none = document.createElement('div');
-      none.className = 'mv-none';
-      none.textContent = 'No annotation of this cell is moved by hand under this setting.';
-      body.append(none);
     }
     body.append(actions);
   }

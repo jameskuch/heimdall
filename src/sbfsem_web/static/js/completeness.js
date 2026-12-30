@@ -6,6 +6,8 @@
 // without, or nothing.  Synapse check: the synapses to look at again, with thresholds
 // the lab chooses, kept in this browser.
 
+import { explain } from './helphover.js';
+
 export const SETTINGS_KEY = 'sbfsem:synapse-check';
 export const CHECK_DEFAULTS = Object.freeze({ minSections: 2, maxGapUm: 1, duplicateUm: 0.1 });
 const LIMITS = { minSections: [1, 20, true], maxGapUm: [0.01, 50, false], duplicateUm: [0.001, 5, false] };
@@ -122,7 +124,7 @@ function tableOf(headers, rows) {
   const head = el('tr');
   for (const [label, numeric, help] of headers) {
     const th = el('th', numeric ? '' : 'text', label);
-    if (help) th.title = help;
+    if (help) explain(th, help);
     head.append(th);
   }
   const thead = el('thead');
@@ -169,14 +171,14 @@ export async function fillCompletenessCard(card, record, { api, volumeName = (s)
   card.append(el('p', '', s.tips
     ? `c${record.id} (${volume}) has ${s.edge}.`
     : `c${record.id} (${volume}) has no tips: no annotation is linked to fewer than two others.`));
-  card.append(tableOf([['Tips', false, ''], ['Count', true, ''], ['Share', true, '']],
+  card.append(tableOf([['Tips', false, 'A tip is an annotation linked to one other or none; the soma (an annotation '
+    + '5 µm across or more) is not one. A tip tagged both Terminal and OffEdge counts as OffEdge.'], ['Count', true, ''], ['Share', true, '']],
     [...TIP_KINDS.map(([kind]) => [kind, String(s[`tips_${kind.toLowerCase()}`] ?? 0),
       pct(s[`tips_${kind.toLowerCase()}_pct`])]), ['All', String(s.tips), s.tips ? '100 %' : '—']]));
-  const notes = el('p', 'muted', 'A tip is an annotation linked to one other or none; the soma (an annotation '
-    + '5 µm across or more) is not one. A tip tagged both Terminal and OffEdge counts as OffEdge.'
-    + (s.tagged_not_tips ? ` ${plural(s.tagged_not_tips, 'annotation')} tagged Terminal or OffEdge `
-      + `${s.tagged_not_tips === 1 ? 'is' : 'are'} not a tip.` : ''));
-  card.append(notes);
+  if (s.tagged_not_tips) {
+    card.append(el('p', 'muted', `${plural(s.tagged_not_tips, 'annotation')} tagged Terminal or OffEdge `
+      + `${s.tagged_not_tips === 1 ? 'is' : 'are'} not a tip.`));
+  }
 
   const open = (report.tips ?? []).filter((t) => t.Kind === 'open');
   if (open.length) {
@@ -194,17 +196,15 @@ export async function fillCompletenessCard(card, record, { api, volumeName = (s)
     card.append(el('p', 'muted', `${volume} is not a Viking volume: its synapses' partners are not known here.`));
   } else {
     card.append(tableOf([
-      ['Synapses', false, ''], ['n', true, 'Each synapse once'],
-      ['Partner with soma', true, report.attachments?.soma ?? ''],
+      ['Synapses', false, ''], ['n', true, 'Each synapse once; one with several partners counts as the best attached of them'],
+      ['Partner with soma', true, [report.attachments?.soma, 'A partner has its soma in the volume when its largest '
+        + `annotation is at least ${s.min_soma_um} µm across (asked of Viking now).`].filter(Boolean).join('. ')],
       ['Partner without', true, report.attachments?.['no-soma'] ?? ''],
       ['Unlinked', true, report.attachments?.none ?? ''],
       ['Partners', true, 'Partner cells, and how many have their soma in the volume'],
     ], attachmentRows(report.attachment).map(([label, r]) => [label, String(r.Synapses),
       `${r.WithSoma} (${pct(r.WithSoma_pct)})`, `${r.WithoutSoma} (${pct(r.WithoutSoma_pct)})`,
       `${r.Unlinked} (${pct(r.Unlinked_pct)})`, `${r.Partners} (${r.PartnersWithSoma} with soma)`])));
-    card.append(el('p', 'muted', `A partner has its soma in the volume when its largest annotation is at least `
-      + `${s.min_soma_um} µm across (asked of Viking now). A synapse with several partners counts once, as the `
-      + 'best attached.'));
   }
   const failed = el('p', 'error');
   failed.hidden = true;

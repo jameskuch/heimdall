@@ -58,6 +58,12 @@ export const ALIGN_HELP = 'Where each volume is drawn for everyone, in the frame
   + 'no surface is built again, and every measurement stays in the volume’s own µm. Only a site admin may '
   + 'place a volume.';
 
+/** The section's title hover in Settings: what it is, what Save does, how the view draws. */
+export const ALIGN_INTRO = `${ALIGN_HELP}\n\nA draft is drawn on the view at once and `
+  + 'reaches everyone only by Save; every save is listed in Volumes, with your name. Save for me only keeps it '
+  + 'for your own 3D render alone, on every device you sign in on, until you publish it or go back to everyone’s.\n\n'
+  + 'The view draws surfaces at the Fast render speed, one color per volume; the cells are kept in this browser.';
+
 /** The full-screen button's words and help, in and out (2.155.0). */
 export const FULL_SCREEN = Object.freeze({
   enter: '⛶ Full screen',
@@ -415,9 +421,7 @@ export class AlignmentPanel {
     ]);
     this.root = el(d, 'div', { class: 'align-layout' }, [edit, view]);
     return [
-      el(d, 'p', { class: 'settings-text align-intro', text: `${ALIGN_HELP} A draft is drawn on the view at once and `
-        + 'reaches everyone only by Save; every save is listed in Volumes, with your name. Save for me only keeps it '
-        + 'for your own 3D render alone, on every device you sign in on, until you publish it or go back to everyone’s.' }),
+      el(d, 'p', { class: 'settings-text align-intro', text: 'A change is a draft only you see, until Save.' }),
       this.root,
     ];
   }
@@ -837,8 +841,8 @@ export class AlignmentPanel {
     }
     this.view?.setPaused(!open);
     if (this.viewNote) {
-      this.viewNote.textContent = this.view || !open ? `Surfaces at the Fast render speed, one color per volume; `
-        + 'the cells are kept in this browser.' : 'This browser cannot draw the view.';
+      this.viewNote.textContent = this.view || !open ? '' : 'This browser cannot draw the view.';
+      this.viewNote.hidden = !this.viewNote.textContent;
     }
   }
 

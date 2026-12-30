@@ -11,6 +11,8 @@
 //
 // The decisions are pure and exported, so node can test them.
 
+import { explain } from './helphover.js';
+
 /** The search radius the card starts at, µm (Tsukamoto & Omi 2016). */
 export const DEFAULT_RADIUS_UM = 0.5;
 
@@ -187,16 +189,15 @@ export async function fillNetworkNumbersCard(card, record, { api, volumeName, lo
     return;
   }
   note.textContent = networkSummary(report);
-  card.append(el('p', 'muted', 'In: partner cells that synapse onto the cell; out: those it synapses onto; '
-    + 'weight: synapses. A partner not loaded counts only its synapses with the loaded cells.'));
   const { rows, hidden } = degreeRows(report);
   const table = el('table', 'metrics');
   const head = el('tr');
+  const only = '. A partner not loaded counts only its synapses with the loaded cells';
   for (const [label, help] of [['Cell', ''], ['Label', ''], ['In', 'Partner cells that synapse onto it'],
     ['Out', 'Partner cells it synapses onto'], ['In syn.', 'Synapses onto it'], ['Out syn.', 'Synapses it makes'],
     ['Degree', 'In + out']]) {
     const th = el('th', label === 'Cell' || label === 'Label' ? 'text' : '', label);
-    if (help) th.title = help;
+    if (help) explain(th, help + only);
     head.append(th);
   }
   table.append(el('thead'));

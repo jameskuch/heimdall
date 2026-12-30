@@ -32,6 +32,24 @@ export function setHelp(el, text, figure = null) {
   return el;
 }
 
+/**
+ * Words that used to stand on the page, on what they explain (2.216.0): a dotted
+ * underline and the help pointer say there is something to read.  It takes the place of
+ * a native tooltip there, or both would show.
+ */
+export function explain(el, text) {
+  el.removeAttribute('title');
+  el.dataset.help = text;
+  el.classList.add('explained');
+  return el;
+}
+
+/** The same on an Analyses card's title, whose words are in the button that folds it. */
+export function explainCard(card, text) {
+  const heading = card.firstElementChild;
+  explain(heading.querySelector('.card-fold > span:last-child') ?? heading, text);
+}
+
 // Each control's own words, as `helpNow` first found them.
 const ownWords = new WeakMap();
 

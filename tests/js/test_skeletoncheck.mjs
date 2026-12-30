@@ -26,6 +26,7 @@ class Element {
     this.className = '';
     this.textContent = '';
     this.title = '';
+    this.dataset = {};
     this.disabled = false;
     this.listeners = {};
     this.classList = { add: (name) => { this.className = `${this.className} ${name}`.trim(); } };

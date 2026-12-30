@@ -209,6 +209,9 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
 * ``dialoghelp`` -- the hover help over an open dialog, with a real mouse: Registrations… and Report… at
   1440 x 900, 1190 x 620 and 480 x 620, three explained controls each, the help on top of the dialog, inside
   the window, and gone when the pointer leaves; no control of the page has the browser's tooltip beside it.
+* ``hovernotes`` -- notes that stood on the page until 2.216.0, each hovered with a real mouse where it went (Analyses
+  card titles, headings and group headings; Advanced Find; Settings sections and saved items; Check the skeleton):
+  the help says it, no browser tooltip is beside it, and it goes when the pointer leaves.
 * ``placement`` -- a volume's placement (2.89.0), on c943 of --source and c410 of --other-source: Display &
   context lists a block per volume; a typed Move moves only that volume's objects (the same surface, nothing built)
   and is kept in the browser as the person's; Turn and scale turns and scales it, the chip says "scaled ×(…)" and
@@ -873,7 +876,7 @@ def analysesindex(c: Chrome, r: Report, ctx):
     options = js(c, "[...document.querySelectorAll('#analyses-cell option')].map((o) => [o.value, o.textContent])")
     r.check('the Cell box offers both cells, each with its volume',
             [o[0] for o in options] == [home, other] and all(' · ' in o[1] for o in options), options)
-    note = js(c, "document.querySelector('#analysis-cards > .cards-group[data-group=\"loaded\"] p').textContent")
+    note = js(c, "document.querySelector('#analysis-cards > .cards-group[data-group=\"loaded\"] h2 [data-help]')?.dataset.help || ''")
     r.check('with cells of two volumes, the loaded group says which cards take which', 'from every volume' in note, note)
 
     # The last card, folded below the first screen: its button opens it and brings it into view.
@@ -12853,7 +12856,7 @@ def advfindwk(c: Chrome, r: Report, ctx):
     chips = js(c, """(() => { const boxes = [...document.querySelectorAll('#view-advfind .vq-volumes input')];
         for (const b of boxes) if (b.checked !== (b.value === %s)) b.click();
         return { offered: boxes.map((b) => b.value), chosen: boxes.filter((b) => b.checked).map((b) => b.value),
-          tip: boxes.find((b) => b.value === %s)?.closest('label')?.title || '' }; })()""" % (src, src))
+          tip: boxes.find((b) => b.value === %s)?.closest('label')?.dataset.help || '' }; })()""" % (src, src))
     r.check(f'{wk} is offered beside Viking\'s volumes and chosen alone, its chip saying what it lists',
             chips['chosen'] == [wk] and len(chips['offered']) > 1 and 'traced on this server' in chips['tip'], chips)
     js(c, f"document.querySelector('{AF} .vq-clear').click()")
@@ -12871,12 +12874,13 @@ def advfindwk(c: Chrome, r: Report, ctx):
           layerWhy: q.querySelector('[data-choice="SomaLayer"]').title,
           edge: [...q.querySelectorAll('[data-choice="Edge"] input')].some((b) => b.disabled),
           synapses: opt('Synapses').disabled, width: opt('Width_um').disabled,
-          note: q.querySelector('.af-seg-note').textContent, noteShown: !q.querySelector('.af-seg-note').hidden,
-          near: q.querySelector('.af-near-seg')?.textContent || '' }; })()""")
+          note: q.querySelector('.af-seg-volume input:checked')?.closest('label').dataset.help || '',
+          warned: !q.querySelector('.af-seg-note').hidden,
+          near: q.querySelector('.af-near > summary').dataset.help || '' }; })()""")
     r.check('chosen alone, what it cannot answer is greyed out with its reason, the rest is not',
             grey['label'] and 'names no cells' in grey['labelWhy'] and grey['annotator'] and not grey['ids']
             and grey['layer'] and 'markers' in grey['layerWhy'] and not grey['edge'] and grey['synapses']
-            and not grey['width'] and grey['noteShown'] and 'traced on this server' in grey['note']
+            and not grey['width'] and 'traced on this server' in grey['note']
             and 'Near a cell' in grey['near'], grey)
     js(c, f"document.querySelector('{AF} .vq-remove').click()")
 
@@ -12922,7 +12926,7 @@ def advfindwk(c: Chrome, r: Report, ctx):
         const min = [...q.querySelectorAll('.vq-cond-min')].pop(); min.value = '0'; min.dispatchEvent(new Event('input'));
         const note = q.querySelector('.af-seg-note');
         return { volume: box.value, synapses: q.querySelector('.vq-cond-column option[value="Synapses"]').disabled,
-          note: note.textContent, warn: note.classList.contains('af-warn') }; })()""" % src)
+          note: note.textContent, warn: !note.hidden && note.classList.contains('af-warn') }; })()""" % src)
     r.check('with a Viking volume too, synapses can be asked, and the note says it leaves the webKnossos rows out',
             not viking['synapses'] and viking['warn'] and 'leaves its webKnossos row out: Synapses' in viking['note'], viking)
     js(c, """(() => { const q = document.getElementById('view-advfind');
@@ -12957,8 +12961,8 @@ def advfindwk(c: Chrome, r: Report, ctx):
         return { offered: [...v.options].map((o) => o.value), way: q.querySelector('.af-near-in').value,
           wayOff: q.querySelector('.af-near-in').disabled, soma: q.querySelector('.af-near-soma').disabled,
           field: q.querySelector('.af-near-field').disabled, closest: q.querySelector('.af-near-closest').checked,
-          somaWhy: q.querySelector('.af-near-soma').closest('label').title, least: !!q.querySelector('.af-near-min'),
-          note: q.querySelector('.af-near-seg')?.textContent || '' }; })()""" % (src, first['id']))
+          somaWhy: q.querySelector('.af-near-soma').closest('label').dataset.help, least: !!q.querySelector('.af-near-min'),
+          note: q.querySelector('.af-near > summary').dataset.help || '' }; })()""" % (src, first['id']))
     r.check(f'Near a cell offers {wk}: in 3-D, closest approach on, the soma and field greyed out with their reason',
             wk in form['offered'] and form['way'] == '3d' and form['wayOff'] and form['soma'] and form['field']
             and form['closest'] and 'no soma can be placed' in form['somaWhy'] and form['least']
@@ -13010,7 +13014,7 @@ def advfindcomplete(c: Chrome, r: Report, ctx):
     quick = js(c, """(() => { const q = document.getElementById('view-advfind');
         const box = q.querySelector('.af-complete');
         return { box: !!box, checked: box?.checked, line: box?.closest('.af-line')?.textContent || '',
-          tip: box?.closest('label')?.title || '' }; })()""")
+          tip: box?.closest('label')?.dataset.help || '' }; })()""")
     r.check('the tick sits beside Cells only, off after Clear, its hover saying what it lists',
             chosen == [ctx.source] and quick['box'] and quick['checked'] is False and 'Cells only' in quick['line']
             and 'likely to be whole' in quick['tip'], quick)
@@ -13021,11 +13025,11 @@ def advfindcomplete(c: Chrome, r: Report, ctx):
         c.click(at[0], at[1])
     ticked = js(c, """(() => { const q = document.getElementById('view-advfind');
         const note = q.querySelector('.af-complete-note');
-        return { checked: q.querySelector('.af-complete').checked, note: note.textContent, shown: !note.hidden,
+        return { checked: q.querySelector('.af-complete').checked, tip: q.querySelector('.af-complete-label').dataset.help, shown: !note.hidden,
           filled: q.querySelector('.vq-filled').textContent }; })()""")
-    r.check('a real click ticks it, and the line under it says how a Viking volume ranks its cells',
-            ticked['checked'] and ticked['shown'] and ticked['note'].startswith('Viking: ')
-            and 'completeness score of at least 80' in ticked['note'] and 'webKnossos' not in ticked['note'], ticked)
+    r.check('a real click ticks it, and its hover says how a Viking volume ranks its cells, with nothing under it',
+            ticked['checked'] and not ticked['shown'] and 'Viking: ' in ticked['tip']
+            and 'completeness score of at least 80' in ticked['tip'] and 'webKnossos: ' not in ticked['tip'], ticked)
 
     def run(seconds: float = 300) -> dict:
         js(c, f"document.querySelector('{AF} .vq-run').click()")
@@ -13123,9 +13127,9 @@ def advfindcomplete(c: Chrome, r: Report, ctx):
         r.check('no webKnossos volume on this server (SBFSEM_SOURCES_FILE): the survey is not checked', True)
         return
     choose([wk])
-    note = js(c, "document.querySelector('#view-advfind .af-complete-note').textContent")
-    r.check(f'{wk} chosen alone: the line says how its segments are ranked, by the cell survey',
-            note.startswith('webKnossos: ') and 'cell survey' in note and 'Viking:' not in note, note)
+    note = js(c, "document.querySelector('#view-advfind .af-complete-label').dataset.help")
+    r.check(f'{wk} chosen alone: the hover says how its segments are ranked, by the cell survey',
+            'webKnossos: ' in note and 'cell survey' in note and 'Viking:' not in note, note)
     seg = run()
     line = next((s for s in seg['surveys'] if s['source'] == wk), None)
     r.check(f'{wk}: a line under the results says what its cell survey is, with a button to make it',
@@ -13253,6 +13257,79 @@ def dialoghelp(c: Chrome, r: Report, ctx):
             left == [False, False] and bool(again), [left, again])
 
 
+def _hover_says(c: Chrome, r: Report, what: str, node: str, words: str):
+    """A real hover over `node` (a JavaScript expression) shows its help with `words`, and moving off puts it away."""
+    if not js(c, f"(() => {{ const n = {node}; n?.scrollIntoView({{ block: 'center' }}); return !!n; }})()"):
+        r.check(f'{what}: there to hover', False)
+        return
+    c.calm()
+    c.move(*_xy(c, node))
+    shown = c.wait_for(f"(document.querySelector('.help-pop')?.textContent || '').includes({json.dumps(words)})", 6)
+    said = js(c, "document.querySelector('.help-pop')?.textContent || ''")
+    title = js(c, f"!!{node}.closest('[title]')")
+    c.move(2, 2)
+    gone = c.wait_for("!document.querySelector('.help-pop')", 2)
+    r.check(f'{what}: a hover explains it, with no browser tooltip beside it, and moving off puts it away',
+            bool(shown) and bool(gone) and not title, [said[:160], title, gone])
+
+
+def hovernotes(c: Chrome, r: Report, ctx):
+    r.start('hovernotes: the notes that stood on the page, on what they explain (Analyses, Advanced Find, cell panel, Settings)')
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    key = load(c, ctx.cell, mesh=False)
+    load(c, ctx.second, mesh=False)
+
+    js(c, "document.querySelector('[data-view=stats]').click()")
+    c.wait_for("document.querySelectorAll('#analyses-index button').length > 0", 60)
+    card = "document.querySelector('#analysis-cards [data-card=\"%s\"]')"
+    for name in ('an-mosaic', 'an-completeness'):
+        at = card % name
+        js(c, f"if (!{at}.classList.contains('open')) {at}.querySelector('.card-fold').click()")
+    c.wait_for(f"!!{card % 'an-completeness'}.querySelector('th.explained')", 120)
+    c.wait_for(f"!!{card % 'an-mosaic'}.querySelector('.card-fold .explained')", 120)
+    _hover_says(c, r, 'the Mosaic card\'s title', f"{card % 'an-mosaic'}.querySelector('.card-fold .explained')",
+                'How one type of cell tiles the retina')
+    _hover_says(c, r, 'Completeness, Tips', f"{card % 'an-completeness'}.querySelector('th.explained')",
+                'A tip is an annotation linked to one other or none')
+    _hover_says(c, r, 'the Loaded cells group\'s heading',
+                "document.querySelector('.cards-group[data-group=loaded] .explained')", 'About all 2 loaded cells')
+    stands = js(c, "[...document.querySelectorAll('.cards-group p')].map((p) => p.textContent)")
+    r.check('nothing stands under the group headings when there is nothing to do', stands == [], stands)
+
+    js(c, "document.querySelector('[data-view=advfind]').click()")
+    c.wait_for("!!document.querySelector('#view-advfind .af-near > summary')?.dataset.help"
+               " && document.querySelector('#view-advfind .af-complete-label').dataset.help.includes('\\n')", 30)
+    _hover_says(c, r, 'Near a cell', "document.querySelector('#view-advfind .af-near > summary .af-title')", 'every meaning must hold')
+    _hover_says(c, r, 'Mostly complete cells', "document.querySelector('#view-advfind .af-complete-label')", 'likely to be whole')
+
+    js(c, "document.querySelector('[data-view=settings]').click()")
+    c.wait_for("document.querySelectorAll('.settings-browser tbody tr').length > 0", 30)
+    js(c, """(() => { for (const n of ['volumes', 'speeds', 'correction-log', 'browser']) {
+        const d = document.querySelector(`[data-drawer="settings-${n}"]`);
+        if (!d.classList.contains('open')) d.querySelector('.drawer-head').click(); } })()""")
+    c.settle(3)
+    drawer = "document.querySelector('[data-drawer=\"settings-%s\"]')"
+    for name, words in (('volumes', 'where it comes from'), ('speeds', 'What Fast, Recommended and Best build'),
+                        ('correction-log', 'one flaw of that fit')):
+        _hover_says(c, r, f'Settings, {name}', f"{drawer % name}.querySelector('.drawer-title')", words)
+    _hover_says(c, r, 'Wider by at least', f"{drawer % 'correction-log'}.querySelector('label.explained')", 'a pull is listed only when')
+    _hover_says(c, r, 'a saved item', f"{drawer % 'browser'}.querySelector('td .explained')", '')
+    lines = js(c, f"{drawer % 'correction-log'}.querySelector('p.settings-text').textContent")
+    r.check('the Correction log still says on the page that the fit is not the correction cells get now',
+            'stopped running its curve fit' in lines and 'does not use it' in lines, lines)
+
+    js(c, "document.querySelector('[data-view=render]').click()")
+    js(c, f"document.querySelector('.neuron-item[data-key={json.dumps(key)}] .chev, .neuron-item .chev').click()")
+    c.settle(4)
+    run = "[...document.querySelectorAll('.cell-panel button')].find((b) => b.textContent === 'Check the skeleton')"
+    if not js(c, f'!!{run}'):
+        js(c, "[...document.querySelectorAll('.cell-panel button, .cell-panel summary')]"
+              ".find((b) => b.textContent.includes('Skeleton check'))?.click()")
+        c.settle(3)
+    _hover_says(c, r, 'Check the skeleton', run, 'Terminal marks that hide a break')
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -13338,6 +13415,7 @@ SECTIONS = {
     'advfindwk': advfindwk,
     'advfindcomplete': advfindcomplete,
     'dialoghelp': dialoghelp,
+    'hovernotes': hovernotes,
 }
 
 

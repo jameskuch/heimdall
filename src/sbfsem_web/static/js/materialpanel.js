@@ -53,7 +53,8 @@ export function bindMaterialsPanel({
   };
 
   const showSpec = () => {
-    $('mat-desc').textContent = spec.description || '';
+    // The chosen material's description, on hover (it stood under the menu until 2.216.0).
+    select.closest('label').dataset.help = `${spec.name || select.value}: ${spec.description || 'no description'}`;
     for (const [key, control] of controls) {
       if (control.type === 'checkbox') control.checked = !!spec[key];
       else control.value = spec[key];

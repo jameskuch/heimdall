@@ -14,6 +14,7 @@
 // node can test them.
 
 import { loadLabelMap } from './composition.js';
+import { explain } from './helphover.js';
 import { GROUP_BY } from './typeconnectivity.js';
 
 export { GROUP_BY };
@@ -134,7 +135,7 @@ function tableOf(headings, help = {}) {
   const head = el('tr');
   for (const [label, numeric] of headings) {
     const th = el('th', numeric ? '' : 'text', label);
-    if (help[label]) th.title = help[label];
+    if (help[label]) explain(th, help[label]);
     head.append(th);
   }
   table.append(el('thead'), el('tbody'));
@@ -205,16 +206,16 @@ export async function fillCouplingCard(card, record, {
   if (report.answered_from) card.append(el('p', 'error', 'Viking could not be reached: the partners are an older answer.'));
   if (report.labels_missing) card.append(el('p', 'error', 'The partners\' labels could not be had from Viking.'));
   for (const m of report.missing) card.append(el('p', 'error', `c${m.neuron_id} (${volume}) left out: ${m.error}`));
-  card.append(el('p', 'muted', 'A gap junction is one link between a structure of each cell, counted once though '
-    + 'both list it. A partner that is not loaded is known only through its gap junctions with the loaded cells.'));
 
   // Each loaded cell.
   const cells = tableOf([['Cell', false], ['Label', false], ['Group', false], ['Gap junctions', true],
     ['Linked', true], ['Partners', true], ['With them', true], ['Own group', true], ['Cluster', true]], {
     'Gap junctions': 'Its gap-junction structures, linked to a partner or not',
     Linked: 'Of those, the ones linked to another cell',
-    Partners: 'The cells coupled to it',
-    'With them': 'Its gap junctions with those cells, one per link',
+    Partners: 'The cells coupled to it. One that is not loaded is known only through its gap junctions with the '
+      + 'loaded cells',
+    'With them': 'Its gap junctions with those cells. A gap junction is one link between a structure of each cell, '
+      + 'counted once though both list it',
     'Own group': 'Partners of its own group, and their gap junctions (homologous coupling); only for a known '
       + 'class or label',
     Cluster: 'The coupled cluster it is in (below)',
@@ -274,11 +275,11 @@ export async function fillCouplingCard(card, record, {
     card.append(scroll(pairs));
     if (report.pairs.length > 300) card.append(el('p', 'muted', `${report.pairs.length - 300} more in Pairs .csv.`));
 
-    card.append(el('h4', 'type-subhead', 'Coupled clusters'));
+    card.append(explain(el('h4', 'type-subhead', 'Coupled clusters'), 'Cells joined by gap junctions, directly or '
+      + 'through others. Partners not loaded are known only through the loaded cells, so a cluster is the least it can be.'));
     const list = el('ul', 'coupling-clusters');
     for (const c of report.clusters.slice(0, 50)) list.append(el('li', '', clusterText(c)));
-    card.append(list, el('p', 'muted', 'Cells joined by gap junctions, directly or through others. Partners not '
-      + 'loaded are known only through the loaded cells, so a cluster is the least it can be.'));
+    card.append(list);
   } else if (report.cells.some((c) => c.Annotated)) {
     card.append(el('p', 'muted', 'None of the loaded cells\' gap junctions is linked to another cell.'));
   }

@@ -12,6 +12,7 @@
 
 import { loadColors, loadGroupsText, normalizeHex, parseGroups, storeColors } from './synapsedistance.js';
 import { pText } from './comparegroups.js';
+import { explain } from './helphover.js';
 
 /** The groupings, as the server names them, with what the page calls them and what each counts. */
 export const GROUPINGS = [
@@ -258,6 +259,13 @@ const el = (tag, className, text) => {
   return node;
 };
 
+/** The comparison's last three headings. */
+const COMPARE_HELP = {
+  'Mean ± SD': 'Of the cells\' shares, each cell once; the SD is over n − 1',
+  Median: 'The middle of the cells\' shares, each cell once',
+  Pooled: 'Every cell\'s count together, as a paper pooling synapses reports it',
+};
+
 function select(entries, value, title) {
   const node = el('select');
   for (const [key, label, help] of entries) {
@@ -308,8 +316,9 @@ export async function fillCompositionCard(card, record, {
   // -- the controls -------------------------------------------------------------
   const tools = el('div', 'card-tools');
   const groupField = el('label', 'field', 'Group by ');
-  const groupSelect = select(GROUPINGS, settings.groupBy,
-    GROUPINGS.find(([k]) => k === settings.groupBy)?.[2]);
+  const groupSelect = select(GROUPINGS, settings.groupBy);
+  const groupingHelp = GROUPINGS.find(([k]) => k === settings.groupBy)?.[2] ?? '';
+  groupField.dataset.help = groupingHelp;
   groupField.append(groupSelect);
   const shareField = el('label', 'field', 'Bars show the share ');
   const shareSelect = select(SHARES, settings.share, SHARES.find(([k]) => k === settings.share)?.[2]);
@@ -361,6 +370,10 @@ export async function fillCompositionCard(card, record, {
 
   const setColor = (group, value) => { storeColors(storage, record.source, { [group]: value }); again(); };
   const share = settings.share;
+  const depthHelp = report.has_depth
+    ? `IPL depth measured ${report.ipl_method === 'normal' ? 'along the layers\' normals' : 'along Z (column)'}, `
+      + 'as Settings says; 0 % at the INL, 100 % at the GCL.' : '';
+  if (depthHelp) groupField.dataset.help = [groupingHelp, depthHelp].filter(Boolean).join('\n\n');
   const sides = report.sides.filter((s) => s.n_contacts);
   const grid = el('div', 'composition-sides');
   for (const side of sides) {
@@ -372,12 +385,12 @@ export async function fillCompositionCard(card, record, {
     const table = el('table', 'metrics');
     const head = el('tr');
     const unitWord = side.unit === 'synapse' ? 'Synapses' : 'Contacts';
-    for (const [label, help, kind] of [['', ''], ['Group', '', 'text'], [unitWord, side.unit === 'synapse'
+    for (const [label, help, kind] of [['', ''], ['Group', settings.groupBy === 'stratum' ? depthHelp : '', 'text'], [unitWord, side.unit === 'synapse'
       ? 'Synapses in the group' : 'A synapse once per partner: a ribbon dyad is in two groups'],
     ['% of all', 'Of every one on this side'], ['% of identified', 'Of those whose group is known'],
     ['Partners', 'Distinct partner cells'], ['By type', 'The count per Viking synapse type', 'text']]) {
       const th = el('th', kind ?? '', label);
-      if (help) th.title = help;
+      if (help) explain(th, help);
       head.append(th);
     }
     table.append(el('thead'));
@@ -420,11 +433,8 @@ export async function fillCompositionCard(card, record, {
   card.append(grid);
   const empty = report.sides.filter((s) => !s.n_contacts).map((s) => SIDES[s.side][0].toLowerCase());
   if (empty.length) card.append(el('p', 'muted', `No ${empty.join(' and no ')}.`));
-  if (settings.groupBy === 'stratum' || report.has_depth) {
-    card.append(el('p', 'muted', report.has_depth
-      ? `IPL depth measured ${report.ipl_method === 'normal' ? 'along the layers\' normals' : 'along Z (column)'}, `
-        + 'as Settings says; 0 % at the INL, 100 % at the GCL.'
-      : `${volume} has no IPL boundary markers: no depth or stratum.`));
+  if (settings.groupBy === 'stratum' && !report.has_depth) {
+    card.append(el('p', 'muted', `${volume} has no IPL boundary markers: no depth or stratum.`));
   }
 
   // -- the label map -------------------------------------------------------------
@@ -554,7 +564,11 @@ export async function fillCompositionCard(card, record, {
       const head = el('tr');
       const shareWord = result.share === 'share_pct' ? 'of all' : 'of identified';
       for (const label of ['Group', ...shown.map((c) => `${volumeName(c.source)} c${c.neuron_id}`),
-        'Mean ± SD', 'Median', 'Pooled']) head.append(el('th', label === 'Group' ? 'text' : '', label));
+        'Mean ± SD', 'Median', 'Pooled']) {
+        const th = el('th', label === 'Group' ? 'text' : '', label);
+        if (COMPARE_HELP[label]) explain(th, COMPARE_HELP[label]);
+        head.append(th);
+      }
       table.append(el('thead'));
       table.tHead.append(head);
       const tbody = el('tbody');
@@ -567,8 +581,7 @@ export async function fillCompositionCard(card, record, {
       const scroll = el('div', 'report-scroll');
       scroll.append(table);
       const lines = [el('p', 'muted', `Shares (%) ${shareWord}, the ${result.unit || 'contact'} counted; `
-        + `n = ${shown.length} cells. Mean, SD (n − 1) and median take each cell once; Pooled is every `
-        + 'cell\'s count together, as a paper pooling synapses reports it.')];
+        + `n = ${shown.length} cells.`)];
       const tested = countTestText(result.test);
       if (tested) lines.push(el('p', 'muted', tested));
       for (const c of result.cells.filter((x) => x.error)) {

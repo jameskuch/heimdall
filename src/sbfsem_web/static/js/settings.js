@@ -36,6 +36,7 @@ import { MODE_LABELS, correctionSetting } from './regstatus.js';
 import { FIELD_BY_KEY, DEFAULT_RENDER, knobSummary, normalizeRender } from './renderoptions.js';
 import { techniqueWords } from './renderpanel.js';
 import { Drawer, makeDrawer } from './drawer.js';
+import { explain } from './helphover.js';
 import {
   REGIONS, SPLIT, cleanLayout, defaultLayout, dropIndex, moveSection, readLayout, stepSection, withHeight, withSplit,
   writeLayout,
@@ -43,7 +44,7 @@ import {
 import { TIERS, TIER_LABELS, sizeText, tierText } from './layout.js';
 import { MODE_LABELS as CELL_LIST_LABELS } from './celllist.js';
 import { normalizePlacement, placementText } from './placement.js';
-import { AlignmentPanel, gridText } from './alignpanel.js';
+import { ALIGN_INTRO, AlignmentPanel, gridText } from './alignpanel.js';
 import { readGrids } from './flatgrid.js';
 
 /**
@@ -920,7 +921,11 @@ export const NO_FIT_NOW = 'Viking’s corrections service stopped running its cu
   + 'Viking’s residual field alone, with no curve fit, so those cells are listed here as not checked. Only a cell '
   + 'read from a file saved under Curve fit or Field + fit before then is checked.';
 
-/** What *Wider by at least* is: the log's line under it, and its label's hover. */
+/** What of it stays on the page: that the correction cells get now is not the fit (his misreading, above). */
+export const NO_FIT_LINE = 'Viking stopped running its curve fit on 2026-10-27. The section correction cells get now '
+  + 'does not use it, so they are listed here as not checked.';
+
+/** What *Wider by at least* is: its label's hover. */
 export const RATIO_HELP = 'Wider by at least: a pull is listed only when the annotation it moved toward is at least '
   + 'this many times as wide as the one it moved. It sets only what this log (and a cell’s pull list) shows, and '
   + 'only a cell corrected with the curve fit has pulls; it does not change Viking’s correction, which takes no '
@@ -1423,6 +1428,21 @@ function el(tag, props = {}, children = []) {
   }
   return node;
 }
+
+// What each section is, on its title's hover.
+const VOLUMES_HELP = 'Each volume you may open, as this server reads it. Hover a value for '
+  + 'where it comes from; the scale and damaged sections are Viking’s, asked each time this tab is shown. '
+  + 'A Reviewer on a volume in Viking, or a site admin, may change its defaults for everyone.';
+const SPEEDS_HELP = 'What Fast, Recommended and Best build, in the 3D render’s Render '
+  + 'options → More and each Render compare pane’s options, by what a cell was annotated with: discs only, '
+  + 'discs and traced outlines, or traced outlines only. The same for everyone; a site admin may change '
+  + 'them. Each speed sets the options named here and leaves the rest at the app’s defaults.';
+const ACTIVITY_HELP = 'Who is asking this server what, as it happens: a line per person, '
+  + 'the builds each one started, and the latest requests. Kept on the server across restarts, for the days '
+  + 'its SBFSEM_ACTIVITY_DAYS says (90 unless set), all but this tab’s own polls, which are live only; '
+  + 'Showing picks a past day.';
+const VISITORS_HELP = 'Everything but the sign-in page, the build stamp and the health check needs a sign-in, so an '
+  + 'address not signed in was shown the sign-in page and nothing else. Click an address for its requests.';
 
 const NOTE_KEY = 'sbfsem.settings.note';
 /** How often the server is asked while the tab is shown, and how many answers the memory line keeps (5 min). */
@@ -1950,7 +1970,7 @@ export class SettingsPanel {
     this._section('browser', 'This browser', this._buildBrowser(), { open: 'spacious', className: 'settings-browser',
       parent: left });
     this._section('volumes', 'Volumes', this._buildVolumes(), { open: 'spacious', className: 'settings-volumes',
-      parent: left });
+      parent: left, help: VOLUMES_HELP });
     // A site admin's (2.113.0): hidden until the server says this is one (_showActivity).  Not
     // moved into a window of its own: its view is a WebGL canvas of this page's.
     this.alignment = new AlignmentPanel({
@@ -1960,17 +1980,20 @@ export class SettingsPanel {
       onChange: () => this.drawers?.alignment?.summary(this.alignment.summary()),
     });
     const alignment = this._section('alignment', 'Volume alignment', this.alignment.build(),
-      { open: 'false', className: 'settings-alignment', id: 'settings-alignment', parent: left, popout: false });
+      { open: 'false', className: 'settings-alignment', id: 'settings-alignment', parent: left, popout: false,
+        help: ALIGN_INTRO });
     alignment.onToggle = (open) => this.alignment.opened(open && this.shown);
     this.alignment.mount(alignment);
     this._section('speeds', 'Render speeds', this._buildSpeeds(), { open: 'spacious', className: 'settings-speeds',
-      parent: left });
+      parent: left, help: SPEEDS_HELP });
     this._section('correction-log', 'Correction log', this._buildLog(),
-      { open: 'spacious', className: 'settings-log-section', id: 'correction-log', parent: left });
+      { open: 'spacious', className: 'settings-log-section', id: 'correction-log', parent: left,
+        help: NO_FIT_NOW });
     // Volume Query (2.183.0) moved to its own tab, Advanced Find, in 2.190.0 (volumequery.js).
     // An admin's: hidden until the server says this is one (_drawAccount).
     const activity = this._section('activity', 'Activity', this._buildActivity(),
-      { open: 'true', className: 'settings-activity', id: 'settings-activity', parent: side });
+      { open: 'true', className: 'settings-activity', id: 'settings-activity', parent: side,
+        help: ACTIVITY_HELP });
     this._showActivity(!!this.me?.admin);
     activity.onToggle = (open) => { this._syncPolling(); if (open && this.shown) this._refreshActivity(); };
     this._listenSplit();
@@ -2214,14 +2237,16 @@ export class SettingsPanel {
    * A section that folds to its title and a line saying what is in it (drawer.js), with a tag
    * at the right of its bar saying whose it is (SCOPES).  Each can move into a window of its
    * own (popout.js; the Correction log and Activity since 2.86.0, every section since 2.109.0).
+   * `help`: what the section is, on its title's hover (it stood at its top until 2.216.0).
    */
-  _section(name, title, children, { open, className, id = null, parent = this.root, popout = true }) {
+  _section(name, title, children, { open, className, id = null, parent = this.root, popout = true, help = '' }) {
     const scope = SCOPES[name];
     const { section, body } = makeDrawer(document, {
       name: `settings-${name}`, title, open, id, className: `card settings-section ${className}`,
       extra: scope ? [el('span', { class: 'settings-scope', text: scope.text, title: scope.help })] : [],
     });
     body.append(...children);
+    if (help) explain(section.querySelector('.drawer-title'), help);
     section.dataset.section = name;
     section.querySelector(':scope > .drawer-bar')?.prepend(this._grip(name, title, section));
     section.append(this._resizer(name, title, section));
@@ -2457,9 +2482,6 @@ export class SettingsPanel {
       ])),
     ]);
     return [
-      el('p', { class: 'settings-text', text: 'Each volume you may open, as this server reads it. Hover a value for '
-        + 'where it comes from; the scale and damaged sections are Viking’s, asked each time this tab is shown. '
-        + 'A Reviewer on a volume in Viking, or a site admin, may change its defaults for everyone.' }),
       this.volumeEditNote,
       el('div', { class: 'settings-scroll' }, el('table', { class: 'settings-table settings-volume-table' }, [head, this.volumeBody])),
       this.volumeStatus,
@@ -2706,10 +2728,6 @@ export class SettingsPanel {
       ])),
     ]);
     return [
-      el('p', { class: 'settings-text', text: 'What Fast, Recommended and Best build, in the 3D render’s Render '
-        + 'options → More and each Render compare pane’s options, by what a cell was annotated with: discs only, '
-        + 'discs and traced outlines, or traced outlines only. The same for everyone; a site admin may change '
-        + 'them. Each speed sets the options named here and leaves the rest at the app’s defaults.' }),
       this.speedEditNote,
       el('div', { class: 'settings-scroll' }, el('table', { class: 'settings-table settings-speed-table' }, [
         el('thead', {}, this.speedHead), this.speedBody,
@@ -2847,7 +2865,8 @@ export class SettingsPanel {
     this.activityBuildBody = el('tbody');
     // Where someone not signed in asked from (2.101.2, the user's question of 2026-12-15).
     this.activityVisitorBody = el('tbody');
-    this.activityVisitorsHead = el('h4', { text: 'Not signed in, by address' });
+    this.activityVisitorsHead = el('h4', {},
+      explain(el('span', { text: 'Not signed in, by address' }), VISITORS_HELP));
     this.activityVisitorsNote = el('p', { class: 'settings-text muted settings-activity-visitors-note' });
     this.activityLines = el('div', { class: 'settings-activity-lines', role: 'log',
       'aria-label': 'Requests, newest first' });
@@ -2863,10 +2882,6 @@ export class SettingsPanel {
       this.activityVisitorBody,
     ]));
     return [
-      el('p', { class: 'settings-text', text: 'Who is asking this server what, as it happens: a line per person, '
-        + 'the builds each one started, and the latest requests. Kept on the server across restarts, for the days '
-        + 'its SBFSEM_ACTIVITY_DAYS says (90 unless set), all but this tab’s own polls, which are live only; '
-        + 'Showing picks a past day.' }),
       this.activityLive,
       el('div', { class: 'row settings-actions' }, [
         el('label', { for: 'settings-activity-day', text: 'Showing' }), this.activityDay,
@@ -2994,10 +3009,8 @@ export class SettingsPanel {
     for (const node of [this.activityVisitorsHead, this.activityVisitorsNote, this.activityVisitorsWrap]) {
       node.hidden = !visitors.length;
     }
-    this.activityVisitorsNote.textContent = 'Everything but the sign-in page, the build stamp and the health '
-      + 'check needs a sign-in, so an address not signed in was shown the sign-in page and nothing else. '
-      + `${total > visitors.length ? `The ${visitors.length} latest of ${total.toLocaleString('en-US')} kept. ` : ''}`
-      + 'Click an address for its requests.';
+    if (total <= visitors.length) this.activityVisitorsNote.hidden = true;
+    this.activityVisitorsNote.textContent = `The ${visitors.length} latest of ${total.toLocaleString('en-US')} kept.`;
     this.activityVisitorBody.replaceChildren(...visitors.map((v) => el('tr', {
       class: v.idle ? 'muted' : null, title: v.title, 'data-addr': v.addr,
     }, [
@@ -3058,14 +3071,14 @@ export class SettingsPanel {
     this.ratioInput = el('input', {
       id: 'correction-log-ratio', type: 'number', inputmode: 'decimal', step: '0.5',
       min: RATIO_LIMITS.min, max: RATIO_LIMITS.max, value: this.ratio, class: 'settings-ratio',
-      'aria-describedby': 'correction-log-ratio-help',
+      'aria-description': RATIO_HELP,
       onchange: () => this._ratioChanged(),
       onkeydown: (event) => { if (event.key === 'Enter') this._ratioChanged(); },
     });
     this.logStatus = el('p', { class: 'settings-text muted', role: 'status' });
     this.logLines = el('div', { class: 'settings-log-lines', role: 'log', 'aria-label': 'Correction log, a line per cell' });
     this.logBody = el('div', { class: 'settings-log' });
-    this.logIntro = el('p', { class: 'settings-text', text: NO_FIT_NOW });
+    this.logIntro = el('p', { class: 'settings-text', text: NO_FIT_LINE });
     return [
       this.logIntro,
       el('details', { class: 'settings-about' }, [
@@ -3083,7 +3096,7 @@ export class SettingsPanel {
           + 'annotation in the 3D view; ↗ shows it in Viking.' }),
       ]),
       el('div', { class: 'row settings-actions' }, [
-        el('label', { for: 'correction-log-ratio', text: 'Wider by at least', title: RATIO_HELP }),
+        el('label', { for: 'correction-log-ratio', text: 'Wider by at least', class: 'explained', 'data-help': RATIO_HELP }),
         this.ratioInput,
         el('span', { class: 'settings-unit', text: '×' }),
         el('button', { type: 'button', text: 'Refresh', onclick: () => this._refreshLog() }),
@@ -3092,7 +3105,6 @@ export class SettingsPanel {
         el('button', { type: 'button', text: 'Save .csv', title: 'A row per cell, for a spreadsheet',
           onclick: () => this._saveLog('csv') }),
       ]),
-      el('p', { class: 'settings-text muted', id: 'correction-log-ratio-help', text: RATIO_HELP }),
       this.logStatus,
       el('div', { class: 'settings-log-scroll' }, [this.logLines, this.logBody]),
     ];
@@ -3184,8 +3196,8 @@ export class SettingsPanel {
       body.append(el('tr', { class: 'settings-log-sum' }, [el('td', { colspan: 14, class: 'muted', text: cell.outlines.summary })]));
     }
     return [
-      el('h4', { class: 'settings-subhead', text: 'Traced outlines moved off the outlines linked to them' }),
-      el('p', { class: 'settings-text muted', text: outlineRuleText(rule) }),
+      el('h4', { class: 'settings-subhead' },
+        explain(el('span', { text: 'Traced outlines moved off the outlines linked to them' }), outlineRuleText(rule))),
       el('div', { class: 'settings-scroll' }, [
         el('table', { class: 'settings-table settings-log-table settings-outline-table' }, [el('thead', {}, [head]), body])]),
     ];
@@ -3387,7 +3399,7 @@ export class SettingsPanel {
       const where = [...new Set(row.items.map((i) => (i.area === 'local' ? 'all tabs' : 'this tab')))].join(', ');
       return el('tr', {}, [
         el('td', {}, [box]),
-        el('td', {}, [el('div', { text: row.label }), el('div', { class: 'muted', text: row.help })]),
+        el('td', {}, row.help ? explain(el('span', { text: row.label }), row.help) : el('span', { text: row.label })),
         el('td', { class: 'num', text: `${row.items.length} · ${formatBytes(row.bytes)}`,
           title: row.items.map((i) => i.key).join('\n') }),
         el('td', { class: 'muted settings-where', text: where }),
@@ -3395,7 +3407,8 @@ export class SettingsPanel {
     }));
     if (!this.rows.length) this.storageBody.append(el('tr', {}, [el('td', { colspan: 4, class: 'muted', text: 'Nothing is saved.' })]));
     const total = this.rows.reduce((sum, row) => sum + row.bytes, 0);
-    this.storageTotal.textContent = `${formatBytes(total)} in all. A reset removes the ticked items from every tab of this site, then reloads.`;
+    this.storageTotal.textContent = `${formatBytes(total)} in all. A reset removes the ticked items from every tab of this site, then reloads. `
+      + 'Signed in, the renders and Looks you saved are on the server too, and come back at the next start.';
     this.resetButton.disabled = true;
     this._summaries();
   }

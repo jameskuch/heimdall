@@ -94,6 +94,18 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.216.0 — 2026-12-29
+
+### Notes that stood on the page are now hovers: Analyses, Advanced Find, the cell panel and Settings
+
+- **Text that explained a number or a section, and was always on the page, is now the hover of what it explains.** A dotted underline marks a title or a column heading that has one. James's choice from the hover help audit (`docs/context/hover-help-audit-2026-12-29.md`): "Let's do C, D, and E, then B."
+- **Analyses**: the notes on Completeness, Connectivity by type, Synapse distance, Motifs, Gap-junction coupling, Mosaic (its results' third column too), Input composition, Network and Loaded cells, and under the two group headings. The headings of those tables show their help in the app's panel, not the browser's tooltip.
+- **Advanced Find**: how cells are ranked as mostly complete, how Near a cell measures, and what a webKnossos volume lists.
+- **Cell panel and Display & context**: what Skeleton check finds, a material's description, how ovals are sized, where the error map's legend is. Two notes that repeated what is beside them are gone: no manual moves, and no IPL boundary markers.
+- **Settings**: the introductions of Volumes, Volume alignment, Render speeds, Correction log and Activity, and the words under each saved item in This browser.
+- **Still on the page**: results, warnings, what is missing or must be loaded first, that Viking stopped running its curve fit and the correction cells get now does not use it, that a placement is a draft until Save, and that saved renders and Looks are also on the server.
+- `tools/check_app.py --only hovernotes` hovers a dozen of them with a real mouse.
+
 ## 2.215.0 — 2026-12-29
 
 ### Hover help shows over an open dialog, and a control explains itself once

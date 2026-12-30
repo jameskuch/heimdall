@@ -15,6 +15,7 @@
 // The cell list is rebuilt from scratch on every change, so what the section
 // knows lives in `checks`, not in its DOM.
 
+import { setHelp } from './helphover.js';
 import { dataKey } from './state.js';
 import { hasSideView, sideView, fillSideView, viewSize } from './skeletonview.js';
 
@@ -150,8 +151,9 @@ export function buildSkeletonCheck(body, record, deps) {
   run.type = 'button';
   run.textContent = entry.busy ? 'Checking…' : entry.result ? 'Check again' : 'Check the skeleton';
   run.disabled = entry.busy;
-  run.title = 'Look through this cell’s annotations and links for what would mislead a path '
-    + 'length. Nothing is changed, here or in Viking.';
+  setHelp(run, 'Look through this cell’s annotations and links for what would mislead a path length: loops, '
+    + 'unlinked pieces, Terminal marks that hide a break, jumps, hairpins and spikes to fix in Viking, and the spokes '
+    + 'and stubs an export should account for. Nothing is changed, here or in Viking.');
   run.addEventListener('click', async () => {
     entry.busy = true;
     deps.rerender();
@@ -190,14 +192,7 @@ export function buildSkeletonCheck(body, record, deps) {
   wrap.append(guideLink('skel-guide', SKELETON_FIX_GUIDE_URL, 'How to fix these in Viking ↗',
     'The illustrated guide: every click in Viking for each kind of problem, with drawings of '
     + 'each move and clips of this panel, worked on c1178. Opens in a new tab.'));
-  if (!entry.result) {
-    const note = document.createElement('p');
-    note.className = 'note';
-    note.textContent = 'Finds loops, unlinked pieces, Terminal marks that hide a break, jumps, '
-      + 'hairpins and spikes to fix in Viking, and the spokes and stubs an export should account for.';
-    wrap.append(note);
-    return;
-  }
+  if (!entry.result) return;
 
   const { summary, problems } = entry.result;
   const facts = document.createElement('p');

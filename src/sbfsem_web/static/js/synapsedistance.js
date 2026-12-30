@@ -10,6 +10,7 @@
 // is `fillSynapseDistanceCard`.
 
 import { comparisonDrawer } from './comparegroups.js';
+import { explain } from './helphover.js';
 
 /** The measures, as the server names them, with what the page calls them. */
 export const MEASURES = [
@@ -409,7 +410,8 @@ export async function fillSynapseDistanceCard(card, record, {
   tools.append(pointField);
 
   const measureField = el('label', 'field', 'Measure ');
-  const measureSelect = select(MEASURES, settings.metric, MEASURES.find((m) => m[0] === settings.metric)?.[2]);
+  const measureSelect = select(MEASURES, settings.metric);
+  measureField.dataset.help = MEASURES.find((m) => m[0] === settings.metric)?.[2] ?? '';
   measureField.append(measureSelect);
   tools.append(measureField);
 
@@ -602,7 +604,15 @@ export async function fillSynapseDistanceCard(card, record, {
   };
   const table = el('table', 'metrics');
   const head = el('tr');
-  for (const label of ['Color', 'Group', 'n', 'Median (µm)', 'Quartiles', 'Range']) head.append(el('th', '', label));
+  const measure = MEASURES.find((m) => m[0] === report.metric);
+  const how = measure ? `\n\n${measure[1]}. ${measure[2]}` : '';
+  for (const [label, help] of [['Color'], ['Group'], ['n'], ['Median (µm)', `The middle distance of the group.${how}`],
+    ['Quartiles', `The 25th and 75th percentiles of the distances, in µm.${how}`],
+    ['Range', `The nearest and the farthest synapse, in µm.${how}`]]) {
+    const th = el('th', '', label);
+    if (help) explain(th, help);
+    head.append(th);
+  }
   table.append(el('thead'));
   table.tHead.append(head);
   const tbody = el('tbody');
@@ -637,10 +647,9 @@ export async function fillSynapseDistanceCard(card, record, {
   const scroll = el('div', 'report-scroll');
   scroll.append(table);
   card.append(scroll);
-  const measure = MEASURES.find((m) => m[0] === report.metric);
   card.append(el('p', 'muted', `${measure?.[1] ?? report.metric}, from ${shown ? shown.name.toLowerCase() : 'the point'}`
     + (report.downstream_only && shown?.kind !== 'soma' ? ', synapses past it only' : '')
-    + `. ${measure?.[2] ?? ''}`));
+    + '.'));
 
   // The groups tested against each other, the synapse the unit (2.104.0).
   if (report.tests) {

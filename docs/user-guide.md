@@ -5410,6 +5410,10 @@ cell in the 3D view) and choose **Analysis › Analyses**, which also focuses th
   Compare groups need two loaded cells. Hover a button for what the analysis answers.
 - **Fold all** and **Open all**.
 
+A **dotted underline** on a title or a column heading, here and in Settings, means hovering it explains it: what
+the card or section is, how a number is counted, what a term means (since 2.216.0; many of these stood on the
+page as notes).
+
 **The cards are in two groups, each under a heading.** *This cell* is about the focused cell
 alone. *Loaded cells* is about every loaded cell: Loaded cells compares them all, whatever their
 volume; Network of the loaded cells and Connectivity by type take the loaded cells of the focused
@@ -6566,8 +6570,8 @@ and **+** or **Add to 3D render** loads it. The same columns mean the same thing
 - **Width** and **Depth**;
 - for a webKnossos cell, **Cell volume** and **Cut off**.
 
-While the tick is on, a line under it says how each volume ranks its cells. The tick can't be used with
-**Near a cell**, which searches around one cell rather than a whole volume.
+Hover the tick for how each volume chosen ranks its cells. The tick can't be used with
+**Near a cell**, which searches around one cell rather than a whole volume; a line under it says so.
 
 - **A Viking volume** ranks by its cells' completeness score (*Score*: soma, one piece, and how many
   annotations, sections and end marks against its peers). A cell is listed when it has a soma, a score of
@@ -6754,6 +6758,8 @@ Choosing the tab reads each section once, folded ones too, for their one-line su
 reload after a deploy.)
 
 Since 2.94.0 each section's bar ends with a tag saying whose it is; hover it for more:
+
+What a section is, and what each saved item under *This browser* holds, is the hover of its underlined name (since 2.216.0).
 
 | Section | Tag | Whose |
 |---|---|---|

@@ -18,6 +18,7 @@
 
 import { loadLabelMap } from './composition.js';
 import { tableCsv } from './coupling.js';
+import { explain } from './helphover.js';
 import { GROUP_BY } from './typeconnectivity.js';
 
 export { GROUP_BY, tableCsv };
@@ -247,7 +248,7 @@ function tableOf(headings, help = {}) {
   const head = el('tr');
   for (const [label, numeric] of headings) {
     const th = el('th', numeric ? '' : 'text', label);
-    if (help[label]) th.title = help[label];
+    if (help[label]) explain(th, help[label]);
     head.append(th);
   }
   table.append(el('thead'), el('tbody'));
@@ -434,7 +435,11 @@ function drawReport(out, report, first, { record, volume, pick, compareAnyway })
   }
 
   // The motifs among the loaded cells.
-  out.append(el('h4', 'type-subhead', 'Motifs among the loaded cells'));
+  out.append(explain(el('h4', 'type-subhead', 'Motifs among the loaded cells'),
+    'Only connections between loaded cells count here: a partner that '
+    + 'is not loaded is not in the network, so a motif through it is missed, and the random networks keep what '
+    + 'the loaded cells have.\n\nLarge reconstructions found reciprocal pairs and some triads more often than such '
+    + 'random networks; how often depends on what the random networks keep (Song et al. 2005; Milo et al. 2002).'));
   const motifs = tableOf([['', false], ['Motif', false], ['', false], ['Loaded cells', true], ['Random', true],
     ['Ratio', true], ['z', true], ['p (Holm)', true]], {
     Motif: 'The triad\'s code in Holland and Leinhardt\'s census (MAN: mutual, asymmetric, null pairs)',
@@ -464,10 +469,6 @@ function drawReport(out, report, first, { record, volume, pick, compareAnyway })
         + 'Same rate per group pair.'
       : 'Every random network came out the same: with these cells, every group pair is connected always or never.'));
   }
-  out.append(el('p', 'muted', 'Only connections between loaded cells count here: a partner that '
-    + 'is not loaded is not in the network, so a motif through it is missed, and the random networks keep what '
-    + 'the loaded cells have. Large reconstructions found reciprocal pairs and some triads more often than such '
-    + 'random networks; how often depends on what the random networks keep (Song et al. 2005; Milo et al. 2002).'));
 
   // Each loaded cell.
   out.append(el('h4', 'type-subhead', 'Loaded cells'));
@@ -569,7 +570,8 @@ function drawReport(out, report, first, { record, volume, pick, compareAnyway })
   // Output synapses by their partners (from the first answer; the threshold does not change them).
   const outputs = (first ?? report).synapse_partners;
   if (outputs.length) {
-    out.append(el('h4', 'type-subhead', 'Output synapses by partners'));
+    out.append(explain(el('h4', 'type-subhead', 'Output synapses by partners'),
+      'Each synapse\'s partners are the cells Viking links its structure to, so a partner not traced counts as none.'));
     const table = tableOf([['Cell', false], ['Synapse', false], ['Synapses', true], ['Not linked', true],
       ['Partners each', false], ['Mean', true]], {
       'Not linked': 'Output synapses linked to no partner',
@@ -599,8 +601,7 @@ function drawReport(out, report, first, { record, volume, pick, compareAnyway })
           el('td', '', pct(s.Share)));
         list.tBodies[0].append(tr);
       }
-      out.append(scroll(list), el('p', 'muted', 'Each synapse\'s partners are the cells Viking links its '
-        + 'structure to, so a partner not traced counts as none.'));
+      out.append(scroll(list));
     }
   }
 }

@@ -618,6 +618,15 @@ export function groupCount(form, group, columns = []) {
 
 // -- the panel ------------------------------------------------------------------------------------
 
+/** What the Mostly complete cells tick lists; how each source ranks its cells is added under it. */
+const COMPLETE_HELP = 'Only the cells likely to be whole, most likely first, with their volume, each volume ranked as its '
+  + 'source allows. Load one with + or Add to 3D render';
+
+const NEAR_HELP = 'Cells whose soma lies near a cell you name, or inside its field, or that come close to it. Ticked '
+  + 'together, every meaning must hold. Every result shows its depth against the reference cell\'s and their synapses.';
+const SOMA_HELP = ' A cell is placed by its soma, its widest annotation 5 µm across or more: one without a soma in the '
+  + 'volume is left out.';
+
 function el(doc, tag, props = {}, children = []) {
   const node = doc.createElement(tag);
   for (const [name, value] of Object.entries(props)) {
@@ -736,17 +745,17 @@ export class VolumeQueryPanel {
     }
     for (const row of this.fields.querySelectorAll('.vq-condition')) mark(row, why(row.dataset.column));
     const conflicts = chosen.any ? segmentationConflicts(this.form, this.columns, seg) : [];
-    this.segNote.hidden = !chosen.any || !seg;
-    this.segNote.textContent = chosen.any && seg ? `${chosen.names.join(', ')}: ${seg.list}${conflicts.length
-      ? ` This search leaves ${only ? 'every' : 'its'} webKnossos row out: ${conflicts.join('; ')}.` : ''}` : '';
-    this.segNote.classList.toggle('af-warn', conflicts.length > 0);
+    // What such a volume lists is its name's hover (_drawVolumes); only a conflict stands on the page.
+    this.segNote.hidden = !conflicts.length;
+    this.segNote.textContent = conflicts.length ? `${chosen.names.join(', ')}: this search leaves `
+      + `${only ? 'every' : 'its'} webKnossos row out: ${conflicts.join('; ')}.` : '';
   }
 
   /** A fold of the form: a title, what of it is set, and its body. */
   _group(key, title, body, { open = false, help = '' } = {}) {
     const count = this._el('span', { class: 'af-count' });
     const box = this._el('details', { class: `af-group af-${key}`, 'data-group': key, open: open || null }, [
-      this._el('summary', { title: help || null }, [this._el('span', { class: 'af-title', text: title }), count]), ...[].concat(body)]);
+      this._el('summary', { 'data-help': help || null }, [this._el('span', { class: `af-title${help ? ' explained' : ''}`, text: title }), count]), ...[].concat(body)]);
     this.counts[key] = count;
     return box;
   }
@@ -773,7 +782,7 @@ export class VolumeQueryPanel {
       onchange: () => { this.form.types = this.typeSelect.value; this._changed(); } }, [
       e('option', { value: 'cells', text: 'Cells only' }), e('option', { value: 'all', text: 'Every type' })]);
     this.volumeNote = e('p', { class: 'af-note af-volume-note', hidden: true });
-    this.segNote = e('p', { class: 'af-note af-seg-note', hidden: true });
+    this.segNote = e('p', { class: 'af-note af-warn af-seg-note', hidden: true });
     // Mostly complete cells (2.212.0): one tick, the same in a Viking and a webKnossos volume; each source's rule
     // is said under it.
     this.completeBox = e('input', { type: 'checkbox', class: 'af-complete', 'data-testid': 'af-complete',
@@ -785,9 +794,8 @@ export class VolumeQueryPanel {
         this._changed();
       } });
     this.completeLabel = e('label', { class: 'af-complete-label',
-      title: 'Only the cells likely to be whole, most likely first, with their volume, each volume ranked as its '
-        + 'source allows (the line below says how). Load one with + or Add to 3D render' },
-    [this.completeBox, ' Mostly complete cells']);
+      'data-help': COMPLETE_HELP },
+    [this.completeBox, ' ', e('span', { class: 'explained', text: 'Mostly complete cells' })]);
     this.completeNote = e('div', { class: 'af-note af-complete-note', hidden: true });
     const volumes = e('div', { class: 'af-group af-volumes-group' }, [
       e('div', { class: 'af-title', text: 'Search' }), this.volumeRow,
@@ -808,7 +816,7 @@ export class VolumeQueryPanel {
 
     this.formPane = e('div', { class: 'af-form' }, [startRow, volumes,
       this._group('near', 'Near a cell', this.nearBox, { open: !!nearFromForm(this.form),
-        help: 'Cells whose soma lies near a cell you name, or inside its field' }),
+        help: NEAR_HELP }),
       this.fields, runRow]);
 
     // The right: what was found.
@@ -893,22 +901,21 @@ export class VolumeQueryPanel {
     this.onSummary?.(this.summaryText());
   }
 
-  /** The Mostly complete cells tick and, while it is ticked, how each source chosen ranks its cells. */
+  /** The Mostly complete cells tick, its hover saying how each source chosen ranks its cells. */
   _drawComplete(near = nearFromForm(this.form)) {
     if (!this.completeBox) return;
     this.completeBox.checked = !!this.form.complete;
     this.completeBox.disabled = !!near;
     this.completeLabel.classList.toggle('af-unavailable', !!near);
     const chosen = this._segmentationChosen();
-    const lines = [];
-    if (this.form.complete && !near) {
-      if (!chosen.only && this.completeText) lines.push(`Viking: ${this.completeText}`);
-      if (chosen.any && this.segmentation?.complete) lines.push(`webKnossos: ${this.segmentation.complete}`);
-    } else if (this.form.complete && near) {
-      lines.push('Mostly complete cells searches whole volumes: clear Near a cell to use it.');
-    }
-    this.completeNote.replaceChildren(...lines.map((text) => this._el('p', { text })));
-    this.completeNote.hidden = !lines.length;
+    // How each source chosen ranks its cells is the tick's hover; only what stops it stands on the page.
+    const lines = [COMPLETE_HELP];
+    if (!chosen.only && this.completeText) lines.push(`Viking: ${this.completeText}`);
+    if (chosen.any && this.segmentation?.complete) lines.push(`webKnossos: ${this.segmentation.complete}`);
+    this.completeLabel.dataset.help = lines.join('\n\n');
+    const blocked = !!this.form.complete && !!near;
+    this.completeNote.textContent = blocked ? 'Mostly complete cells searches whole volumes: clear Near a cell to use it.' : '';
+    this.completeNote.hidden = !blocked;
   }
 
   /** A cell survey line and its button for each webKnossos volume an answer searched with Mostly complete cells. */
@@ -963,7 +970,7 @@ export class VolumeQueryPanel {
         this._changed();
       });
       return this._el('label', { class: `vq-chip${isSegmentation(v) ? ' af-seg-volume' : ''}`,
-        title: isSegmentation(v) ? (this.segmentation?.list || 'A webKnossos segmentation') : null }, [box, ` ${v.display_name}`]);
+        'data-help': isSegmentation(v) ? (this.segmentation?.list || 'A webKnossos segmentation') : null }, [box, ` ${v.display_name}`]);
     }));
     this.typeSelect.value = this.form.types === 'all' ? 'all' : 'cells';
   }
@@ -973,6 +980,11 @@ export class VolumeQueryPanel {
     const near = this.form.near;
     const vols = this._nearVolumes();
     const seg = this._nearSegmentation();
+    // On the group's title: what it means and, where there is one, how a segmentation is searched.
+    const segText = this.segmentation?.near && this._searchVolumes().some(isSegmentation)
+      ? `webKnossos volumes: ${this.segmentation.near}.` : '';
+    const title = this.root.querySelector('.af-near > summary');
+    if (title) title.dataset.help = (seg ? [segText] : [NEAR_HELP, segText]).filter(Boolean).join('\n\n') || NEAR_HELP;
     if (seg) segmentationNear(near, { maxUm: this.segmentation?.near_max_um ?? 5 });
     if (!near.source && vols.length) near.source = this.form.sources[0] || vols[0].name;
     const volume = e('select', { class: 'af-near-volume', 'aria-label': 'The reference cell\'s volume',
@@ -1029,40 +1041,32 @@ export class VolumeQueryPanel {
         'aria-label': 'The least of a segment within reach, µm³', placeholder: String(this.segmentation?.near_min_um3 ?? 0.5),
         value: near.min_um3, oninput: () => { near.min_um3 = least.value; this._changed(); },
         onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
-      const grey = (text, reason) => e('label', { class: 'af-line af-unavailable', title: reason, 'data-unavailable': '1' }, text);
+      const grey = (text, reason) => e('label', { class: 'af-line af-unavailable', 'data-help': reason, 'data-unavailable': '1' }, text);
       this.nearBox.replaceChildren(
         e('div', { class: 'af-line' }, [e('span', { class: 'vq-name', text: 'Cell' }), volume, id, useFocused, clear]),
-        e('label', { class: 'af-line', title: way.title }, [e('span', { class: 'vq-name', text: 'Measured' }), way]),
+        e('label', { class: 'af-line' }, [e('span', { class: 'vq-name', text: 'Measured' }), way]),
         grey([somaBox, ' Soma within ', within, ' µm of its soma'], why.Distance_um),
         grey([fieldBox, ' Soma inside its field, or within ', margin, ' µm'], why.InField),
-        e('label', { class: 'af-line', title: `Any of its voxels within this distance of any of the reference cell's, in 3-D (at most ${maxUm} µm). `
+        e('label', { class: 'af-line', 'data-help': `Any of its voxels within this distance of any of the reference cell's, in 3-D (at most ${maxUm} µm). `
           + 'The segmentation around the cell is read: about 15 s for a small cell within 2 µm, a minute or two within 5 µm, kept for the next search' },
         [closestBox, ' Comes within ', closestUm, ' µm of it (closest approach)']),
-        e('label', { class: 'af-line', title: 'A segmentation is mostly fragments: a segment counts when at least this much of it lies within reach' },
-          [' At least ', least, ' µm³ of it within reach']),
-        e('p', { class: 'af-note af-near-seg', text: `${this._nearVolumes().find((v) => v.name === near.source)?.display_name || near.source}: `
-          + `${this.segmentation?.near || ''}.` }));
+        e('label', { class: 'af-line', 'data-help': 'A segmentation is mostly fragments: a segment counts when at least this much of it lies within reach' },
+          [' At least ', least, ' µm³ of it within reach']));
       return;
     }
     this.nearBox.replaceChildren(
       e('div', { class: 'af-line' }, [e('span', { class: 'vq-name', text: 'Cell' }), volume, id, useFocused, clear]),
       e('label', { class: 'af-line' }, [e('span', { class: 'vq-name', text: 'Measured' }), way]),
-      e('label', { class: 'af-line', title: 'Its soma within this distance of the reference cell\'s soma (blank: any distance; '
-        + 'the Distance column is filled either way)' },
+      e('label', { class: 'af-line', 'data-help': 'Its soma within this distance of the reference cell\'s soma (blank: any distance; '
+        + `the Distance column is filled either way).${SOMA_HELP}` },
       [somaBox, ' Soma within ', within, ' µm of its soma']),
-      e('label', { class: 'af-line', title: 'Its soma inside the reference cell\'s field, the convex hull of its annotations seen '
-        + 'from above, or within this many µm outside it' },
+      e('label', { class: 'af-line', 'data-help': 'Its soma inside the reference cell\'s field, the convex hull of its annotations seen '
+        + `from above, or within this many µm outside it.${SOMA_HELP}` },
       [fieldBox, ' Soma inside its field, or within ', margin, ' µm']),
-      e('label', { class: 'af-line', title: 'Any of its annotations within this distance of any of the reference cell\'s, edge to '
-        + `edge, each a disc in its section (at most ${CLOSEST_MAX_UM} µm). Viking is asked for the annotations around the `
+      e('label', { class: 'af-line', 'data-help': 'Any of its annotations within this distance of any of the reference cell\'s, edge to '
+        + `edge, each a disc in its section (at most ${CLOSEST_MAX_UM} µm), so cells without a soma are found too. Viking is asked for the annotations around the `
         + 'reference cell: seconds for a small cell, a minute or more for a large one, kept for the next search' },
-      [closestBox, ' Comes within ', closestUm, ' µm of it (closest approach)']),
-      e('p', { class: 'af-note', text: 'The soma distances place a cell by its soma, its widest annotation 5 µm across or '
-        + 'more: one without a soma in the volume is left out of them. Closest approach measures every annotation, so it '
-        + 'finds those too. Ticked together, every meaning must hold. Every result shows its depth against the reference '
-        + 'cell\'s and their synapses.' }),
-      ...(this._searchVolumes().some(isSegmentation) && this.segmentation ? [e('p', { class: 'af-note af-near-seg',
-        text: `webKnossos volumes: ${this.segmentation.near}.` })] : []));
+      [closestBox, ' Comes within ', closestUm, ' µm of it (closest approach)']));
   }
 
   _drawStart() {

@@ -15,6 +15,7 @@
 // draws the tables. Its decisions are pure and exported, so node can test them.
 
 import { readAxon } from './branches.js';
+import { explain, explainCard } from './helphover.js';
 
 export const SETTINGS_KEY = 'sbfsem:mosaic';
 
@@ -277,9 +278,9 @@ export async function fillMosaicCard(card, record, {
   const saved = settings.labels[record.source] ?? { label: record.summary?.label || '', exact: true };
   const save = () => writeMosaicSettings(storage, settings);
 
-  card.append(el('p', 'muted', 'How one type of cell tiles the retina: each cell at its soma, the density, the '
+  explainCard(card, 'How one type of cell tiles the retina: each cell at its soma, the density, the '
     + 'nearest neighbors and regularity against random points in the same window, the Voronoi domains, the '
-    + 'density recovery profile with Rodieck\'s edge correction, and the fields\' coverage.'));
+    + 'density recovery profile with Rodieck\'s edge correction, and the fields\' coverage.');
 
   const tools = el('div', 'card-tools mosaic-tools');
   const fromField = el('label', 'field', 'Cells ');
@@ -419,7 +420,9 @@ export async function fillMosaicCard(card, record, {
     const body = el('tbody');
     for (const [what, value, about] of report.rows) {
       const tr = el('tr');
-      tr.append(el('th', 'text', what), el('td', 'text', value), el('td', 'text muted', about));
+      const name = el('th', 'text', what);
+      if (about) explain(name, about);
+      tr.append(name, el('td', 'text', value));
       body.append(tr);
     }
     table.append(body);

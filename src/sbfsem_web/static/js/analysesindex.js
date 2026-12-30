@@ -96,18 +96,19 @@ export function indexEntries(count) {
 export function groupHeadings({ focused, count, sameVolume }) {
   const cell = {
     title: `This cell: c${focused.id} (${focused.volume})`,
-    note: 'Pick another in the Cell box above, or click it in the cell list.',
+    help: 'Pick another in the Cell box above, or click it in the cell list.',
   };
-  let note;
+  let help;
+  let note = '';   // on the page only when there is something to do
   if (count < 2) {
     note = 'Load more cells to compare them: Loaded cells and Compare groups need two or more.';
   } else if (sameVolume === count) {
-    note = `About all ${count} loaded cells, not only c${focused.id}.`;
+    help = `About all ${count} loaded cells, not only c${focused.id}.`;
   } else {
-    note = `Loaded cells compares all ${count}, from every volume. Network of the loaded cells and `
+    help = `Loaded cells compares all ${count}, from every volume. Network of the loaded cells and `
       + `Connectivity by type take the ${plural(sameVolume, 'loaded cell')} of ${focused.volume}.`;
   }
-  return { cell, loaded: { title: `Loaded cells: ${count}`, note } };
+  return { cell, loaded: { title: `Loaded cells: ${count}`, note, help } };
 }
 
 /**

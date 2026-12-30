@@ -16,6 +16,7 @@
 // decisions are pure and exported, so node can test them.
 
 import { loadLabelMap } from './composition.js';
+import { explain } from './helphover.js';
 
 export const SETTINGS_KEY = 'sbfsem:type-connectivity';
 
@@ -287,7 +288,7 @@ function tableOf(headings, help = {}) {
   const head = el('tr');
   for (const [label, numeric] of headings) {
     const th = el('th', numeric ? '' : 'text', label);
-    if (help[label]) th.title = help[label];
+    if (help[label]) explain(th, help[label]);
     head.append(th);
   }
   table.append(el('thead'), el('tbody'));
@@ -356,8 +357,8 @@ export async function fillTypeConnectivityCard(card, record, {
   for (const c of report.cells.filter((x) => x.error)) {
     card.append(el('p', 'error', `c${c.neuron_id} (${volume}) left out: ${c.error}`));
   }
-  card.append(el('p', 'muted', 'Every number is about connections that touch a loaded cell: a partner that is not '
-    + 'loaded is known only through its synapses with the loaded cells. Rows are presynaptic, columns postsynaptic.'));
+  explain(note, 'Every number is about connections that touch a loaded cell: a partner that is not '
+    + 'loaded is known only through its synapses with the loaded cells.');
   const top = thresholdMax(report);
   slider.max = String(top);
   settings.threshold = Math.min(settings.threshold, top);
@@ -434,7 +435,9 @@ export async function fillTypeConnectivityCard(card, record, {
     const table = el('table', 'metrics type-matrix');
     const head = el('tr');
     const corner = el('th', 'text', 'From ↓ · onto →');
-    corner.title = layout.metric.help;
+    const measured = `${layout.metric.label}: ${layout.metric.help}`;
+    explain(corner, `Rows are presynaptic, columns postsynaptic.\n\n${measured}`);
+    metricField.dataset.help = measured;
     head.append(corner);
     for (const col of layout.cols) head.append(el('th', '', col));
     table.append(el('thead'), el('tbody'));
@@ -462,8 +465,8 @@ export async function fillTypeConnectivityCard(card, record, {
       });
       table.tBodies[0].append(tr);
     });
-    matrixHolder.append(scroll(table), el('p', 'muted', `${layout.metric.label}: ${layout.metric.help} `
-      + 'Click a cell for its numbers and connections.'));
+    matrixHolder.append(scroll(table));
+    if (!chosen) matrixHolder.append(el('p', 'muted', 'Click a cell for its numbers and connections.'));
   };
 
   const drawShared = () => {
