@@ -94,6 +94,13 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.217.0 — 2026-12-29
+
+### Advanced Find in a narrow window: the results are under the search, not over it
+
+- **With the tab about 760 px wide or less, where the search goes above the results, the results were drawn over the search form** (from 359 px down in a 760 x 620 window, the form running to 970 px with its groups open). Each part is now as tall as what is in it, and the tab scrolls. Wider windows are unchanged. James: "Fix the overlap".
+- `tools/check_app.py --only advfindnarrow` checks 760 x 620, 480 x 620, 760 x 1100 and 1190 x 620, the groups folded and open.
+
 ## 2.216.0 — 2026-12-29
 
 ### Notes that stood on the page are now hovers: Analyses, Advanced Find, the cell panel and Settings

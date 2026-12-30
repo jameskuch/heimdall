@@ -209,6 +209,8 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
 * ``dialoghelp`` -- the hover help over an open dialog, with a real mouse: Registrations… and Report… at
   1440 x 900, 1190 x 620 and 480 x 620, three explained controls each, the help on top of the dialog, inside
   the window, and gone when the pointer leaves; no control of the page has the browser's tooltip beside it.
+* ``advfindnarrow`` -- Advanced Find at 760 x 620, 480 x 620, 760 x 1100 and 1190 x 620, its groups folded and open: the
+  results never over the search, and reached by scrolling.
 * ``hovernotes`` -- notes that stood on the page until 2.216.0, each hovered with a real mouse where it went (Analyses
   card titles, headings and group headings; Advanced Find; Settings sections and saved items; Check the skeleton):
   the help says it, no browser tooltip is beside it, and it goes when the pointer leaves.
@@ -13330,6 +13332,30 @@ def hovernotes(c: Chrome, r: Report, ctx):
     _hover_says(c, r, 'Check the skeleton', run, 'Terminal marks that hide a break')
 
 
+def advfindnarrow(c: Chrome, r: Report, ctx):
+    r.start('advfindnarrow: Advanced Find in a narrow window, the results under the search and not over it')
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    js(c, "document.querySelector('[data-view=advfind]').click()")
+    c.wait_for("document.querySelectorAll('#view-advfind .vq-volumes input').length > 0", 30)
+    for width, height in ((760, 620), (480, 620), (760, 1100), (1190, 620)):
+        c.emulate('mac', width=width, height=height)
+        for opened in (False, True):
+            js(c, f"document.querySelectorAll('#view-advfind .af-form details').forEach((d) => {{ d.open = {json.dumps(opened)}; }})")
+            c.settle(4)
+            at = js(c, """(() => { const q = document.querySelector('#view-advfind'); const root = q.querySelector('.vq.af');
+                const box = (s) => q.querySelector(s).getBoundingClientRect(); root.scrollTop = 0;
+                const form = box('.af-form'), results = box('.af-results');
+                const last = Math.max(...[...q.querySelector('.af-form').children].map((n) => n.getBoundingClientRect().bottom));
+                root.scrollTop = 1e6;
+                const end = box('.af-formula').bottom <= root.getBoundingClientRect().bottom + 1; root.scrollTop = 0;
+                return { beside: results.left >= form.right - 1, last, top: results.top, end }; })()""")
+            r.check(f'{width} x {height}, the groups {"open" if opened else "folded"}: the results are '
+                    'beside the search or wholly under it, and can be scrolled to their end',
+                    at['end'] and (at['beside'] if width == 1190 else at['top'] >= at['last'] - 1), at)
+    c.emulate('mac', width=1440, height=900)
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -13416,6 +13442,7 @@ SECTIONS = {
     'advfindcomplete': advfindcomplete,
     'dialoghelp': dialoghelp,
     'hovernotes': hovernotes,
+    'advfindnarrow': advfindnarrow,
 }
 
 

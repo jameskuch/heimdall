@@ -4244,7 +4244,9 @@ table.metrics.mosaic-summary th, table.metrics.mosaic-summary td.text { font-fam
 .af-formula > summary { cursor: pointer; color: var(--muted); }
 .af-empty[hidden] { display: none; }
 @container advfind (max-width: 760px) {
-  .vq.af { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; overflow-y: auto; padding-top: 28px; }
+  /* Each part as tall as what is in it, the whole scrolling: `auto` rows shrank to share the window's height (the
+     parts' min-height is 0), and the results were drawn over the search. */
+  .vq.af { grid-template-columns: minmax(0, 1fr); grid-template-rows: max-content max-content; overflow-y: auto; padding-top: 28px; }
   .af-results { padding-top: 10px; }
   .af-form { border-right: none; border-bottom: 1px solid var(--line); overflow: visible; }
   .af-results { overflow: visible; }
