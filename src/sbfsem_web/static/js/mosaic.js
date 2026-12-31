@@ -15,7 +15,7 @@
 // draws the tables. Its decisions are pure and exported, so node can test them.
 
 import { readAxon } from './branches.js';
-import { explain, explainCard } from './helphover.js';
+import { explain, explainCard, explainFigure } from './helphover.js';
 
 export const SETTINGS_KEY = 'sbfsem:mosaic';
 
@@ -429,11 +429,18 @@ export async function fillMosaicCard(card, record, {
     results.append(table);
 
     const figures = el('div', 'distance-figures');
-    for (const [png, alt] of [[report.map_png, 'The somata, fields and Voronoi domains, top down'],
-      [report.profile_png, 'The density recovery profile']]) {
+    for (const [png, alt, help] of [[report.map_png, 'The somata, fields and Voronoi domains, top down',
+      'The cells from above, X across and Y up, in µm. Each red dot is a soma; a hollow one is nearer the window\'s edge than '
+        + 'its nearest neighbor. Blue is each cell\'s dendritic field. The gray lines bound each cell\'s Voronoi domain, the '
+        + 'area nearer its soma than any other; dashed where the edge cuts it.'],
+    [report.profile_png, 'The density recovery profile',
+      'How many cells of the type lie at each distance from one of them (Rodieck 1991). A dip near zero is the space cells '
+        + 'keep between each other. The dashed line is the mean density; the dotted one the effective radius, how far that '
+        + 'dip reaches.']]) {
       const img = el('img');
       img.src = `data:image/png;base64,${png}`;
       img.alt = alt;
+      explainFigure(img, help);
       figures.append(img);
     }
     results.append(figures);

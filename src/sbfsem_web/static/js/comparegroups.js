@@ -428,10 +428,13 @@ export const SUMMARY_HEADINGS = [
   ['Mean 95 % CI', 'Percentile bootstrap; none for a group under 3'],
 ];
 export const TEST_HEADINGS = [
-  ['Measure'], ['Comparison', 'Group A vs group B: differences and effect sizes are A minus B'],
-  ['n'], ['Statistic'], ['p'], ['p (Holm)', 'Adjusted across this table for this test: the p to read when several measures or pairs are tested'],
+  ['Measure', 'What was measured on each cell or synapse'], ['Comparison', 'Group A vs group B: differences and effect sizes are A minus B'],
+  ['n', 'Values compared: group A · group B, or every group together for Kruskal–Wallis'],
+  ['Statistic', 'The number the test computes from the values, by its usual letter, with its degrees of freedom (df) where it has them'],
+  ['p', 'How likely a difference at least this large would be if the groups did not differ, for this test alone'], ['p (Holm)', 'Adjusted across this table for this test: the p to read when several measures or pairs are tested'],
   ['Effect size [95 % CI]', 'Bootstrapped interval; none when a group has under 3'],
-  ['Difference A − B [95 % CI]'],
+  ['Difference A − B [95 % CI]', 'Group A\'s mean or median minus group B\'s, in the measure\'s own unit. '
+    + 'If the interval includes 0, the groups may not differ'],
 ];
 
 // -- the DOM -----------------------------------------------------------------------

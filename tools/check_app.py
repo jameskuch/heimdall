@@ -214,6 +214,9 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
 * ``hovernotes`` -- notes that stood on the page until 2.216.0, each hovered with a real mouse where it went (Analyses
   card titles, headings and group headings; Advanced Find; Settings sections and saved items; Check the skeleton):
   the help says it, no browser tooltip is beside it, and it goes when the pointer leaves.
+* ``hoverunexplained`` -- what had no explanation until 2.218.0: no heading of the Branches, Reciprocal synapses or
+  Annotations tables and no tab without help, and a real hover over a dozen of the rest, a figure, a chart axis and a
+  dialog's title among them.
 * ``placement`` -- a volume's placement (2.89.0), on c943 of --source and c410 of --other-source: Display &
   context lists a block per volume; a typed Move moves only that volume's objects (the same surface, nothing built)
   and is kept in the browser as the person's; Turn and scale turns and scales it, the chip says "scaled ×(…)" and
@@ -13356,6 +13359,87 @@ def advfindnarrow(c: Chrome, r: Report, ctx):
     c.emulate('mac', width=1440, height=900)
 
 
+def hoverunexplained(c: Chrome, r: Report, ctx):
+    r.start('hoverunexplained: what had no explanation has one on hover (tables, figures, chart axes, controls, tabs, dialogs)')
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    load(c, 476, source='RC1', mesh=False)     # it has reciprocal synapses
+    js(c, "document.querySelector('[data-view=stats]').click()")
+    c.wait_for("document.querySelectorAll('#analyses-index button').length > 0", 60)
+    card = "document.querySelector('#analysis-cards [data-card=\"%s\"]')"
+    names = ('an-branches', 'an-reciprocal', 'an-diameter', 'an-composition')
+    for name in names:
+        js(c, f"(() => {{ const d = {card % name}; if (!d.classList.contains('open')) d.querySelector('.card-fold').click(); }})()")
+    # The cards fill one after another, five of them from Viking as it is now (4 to 5 s each on a good day).
+    late = [name for name, what in (('an-diameter', 'text.explained'), ('an-branches', '.explained-figure'),
+                                    ('an-reciprocal', 'th'))
+            if not c.wait_for(f"!!{card % name}?.querySelector('{what}')", 180)]
+    r.check('the Diameter, Branches and Reciprocal synapses cards are filled', not late, late)
+    bare = js(c, """(() => { const out = [];
+        for (const name of %s) for (const th of document.querySelectorAll(`#analysis-cards [data-card="${name}"] th`))
+          if (th.textContent && !th.dataset.help && !th.title && !th.closest('.composition-sides')) out.push(name + ': ' + th.textContent);
+        return out; })()""" % json.dumps(names[:2]))
+    r.check('no heading of the Branches or Reciprocal synapses tables is without help', bare == [], bare)
+    th = "[...%s.querySelectorAll('th')].find((t) => t.textContent === %s)"
+    js(c, f"for (const d of {card % 'an-branches'}.querySelectorAll('details')) d.open = true")
+    _hover_says(c, r, 'Branches, Strahler', th % (card % 'an-branches', "'Strahler'"), 'counted in from the tips')
+    _hover_says(c, r, 'Branches, the Sholl curve', f"{card % 'an-branches'}.querySelector('.explained-figure')", 'drawn around the soma')
+    _hover_says(c, r, 'Reciprocal synapses, Apart', th % (card % 'an-reciprocal', "'Apart (µm)'"), 'nearest pair')
+    _hover_says(c, r, 'Dendrite diameter, the value axis', f"{card % 'an-diameter'}.querySelector('text.explained')", '80 %')
+
+    js(c, "document.querySelector('[data-view=table]').click()")
+    c.wait_for("document.querySelectorAll('#node-table tbody tr').length > 0", 60)
+    bare = js(c, "[...document.querySelectorAll('#node-table th')].filter((t) => !t.dataset.help).map((t) => t.textContent)")
+    r.check('every heading of the Annotations table has help', bare == [], bare)
+    _hover_says(c, r, 'Annotations, unique', "[...document.querySelectorAll('#node-table th')].find((t) => t.textContent === 'unique')",
+                'stands for a synapse')
+    bare = js(c, "[...document.querySelectorAll('.tabs .tab')].filter((t) => !t.dataset.help && !t.title).map((t) => t.dataset.view)")
+    r.check('every tab has help', bare == [], bare)
+    _hover_says(c, r, 'the Stratification tab', "document.querySelector('.tab[data-view=strata]')", 'inner plexiform layer')
+    js(c, "document.querySelector('[data-view=strata]').click()")
+    _hover_says(c, r, 'Omit outliers', "document.getElementById('strata-outliers').closest('label')", '20 %')
+    js(c, "document.querySelector('[data-view=connectivity]').click()")
+    c.settle(3)
+    _hover_says(c, r, 'Connectivity, Metric', "document.getElementById('cx-metric').closest('label')", 'Path strength')
+    js(c, "document.querySelector('[data-view=network]').click()")
+    c.settle(3)
+    _hover_says(c, r, 'Network, Layout', "document.getElementById('net-layout').closest('label')", 'Concentric')
+    js(c, "document.querySelector('[data-view=render]').click()")
+    c.settle(3)
+    _hover_says(c, r, 'Orthographic', "document.getElementById('ortho').closest('label')", 'without perspective')
+
+    js(c, "document.querySelector('[data-view=advfind]').click()")
+    c.wait_for("!!document.querySelector('#view-advfind [data-choice=Region] .vq-name')", 30)
+    js(c, "for (const d of document.querySelectorAll('#view-advfind .af-form details')) d.open = true")
+    _hover_says(c, r, 'Advanced Find, Region', "document.querySelector('#view-advfind [data-choice=Region] .vq-name')", 'first third')
+
+    js(c, "document.querySelector('[data-view=settings]').click()")
+    at = "document.querySelector('[data-drawer=\"settings-server\"]')"
+    js(c, f"(() => {{ const d = {at}; if (!d.classList.contains('open')) d.querySelector('.drawer-head').click(); }})()")
+    c.wait_for(f"!!{at}.querySelector('th.explained')", 30)
+    _hover_says(c, r, 'This server, Version', f"{at}.querySelector('th.explained')", 'needs a reload')
+
+    js(c, "document.getElementById('strata-pdf-dialog').showModal()")
+    _hover_says(c, r, 'the PDF dialog\'s title', "document.querySelector('#strata-pdf-dialog h2 .explained')", 'first page is the chart')
+    js(c, "document.getElementById('strata-pdf-dialog').close()")
+
+    # The annotators window, from an answer of its own: nothing is asked of Viking.
+    js(c, """(async () => { const m = await import('/static/js/annotators.js');
+        const who = { username: 'someone', annotations: 10, fraction: 1, as_placed: 8, revisions: 2, structures: 1 };
+        m.showAnnotators({ id: 1, source: 'RC1' }, { volumeName: (s) => s,
+          place: (n) => { document.body.append(n); n.style.left = '300px'; n.style.top = '200px'; },
+          api: { annotators: async () => ({ annotators: [who], annotations: 10, on_children: 1, n_children: 1, owner: '',
+            tolerance_s: 3600, revisions: 2, restamped: 0, bulk_edits: 0 }) } }); })()""")
+    c.wait_for("document.querySelectorAll('.annot-table th').length > 0", 20)
+    _hover_says(c, r, 'Annotators, Edits', "[...document.querySelectorAll('.annot-table th')].find((t) => t.textContent === 'Edits')",
+                'Viking records only that last writer')
+    over = js(c, """(() => { const z = (s) => Number([...document.styleSheets].flatMap((x) => [...x.cssRules])
+        .find((x) => x.selectorText === s)?.style.zIndex); return [z('.help-pop'), z('.annot-pop')]; })()""")
+    r.check('the help shows over the annotators window', over[0] > over[1], over)
+    notes = js(c, "[...document.querySelectorAll('.annot-pop p')].map((p) => p.textContent)")
+    r.check('the window keeps one line, its totals', len(notes) == 1 and notes[0].startswith('10 annotations'), notes)
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -13443,6 +13527,7 @@ SECTIONS = {
     'dialoghelp': dialoghelp,
     'hovernotes': hovernotes,
     'advfindnarrow': advfindnarrow,
+    'hoverunexplained': hoverunexplained,
 }
 
 

@@ -12,6 +12,7 @@
 // The rules (which registrations, in what order, how many fit) are
 // registrations.js's, tested under node; this is the page around them.
 
+import { explain } from './helphover.js';
 import {
   CORRECTIONS, registrationTag, registrationOfTag, correctionName, defaultSweep, planSweep,
   MAX_SWEEP_LAYERS, MAX_SWEEP_PANES,
@@ -89,7 +90,9 @@ export class RegistrationDialog {
     const ctx = this.context;
     const body = this.body;
     body.replaceChildren();
-    body.append(el('h2', '', 'Registrations'));
+    const title = el('h2');
+    title.append(el('span', '', 'Registrations'));
+    body.append(title);
     if (!ctx.source) {
       body.append(el('p', '', 'There is no technique layer to copy: give a pane a technique first.'));
       body.append(this._buttons({ none: true }));
@@ -98,9 +101,11 @@ export class RegistrationDialog {
     const intro = el('p', 'reg-intro');
     intro.append(`The same rendering of ${ctx.cell} under each registration ticked: `);
     intro.append(el('b', '', ctx.source));
-    intro.append(`, ${ctx.where}, with every option it has now. Each registration is its own copy of the cell, `
-      + 'loaded on the server the first time a layer asks for it; each layer’s error map is measured against '
-      + 'its own copy’s annotations.');
+    intro.append(`, ${ctx.where}.`);
+    explain(title.firstChild, 'A registration is where the cell’s annotations are placed. This sets up one layer for each '
+      + 'one ticked, all with the options the layer has now, so you can compare them.\n\nEach registration is its own copy of '
+      + 'the cell, loaded on the server the first time a layer asks for it. Each layer’s error map is measured against its '
+      + 'own copy’s annotations.');
     body.append(intro);
 
     const lives = ctx.hasTransforms ? [false, true] : [false];

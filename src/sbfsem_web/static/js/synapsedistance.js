@@ -10,7 +10,7 @@
 // is `fillSynapseDistanceCard`.
 
 import { comparisonDrawer } from './comparegroups.js';
-import { explain } from './helphover.js';
+import { explain, explainFigure } from './helphover.js';
 
 /** The measures, as the server names them, with what the page calls them. */
 export const MEASURES = [
@@ -587,12 +587,17 @@ export async function fillSynapseDistanceCard(card, record, {
 
   // -- figures --------------------------------------------------------------
   const figures = el('div', 'distance-figures');
-  for (const [png, alt] of [[report.box_png, 'Box plot of the distances'],
-    [report.topdown_png, `c${record.id} seen from +Z with its synapses`]]) {
+  for (const [png, alt, help] of [[report.box_png, 'Box plot of the distances',
+    'Each group\'s distances, in µm: every circle is one synapse. The box holds the middle half, the line in it is the '
+      + 'median, and the whiskers run to the nearest and the farthest synapse.'],
+  [report.topdown_png, `c${record.id} seen from +Z with its synapses`,
+    'The cell\'s skeleton from above, X to the right and Y up, thicker where its annotations are wider. Each dot is a '
+      + 'synapse, in the color of its type or, when you have named groups, of its group. The black disc is the soma.']]) {
     if (!png) continue;
     const img = el('img');
     img.src = `data:image/png;base64,${png}`;
     img.alt = alt;
+    explainFigure(img, help);
     figures.append(img);
   }
   card.append(figures);
@@ -606,7 +611,8 @@ export async function fillSynapseDistanceCard(card, record, {
   const head = el('tr');
   const measure = MEASURES.find((m) => m[0] === report.metric);
   const how = measure ? `\n\n${measure[1]}. ${measure[2]}` : '';
-  for (const [label, help] of [['Color'], ['Group'], ['n'], ['Median (µm)', `The middle distance of the group.${how}`],
+  for (const [label, help] of [['Color'], ['Group'], ['n', 'How many synapses are in the group and have a distance.'],
+    ['Median (µm)', `The middle distance of the group.${how}`],
     ['Quartiles', `The 25th and 75th percentiles of the distances, in µm.${how}`],
     ['Range', `The nearest and the farthest synapse, in µm.${how}`]]) {
     const th = el('th', '', label);

@@ -172,7 +172,8 @@ export async function fillCompletenessCard(card, record, { api, volumeName = (s)
     ? `c${record.id} (${volume}) has ${s.edge}.`
     : `c${record.id} (${volume}) has no tips: no annotation is linked to fewer than two others.`));
   card.append(tableOf([['Tips', false, 'A tip is an annotation linked to one other or none; the soma (an annotation '
-    + '5 µm across or more) is not one. A tip tagged both Terminal and OffEdge counts as OffEdge.'], ['Count', true, ''], ['Share', true, '']],
+    + '5 µm across or more) is not one. A tip tagged both Terminal and OffEdge counts as OffEdge.'], ['Count', true, 'How many tips end this way. Terminal: tagged in Viking as a real ending. OffEdge: tagged as leaving the '
+    + 'volume. open: neither tag, so the tracing may be unfinished.'], ['Share', true, 'The count as a share of all the tips.']],
     [...TIP_KINDS.map(([kind]) => [kind, String(s[`tips_${kind.toLowerCase()}`] ?? 0),
       pct(s[`tips_${kind.toLowerCase()}_pct`])]), ['All', String(s.tips), s.tips ? '100 %' : '—']]));
   if (s.tagged_not_tips) {

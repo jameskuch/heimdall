@@ -11912,7 +11912,9 @@ async function drawTable() {
     const moved = nodes.some((n) => n.shift_um || n.live_shift_um);
     const columns = ['id', 'parent_id', 'z_section', 'x', 'y', 'z', 'radius_um',
       'off_edge', 'terminal', 'unique', ...(moved ? ['x_stored', 'y_stored', 'moved_um'] : [])];
-    table.tHead.replaceChildren(row('th', columns.map(headerLabel)));
+    const headings = row('th', columns.map(headerLabel));
+    columns.forEach((key, k) => explain(headings.cells[k], NODE_COLUMN_HELP[key]));
+    table.tHead.replaceChildren(headings);
     table.tBodies[0].replaceChildren(...nodes.map((n) => {
       const [sx, sy] = stagePositions(n).stored;
       const tr = row('td', [
@@ -11948,6 +11950,26 @@ function filterTable() {
   }
   if (needle) $('table-count').textContent = `${shown} matching annotations`;
 }
+
+/** What each heading of the Annotations table says on hover. */
+const NODE_COLUMN_HELP = {
+  id: 'The annotation\'s Location ID in Viking.',
+  parent_id: 'The Structure ID it belongs to: the cell itself, or one of its synapses or other child structures.',
+  z_section: 'The section it was drawn on, by number.',
+  x: 'Its center in X, in µm, where the 3D render draws it.',
+  y: 'Its center in Y, in µm, where the 3D render draws it.',
+  z: 'Its depth in µm: the section number times the thickness of a section.',
+  radius_um: 'Its radius in µm, as Viking stores it. A traced outline has one too.',
+  off_edge: 'Ticked when tagged Off Edge in Viking: the process leaves the volume here.',
+  terminal: 'Ticked when tagged Terminal in Viking: the process really ends here.',
+  unique: 'Ticked on the one annotation that stands for a synapse when synapses are counted or placed, the one nearest '
+    + 'its middle section. The cell\'s own annotations never have it.',
+  x_stored: 'Its center in X as Viking\'s database stores it, in µm, before the volume\'s current registration and '
+    + 'section correction.',
+  y_stored: 'Its center in Y as Viking\'s database stores it, in µm, before the volume\'s current registration and '
+    + 'section correction.',
+  moved_um: 'How far, in µm, it is drawn from where Viking\'s database stores it.',
+};
 
 const headerLabel = (key) => key.replace(/_/g, ' ');
 
@@ -12078,6 +12100,9 @@ async function renderAnalyses() {
         barChart(holder, result.rows, {
           xKey: 'distance', yKey: 'mean', binWidth: result.bin_width_um,
           xLabel: 'Distance from soma (µm)', yLabel: 'Mean diameter (µm)', color: record.color,
+          xHelp: `Straight distance in 3-D from the soma to each annotation, in steps of ${result.bin_width_um} µm.`,
+          yHelp: 'The mean diameter of the annotations at that distance. Those wider than 80 % of the cell\'s widest are '
+            + 'left out as soma.',
         });
       } catch (error) { if (!superseded()) fail(error); }
     }

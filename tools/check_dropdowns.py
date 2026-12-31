@@ -295,10 +295,20 @@ class Chrome:
         return quiet
 
     def wait_for(self, expression: str, seconds: float = 10.0) -> bool:
-        end = time.time() + seconds
+        """Whether `expression` comes true within `seconds` of the page running.
+
+        Headless Chrome's page stands still for seconds at a time (`calm`): one question then took 5 to 17 s
+        to be answered, and a help 0.9 s away was called missing because the whole limit went by in one stall
+        (2026-12-31).  So the time an answer keeps us waiting past half a second is not counted, up to two
+        minutes of it in all."""
+        end, allowance = time.time() + seconds, 120.0
         while time.time() < end:
+            asked = time.time()
             if self.ev(expression):
                 return True
+            stood_still = min(max(0.0, time.time() - asked - 0.5), allowance)
+            allowance -= stood_still
+            end += stood_still
             time.sleep(0.1)
         return False
 

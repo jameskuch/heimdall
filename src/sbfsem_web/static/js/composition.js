@@ -252,6 +252,17 @@ export function countTestText(test) {
 }
 
 // -- the card ----------------------------------------------------------------
+/** The label map's headings and what each says on hover. */
+export const LABEL_HEADINGS = [
+  ['Label', 'The partners\' label in Viking.'],
+  ['Contacts', 'Synapses and other contacts between this cell and partners with this label, each counted once for every such partner.'],
+  ['Partners', 'How many cells with this label it has contacts with.'],
+  ['Words say', 'The class read from the words in the label: GC (ganglion), AC (amacrine), BC (bipolar), HC (horizontal) or '
+    + 'PR (photoreceptor). A dash means the words name none.'],
+  ['Your class', 'Type a class here to use it instead of what the words say.'],
+  ['Counted as', 'The class used in the tables above: yours if you typed one, otherwise what the words say.'],
+];
+
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -448,8 +459,8 @@ export async function fillCompositionCard(card, record, {
       + 'spacing. Leave a box empty for the words\' reading; type "-" for "this label names no class".'));
     const table = el('table', 'metrics');
     const head = el('tr');
-    for (const label of ['Label', 'Contacts', 'Partners', 'Words say', 'Your class', 'Counted as']) {
-      head.append(el('th', ['Label', 'Words say', 'Your class', 'Counted as'].includes(label) ? 'text' : '', label));
+    for (const [label, help] of LABEL_HEADINGS) {
+      head.append(explain(el('th', ['Contacts', 'Partners'].includes(label) ? '' : 'text', label), help));
     }
     table.append(el('thead'));
     table.tHead.append(head);

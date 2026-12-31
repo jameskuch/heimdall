@@ -293,12 +293,12 @@
 
         <div class="panel-group">
           <h4>Colormap</h4>
-          <label class="field">Map <select id="opt-colormap"></select></label>
+          <label class="field" data-help="The colors used for cells drawn with Color by IPL depth, from the INL to the GCL. Starred maps are ones people saved here.">Map <select id="opt-colormap"></select></label>
           <label class="field" data-help="Number of discrete color bands; banding is what makes a depth gradient read as strata. The colorbar shows the same bands.">Levels
             <input id="opt-levels" type="number" min="2" max="256" step="1" value="256">
           </label>
-          <label class="check"><input type="checkbox" id="opt-cmap-invert"> Invert map</label>
-          <label class="check"><input type="checkbox" id="opt-colorbar"> Show colorbar</label>
+          <label class="check" data-help="Swap the map's two ends, so the INL takes the colors the GCL had."><input type="checkbox" id="opt-cmap-invert"> Invert map</label>
+          <label class="check" data-help="Draw the map as a scale beside the render, from the INL to the GCL."><input type="checkbox" id="opt-colorbar"> Show colorbar</label>
           <details id="grad-editor" class="editor">
             <summary data-help-delay="2000" data-help-side="right"
                      data-help="The colormap applies to cells rendered with Color by IPL depth (a checkbox in each cell's Surface section). Every vertex of such a cell is shaded by where it sits in the inner plexiform layer: 0 % at the INL border, 100 % at the GCL border, read through this map. Cells without that checkbox keep their flat color, and a volume with no IPL boundary markers cannot use it at all (the checkbox says so).
@@ -327,7 +327,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
 
         <div class="panel-group">
           <h4>Scale bar</h4>
-          <label class="check"><input type="checkbox" id="opt-scalebar"> Show scale bar</label>
+          <label class="check" data-help="Draw a bar of known length on the view, in µm. Its length is set below."><input type="checkbox" id="opt-scalebar"> Show scale bar</label>
           <label class="field" data-help="Blank follows the zoom and rounds to a legible length.">Length µm
             <input id="opt-scalebar-um" type="number" min="0.1" step="1" placeholder="auto">
           </label>
@@ -340,7 +340,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <label class="check" data-help="Every traced blood vessel in this volume."><input type="checkbox" id="ctx-vessels"> Blood vessels</label>
           <label class="check" id="ctx-flatten-field"><input type="checkbox" id="ctx-flatten"> Flatten IPL 1:1</label>
           <p id="ctx-flatten-note" class="panel-note flatten-note" hidden></p>
-          <label class="field">Opacity
+          <label class="field" data-help="How solid the INL and GCL boundaries and the blood vessels are drawn: to the left they are easier to see through. The cells do not change.">Opacity
             <input id="ctx-opacity" type="range" min="0.05" max="1" step="0.05" value="0.45">
           </label>
           <label class="check" data-help="A magenta ring where each cell crosses a damaged section of its volume: one the volume's slice-to-volume registration was built without (Viking's list, from its section-correction service). Viking's section correction gives each damaged section its own shift, fitted against the sections either side, and corrects no other section from it, so what an annotation there shows is less sure. A solid ring is an annotation on a damaged section; a dashed ring is a link that skips over one, where no annotation is (InferiorMonkey's 916 to 935 hold none). Each cell's Registration section lists the ones it crosses, or says that none are listed for its volume. In Render compare's panes too; not on the flattened IPL. For this page only: off whenever the page loads, and not saved with the session."><input type="checkbox" id="ctx-damaged" autocomplete="off"> Mark damaged sections</label>
@@ -369,13 +369,13 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             <input id="cam-dist" type="number" step="1">
           </label>
           <div class="panel-row">
-            <button id="cam-read" type="button">Read view</button>
-            <button id="cam-apply" type="button" class="primary">Set view</button>
+            <button id="cam-read" type="button" data-help="Put the angles and distance of the view as it is now in the boxes above, to note them or use them again.">Read view</button>
+            <button id="cam-apply" type="button" class="primary" data-help="Turn the view to the angles and distance typed above. A blank box leaves that part as it is.">Set view</button>
           </div>
         </div>
 
         <div class="panel-group">
-          <h4>Axis limits (µm)</h4>
+          <h4 data-help="A box in X, Y and Z that the scene can be cut to: the least and the greatest value on each axis. Crop applies it.">Axis limits (µm)</h4>
           <div class="lim-grid">
             <span>X</span><input id="lim-x0" type="number" step="1"><input id="lim-x1" type="number" step="1">
             <span>Y</span><input id="lim-y0" type="number" step="1"><input id="lim-y1" type="number" step="1">
@@ -383,9 +383,9 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           </div>
           <label class="check" data-help="Keep the view where it is when a cell is loaded or built, instead of framing it: a first load frames the scene, and so does a cell landing in a view that shows no cell. For this page only: Hold is off whenever the page loads, and a saved session or workspace does not turn it on. The crop itself stays until Clear either way."><input type="checkbox" id="lim-hold"> Hold</label>
           <div class="panel-row">
-            <button id="lim-read" type="button">Read</button>
+            <button id="lim-read" type="button" data-help="Fill the boxes with the scene's own extent, or with the crop in use.">Read</button>
             <button id="lim-apply" type="button" class="primary" data-help="Clip the scene to the box. A blank limit is the scene's own extent on that side.">Crop</button>
-            <button id="lim-reset" type="button">Clear</button>
+            <button id="lim-reset" type="button" data-help="Stop cropping and show the whole scene. This turns Hold off too, and fills the boxes with the scene's extent.">Clear</button>
           </div>
         </div>
       </div>
@@ -528,12 +528,18 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
       <!-- The 3D render's tab never folds into the » menu (tabstrip.js, `tab-keep`). -->
       <button class="tab tab-keep active" data-view="render" role="tab" aria-selected="true"
               data-help="The cells as you set them up: surfaces, colors, every Display and Render setting.">3D render</button>
-      <button class="tab" data-view="compare" role="tab" aria-selected="false">Render compare</button>
-      <button class="tab" data-view="network" role="tab" aria-selected="false">Network</button>
-      <button class="tab" data-view="connectivity" role="tab" aria-selected="false">Connectivity</button>
-      <button class="tab" data-view="strata" role="tab" aria-selected="false">Stratification</button>
-      <button class="tab" data-view="table" role="tab" aria-selected="false">Annotations</button>
-      <button class="tab" data-view="stats" role="tab" aria-selected="false">Analyses</button>
+      <button class="tab" data-view="compare" role="tab" aria-selected="false"
+              data-help="One cell built several ways, side by side, and how far each surface is from the annotations and from one another.">Render compare</button>
+      <button class="tab" data-view="network" role="tab" aria-selected="false"
+              data-help="The loaded cells of a volume and their partners as a graph: a dot for each cell, a line for each kind of synapse between two.">Network</button>
+      <button class="tab" data-view="connectivity" role="tab" aria-selected="false"
+              data-help="Which cells reach which, directly or through others, as a matrix, with the cells in between and every path.">Connectivity</button>
+      <button class="tab" data-view="strata" role="tab" aria-selected="false"
+              data-help="How deep in the inner plexiform layer (IPL) each shown cell's annotations lie, from the INL (0 %) to the GCL (100 %).">Stratification</button>
+      <button class="tab" data-view="table" role="tab" aria-selected="false"
+              data-help="Every Viking annotation of one cell as a table: its section, position, size and marks.">Annotations</button>
+      <button class="tab" data-view="stats" role="tab" aria-selected="false"
+              data-help="Measurements of the focused cell (size, branches, synapses, partners) and of the loaded cells together, with their files.">Analyses</button>
       <button class="tab" data-view="advfind" role="tab" aria-selected="false"
               data-help="Find cells across whole volumes by how they were annotated, how complete they look, where they lie, how large they are, what they connect to, and how near they lie to a cell you name; then add them to the 3D render, download them or send them to the Mosaic card.">Advanced Find</button>
       <button class="tab tab-end" data-view="settings" role="tab" aria-selected="false"
@@ -655,15 +661,15 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <!-- Display & context, Render options and the technique picker sat here until 2.192.0:
                the left column's bar opens the panels (sidepanels.js), the render options' own
                picker sets the technique. -->
-          <label class="check" data-fold="4"><input type="checkbox" id="show-axes" checked> Axes</label>
+          <label class="check" data-fold="4" data-help="Three arrows at the low corner of the scene: X red, Y green, Z blue. They show which way each axis runs."><input type="checkbox" id="show-axes" checked> Axes</label>
           <label class="check" data-fold="5" data-help="A cube in the top-right corner of the view that turns with it, as in Fusion 360. Double-click a face to look straight down an axis (the faces are the XY1 to YZ2 viewpoints), an edge for the 45° view between two faces, a corner for the view between three. Drag the cube to orbit; the house is Reset view. Looking straight at a face, the triangles turn to the face beside it and the curved arrows turn the view a quarter. Under Flip Z the labels follow the volume's Z. Render compare has the same cube in the grid's top-right corner, turning every pane (with Sync cameras off, each about its own center); this box shows or hides both."><input type="checkbox" id="show-viewcube" checked> View cube</label>
           <label class="check" data-fold="7" data-help="Turn the view about a point you choose instead of the middle of the picture, so what you are looking at stays where it is on the screen however you turn: zoomed in on a process near the edge of a large view, a turn about the middle swings it out of the picture. Tick the box and click the point, or point at it and press P, or right-click it → Rotate about this point. On a cell, the pivot goes to the middle of the annotation there, so a process turns about its own axis (close up on a soma, the point you clicked). Every turn keeps it in place: a drag with or without Shift, Ctrl or Cmd/Alt, the arrow keys, q and e, the view cube and the viewpoint buttons. While it is on, a ring marks the point and the label under the view cube says so. P, Esc, this box or a click on the label turns it off; so do Reset view, a jump to an annotation and Flatten IPL, and it turns itself off when the point leaves the picture, when you zoom out to more than 4× the scale you set it at, or when its cell is hidden. Zooming in keeps it. It is not saved with the session. In Render compare, P or the right click over a pane sets it there (with Sync cameras, for every pane)."><input type="checkbox" id="pivot-toggle"> Pivot</label>
-          <label class="check" data-fold="3"><input type="checkbox" id="ortho"> Orthographic</label>
+          <label class="check" data-fold="3" data-help="Draw without perspective: things the same size look the same size however far away they are, so lengths across the view can be compared."><input type="checkbox" id="ortho"> Orthographic</label>
           <button id="undo-btn" data-fold="9" disabled
                   title="Undo (⌘Z / Ctrl+Z) — steps back through everything: settings, cells, colors, and the viewport">Undo</button>
           <button id="redo-btn" data-fold="8" disabled
                   title="Redo (⇧⌘Z / Ctrl+Y)">Redo</button>
-          <button id="reset-view" data-fold="10">Reset view</button>
+          <button id="reset-view" data-fold="10" data-help="Show the whole scene again from the oblique 3D direction, upright. A pivot point you set is cleared.">Reset view</button>
           <span class="view-presets" data-fold="1">
             <button data-viewpoint="xy1" title="Look down Z from +Z, the section plane face on: X to the right, Y up. Keeps what is in view and its zoom — press Reset view first for the whole scene">XY1</button><button
                     data-viewpoint="xy2" title="The same face from behind, from −Z: X to the left, Y up. Keeps what is in view and its zoom">XY2</button><button
@@ -752,8 +758,8 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <!-- One network per volume: cells in different volumes cannot be
                connected, so the build takes the loaded cells of one. -->
           <label class="field">Volume <select id="net-source"></select></label>
-          <button id="net-refresh">Build network</button>
-          <label class="field" data-fold="3">Layout
+          <button id="net-refresh" data-help="Ask Viking for the partners of this volume's loaded cells and draw them again. Press it after loading or removing cells.">Build network</button>
+          <label class="field" data-fold="3" data-help="How the dots are arranged; the connections do not change. Force pulls connected cells together. Concentric puts the cells with the most connections in the middle. Layered follows the arrows down in rows. Circle and Grid place them evenly.">Layout
             <select id="net-layout">
               <option value="cose">Force (cose)</option>
               <option value="concentric">Concentric</option>
@@ -812,7 +818,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
                 <option value="upstream">Upstream: partners → anchors</option>
               </select>
             </label>
-            <label class="field">Path length
+            <label class="field" data-help="The most synapses in a row between the first cell and the last: 1 finds direct partners, 2 finds cells joined through one other.">Path length
               <select id="cx-hops">
                 <option value="1">1</option><option value="2" selected>2</option>
                 <option value="3">3</option><option value="4">4</option>
@@ -820,7 +826,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             </label>
             <label class="check" title="Also keep paths that reach a matching end node in fewer hops"><input type="checkbox" id="cx-shorter"> Include shorter paths</label>
             <label class="check" title="Fetch the links of every cell a hop arrives at, so each hop shows its share of that cell's input: its synapses over every chemical synapse the cell receives from linked partners. Takes one more step for the ends of a downstream query"><input type="checkbox" id="cx-shares" checked> Input shares</label>
-            <label class="field">Anchors
+            <label class="field" data-help="The cells the search starts from: the ones loaded now, or every cell of the volume whose Viking label matches a pattern you type.">Anchors
               <select id="cx-anchor-mode">
                 <option value="loaded">Loaded cells</option>
                 <option value="pattern">Cells whose label matches</option>
@@ -834,7 +840,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             <button type="submit" class="primary" id="cx-run">Run query</button>
             <details class="cx-advanced">
               <summary class="muted">Limits</summary>
-              <label class="field">Max paths <input id="cx-max-paths" type="number" min="1" max="200000" value="20000"></label>
+              <label class="field" data-help="Stop once this many paths are found, so a wide search stays quick. The status line says when the search was cut short.">Max paths <input id="cx-max-paths" type="number" min="1" max="200000" value="20000"></label>
               <label class="field">Neurons per hop <input id="cx-max-frontier" type="number" min="1" max="2000" value="300" title="How many neurons' links are fetched at each hop before the search is cut short"></label>
               <label class="check" title="Let a cell appear more than once in a path, as Graffinity's search did — how a cell linked to itself shows up"><input type="checkbox" id="cx-repeats"> Allow repeats</label>
             </details>
@@ -847,7 +853,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <section class="cx-pane cx-matrix-pane">
             <div id="cx-matrix-tools" class="cx-pane-head">
               <h3>Connectivity matrix</h3>
-              <label class="field" data-fold="7">Metric
+              <label class="field" data-fold="7" data-help="What each square of the matrix shows. Path count: how many paths join the two cells. Min length: the fewest synapses in a row between them, darkest when shortest. Synapse count: the synapses on those paths, each connection counted once. Path strength: along each path the synapse counts multiplied, then the paths added.">Metric
                 <select id="cx-metric">
                   <option value="paths">Path count</option>
                   <option value="min_length">Min length</option>
@@ -855,14 +861,14 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
                   <option value="strength" title="The products of the synapse counts along each path, summed: Σ w·v (Tsukamoto &amp; Omi 2016)">Path strength</option>
                 </select>
               </label>
-              <label class="field" data-fold="5">Scale
+              <label class="field" data-fold="5" data-help="How values become color. Linear: equal steps. Log: finer steps among small values, for when a few large ones wash out the rest.">Scale
                 <select id="cx-scale"><option value="linear">Linear</option><option value="log">Log</option></select>
               </label>
               <label class="field" data-fold="3">Bins <input id="cx-bins" type="number" min="2" max="12" value="6" title="Color steps between 1 and the maximum"></label>
               <label class="field" data-fold="2">Max <input id="cx-max" type="number" min="1" placeholder="auto" title="Top of the color scale; cells above it take the darkest step. Blank follows the data"></label>
-              <label class="check" data-fold="4"><input type="checkbox" id="cx-agg-rows"> Group rows by label</label>
-              <label class="check" data-fold="4"><input type="checkbox" id="cx-agg-cols"> Group columns by label</label>
-              <label class="field" data-fold="6">Order
+              <label class="check" data-fold="4" data-help="One row for all the cells with the same Viking label. Click ▸ beside a label to see its cells."><input type="checkbox" id="cx-agg-rows"> Group rows by label</label>
+              <label class="check" data-fold="4" data-help="One column for all the cells with the same Viking label. Click ▸ beside a label to see its cells."><input type="checkbox" id="cx-agg-cols"> Group columns by label</label>
+              <label class="field" data-fold="6" data-help="The order of the rows and columns: as the search found them, by label from A to Z, or by total with the largest first.">Order
                 <select id="cx-order">
                   <option value="query">As found</option><option value="label">By label</option><option value="total">By total</option>
                 </select>
@@ -876,7 +882,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             <div class="drawer-bar">
               <button class="drawer-head" type="button" aria-expanded="false" aria-controls="cx-nodes"><span
                       class="caret" aria-hidden="true">&#9656;</span><span class="drawer-title">Intermediate nodes</span></button>
-              <label class="check drawer-open-only"><input type="checkbox" id="cx-agg-nodes"> Group by label</label>
+              <label class="check drawer-open-only" data-help="One row for all the cells in between that share a Viking label. Click ▸ beside a label to see its cells."><input type="checkbox" id="cx-agg-nodes"> Group by label</label>
             </div>
             <div class="drawer-body cx-scroll" id="cx-nodes"></div>
           </section>
@@ -935,10 +941,10 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           </section>
         </div>
         <div id="strata-tools" class="viewport-tools">
-          <label class="field" data-fold="4">Bins <input id="strata-bins" type="number" min="4" max="100" value="20"></label>
-          <label class="check" data-fold="6"><input type="checkbox" id="strata-soma" checked> Include soma</label>
-          <label class="check" data-fold="5"><input type="checkbox" id="strata-outliers" checked> Omit outliers</label>
-          <button id="strata-refresh">Compute</button>
+          <label class="field" data-fold="4" data-help="How many equal slices each cell's depths are counted in. More slices show finer detail and a rougher line.">Bins <input id="strata-bins" type="number" min="4" max="100" value="20"></label>
+          <label class="check" data-fold="6" data-help="Count the soma's annotations too. Unticked, annotations wider than 80 % of the cell's widest are left out."><input type="checkbox" id="strata-soma" checked> Include soma</label>
+          <label class="check" data-fold="5" data-help="Leave out annotations well outside the IPL: more than 20 % of its thickness above the INL border or below the GCL border. The statistics table says how many."><input type="checkbox" id="strata-outliers" checked> Omit outliers</label>
+          <button id="strata-refresh" data-help="Draw the chart again for the cells shown now, with these settings.">Compute</button>
           <label class="field" data-fold="3" data-help="Where the gridlines and labels of the IPL depth axis go: from the INL (0 %) to the GCL (100 %), every this many percent. Redraws at once; kept in this browser. 20 by default.">Ticks every <input id="strata-ticks" type="number" min="1" max="100" step="any" value="20"> %</label>
           <button id="strata-pdf" type="button" data-fold="2" title="The chart as a vector PDF, with its data on the pages after it if you like">PDF…</button>
           <button id="strata-xlsx" type="button" data-fold="1" title="The chart's data as an Excel workbook: a Summary sheet with a column per cell, and a sheet per cell with every annotation's depth">Data .xlsx</button>
@@ -948,7 +954,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
       <div class="view" id="view-table">
         <div class="table-tools">
           <label class="field">Neuron <select id="table-neuron"></select></label>
-          <label class="check"><input type="checkbox" id="table-cellonly" checked> Cell body only</label>
+          <label class="check" data-help="Only the annotations of the cell itself. Unticked, the annotations of its synapses and other child structures are listed too."><input type="checkbox" id="table-cellonly" checked> Cell body only</label>
           <input id="table-filter" type="search" placeholder="Filter by location ID…">
           <span id="table-count" class="muted"></span>
         </div>
@@ -1132,9 +1138,8 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
 
 <dialog id="strata-pdf-dialog" class="dlg" aria-label="Stratification PDF">
   <form method="dialog" class="dlg-body">
-    <h2>Stratification as PDF</h2>
-    <p class="dlg-note">The first page is the chart as drawn, as vectors, on a page the size of
-      the figure, with a line under it saying how it was made. Include the data on the pages after it?</p>
+    <h2><span class="explained" data-help="The first page is the chart as it is drawn now, in vectors that stay sharp at any size, on a page the size of the figure. A line under it says how it was made.">Stratification as PDF</span></h2>
+    <p class="dlg-note">Include the data on the pages after the chart?</p>
     <label class="check"><input type="checkbox" id="strata-pdf-stats" checked>
       The statistics and each cell's binned counts <span class="muted" id="strata-pdf-stats-pages"></span></label>
     <label class="check"><input type="checkbox" id="strata-pdf-annotations">

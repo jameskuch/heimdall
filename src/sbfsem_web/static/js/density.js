@@ -12,6 +12,7 @@ import { GROUPINGS, SIDES, loadLabelMap } from './composition.js';
 import { loadColors, loadGroupsText, normalizeHex, parseGroups, storeColors } from './synapsedistance.js';
 import { readAxon } from './branches.js';
 import { pText } from './comparegroups.js';
+import { explainFigure } from './helphover.js';
 
 /** Where this browser keeps the card's choices. */
 export const SETTINGS_KEY = 'sbfsem:density';
@@ -321,16 +322,28 @@ export async function fillDensityCard(card, record, {
 
   // The figures.
   const figures = el('div', 'distance-figures');
-  for (const [png, alt] of [
-    [body.distance_png, 'Dendritic cable and synapses per µm by path distance from the soma'],
-    [body.depth_png, 'Dendritic cable and synapses per µm by IPL depth'],
-    [body.map_png, 'Top-down maps of the dendritic cable and the synapses on it'],
-    [body.polar_png, 'Each synapse\'s direction, a polar histogram per group'],
+  const most = 'The groups with the most synapses are drawn, and all of them together in black.';
+  for (const [png, alt, help] of [
+    [body.distance_png, 'Dendritic cable and synapses per µm by path distance from the soma',
+      'Across: distance from the soma along the skeleton. The gray bars are how much dendrite lies at each distance; the '
+        + `lines are synapses per µm of that dendrite. ${most} A gap is a distance with too little dendrite to say.`],
+    [body.depth_png, 'Dendritic cable and synapses per µm by IPL depth',
+      'Down: depth in the inner plexiform layer, 0 % at the INL and 100 % at the GCL. Left, how much dendrite lies at each '
+        + `depth; right, synapses per µm of that dendrite. ${most} A gap is a depth with too little dendrite to say.`],
+    [body.map_png, 'Top-down maps of the dendritic cable and the synapses on it',
+      'The cell from above, X across and Y up, cut into squares and smoothed. Left, µm of dendrite in each square; right, '
+        + 'synapses in each square (choose which below). The red circle is the soma\'s center.'],
+    [body.polar_png, 'Each synapse\'s direction, a polar histogram per group',
+      `Which way the synapses lie from ${body.direction_from === 'cell' ? 'the cell\'s soma' : 'each partner\'s soma'}, seen `
+        + 'from above: 0° is +X, 90° is +Y, and a longer wedge is more synapses. The red arrow points in the mean direction, '
+        + 'longer when they agree more. A dashed outline, where drawn, is what synapses spread evenly along the dendrites '
+        + 'would give. p is the Rayleigh test\'s: small means they favor one direction.'],
   ]) {
     if (!png) continue;
     const img = el('img');
     img.src = `data:image/png;base64,${png}`;
     img.alt = alt;
+    explainFigure(img, help);
     figures.append(img);
   }
   card.append(figures);

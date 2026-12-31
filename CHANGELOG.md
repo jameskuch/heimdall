@@ -94,6 +94,21 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.218.0 — 2026-12-31
+
+### Headings, figures and controls that said nothing about themselves explain themselves on hover
+
+- James's next choice from the hover help audit: "Let's do F and H next". Every new explanation is listed in `docs/context/hover-wording-2026-12-29.md`.
+- **Analyses**: every heading of Branches' four tables (Strahler, Tortuosity, Elongation, Max order and the rest), of Reciprocal synapses and of Input composition's partner labels; the unexplained ones of Synapse distance, Completeness and Compare groups; both axes of the Dendrite diameter chart. Eleven figures of Branches, Synapse distance, Synapse density and Mosaic each have one hover saying what is drawn, across and up.
+- **Annotations**: all 13 headings, among them *unique*, *x stored* and *moved um*; and *Cell body only*.
+- **Advanced Find**: what decides *whole* and *cut off*, *center*, *middle* and *periphery*, and the soma's layer; the headings of Averages by label.
+- **Tabs and controls**: the six tabs that had nothing; Axes, Orthographic, Reset view; the colormap's, scale bar's, context's, viewpoint's and axis limits' controls; Connectivity's Path length, Anchors, Metric, Scale, Order, Group by label and Max paths; Network's Build network and Layout; Stratification's Bins, Include soma, Omit outliers and Compute.
+- **Settings**: the rows of This server, and the headings of the change histories and of Activity's builds.
+- **Dialogs**: the introductions of Registrations, Comparison report and Stratification as PDF are on their titles. The annotators window keeps its totals; what Viking's record cannot say is on *Edits*, and still copied with the table.
+- Hover help shows over the annotators window, not behind it.
+- `tools/check_app.py --only hoverunexplained` finds no bare heading or tab, and hovers a dozen of the rest with a real mouse.
+- The browser checks no longer count the seconds headless Chrome's page stands still against a wait's limit (`Chrome.wait_for`): one stall of 5 to 17 s made a help that was there look missing.
+
 ## 2.217.0 — 2026-12-29
 
 ### Advanced Find in a narrow window: the results are under the search, not over it

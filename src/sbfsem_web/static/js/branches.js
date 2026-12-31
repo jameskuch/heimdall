@@ -10,6 +10,8 @@
 // card's field numbers leave it out too.  The decisions are pure and exported,
 // so node can test them; `fillBranchesCard` is the page.
 
+import { explain, explainFigure } from './helphover.js';
+
 /** Where each cell's axon starts: `{ "<source>:<id>": [Location IDs] }`. */
 export const AXON_KEY = 'sbfsem:axon-starts';
 /** The card's Sholl step and mode, for every cell. */
@@ -190,6 +192,62 @@ export function morphologyNumbers(body) {
 }
 
 // -- the page ------------------------------------------------------------------
+// -- what the headings and figures say on hover ---------------------------------------
+const SEGMENTS_HELP = 'Pieces of skeleton between two of: the soma, a branch point, a tip.';
+const CABLE_HELP = 'Length along the skeleton: the straight links from annotation to annotation, in 3-D, added up.';
+export const PRIMARY_HEADINGS = [
+  ['#', 'The primary dendrite\'s number: one for each process that leaves the soma.'],
+  ['First annotation', 'The Location ID of its first annotation past the soma. To leave a process out as the axon, put this '
+    + 'in Axon starts at.'],
+  ['Diameter (µm)', 'Its median diameter 0.5 to 1.5 µm past where it leaves the soma. Where the soma tapers into the '
+    + 'dendrite, this reads wide.'],
+  ['Segments', `${SEGMENTS_HELP} This counts the ones on this dendrite.`],
+  ['Tips', 'Where this dendrite\'s segments end without branching, whether or not Viking marks the end.'],
+  ['Cable (µm)', `${CABLE_HELP} This is the whole of this dendrite, every branch included.`],
+  ['Max order', 'The highest branch order on this dendrite: 1 from the soma to the first branch point, one more past '
+    + 'each branch point.'],
+  ['', 'axon: a process you named as the axon. stub: its whole cable is under 1.5 µm, so it is listed but not counted '
+    + 'as a primary dendrite.'],
+];
+export const ORDER_HEADINGS = [
+  ['Order', 'Branch order, counted out from the soma: 1 up to a primary dendrite\'s first branch point, one more past '
+    + 'each branch point. The axon is left out.'],
+  ['Segments', `${SEGMENTS_HELP} This counts the ones of this order.`],
+  ['Mean length (µm)', 'The mean length along the skeleton of this order\'s segments, in 3-D.'],
+  ['Median (µm)', 'The middle length of this order\'s segments: half are shorter, half longer.'],
+  ['Total (µm)', 'The lengths of this order\'s segments added up.'],
+  ['Mean diameter (µm)', 'Each segment\'s mean annotation diameter, averaged over this order\'s segments: a short segment '
+    + 'counts as much as a long one.'],
+];
+export const FIELD_HEADINGS = [
+  ['Synapses', 'Which synapses the row is about: all inputs, all outputs, then each synapse type.'],
+  ['n', 'How many synapses, each counted once.'],
+  ['Area (µm²)', 'The area of the smallest convex outline around these synapses, seen from above (in the section plane).'],
+  ['Across (µm)', 'The diameter of a circle with that area.'],
+  ['Elongation', 'How stretched the outline is: the long diameter over the short one of the ellipse that matches its shape. '
+    + '1 is as wide as it is long.'],
+  ['% of the dendritic field', 'This area as a share of the dendritic field\'s, the same kind of outline around the '
+    + 'cell\'s annotations with the axon left out.'],
+];
+export const SEGMENT_HEADINGS = [
+  ['Segment', `${SEGMENTS_HELP} This is its number.`],
+  ['Parent', 'The segment it branches from, nearer the soma.'],
+  ['Order', 'Branch order, counted out from the soma: 1 up to a primary dendrite\'s first branch point, one more past '
+    + 'each branch point.'],
+  ['Strahler', 'Branch order counted in from the tips: 1 for a segment that ends at a tip. Past a branch point it takes the '
+    + 'highest of its branches, plus 1 when two or more share that highest.'],
+  ['From', 'The Location ID where it starts, the end nearer the soma.'],
+  ['To', 'The Location ID where it ends.'],
+  ['Ends', 'How it ends. branch: at a branch point. Terminal or OffEdge: at a tip tagged so in Viking. open: at a tip with '
+    + 'neither tag. loop: where a loop in the annotations was cut to measure along it.'],
+  ['Length (µm)', CABLE_HELP],
+  ['In plane (µm)', 'The same length measured in the section plane alone, leaving out the steps between sections.'],
+  ['Tortuosity', 'How winding it is: its length in the section plane over the straight distance between its ends there. '
+    + '1 is straight.'],
+  ['Mean diameter (µm)', 'The mean diameter of its annotations. The one it starts from is left out: it belongs to the '
+    + 'segment before.'],
+];
+
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -204,7 +262,9 @@ function browserStorage() {
 function table(headings, rows, { textColumns = [] } = {}) {
   const t = el('table', 'metrics');
   const head = el('tr');
-  headings.forEach((label, k) => head.append(el('th', textColumns.includes(k) ? 'text' : '', label)));
+  headings.forEach(([label, help], k) => {
+    head.append(explain(el('th', textColumns.includes(k) ? 'text' : '', label), help));
+  });
   t.append(el('thead'));
   t.tHead.append(head);
   const body = el('tbody');
@@ -339,13 +399,23 @@ export async function fillBranchesCard(card, record, {
   card.append(summary);
 
   const figures = el('div', 'distance-figures');
-  for (const [png, alt] of [[body.sholl_png, 'Sholl curve'],
-    [body.topdown_png, `c${record.id} seen from +Z, each segment colored by its order`],
-    [body.lengths_png, 'Segment length by branch order']]) {
+  const spheres = settings.mode === 'sphere';
+  for (const [png, alt, help] of [[body.sholl_png, 'Sholl curve',
+    `How many processes cross each ${spheres ? 'sphere' : 'circle'} drawn around the soma. Across: the `
+      + `${spheres ? 'sphere' : 'circle'}'s radius. Up: the crossings. The dotted line marks the radius with the most. The `
+      + 'axon, where you named one, is not counted.'],
+  [body.topdown_png, `c${record.id} seen from +Z, each segment colored by its order`,
+    'The skeleton from above, X to the right and Y up, in µm. Color is the branch order, 1 at the soma; the axon is gray. '
+      + 'The gray disc is the soma, the dashed outline the dendritic field.'],
+  [body.lengths_png, 'Segment length by branch order',
+    'How long the segments of each branch order are. Across: the order, with its number of segments (n). Up: length along '
+      + 'the skeleton. The box holds the middle half, the line in it is the median, the whiskers reach the farthest segment '
+      + 'within 1.5 box heights, and circles are segments beyond them.']]) {
     if (!png) continue;
     const img = el('img');
     img.src = `data:image/png;base64,${png}`;
     img.alt = alt;
+    explainFigure(img, help);
     figures.append(img);
   }
   card.append(figures);
@@ -354,7 +424,7 @@ export async function fillBranchesCard(card, record, {
   if (body.primaries.length) {
     card.append(el('h4', '', 'Primary dendrites'));
     card.append(table(
-      ['#', 'First annotation', 'Diameter (µm)', 'Segments', 'Tips', 'Cable (µm)', 'Max order', ''],
+      PRIMARY_HEADINGS,
       body.primaries.map((p) => [String(p.primary_id), String(p.first_location_id),
         p.diameter_um == null ? '—' : num(p.diameter_um), String(p.segments), String(p.tips),
         num(p.cable_um, 1), String(p.max_order), p.axon ? 'axon' : (p.stub ? 'stub' : '')]),
@@ -362,13 +432,13 @@ export async function fillBranchesCard(card, record, {
   }
   if (body.by_order.length) {
     card.append(el('h4', '', 'By branch order'));
-    card.append(table(['Order', 'Segments', 'Mean length (µm)', 'Median (µm)', 'Total (µm)', 'Mean diameter (µm)'],
+    card.append(table(ORDER_HEADINGS,
       body.by_order.map((o) => [String(o.order), String(o.segments), num(o.mean_length_um),
         num(o.median_length_um), num(o.total_length_um, 1), num(o.mean_diameter_um)])));
   }
   if (body.synapse_fields.length) {
     card.append(el('h4', '', 'Synapse fields'));
-    card.append(table(['Synapses', 'n', 'Area (µm²)', 'Across (µm)', 'Elongation', '% of the dendritic field'],
+    card.append(table(FIELD_HEADINGS,
       body.synapse_fields.map((f) => [f.field, String(f.synapses), num(f.area_um2, 1),
         num(f.equivalent_diameter_um, 1), num(f.elongation), num(f.of_dendritic_field_pct, 1)]),
       { textColumns: [0] }));
@@ -377,8 +447,7 @@ export async function fillBranchesCard(card, record, {
     const { rows, hidden } = segmentRows(body);
     const details = el('details');
     details.append(el('summary', '', `Segments (${body.segments.length})`));
-    details.append(table(['Segment', 'Parent', 'Order', 'Strahler', 'From', 'To', 'Ends', 'Length (µm)',
-      'In plane (µm)', 'Tortuosity', 'Mean diameter (µm)'], rows, { textColumns: [6] }));
+    details.append(table(SEGMENT_HEADINGS, rows, { textColumns: [6] }));
     if (hidden) details.append(el('p', 'muted', `${hidden} more in the .csv.`));
     card.append(details);
   }

@@ -1689,6 +1689,33 @@ export function activityVisitors(report) {
 const JOB_KINDS = Object.freeze({ mesh: 'render', grid: 'move grid', deviation: 'error map', diff: 'difference',
   report: 'report', mosaic: 'mosaic', 'volume-query': 'volume query', 'cell-survey': 'cell survey' });
 
+const CHANGE_HEADS = [['When', 'The day and time of the change, by this computer’s clock'], ['Who', 'The account that made it']];
+const FROM_TO_HEADS = [['From', 'The value before'], ['To', 'The value it was given']];
+
+/** Table headings from `[text, help]`: the help on hover, in the app's own panel (2.218.0). */
+const explainedHeads = (names) => names.map(([text, help]) => (
+  help ? explain(el('th', { text }), help) : el('th', { text })));
+
+/** What each row of This server says on hover, by the name `serverRows` gives it. */
+export const SERVER_ROW_HELP = Object.freeze({
+  Version: 'The release the server runs, and the stamp of the page files it serves. A tab showing another stamp needs a reload.',
+  Instance: 'This run of the server: a new name at each restart, how long it has been up, and its process number.',
+  Started: 'When this run of the server began, by this computer’s clock.',
+  Memory: 'Memory in use now by the server and the processes that build surfaces.',
+  Machine: 'The computer the server runs on: its processors, how busy they are (the load over the last 1, 5 and 15 minutes; as many as '
+    + 'there are cores is fully busy), and its free memory.',
+  Cells: 'Cells held in memory for everyone using the server. A cell under another registration, or with manual moves, is a '
+    + 'copy of its own.',
+  'Surfaces in memory': 'Built surfaces kept ready to send, and the most that are kept. The ones unused longest go first.',
+  'Surfaces on disk': 'Built surfaces kept on the server’s disk, so a cell asked for again, or after a restart, need not be '
+    + 'built. The ones unused longest go when the limit is reached.',
+  'Viking answers on disk': 'What Viking answered, kept so a cell loads faster. Answers that may have changed are checked with '
+    + 'Viking before they are used.',
+  'Build processes': 'Separate processes that build surfaces, so the page stays quick meanwhile. One that grows too large is '
+    + 'replaced, which gives its memory back.',
+  Builds: 'Surfaces being built and waiting now, and how often one had to wait for enough free memory.',
+});
+
 /** A job's state in words: what it is doing or waiting for, or how it ended. */
 function jobState(j) {
   if (j.status === 'running') {
@@ -2477,7 +2504,8 @@ export class SettingsPanel {
     this.volumeHistory = el('details', { class: 'settings-volume-history', hidden: true }, [
       el('summary', {}, this.volumeHistoryCount),
       el('div', { class: 'settings-scroll' }, el('table', { class: 'settings-table settings-log-table' }, [
-        el('thead', {}, el('tr', {}, ['When', 'Who', 'Volume', 'Setting', 'From', 'To'].map((t) => el('th', { text: t })))),
+        el('thead', {}, el('tr', {}, explainedHeads([...CHANGE_HEADS,
+          ['Volume', 'The volume whose default changed.'], ['Setting', 'Which default changed.'], ...FROM_TO_HEADS]))),
         this.volumeHistoryBody,
       ])),
     ]);
@@ -2723,7 +2751,9 @@ export class SettingsPanel {
     this.speedHistory = el('details', { class: 'settings-speed-history', hidden: true }, [
       el('summary', {}, this.speedHistoryCount),
       el('div', { class: 'settings-scroll' }, el('table', { class: 'settings-table settings-log-table' }, [
-        el('thead', {}, el('tr', {}, ['When', 'Who', 'Cells', 'Speed', 'From', 'To'].map((t) => el('th', { text: t })))),
+        el('thead', {}, el('tr', {}, explainedHeads([...CHANGE_HEADS,
+          ['Cells', 'The kind of cell it is for, by how the cell is annotated.'],
+          ['Speed', 'Which speed changed: Fast, Recommended or Best.'], ...FROM_TO_HEADS]))),
         this.speedHistoryBody,
       ])),
     ]);
@@ -2871,7 +2901,7 @@ export class SettingsPanel {
     this.activityLines = el('div', { class: 'settings-activity-lines', role: 'log',
       'aria-label': 'Requests, newest first' });
     this.activityStatus = el('p', { class: 'settings-text muted', role: 'status' });
-    const head = (names) => el('thead', {}, el('tr', {}, names.map(([t, help]) => el('th', { text: t, title: help || null }))));
+    const head = (names) => el('thead', {}, el('tr', {}, explainedHeads(names)));
     this.activityVisitorsWrap = el('div', { class: 'settings-scroll' }, el('table', {
       class: 'settings-table settings-activity-visitors' }, [
       head([['Address', 'Where the requests came from'], ['Last seen'],
@@ -2905,8 +2935,10 @@ export class SettingsPanel {
       this.activityVisitorsWrap,
       el('h4', { text: 'Builds' }),
       el('div', { class: 'settings-scroll settings-activity-builds' }, el('table', { class: 'settings-table settings-activity-jobs' }, [
-        head([['Asked for', 'When it was asked for; for one that ended, how long ago it ended'], ['By'], ['What'],
-          ['Kind'], ['State'], ['Time', 'How long it has run (or ran); for one waiting, how long it has waited'],
+        head([['Asked for', 'When it was asked for; for one that ended, how long ago it ended'], ['By', 'Who asked for it, by account; this machine or no sign-in when it came without one'],
+          ['What', 'What is being made, and of which cell'],
+          ['Kind', 'The kind of work: a render, an error map, a difference, a report, a search and others'],
+          ['State', 'What it is doing now, what it is waiting for (a worker, memory), or how it ended'], ['Time', 'How long it has run (or ran); for one waiting, how long it has waited'],
           ['MB', 'Its estimated peak memory']]),
         this.activityBuildBody,
       ])),
@@ -3528,7 +3560,8 @@ export class SettingsPanel {
       ['Started', status.started_at ? localStamp(new Date(status.started_at * 1000).toISOString()) : '—'],
     ];
     this.serverRowsBody.replaceChildren(...rows.map(([name, value]) =>
-      el('tr', {}, [el('th', { text: name }), el('td', { text: value })])));
+      el('tr', {}, [SERVER_ROW_HELP[name] ? explain(el('th', { text: name }), SERVER_ROW_HELP[name]) : el('th', { text: name }),
+        el('td', { text: value })])));
     this.serverLive.textContent = `Live: asked every ${SERVER_POLL_MS / 1000} s while this tab is shown and this section open · `
       + `last ${new Date().toLocaleTimeString('en-US', { hour12: false })}, answered in ${ms} ms`;
     this.drawers?.server.summary(admin ? serverSummary(status) : `${status.version} · ${status.instance}`);

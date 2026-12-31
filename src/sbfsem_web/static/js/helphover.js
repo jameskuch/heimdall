@@ -50,6 +50,13 @@ export function explainCard(card, text) {
   explain(heading.querySelector('.card-fold > span:last-child') ?? heading, text);
 }
 
+/** A picture made on the server cannot be hovered axis by axis: one help for the whole figure (2.218.0). */
+export function explainFigure(img, text) {
+  img.dataset.help = text;
+  img.classList.add('explained-figure');
+  return img;
+}
+
 // Each control's own words, as `helpNow` first found them.
 const ownWords = new WeakMap();
 

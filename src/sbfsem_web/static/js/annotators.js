@@ -12,6 +12,8 @@
 // paste into without the panel vanishing.  A click anywhere else in the app,
 // Tab out of it, or Esc closes it.
 
+import { explain } from './helphover.js';
+
 const ID = 'annotators-pop';
 
 const n = (v) => Number(v || 0).toLocaleString('en-US');
@@ -162,7 +164,9 @@ function fill(body, report, record, deps) {
   for (const [label] of COLUMNS) {
     const th = document.createElement('th');
     th.textContent = label;
-    if (HELP[label]) th.title = HELP[label];
+    // What the record cannot say is about people's credit: on Edits, and copied with the table.
+    const more = label === 'Edits' ? caveats(report) : [];
+    if (HELP[label]) explain(th, [HELP[label], ...more].join('\n\n'));
     hrow.append(th);
   }
   thead.append(hrow);
@@ -185,22 +189,24 @@ function fill(body, report, record, deps) {
   table.append(thead, tbody);
   body.append(table);
 
-  for (const line of footer(report, record, deps)) {
-    const p = document.createElement('p');
-    p.className = 'note';
-    p.textContent = line;
-    body.append(p);
-  }
+  const p = document.createElement('p');
+  p.className = 'note';
+  p.textContent = totals(report, record);
+  body.append(p);
 }
 
-/** The lines under the table: the totals first, then what the record cannot say. */
-function footer(report, record, deps) {
-  const lines = [];
+/** The line under the table. */
+function totals(report, record) {
   const people = report.annotators.length;
-  lines.push(`${n(report.annotations)} annotations · ${people} annotator${people === 1 ? '' : 's'}`
+  return (`${n(report.annotations)} annotations · ${people} annotator${people === 1 ? '' : 's'}`
     + ` · ${n(report.on_children)} on ${n(report.n_children)} child structure`
     + `${report.n_children === 1 ? '' : 's'}`
     + (report.owner ? ` · ★ ${report.owner} created c${record.id}` : ''));
+}
+
+/** What Viking's record cannot say: on the Edits heading's hover, and copied with the table. */
+function caveats(report) {
+  const lines = [];
   const tol = report.tolerance_s >= 3600
     ? `${Math.round(report.tolerance_s / 3600)} h`
     : `${Math.round(report.tolerance_s / 60)} min`;
@@ -231,7 +237,7 @@ function asText(report, record, deps) {
   for (const a of report.annotators) {
     lines.push(COLUMNS.map(([, value]) => String(value(a)).replace(/ /g, ' ')).join('\t'));
   }
-  lines.push('', ...footer(report, record, deps));
+  lines.push('', totals(report, record), ...caveats(report));
   return `${lines.join('\n')}\n`;
 }
 

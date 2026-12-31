@@ -10,6 +10,7 @@
 // "include" boxes are remembered in this browser (localStorage, a convenience:
 // a private window starts from the defaults).
 
+import { explain } from './helphover.js';
 import { api, downloadFile } from './api.js';
 import { formatElapsed } from './jobcard.js';
 import { stageText } from './loadprogress.js';
@@ -57,6 +58,13 @@ function help(node, text) {
   node.dataset.helpDelay = '900';
   return node;
 }
+
+const REPORT_HELP = 'A color PDF comparing the renderings chosen below. Each is measured against the cell’s annotations, and '
+  + 'each chosen pair against one another both ways, whether or not a Difference pane shows it.\n\nIt opens with a summary and '
+  + 'a table of the error between every pair, then has pages for each pane, rendering and pair, and ends by defining every '
+  + 'number with its formula and a figure.';
+const PAIRS_HELP = 'Each box is one pair of renderings, measured both ways on pages of its own. All and None set every box; '
+  + 'the other buttons add to what is ticked.';
 
 function button(text, className = '', helpText = '') {
   const node = el('button', className, text);
@@ -138,18 +146,16 @@ export class ReportDialog {
   _draw() {
     const root = this.body;
     root.replaceChildren();
-    root.append(el('h2', '', 'Comparison report (PDF)'));
+    const title = el('h2');
+    title.append(explain(el('span', '', 'Comparison report (PDF)'), REPORT_HELP));
+    root.append(title);
     const record = this.sources?.record;
     if (!record) {
       root.append(el('p', 'dlg-note', 'Press Compare first: the report is made of the layers the panes have built.'));
       root.append(this._actions(false));
       return;
     }
-    root.append(el('p', 'dlg-note', `c${record.id} · ${this.volumeName(record.source)}: a color PDF of the `
-      + 'renderings chosen below, each held to the cell’s annotations, and every chosen pair measured against '
-      + 'each other both ways, whether or not a Difference pane shows it: a summary with a table of the error '
-      + 'between every pair, pages for each pane, rendering and pair, and an addendum that defines every '
-      + 'number with its formula and a figure.'));
+    root.append(el('p', 'dlg-note', `c${record.id} · ${this.volumeName(record.source)}`));
     root.append(this._renderingsSection(), this._pairsSection(), this._optionsSection());
     this.estimateEl = el('p', 'rep-estimate');
     root.append(this.estimateEl);
@@ -281,7 +287,7 @@ export class ReportDialog {
   _pairsSection() {
     const section = el('section', 'rep-section');
     const head = el('div', 'rep-head');
-    head.append(el('b', '', 'Comparisons'));
+    head.append(explain(el('b', '', 'Comparisons'), PAIRS_HELP));
     this.pairCountEl = el('span', 'rep-count');
     head.append(this.pairCountEl);
     section.append(head);
@@ -299,8 +305,6 @@ export class ReportDialog {
       picks.append(b);
     }
     section.append(picks);
-    section.append(el('p', 'rep-hint', 'Each box is one pair, measured both ways on pages of its own. '
-      + 'The picks other than All and None add to what is ticked.'));
     this.matrixWrap = el('div', 'rep-matrix-wrap');
     section.append(this.matrixWrap);
     this._drawMatrix();

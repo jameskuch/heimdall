@@ -33,6 +33,32 @@ export const CHOICES = Object.freeze({
   Mark: ['Complete', 'Incomplete', 'Not one cell'],
 });
 
+/** What decides each value of a choice, where the column's own help does not say. */
+export const CHOICE_HELP = Object.freeze({
+  Edge: 'cut off: marked Off Edge in Viking, or its bounding box comes within the edge margin (below) of the volume\'s edge. '
+    + 'whole: neither.',
+  Region: 'How far the cell lies from the volume\'s center toward its edge, seen from above, by its soma or else the middle '
+    + 'of its bounding box. center: the first third of the way; middle: the second; periphery: the last.',
+  SomaLayer: 'Where the soma lies, from the volume\'s IPL boundary markers: INL above the inner plexiform layer, IPL within '
+    + 'it, GCL below it. no soma: no annotation wide enough to be one. no markers: the volume has none. outside markers: '
+    + 'the soma lies where the marked borders do not reach.',
+});
+
+/** What a heading of Averages by label says: `key` is the server's column (`label_summary`). */
+export function summaryHelp(key, columns) {
+  const own = {
+    Volume: 'The volume the cells are in.',
+    Label: 'The cells\' label in Viking. Capitals and spacing do not matter.',
+    Cells: 'How many of the cells found have this label.',
+    WithSoma_pct: 'The share of them with a soma. A webKnossos cell not traced here is left out.',
+    CutOff_pct: 'The share of them cut off at the volume\'s edge: marked Off Edge, or within the edge margin of it.',
+  }[key];
+  if (own) return own;
+  const column = columns.find((c) => c.key === key.slice(4));
+  const what = column?.help ? ` ${column.label}: ${column.help}${column.unit ? ` (${column.unit})` : ''}.` : '';
+  return `The mean over this label's cells, those without a value left out.${what}`;
+}
+
 /** A condition on one measure: between two values, or between two percentiles within its volume. */
 export const CONDITION_WAYS = Object.freeze({ range: 'between', percentile: 'percentile within its volume' });
 
@@ -1186,7 +1212,8 @@ export class VolumeQueryPanel {
     const chips = Object.entries(CHOICES).map(([key, values]) => {
       const label = this.columns.find((c) => c.key === key)?.label ?? key;
       const chosen = new Set(this.form.choices[key] || []);
-      return e('div', { class: 'vq-field', 'data-choice': key }, [e('span', { class: 'vq-name', text: label }),
+      return e('div', { class: 'vq-field', 'data-choice': key }, [e('span', { class: 'vq-name explained',
+        text: label, 'data-help': CHOICE_HELP[key] ?? this.columns.find((c) => c.key === key)?.help ?? null }),
         e('span', { class: 'vq-chips' }, values.map((v) => {
           const box = e('input', { type: 'checkbox', 'data-value': String(v) });
           box.checked = chosen.has(v);
@@ -1513,7 +1540,8 @@ export class VolumeQueryPanel {
     const label = (k) => words[k] ?? (k.startsWith('Mean') ? `Mean ${this.columns.find((c) => c.key === k.slice(4))?.label ?? k.slice(4)}` : k);
     this.summary.replaceChildren(e('summary', { text: `Averages by label (${rows.length})` }),
       e('div', { class: 'vq-table-wrap' }, [e('table', { class: 'vq-table vq-labels' }, [
-        e('thead', {}, [e('tr', {}, cols.map((k) => e('th', { text: label(k) })))]),
+        e('thead', {}, [e('tr', {}, cols.map((k) => e('th', { text: label(k), class: 'explained',
+          'data-help': summaryHelp(k, this.columns) })))]),
         e('tbody', {}, rows.map((r) => e('tr', {}, cols.map((k) => e('td', {
           class: typeof r[k] === 'number' ? 'num' : '', text: typeof r[k] === 'number' ? cellText(r[k], { kind: 'num' }) : String(r[k] ?? '') })))))])]));
   }

@@ -253,9 +253,13 @@ export function barLayout(rows, {
   return { bars, ticks, y1, plot };
 }
 
+/** An axis title's hover help (helphover.js), as attributes. */
+const axisHelp = (help) => (help ? { 'data-help': help, class: 'explained' } : {});
+
 /** Bar chart used for dendrite-diameter profiles: bars at their x values, with an x axis. */
 export function barChart(container, rows, {
-  xKey, yKey, binWidth, xLabel = '', yLabel = '', color = '#2f6fed', width = 420, height = 220,
+  xKey, yKey, binWidth, xLabel = '', yLabel = '', xHelp = '', yHelp = '', color = '#2f6fed',
+  width = 420, height = 220,
 } = {}) {
   container.replaceChildren();
   const layout = barLayout(rows, { xKey, yKey, binWidth, width, height });
@@ -298,12 +302,12 @@ export function barChart(container, rows, {
     const y = plot.top + plot.height / 2;
     svg.append(el('text', {
       x, y, transform: `rotate(-90 ${x} ${y})`, 'text-anchor': 'middle', 'font-size': 11,
-      fill: 'currentColor', opacity: 0.8,
+      fill: 'currentColor', opacity: 0.8, ...axisHelp(yHelp),
     }, yLabel));
   }
   svg.append(el('text', {
     x: plot.left + plot.width / 2, y: height - 6, 'text-anchor': 'middle', 'font-size': 11,
-    fill: 'currentColor', opacity: 0.8,
+    fill: 'currentColor', opacity: 0.8, ...axisHelp(xHelp),
   }, xLabel));
   container.append(svg);
 }

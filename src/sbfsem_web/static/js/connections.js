@@ -13,6 +13,16 @@
 
 import { explain } from './helphover.js';
 
+/** The pairs table's headings and what each says on hover. */
+export const PAIR_HEADINGS = [
+  ['Partner', 'The cell this one both sends a synapse to and receives one from.'],
+  ['Label', 'The partner\'s label in Viking.'],
+  ['Output', 'The synapse this cell makes onto the partner: its type and Structure ID.'],
+  ['Input', 'The synapse the partner makes onto this cell: its type and Structure ID.'],
+  ['Apart (µm)', 'How far the two synapses are from each other in 3-D: between the nearest pair of their annotations\' '
+    + 'centers. Pairs farther apart than the distance set above are not listed.'],
+];
+
 /** The search radius the card starts at, µm (Tsukamoto & Omi 2016). */
 export const DEFAULT_RADIUS_UM = 0.5;
 
@@ -137,8 +147,8 @@ export async function fillReciprocalCard(card, record, { api, volumeName, pick =
   if (!report.pairs.length) return;
   const table = el('table', 'metrics');
   const head = el('tr');
-  for (const label of ['Partner', 'Label', 'Output', 'Input', 'Apart (µm)']) {
-    head.append(el('th', label === 'Apart (µm)' ? '' : 'text', label));
+  for (const [label, help] of PAIR_HEADINGS) {
+    head.append(explain(el('th', label === 'Apart (µm)' ? '' : 'text', label), help));
   }
   table.append(el('thead'));
   table.tHead.append(head);

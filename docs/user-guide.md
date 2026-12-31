@@ -3993,8 +3993,8 @@ moved. Viking stores one username per annotation — the last person to write it
 entirely, and a student whose every annotation was corrected does not appear at
 all. The **edits** column is as close as the record comes to "corrected
 somebody's work", and it names only the corrector. Writes that are nobody's
-annotating are separated out, and counted as **re-stamped** in the line under
-the table rather than as anyone's edits. Two signs give them away. One is tens
+annotating are separated out, and counted as **re-stamped** (hover the
+**Edits** heading for the count, since 2.218.0) rather than as anyone's edits. Two signs give them away. One is tens
 of annotations a minute under several usernames at once: a re-registration
 writes every row. The other is edits made while the rest of the volume was
 being rewritten by the hundred. A sweep such as Viking's Update Volume
@@ -5412,7 +5412,7 @@ cell in the 3D view) and choose **Analysis › Analyses**, which also focuses th
 
 A **dotted underline** on a title or a column heading, here and in Settings, means hovering it explains it: what
 the card or section is, how a number is counted, what a term means (since 2.216.0; many of these stood on the
-page as notes).
+page as notes). The figures have one hover each, saying what is drawn, across and up (since 2.218.0).
 
 **The cards are in two groups, each under a heading.** *This cell* is about the focused cell
 alone. *Loaded cells* is about every loaded cell: Loaded cells compares them all, whatever their
