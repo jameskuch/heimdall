@@ -6,6 +6,8 @@
 //
 // Pure but FileBrowser, which draws one window's list: node tests the rest.
 
+import { helpOn } from './helphover.js';
+
 export const FILE_DIALOG_KEY = 'sbfsem:file-dialog';
 
 export const KIND_WORDS = { folder: 'Folder', workspace: 'Workspace', compare: 'Render compare' };
@@ -341,8 +343,8 @@ export class FileBrowser {
       th.classList.toggle('sorted-then', level === 1);
       th.dataset.dir = level >= 0 ? (sort[level].dir > 0 ? 'up' : 'down') : '';
       th.setAttribute('aria-sort', level === 0 ? (sort[0].dir > 0 ? 'ascending' : 'descending') : 'none');
-      th.title = `Sort by ${SORT_COLUMNS[th.dataset.sort].label.toLowerCase()}; click again to turn it around. `
-        + 'The column sorted before sorts the ties.';
+      helpOn(th, `Sort by ${SORT_COLUMNS[th.dataset.sort].label.toLowerCase()}; click again to turn it around. `
+        + 'The column sorted before sorts the ties.');
     }
   }
 

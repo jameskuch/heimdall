@@ -143,7 +143,7 @@ import { ServerCopy, isCopyKey } from './personalsync.js';
 import { renderItems, renderSelect } from './rendermenu.js';
 import { SHOW_PRESETS, presetChanges, presetForKey, presetShown, presetStatus } from './showpresets.js';
 import { THICK_MAX_UM, THICK_MIN_UM, partColors, partsLegend, thickAsked, thickNote } from './cellparts.js';
-import { bindHelp, explain, helpNow, helpOn, hideHelp, setHelp } from './helphover.js';
+import { bindHelp, explain, helpNow, helpOn, helpSign, hideHelp, setHelp } from './helphover.js';
 import { ENDED as PIVOT_ENDED, pivotAtPointer } from './pivot.js';
 import { DAMAGED_COLOR, damagedText } from './damaged.js';
 import {
@@ -3207,9 +3207,9 @@ function applyPanelLevel(options) {
   if (head) {
     head.textContent = kinds.common ? `Render speed · ${speedKindLabel(kinds.common).toLowerCase()}`
       : kinds.focus ? 'Render speed · each cell’s kind' : 'Render speed';
-    head.title = kinds.common ? `Fast, Recommended and Best as set for cells with ${speedKindLabel(kinds.common)
+    helpOn(head, kinds.common ? `Fast, Recommended and Best as set for cells with ${speedKindLabel(kinds.common)
       .toLowerCase()} (Settings → Render speeds)` : kinds.focus ? 'The ticked cells were annotated differently: '
-      + 'Apply builds each with the speed set for its own kind (Settings → Render speeds)' : '';
+      + 'Apply builds each with the speed set for its own kind (Settings → Render speeds)' : '');
   }
   for (const entry of speedTierEntries(renderCtx(), options, kinds.focus)) {
     const button = $('speed-tiers')?.querySelector(`[data-speed="${entry.id}"]`);
@@ -3317,7 +3317,7 @@ function updatePanelHeader() {
   const mark = $('rp-custom');
   const own = one && !one.fallback ? cellCustom(one) : null;
   mark.hidden = !own?.custom;
-  mark.title = own?.custom ? customText(own, own.remembered) : '';
+  helpOn(mark, own?.custom ? customText(own, own.remembered) : '');
   // The annotations step: what the cell was traced with, and what the technique
   // makes of traced outlines.
   const options = readControls();
@@ -3497,7 +3497,7 @@ function paintCellApply(groups = applyGroups()) {
   for (const button of list.querySelectorAll('.cell-material-actions button[data-apply]')) {
     const plan = applyButton(button.dataset.apply, groups[button.dataset.apply], (cells) => `Give ${cells} this finish`);
     button.disabled = plan.disabled;
-    button.title = plan.title;
+    helpOn(button, plan.title);
   }
   for (const row of list.querySelectorAll('.panel-actions-row')) {
     const key = row.closest('.neuron-item')?.dataset.key;
@@ -3509,7 +3509,7 @@ function paintCellApply(groups = applyGroups()) {
       if (!button) continue;
       button.textContent = choice.text;
       button.disabled = choice.disabled;
-      button.title = copyTitle(state.neurons.get(key), choice);
+      helpOn(button, copyTitle(state.neurons.get(key), choice));
     }
   }
 }
@@ -4994,12 +4994,12 @@ function clearPositionField(source, note = '') {
 function syncPickFields(source) {
   const traced = tracedSourceName(source);
   const position = $('pick-viking');
-  position.dataset.vikingTitle ??= position.title;
-  position.title = traced
+  position.dataset.vikingTitle ??= position.dataset.help;
+  helpOn(position, traced
     ? `Where the point is in ${traced}: X, Y and Z in voxels of the dataset's finest resolution, as `
       + `${traced}'s Position box shows them. Click: copy “X, Y, Z” to paste there. Right-click: type or `
       + `paste a ${traced} position, Enter takes the view there.`
-    : position.dataset.vikingTitle;
+    : position.dataset.vikingTitle);
   const input = $('pick-input');
   const editing = !input.hidden && input.dataset.kind === 'location';
   $('pick-location').hidden = Boolean(traced) || editing;
@@ -5186,7 +5186,7 @@ function showPickShift(node, record) {
   sep.hidden = !text;
   if (!text) return;
   field.textContent = text.text;
-  field.title = text.title;
+  helpOn(field, text.title);
 }
 
 async function showPick({ point, key, copied }) {
@@ -5265,14 +5265,14 @@ async function showPick({ point, key, copied }) {
       writePositionField(pick);
     }
     writeLocationField(field, best.node.id, owner.source);
-    field.title = `Annotation ${best.node.id} of c${owner.id} in ${volumeLongName(owner.source)}, `
+    helpOn(field, `Annotation ${best.node.id} of c${owner.id} in ${volumeLongName(owner.source)}, `
       + `${best.d.toFixed(2)} µm from the picked point. `
       + 'Click: copy the ID for Viking → Annotation → Goto Location ID. '
-      + 'Right-click: type or paste a Location ID, Enter takes the view there.';
+      + 'Right-click: type or paste a Location ID, Enter takes the view there.');
   } else {
     field.textContent = 'Location ID —';
-    field.title = 'No loaded annotation within 5 µm of this point. '
-      + 'Right-click: type or paste a Location ID, Enter takes the view there.';
+    helpOn(field, 'No loaded annotation within 5 µm of this point. '
+      + 'Right-click: type or paste a Location ID, Enter takes the view there.');
   }
 }
 
@@ -5374,10 +5374,10 @@ function showNearestAnnotation(record, node) {
   writePositionField(pick);
   const field = $('pick-location');
   writeLocationField(field, node.id, record.source);
-  field.title = `The annotation nearest the pointer, ${node.id} of c${record.id} in `
+  helpOn(field, `The annotation nearest the pointer, ${node.id} of c${record.id} in `
     + `${volumeLongName(record.source)}, section ${node.z_section}. `
     + 'Click: copy the ID for Viking → Annotation → Goto Location ID. '
-    + 'Right-click: type or paste a Location ID, Enter takes the view there.';
+    + 'Right-click: type or paste a Location ID, Enter takes the view there.');
   showPickShift(node, record);
 }
 
@@ -5691,9 +5691,9 @@ function askVikingClient(launch) {
     el.type = 'button';
     el.className = 'ctx-item';
     el.textContent = CLIENTS[id].name;
-    el.title = id === 'test'
+    helpOn(el, id === 'test'
       ? 'The unsigned test build that installs beside Viking (its link is viking-test://)'
-      : 'The signed client (its link is viking://)';
+      : 'The signed client (its link is viking://)');
     el.addEventListener('click', () => {
       hideContextMenu();
       writeChoice(browserStore('sessionStorage'), id);
@@ -6037,7 +6037,7 @@ function neuronRow(record) {
   select.type = 'checkbox';
   select.className = 'sel';
   select.checked = isSelected(record.key);
-  select.title = 'Selected: Apply and the other many-cell actions act on it';
+  helpOn(select, 'Selected: Apply and the other many-cell actions act on it');
   select.setAttribute('aria-label', `Select c${record.id}`);
   select.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -6086,9 +6086,9 @@ function neuronRow(record) {
   const vol = document.createElement('span');
   vol.className = 'neuron-vol';
   vol.textContent = volumeAbbrev(record.source);
-  vol.title = `${volumeLongName(record.source)} — ${techniqueLabel(record.render)}`
+  helpOn(vol, `${volumeLongName(record.source)} — ${techniqueLabel(record.render)}`
     + (record.render.color_by_strata ? ', colored by IPL depth' : '')
-    + (record.summary.label ? ` — ${record.summary.label}` : '');
+    + (record.summary.label ? ` — ${record.summary.label}` : ''));
 
   // Edited in Viking since it was loaded: the row says so, and the circular
   // arrow re-fetches it. The arrow is always there, so any cell can be
@@ -6098,7 +6098,7 @@ function neuronRow(record) {
   const refresh = document.createElement('button');
   refresh.className = 'icon-btn refresh';
   refresh.textContent = '↻';
-  refresh.title = stale ? freshnessNote(record) : `Refresh c${record.id} from Viking`;
+  helpOn(refresh, stale ? freshnessNote(record) : `Refresh c${record.id} from Viking`);
   refresh.setAttribute('aria-label', `Refresh c${record.id} from Viking`);
   refresh.addEventListener('click', async (event) => {
     event.stopPropagation();
@@ -6122,7 +6122,7 @@ function neuronRow(record) {
   if (stale) {
     const dot = document.createElement('span');
     dot.className = 'stale-dot';
-    dot.title = 'Edited in Viking since it was loaded';
+    helpOn(dot, 'Edited in Viking since it was loaded');
     name.querySelector('b').append(dot);
   }
   // Drawn with other settings than asked, because those built nothing or failed.
@@ -6130,8 +6130,8 @@ function neuronRow(record) {
     const mark = document.createElement('span');
     mark.className = 'fallback-mark';
     mark.textContent = 'auto';
-    mark.title = `Drawn with ${record.fallback.text}: ${fallbackWhy(record)}. `
-      + 'It keeps these settings until its annotations change.';
+    helpOn(mark, `Drawn with ${record.fallback.text}: ${fallbackWhy(record)}. `
+      + 'It keeps these settings until its annotations change.');
     name.querySelector('b').append(mark);
   } else {
     // A render of its own: away from its default, remembered or not (renderpanel.js).
@@ -6140,7 +6140,7 @@ function neuronRow(record) {
       const mark = document.createElement('span');
       mark.className = 'custom-mark';
       mark.textContent = '◆';
-      mark.title = customText(own, own.remembered);
+      helpOn(mark, customText(own, own.remembered));
       name.querySelector('b').append(mark);
     }
   }
@@ -6165,8 +6165,8 @@ function neuronRow(record) {
     };
     sub.append(pair('Look', visualizationSelect(record, visualizationContext())),
       pair('Render', renderSelect(record, renderMenuContext())));
-    sub.title = `${volumeLongName(record.source)} · ${techniqueLabel(record.render)}`
-      + (record.summary.label ? ` · ${record.summary.label}` : '');
+    helpOn(sub, `${volumeLongName(record.source)} · ${techniqueLabel(record.render)}`
+      + (record.summary.label ? ` · ${record.summary.label}` : ''));
     head.append(sub);
   }
 
@@ -7167,7 +7167,7 @@ function drawCellPick() {
   const say = (id, text, title) => {
     const b = $(id);
     b.textContent = text;
-    b.title = title;
+    helpOn(b, title);
     b.disabled = none;
   };
   say('pick-all', 'All', `${verb} every cell`);
@@ -7185,7 +7185,7 @@ function drawCellPick() {
   for (const group of box.querySelectorAll('.cell-pick-how')) {
     const what = group.dataset.by === 'volume' ? volumeWords : labelWords;
     for (const button of group.querySelectorAll('button')) {
-      button.title = pickTitle(what, button.dataset.how, target);
+      helpOn(button, pickTitle(what, button.dataset.how, target));
       button.disabled = none || (group.dataset.by === 'label' && !label);
     }
   }
@@ -7292,10 +7292,10 @@ function initFullscreen() {
     if (button) {
       button.textContent = on ? 'Exit full screen' : 'Full screen';
       button.setAttribute('aria-pressed', String(on));
-      button.title = on
+      helpOn(button, on
         ? `Back to the browser window (f, or the browser's ${browserShortcut()})`
         : `Fill the screen with the page (f, or the browser's ${browserShortcut()}): it is laid out for the `
-          + 'screen as for any window of that size, and the cell list stays shown or hidden as it was';
+          + 'screen as for any window of that size, and the cell list stays shown or hidden as it was');
     }
     if (on && !fullscreenNoticeShown) {
       fullscreenNoticeShown = true;
@@ -7699,10 +7699,10 @@ function checkVikingTitle() {
   const button = $('check-viking');
   if (!button) return;
   const last = button.dataset.checked ? ` Last asked at ${button.dataset.checked}.` : '';
-  button.title = 'Ask Viking now whether any loaded cell was edited since it was fetched: one request '
+  helpOn(button, 'Ask Viking now whether any loaded cell was edited since it was fetched: one request '
     + 'per volume, nothing fetched again or rebuilt. An edited cell gets a dot and its ↻ says what '
     + 'changed; ↻ above the list fetches every cell again. The page also asks by itself when cells '
-    + `load and every minute while this tab is shown.${last}`;
+    + `load and every minute while this tab is shown.${last}`);
 }
 
 /** What changed in Viking, for the refresh button's tooltip. */
@@ -7887,13 +7887,11 @@ function contextMenuFor({
     const view = pane ? compare?.panes[paneIndex]?.renderer : renderer;
     if (!view) return;
     if (view.pivotPoint()) {
-      item('Rotate about the middle of the view again (P)', () => view.clearPivot('off')).title =
-        'Turns pivot about the middle of the picture again, as they did before a point was chosen';
+      helpOn(item('Rotate about the middle of the view again (P)', () => view.clearPivot('off')), 'Turns pivot about the middle of the picture again, as they did before a point was chosen');
     } else if (record) {
-      item('Rotate about this point (P)', () => (pane ? compare.pivotAt(paneIndex, clientX, clientY)
-        : pivotAt(clientX, clientY))).title =
-        'Every turn pivots about this point from now on, so it stays where it is on the screen '
-        + '(the middle of the annotation here, so a process turns about its own axis)';
+      helpOn(item('Rotate about this point (P)', () => (pane ? compare.pivotAt(paneIndex, clientX, clientY)
+        : pivotAt(clientX, clientY))), 'Every turn pivots about this point from now on, so it stays where it is on the screen '
+        + '(the middle of the annotation here, so a process turns about its own axis)');
     }
   };
 
@@ -7905,9 +7903,8 @@ function contextMenuFor({
   const deselect = () => {
     if (!renderer.selection) return;
     const withMarkers = renderer.markers.above || renderer.markers.below;
-    item('Deselect', () => renderer.clearSelection()).title =
-      `${describeCandidate(renderer.selection)}${withMarkers ? ' and its red and blue markers' : ''}`
-      + ' — also Esc (the markers first), or a click on empty space';
+    helpOn(item('Deselect', () => renderer.clearSelection()), `${describeCandidate(renderer.selection)}${withMarkers ? ' and its red and blue markers' : ''}`
+      + ' — also Esc (the markers first), or a click on empty space');
   };
   // Moving the chosen annotation by hand (2026-10-19): the one the arrow keys act on.
   const moveItem = () => {
@@ -7915,26 +7912,19 @@ function contextMenuFor({
     if (!t || !volumeProvides(t.record.source, 'manual_moves')) return;
     if (moves.active) {
       if (moves.hasSet()) {
-        item(`Move annotation ${t.item.locationId} alone (Esc)`, () => moves.clearPicks()).title =
-          'Let go of the annotations added or taken out by hand, and of Its section or Sections';
+        helpOn(item(`Move annotation ${t.item.locationId} alone (Esc)`, () => moves.clearPicks()), 'Let go of the annotations added or taken out by hand, and of Its section or Sections');
       }
-      item(moves.dragOn ? 'Drag off: a drag turns the view (d)' : 'Drag to move (d)', () => moves.toggleDrag())
-        .title = 'On, a drag over the view moves what the arrows move in the screen\'s plane (Xp, Yp; Zp held)';
-      item('Straighten these (s)', () => moves.straighten()).title =
-        'Move what the arrows move toward the panel\'s Target (a smooth curve through its neighbors along the skeleton, '
-        + 'the straight line through them, or a drawn guide), in X and Y on each one\'s own section; Esc puts it back';
-      item('Draw a guide to line them up (g)', () => moves.drawGuide()).title =
-        'Draw an arrow or a curve over the view, then put what the arrows move on it: centers or an edge';
-      item('Keep moves, next set (Enter)', () => moves.keep()).title =
-        'Keep these moves and start a new set; nothing is built until Done';
-      item('Done: re-render (⇧Enter, Esc)', () => moves.stop()).title =
-        'Leave move mode and draw the surface again, once, with every move kept';
+      helpOn(item(moves.dragOn ? 'Drag off: a drag turns the view (d)' : 'Drag to move (d)', () => moves.toggleDrag()), 'On, a drag over the view moves what the arrows move in the screen\'s plane (Xp, Yp; Zp held)');
+      helpOn(item('Straighten these (s)', () => moves.straighten()), 'Move what the arrows move toward the panel\'s Target (a smooth curve through its neighbors along the skeleton, '
+        + 'the straight line through them, or a drawn guide), in X and Y on each one\'s own section; Esc puts it back');
+      helpOn(item('Draw a guide to line them up (g)', () => moves.drawGuide()), 'Draw an arrow or a curve over the view, then put what the arrows move on it: centers or an edge');
+      helpOn(item('Keep moves, next set (Enter)', () => moves.keep()), 'Keep these moves and start a new set; nothing is built until Done');
+      helpOn(item('Done: re-render (⇧Enter, Esc)', () => moves.stop()), 'Leave move mode and draw the surface again, once, with every move kept');
       return;
     }
-    item(`Move annotation ${t.item.locationId} by hand… (g)`, () => moves.start()).title =
-      `Move the ${SLOT_NAMES[t.slot]} annotation further than Viking's correction did: ←/→ along X, Y, Z, `
+    helpOn(item(`Move annotation ${t.item.locationId} by hand… (g)`, () => moves.start()), `Move the ${SLOT_NAMES[t.slot]} annotation further than Viking's correction did: ←/→ along X, Y, Z, `
       + 'the viewport\'s axes or its own shift; kept with the cell under its Registration setting, '
-      + 'never written to Viking';
+      + 'never written to Viking');
   };
   if (!record) {
     if (marked) zLevelItems(item, marked, ` c${marked.id}`);
@@ -8001,7 +7991,7 @@ function contextMenuFor({
   // cells' editor, so Apply then draws them with it.  Focus and the boxes stay as they are.
   // Not in a Render compare pane, whose layers have options panels of their own.
   if (!pane) {
-    item('Load render settings', () => {
+    const put = item('Load render settings', () => {
       const live = state.neurons.get(record.key) ?? record;
       const render = normalizeRender(live.render);
       writeControls(render);
@@ -8016,8 +8006,9 @@ function contextMenuFor({
         fallback: live.fallback?.text ?? '',
       });
       statusEl.className = 'status';
-    }).title = `Put the render c${record.id} is drawn with now (its technique and every option) into `
-      + 'Render settings and open them; Apply then draws the selected cells with it';
+    });
+    helpOn(put, `Put the render c${record.id} is drawn with now (its technique and every option) into `
+      + 'Render settings and open them; Apply then draws the selected cells with it');
   }
   // What every cell shows of its surface, annotations and skeleton, as keys 1 to 5 (2.126.0).
   submenu('Show, every cell', showPresetItems());
@@ -8042,7 +8033,7 @@ function contextMenuFor({
   // disabled there, and so is this.
   if (!volumeHasBoundary(record.source)) {
     strata.disabled = true;
-    strata.title = `${volumeLongName(record.source)} has no IPL boundary markers`;
+    helpOn(strata, `${volumeLongName(record.source)} has no IPL boundary markers`);
   }
   // Hide the cell above or below the annotation a triple click selected: two
   // clipping planes, so it is instant and nothing is re-rendered or exported
@@ -8073,8 +8064,8 @@ function contextMenuFor({
       volumeName: volumeLongName,
       place: (el) => placeContextMenu(el, clientX, clientY),
     }));
-    who.title = 'Who annotated this cell and its synapses, with each one’s share — '
-      + 'and what Viking’s one-username-per-annotation record cannot say';
+    helpOn(who, 'Who annotated this cell and its synapses, with each one’s share — '
+      + 'and what Viking’s one-username-per-annotation record cannot say');
   }
   // The annotation the menu is about -- a row of the list, the ring under the pointer,
   // or the one the readout names on the surface there -- frozen at the right click.
@@ -8094,7 +8085,7 @@ function contextMenuFor({
       el.type = 'button';
       el.className = 'ctx-item';
       el.textContent = text;
-      el.title = title;
+      helpOn(el, title);
       el.setAttribute('aria-label', aria);
       el.addEventListener('click', () => {
         hideContextMenu();
@@ -8124,12 +8115,12 @@ function contextMenuFor({
       ? openLocationInViking(record, exact.locationId, options)
       : openInViking(record, point, null, options));
     const open = item('Open in Viking', () => go());
-    open.title = (exact
+    helpOn(open, (exact
       ? `Opens this volume in Viking at annotation ${exact.locationId}`
       : point
         ? 'Opens this volume in Viking at the annotation under the pointer (within 5 µm), else at the point itself'
         : 'Opens this volume in Viking at the cell’s largest annotation')
-      + '. If the unsigned Viking Test is installed too, the first open of a session asks which.';
+      + '. If the unsigned Viking Test is installed too, the first open of a session asks which.');
     // Windows only, like the launch itself: the way to pick Viking Test while
     // only the signed Viking has answered so far, or to change the pick.
     if (onWindows()) {
@@ -8296,16 +8287,13 @@ function zLevelItems(item, record, whose = '') {
   const name = (m) => `${both ? SLOT_NAMES[slotOfItem(m)] : 'annotation'} ${m.locationId} (section ${m.section})`;
   if (both) {
     const dz = Math.abs(upper.zUm - lower.zUm);
-    item(`Hide${whose} above ${SLOT_NAMES[slotOfItem(upper)]} and below ${SLOT_NAMES[slotOfItem(lower)]} `
-      + `(keep ${dz.toFixed(2)} µm)`, () => hideOutside(record, upper, lower)).title =
-      `Shows only the slab of ${cell} between annotation ${lower.locationId} and annotation ${upper.locationId}; `
-      + 'nothing is re-rendered, and Restore full render brings it back';
+    helpOn(item(`Hide${whose} above ${SLOT_NAMES[slotOfItem(upper)]} and below ${SLOT_NAMES[slotOfItem(lower)]} `
+      + `(keep ${dz.toFixed(2)} µm)`, () => hideOutside(record, upper, lower)), `Shows only the slab of ${cell} between annotation ${lower.locationId} and annotation ${upper.locationId}; `
+      + 'nothing is re-rendered, and Restore full render brings it back');
   }
-  item(`Hide${whose} above ${name(upper)}`, () => hideFrom(record, upper, 'above')).title =
-    `Hides ${cell} above the ${SLOT_NAMES[slotOfItem(upper)]} annotation (the top of the upright view: `
-    + 'higher sections unless Flip Z is on); the rest stays as rendered';
-  item(`Hide${whose} below ${name(lower)}`, () => hideFrom(record, lower, 'below')).title =
-    `Hides ${cell} below the ${SLOT_NAMES[slotOfItem(lower)]} annotation; with Hide above, leaves a slab`;
+  helpOn(item(`Hide${whose} above ${name(upper)}`, () => hideFrom(record, upper, 'above')), `Hides ${cell} above the ${SLOT_NAMES[slotOfItem(upper)]} annotation (the top of the upright view: `
+    + 'higher sections unless Flip Z is on); the rest stays as rendered');
+  helpOn(item(`Hide${whose} below ${name(lower)}`, () => hideFrom(record, lower, 'below')), `Hides ${cell} below the ${SLOT_NAMES[slotOfItem(lower)]} annotation; with Hide above, leaves a slab`);
 }
 
 /** Show only the slab between two markers: one Z range, both ends at once. */
@@ -8684,15 +8672,14 @@ function markerFoldLine(host, slots) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'mk-fold';
-    button.title = 'Fold or open the marker table. The outlined dot is the marker ↑ and ↓ move next.';
+    helpOn(button, 'Fold or open the marker table. The outlined dot is the marker ↑ and ↓ move next.');
     markerFold = new Fold(host, { name: 'marker-table', button, open: 'regular spacious' });
     // ⧉ (2.110.0): the table in a window of its own.
     const pop = document.createElement('button');
     pop.type = 'button';
     pop.className = 'overlay-pop mk-pop';
     pop.textContent = '⧉';
-    pop.title = 'Open the marker table in a window of its own';
-    pop.setAttribute('aria-label', pop.title);
+    helpSign(pop, 'Open the marker table in a window of its own');
     pop.addEventListener('click', (event) => {
       event.stopPropagation();
       popMarkers();
@@ -8743,7 +8730,7 @@ async function renderMarkerTable() {
     el.type = 'button';
     el.className = className;
     el.textContent = text;
-    el.title = title;
+    (/[\p{L}\p{N}]/u.test(text) ? helpOn : helpSign)(el, title);   // a sign's help is its name too
     el.addEventListener('click', (event) => {
       event.stopPropagation();
       onClick(el);
@@ -8814,16 +8801,16 @@ async function renderMarkerTable() {
     tr.append(cell(f?.record ? `c${f.record.id}` : '—', 'mk-cell'));
     // Its volume next, before the Location ID (2.196.0, the user's words of 2026-12-17).
     const vol = cell(volumeAbbrev(source), 'mk-vol');
-    vol.title = where;
+    helpOn(vol, where);
     tr.append(vol);
-    tr.title = `${name[0].toUpperCase()}${name.slice(1)}: ${describeCandidate(item)}`;
+    helpOn(tr, `${name[0].toUpperCase()}${name.slice(1)}: ${describeCandidate(item)}`);
 
     const traced = tracedSourceName(source);
     const id = item.locationId ?? f?.node?.id ?? null;
     const idCell = document.createElement('td');
     if (traced) {
       idCell.textContent = '—';
-      idCell.title = `${traced} has no Location IDs: copy the place instead`;
+      helpOn(idCell, `${traced} has no Location IDs: copy the place instead`);
     } else if (id != null) {
       idCell.append(button(String(id), 'mk-copy', `Copy ${id}, a Location ID of ${where}, for Viking → `
         + 'Annotation → Goto Location ID' + (item.locationId == null ? ' (the annotation nearest the point)' : ''),
@@ -8862,7 +8849,7 @@ async function renderMarkerTable() {
     const section = Number.isFinite(item.section) ? item.section : (f?.node?.z_section ?? f?.viking?.[2]);
     const zCell = cell(Number.isFinite(section) ? String(section) + (slice ? ` ×${slice.items.length}` : '') : '—',
       'mk-num');
-    if (slice) zCell.title = `${sliceWords(slot, slice)} (${SLICE_SCOPES[slice.scope]}), drawn ${name}`;
+    if (slice) helpOn(zCell, `${sliceWords(slot, slice)} (${SLICE_SCOPES[slice.scope]}), drawn ${name}`);
     tr.append(zCell);
     tr.append(cell(delta?.dz != null ? signed(delta.dz) : '—', 'mk-num'));
     tr.append(cell(delta ? signed(delta.dzUm, 2) : '—', 'mk-num'));
@@ -8870,7 +8857,7 @@ async function renderMarkerTable() {
     const shown = f?.record ? shifts?.layerOf(f.record) : null;
     const moved = f?.node ? pickShiftText(f.node, shown && !shown.empty ? shown.pair : null) : null;
     const shiftCell = cell(moved ? moved.length.toFixed(2) : '—', 'mk-num');
-    if (moved) shiftCell.title = `${moved.text.replace(/^shift /, '')}: ${moved.title}`;
+    if (moved) helpOn(shiftCell, `${moved.text.replace(/^shift /, '')}: ${moved.title}`);
     tr.append(shiftCell);
 
     const close = document.createElement('td');
@@ -9195,12 +9182,12 @@ function zSliceItems(item, context) {
     const on = now?.scope === scope;
     const note = [which, scope === 'cell' ? SLICE_SCOPES.cell : ''].filter(Boolean).join(', ');
     const whose = scope === 'cell' ? cell : `every loaded cell of ${volume}`;
-    item(`Select all annotations on z-slice ${main.section}${note ? ` (${note})` : ''}`,
-      () => (on ? dropSlice(slot) : takeSlice(slot, scope)), { checked: on }).title = on
+    helpOn(item(`Select all annotations on z-slice ${main.section}${note ? ` (${note})` : ''}`,
+      () => (on ? dropSlice(slot) : takeSlice(slot, scope)), { checked: on }), on
       ? `Back to the ${name} annotation ${main.locationId} alone — also Esc`
       : `Every annotation of ${whose} on section ${main.section}, drawn ${name} with annotation `
         + `${main.locationId}; ↑/↓ then step it a section at a time, to the next one with annotations `
-        + `of ${whose}, not along the links`;
+        + `of ${whose}, not along the links`);
   }
 }
 
@@ -9371,10 +9358,10 @@ async function showAnnotationReadout(item) {
   const name = SLOT_NAMES[slotOfItem(item)] ?? 'selected';
   const field = $('pick-location');
   writeLocationField(field, item.locationId, record.source);
-  field.title = `The ${name} annotation, ${item.locationId} of c${record.id} in `
+  helpOn(field, `The ${name} annotation, ${item.locationId} of c${record.id} in `
     + `${volumeLongName(record.source)}, section ${item.section}. `
     + 'Click: copy the ID for Viking → Annotation → Goto Location ID. '
-    + 'Right-click: type or paste a Location ID, Enter takes the view there.';
+    + 'Right-click: type or paste a Location ID, Enter takes the view there.');
 }
 
 // The app's SWC types every neurite node dendrite (3). The MATLAB exporter's
@@ -9657,7 +9644,8 @@ function cellPanel(record) {
         return option;
       }));
       finish.value = current;
-      finish.title = materialSpec(current).description || 'Surface finish';
+      finish.setAttribute('aria-label', 'Material');
+      helpOn(finish, materialSpec(current).description || 'Surface finish');
       finish.addEventListener('change', () => {
         applyMaterialTo([record], finish.value);
       });
@@ -9670,7 +9658,7 @@ function cellPanel(record) {
       const edit = document.createElement('button');
       edit.type = 'button';
       edit.textContent = 'Edit…';
-      edit.title = 'Open this material in the editor (Display & context → Materials)';
+      helpOn(edit, 'Open this material in the editor (Display & context → Materials)');
       edit.addEventListener('click', () => {
         selectNeuron(record.key);
         if ($('panel-display').hidden) sidePanels?.show('display');
@@ -9686,7 +9674,7 @@ function cellPanel(record) {
         button.dataset.apply = kind;
         button.textContent = `→ ${kind}`;
         button.disabled = plan.disabled;
-        button.title = plan.title;
+        helpOn(button, plan.title);
         button.addEventListener('click', () => applyMaterialTo(applyGroups()[kind], finish.value));
         return button;
       });
@@ -9942,7 +9930,7 @@ function cellPanel(record) {
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = label;
-        button.title = title;
+        helpOn(button, title);
         button.disabled = display.discFlat === flat
           && (flat || Math.abs(display.discDepth - value) < 1e-9);
         button.addEventListener('click', async () => {
@@ -10145,7 +10133,7 @@ function cellPanel(record) {
       const synLabel = document.createElement('label');
       synLabel.className = `check full${record.synapseCounts.length ? '' : ' disabled'}`;
       synLabel.append(synapses, document.createTextNode(' Show synapses'));
-      if (!record.synapseCounts.length) synLabel.title = 'This cell has no synapses';
+      if (!record.synapseCounts.length) helpOn(synLabel, 'This cell has no synapses');
       body.append(synLabel);
       synapses.addEventListener('change', async () => {
         await applyDisplay(record, { showSynapses: synapses.checked });
@@ -10219,7 +10207,7 @@ function cellPanel(record) {
     button.dataset.apply = choice.scope;
     button.textContent = choice.text;
     button.disabled = choice.disabled;
-    button.title = copyTitle(record, choice);
+    helpOn(button, copyTitle(record, choice));
     button.addEventListener('click', () => {
       const fresh = copyChoices({
         key: record.key, keys: [...state.neurons.keys()],
@@ -10419,22 +10407,22 @@ function synapseTypeRow(record, entry, display) {
   title.textContent = name;
   const vikingNames = entry.vikingNames || [entry.viking_name];
   if (vikingNames.length && !(vikingNames.length === 1 && vikingNames[0] === name)) {
-    title.title = `Viking type${vikingNames.length > 1 ? 's' : ''}: ${vikingNames.join(', ')}`;
+    helpOn(title, `Viking type${vikingNames.length > 1 ? 's' : ''}: ${vikingNames.join(', ')}`);
   }
 
   const count = document.createElement('span');
   count.className = 'type-count';
   count.textContent = entry.count;
-  count.title = `${entry.count} × ${vikingNames.join(' + ')}`;
+  helpOn(count, `${entry.count} × ${vikingNames.join(' + ')}`);
 
   const reset = document.createElement('button');
   reset.type = 'button';
   reset.className = 'icon-btn type-reset';
   reset.textContent = '⟲';
   reset.disabled = !hasTypeOverride(display, name);
-  reset.title = reset.disabled
+  helpOn(reset, reset.disabled
     ? `${name} is using the cell defaults`
-    : `Reset ${name} to the cell defaults`;
+    : `Reset ${name} to the cell defaults`);
   reset.addEventListener('click', async () => {
     await applyTypeChange(record, name, {}, { clear: true });
     renderNeuronList();
@@ -10590,7 +10578,7 @@ function drawSearchRows() {
     tick.className = 'pick';
     tick.dataset.id = result.id;
     tick.checked = searchView.picked.has(result.id);
-    tick.title = 'Tick for Add selected';
+    helpSign(tick, 'Tick for Add selected');
     tick.addEventListener('click', (event) => {
       event.stopPropagation();
       if (tick.checked) searchView.picked.add(result.id); else searchView.picked.delete(result.id);
@@ -10616,9 +10604,9 @@ function drawSearchRows() {
     // Clicking the row still loads that one cell, as it always did -- in the
     // volume it was found in, which becomes the working volume. A child
     // structure (a synapse labeled "ON BP") loads the cell it belongs to.
-    tr.title = result.parent_id !== null && result.parent_id !== undefined
+    helpOn(tr, result.parent_id !== null && result.parent_id !== undefined
       ? `Click to load c${cell}, the cell ${result.type_name || 'structure'} ${result.id} belongs to (${volumeName(source)})`
-      : `Click to load c${cell} on its own (${volumeName(source)})`;
+      : `Click to load c${cell} on its own (${volumeName(source)})`);
     tr.addEventListener('click', () => {
       switchVolume(source);
       $('neuron-id').value = cell;
@@ -10649,9 +10637,9 @@ function updateSearchActions() {
     + (loaded ? `, ${loaded} loaded` : '');
   const cells = cellsToLoad(shown).length;
   $('search-add-all').textContent = `Add all (${cells})`;
-  $('search-add-all').title = cells === shown.length
+  helpOn($('search-add-all'), cells === shown.length
     ? 'Load every row shown'
-    : `Load every row shown: ${cells} cells, a child structure's row loading the cell it belongs to`;
+    : `Load every row shown: ${cells} cells, a child structure's row loading the cell it belongs to`);
   $('search-add-all').disabled = shown.length === 0;
   $('search-add-selected').textContent = picked ? `Add selected (${picked})` : 'Add selected';
   $('search-add-selected').disabled = picked === 0;
@@ -10752,8 +10740,8 @@ function drawLabelRows() {
     cells.className = 'num';
     cells.textContent = row.cells.toLocaleString('en-US');
     tr.append(label, structures, cells);
-    tr.title = `Click to find the ${row.structures.toLocaleString('en-US')} structure${row.structures === 1 ? '' : 's'} `
-      + `labeled exactly "${row.label}" (${volumeName(source)})`;
+    helpOn(tr, `Click to find the ${row.structures.toLocaleString('en-US')} structure${row.structures === 1 ? '' : 's'} `
+      + `labeled exactly "${row.label}" (${volumeName(source)})`);
     tr.addEventListener('click', () => {
       $('search-label').value = row.label;
       runFind(row.label, { only: true });
@@ -10766,9 +10754,9 @@ function drawLabelRows() {
   }
   const n = answer.labels.length;
   $('label-count').textContent = `${n.toLocaleString('en-US')} label${n === 1 ? '' : 's'} in ${volumeName(source)}`;
-  $('label-count').title = `${answer.n_structures.toLocaleString('en-US')} labeled structures; a blank label is left out`;
+  helpOn($('label-count'), `${answer.n_structures.toLocaleString('en-US')} labeled structures; a blank label is left out`);
   $('label-read').textContent = labelsReadText(answer);
-  $('label-read').title = answer.note || '';
+  helpOn($('label-read'), answer.note || '');
   $('label-csv').disabled = n === 0;
 }
 
@@ -10800,11 +10788,11 @@ function syncFind() {
   $('search-form').querySelector('button[type="submit"]').disabled = !has;
   box.placeholder = has ? 'Search by label…'
     : `${tracedSourceName(state.source) || 'This source'} has no labels`;
-  box.title = has
+  helpOn(box, has
     ? 'Find structures by label, any label that contains the term, ignoring case. With nothing typed, '
       + 'Find lists every label in the volume. Empty the box, or press Esc in it, to close the results'
     : `${volumeName(state.source)}'s cells come from ${tracedSourceName(state.source) || 'another source'}, `
-      + 'which gives them no labels to search';
+      + 'which gives them no labels to search');
 }
 
 /** Load the cells of a set of Find rows, skipping cells already loaded. */
@@ -13381,7 +13369,7 @@ function updateSaveButton() {
   const exists = !!browser && browser.names(fileDialogs.saveKind).includes(name);
   const button = $('save-confirm');
   button.textContent = exists ? 'Overwrite' : 'Save';
-  button.title = exists ? `Replace the existing ${browser.path}/${name}` : '';
+  helpOn(button, exists ? `Replace the existing ${browser.path}/${name}` : '');
 }
 
 /** What a Render compare Save would hold now, said before it is saved. */

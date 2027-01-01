@@ -35,6 +35,7 @@ import { GuideDraw } from './guidedraw.js';
 import {
   INTENSITY_DEFAULT, guidePath, movedStore, ontoGuide, straightenSet, straightenWords,
 } from './straighten.js';
+import { helpOn, helpSign } from './helphover.js';
 
 /** Straighten's targets, in the panel's order, with their words. */
 export const GOALS = Object.freeze([
@@ -1072,7 +1073,7 @@ export class MoveController {
     this._title = el('span', 'mv-title');
     const close = el('button', 'mv-close', '✕');
     close.type = 'button';
-    close.title = 'Done: leave move mode and draw the surface again with every move kept (Esc)';
+    helpSign(close, 'Done: leave move mode and draw the surface again with every move kept (Esc)');
     close.addEventListener('click', () => { this.stop(); this._refocus(); });
     head.append(this._title, close);
 
@@ -1090,7 +1091,7 @@ export class MoveController {
     AXES.forEach((a, i) => {
       const b = el('button', `mv-axis mv-${a.group}`, a.label);
       b.type = 'button';
-      b.title = `${a.help} (key ${i + 1})`;
+      helpOn(b, `${a.help} (key ${i + 1})`);
       b.addEventListener('click', () => { this.setAxis(a.key); this._refocus(); });
       this._axisButtons.set(a.key, b);
       axes.append(b);
@@ -1099,15 +1100,15 @@ export class MoveController {
     const steps = el('div', 'mv-steps');
     const minus = el('button', 'mv-step', '◀ −');
     minus.type = 'button';
-    minus.title = 'Move one step back along the axis (←; Shift ten steps, Alt a tenth)';
+    helpSign(minus, 'Move one step back along the axis (←; Shift ten steps, Alt a tenth)');
     minus.addEventListener('click', () => { this.nudge(-1); this._refocus(); });
     const plus = el('button', 'mv-step', '+ ▶');
     plus.type = 'button';
-    plus.title = 'Move one step along the axis (→; Shift ten steps, Alt a tenth)';
+    helpSign(plus, 'Move one step along the axis (→; Shift ten steps, Alt a tenth)');
     plus.addEventListener('click', () => { this.nudge(1); this._refocus(); });
     this._stepSelect = el('select', 'mv-size');
     for (const s of STEPS) this._stepSelect.append(new Option(`${s} µm`, String(s)));
-    this._stepSelect.title = 'How far a step moves in X and Y. A step in Z is always one section.';
+    helpOn(this._stepSelect, 'How far a step moves in X and Y. A step in Z is always one section.');
     this._stepSelect.addEventListener('change', () => { this.setStep(Number(this._stepSelect.value)); this._refocus(); });
     steps.append(minus, this._stepSelect, plus);
     controls.append(axes, this._note, steps);
@@ -1126,7 +1127,7 @@ export class MoveController {
     ]) {
       const b = el('button', 'mv-scope-btn', text);
       b.type = 'button';
-      b.title = help;
+      helpOn(b, help);
       b.addEventListener('click', () => { this.setScope(key); this._refocus(); });
       this._scopeButtons.set(key, b);
       scope.append(b);
@@ -1145,7 +1146,7 @@ export class MoveController {
     }
     this._redBlue = el('button', 'mv-scope-btn', 'Red to blue');
     this._redBlue.type = 'button';
-    this._redBlue.title = 'The sections from the blue marker to the red one (↑/↓ place them first)';
+    helpOn(this._redBlue, 'The sections from the blue marker to the red one (↑/↓ place them first)');
     this._redBlue.addEventListener('click', () => {
       const r = this.markerRange();
       if (r) this.setRange(r.from, r.to);
@@ -1158,34 +1159,34 @@ export class MoveController {
     const picks = el('div', 'mv-picks');
     this._boxButton = el('button', 'mv-scope-btn mv-box', '⬚ Box');
     this._boxButton.type = 'button';
-    this._boxButton.title = 'Then drag a box over the view: every annotation of the cell inside it moves too, '
-      + 'through the surface; Alt-drag takes them out (b; Esc lets go)';
+    helpOn(this._boxButton, 'Then drag a box over the view: every annotation of the cell inside it moves too, '
+      + 'through the surface; Alt-drag takes them out (b; Esc lets go)');
     this._boxButton.addEventListener('click', () => { this.boxSelect(); this._refocus(); });
     this._clear = el('button', 'mv-scope-btn mv-clear', 'Clear (Esc)');
     this._clear.type = 'button';
-    this._clear.title = 'Back to the chosen annotation alone: every annotation added or taken out by '
+    helpOn(this._clear, 'Back to the chosen annotation alone: every annotation added or taken out by '
       + '⌘/Ctrl-click or a box goes, and the scope is This one (Esc). Choosing another annotation, or '
-      + 'clicking on empty space, starts a new set too';
+      + 'clicking on empty space, starts a new set too');
     this._clear.addEventListener('click', () => { this.clearPicks(); this._refocus(); });
     this._dragButton = el('button', 'mv-scope-btn mv-drag', '✥ Drag');
     this._dragButton.type = 'button';
-    this._dragButton.title = 'On: a drag over the view moves the set in the screen\'s plane (Xp, Yp; Zp held) '
+    helpOn(this._dragButton, 'On: a drag over the view moves the set in the screen\'s plane (Xp, Yp; Zp held) '
       + 'instead of turning it. Square the view to the sections first (the view cube\'s +Z or −Z face) to keep them on '
-      + 'their sections. Esc during a drag puts it back (d)';
+      + 'their sections. Esc during a drag puts it back (d)');
     this._dragButton.addEventListener('click', () => { this.toggleDrag(); this._refocus(); });
     this._straightButton = el('button', 'mv-scope-btn mv-straighten-btn', '〰 Straighten');
     this._straightButton.type = 'button';
-    this._straightButton.title = 'Move what the arrows move toward the Target: a smooth curve through its neighbors '
+    helpOn(this._straightButton, 'Move what the arrows move toward the Target: a smooth curve through its neighbors '
       + 'along the skeleton (a zigzag goes, the process\'s own curve stays), the straight line through the stretch\'s '
       + 'neighbors, or a guide you draw (g). Each moves in X and Y on its own section; branch points and the ends at a '
       + 'tip stay put, as do the annotations around the stretch. Pick the stretch first (a box, ⌘-click, Its section, '
-      + 'Sections). Then Intensity sets how far, Enter keeps, Esc puts it back (s)';
+      + 'Sections). Then Intensity sets how far, Enter keeps, Esc puts it back (s)');
     this._straightButton.addEventListener('click', () => { this.straighten(); this._refocus(); });
     this._guideButton = el('button', 'mv-scope-btn mv-guide-btn', '↗ Guide');
     this._guideButton.type = 'button';
-    this._guideButton.title = 'Draw a guide over the view and put what the arrows move on it: an arrow (two clicks) or '
+    helpOn(this._guideButton, 'Draw a guide over the view and put what the arrows move on it: an arrow (two clicks) or '
       + 'a curve (clicks, then Enter or a double click), at the chosen annotation\'s depth; a drag still turns the view. '
-      + 'Then drag its handles to move it, and choose Centers or an edge. Esc lets go of a drawing (g)';
+      + 'Then drag its handles to move it, and choose Centers or an edge. Esc lets go of a drawing (g)');
     this._guideButton.addEventListener('click', () => { this.drawGuide(); this._refocus(); });
     picks.append(this._boxButton, this._dragButton, this._straightButton, this._guideButton, this._clear);
     // The Target, Intensity and a guide's choices, shown while a straightening is open.
@@ -1196,7 +1197,7 @@ export class MoveController {
       const buttons = items.map(([value, label, help]) => {
         const b = el('button', 'mv-seg-btn', label);
         b.type = 'button';
-        b.title = help;
+        helpOn(b, help);
         b.dataset.value = String(value);
         b.addEventListener('click', () => { pick(value); this._refocus(); });
         box.append(b);
@@ -1212,15 +1213,15 @@ export class MoveController {
     this._strength.max = '100';
     this._strength.step = '5';
     this._strength.setAttribute('aria-label', 'Straighten intensity, percent');
-    this._strength.title = 'How far toward the Target: 0 % moves nothing, 100 % all the way (with Straight line, '
-      + 'exactly on it). Done again from where the straightening began';
+    helpOn(this._strength, 'How far toward the Target: 0 % moves nothing, 100 % all the way (with Straight line, '
+      + 'exactly on it). Done again from where the straightening began');
     this._strengthOut = el('span', 'mv-strength-out');
     this._strength.addEventListener('input', () => this.setIntensity(Number(this._strength.value) / 100));
     this._strength.addEventListener('change', () => this._refocus());
     intensityLabel.append(this._strength);
     this._putBack = el('button', 'mv-scope-btn', 'Put back (Esc)');
     this._putBack.type = 'button';
-    this._putBack.title = 'Undo the straightening: the annotations go back where they were before it';
+    helpOn(this._putBack, 'Undo the straightening: the annotations go back where they were before it');
     this._putBack.addEventListener('click', () => { this.putBackStraighten(); this._refocus(); });
     this._guideRow = el('div', 'mv-guide-row');
     this._kindSeg = seg('mv-guide-kind', [
@@ -1230,7 +1231,7 @@ export class MoveController {
     this._alignSeg = seg('mv-align', ALIGN_WORDS, (a) => this.setAlign(a));
     this._redraw = el('button', 'mv-scope-btn', 'Draw again (g)');
     this._redraw.type = 'button';
-    this._redraw.title = 'Draw the guide again: the annotations go back to where the straightening began until it is done';
+    helpOn(this._redraw, 'Draw the guide again: the annotations go back to where the straightening began until it is done');
     this._redraw.addEventListener('click', () => { this.drawGuide(); this._refocus(); });
     this._guideRow.append(this._kindSeg.box, this._alignSeg.box, this._redraw);
     this._straightRow.append(this._goalSeg.box, intensityLabel, this._strengthOut, this._putBack, this._guideRow);
@@ -1241,18 +1242,18 @@ export class MoveController {
     // one build of the surface at the end.
     this._keep = el('button', 'mv-keep', 'Keep moves ⏎');
     this._keep.type = 'button';
-    this._keep.title = 'Keep these moves and start a new set (Enter). Nothing is built: the rings, skeleton and '
-      + 'arrows show the moves; the surface is drawn again once, at Done';
+    helpOn(this._keep, 'Keep these moves and start a new set (Enter). Nothing is built: the rings, skeleton and '
+      + 'arrows show the moves; the surface is drawn again once, at Done');
     this._keep.addEventListener('click', () => { this.keep(); this._refocus(); });
     this._apply = el('button', 'mv-apply primary', 'Done: re-render ⇧⏎');
     this._apply.type = 'button';
-    this._apply.title = 'Leave move mode and draw the surface again with every move kept (Shift+Enter, or Esc): '
-      + 'the server moves its copy of the cell; Viking is not changed';
+    helpOn(this._apply, 'Leave move mode and draw the surface again with every move kept (Shift+Enter, or Esc): '
+      + 'the server moves its copy of the cell; Viking is not changed');
     this._apply.addEventListener('click', () => { this.stop(); this._refocus(); });
     this._behind = el('div', 'mv-behind');
     this._undo = el('button', 'mv-undo', 'Undo this move');
     this._undo.type = 'button';
-    this._undo.title = 'Put this annotation back where the correction drew it';
+    helpOn(this._undo, 'Put this annotation back where the correction drew it');
     this._undo.addEventListener('click', () => {
       const t = this.target();
       if (t) this.remove(t.record, this.members(t));
@@ -1431,7 +1432,7 @@ export class MoveController {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = text;
-      b.title = title;
+      helpOn(b, title);
       if (cls) b.className = cls;
       b.addEventListener('click', onClick);
       actions.append(b);
@@ -1460,7 +1461,7 @@ export class MoveController {
       const head = document.createElement('tr');
       const all = document.createElement('input');
       all.type = 'checkbox';
-      all.title = 'Tick every move';
+      helpSign(all, 'Tick every move');
       const boxes = [];
       let lastTicked = -1;
       const tick = (index, on) => {
@@ -1489,7 +1490,7 @@ export class MoveController {
         ['ΔX', 'X move, µm'], ['ΔY', 'Y move, µm'], ['ΔZ', 'Z move, sections']]) {
         const th = document.createElement('th');
         th.textContent = text;
-        th.title = help;
+        helpOn(th, help);
         head.append(th);
       }
       head.append(document.createElement('th'));
@@ -1510,7 +1511,7 @@ export class MoveController {
         const box = document.createElement('input');
         box.type = 'checkbox';
         const index = boxes.length;
-        box.title = 'Tick to choose; Shift-click ticks every row from the last one ticked';
+        helpSign(box, 'Tick to choose; Shift-click ticks every row from the last one ticked');
         box.addEventListener('click', (event) => {
           // Shift: the rows between this one and the last one ticked take this one's state.
           if (event.shiftKey && lastTicked >= 0 && lastTicked !== index) {
@@ -1530,7 +1531,7 @@ export class MoveController {
         link.type = 'button';
         link.className = 'mv-id';
         link.textContent = String(row.id);
-        link.title = row.found ? `Select annotation ${row.id} and look at it` : 'No longer in the cell (deleted in Viking?)';
+        helpOn(link, row.found ? `Select annotation ${row.id} and look at it` : 'No longer in the cell (deleted in Viking?)');
         link.disabled = !row.found;
         link.addEventListener('click', () => this.hooks.fly(record, row.id));
         idCell.append(link);
@@ -1539,8 +1540,8 @@ export class MoveController {
         if (row.section !== null) {
           // Every move on this section at once (a section moved as a whole); again: none of them.
           sec.classList.add('mv-secpick');
-          sec.title = `Tick every move on section ${row.section}${row.dz && row.vikingSection !== null
-            ? ` (Viking's section ${row.vikingSection})` : ''}`;
+          helpOn(sec, `Tick every move on section ${row.section}${row.dz && row.vikingSection !== null
+            ? ` (Viking's section ${row.vikingSection})` : ''}`);
           sec.addEventListener('click', () => {
             const on = boxes.filter(([, , s]) => s === row.section);
             const all = on.every(([b]) => b.checked);
@@ -1551,14 +1552,14 @@ export class MoveController {
         cell(signedMove(row.dx));
         cell(signedMove(row.dy));
         cell(signedMove(row.dz, 0));
-        tr.title = `Annotation ${row.id}: ${row.um.toFixed(3)} µm in X and Y`
-          + `${row.dz ? `, ${Math.abs(row.dz)} section${Math.abs(row.dz) === 1 ? '' : 's'} ${row.dz > 0 ? 'up' : 'down'} in Z` : ''}`;
+        helpOn(tr, `Annotation ${row.id}: ${row.um.toFixed(3)} µm in X and Y`
+          + `${row.dz ? `, ${Math.abs(row.dz)} section${Math.abs(row.dz) === 1 ? '' : 's'} ${row.dz > 0 ? 'up' : 'down'} in Z` : ''}`);
         const x = document.createElement('td');
         const kill = document.createElement('button');
         kill.type = 'button';
         kill.className = 'mv-del';
         kill.textContent = '✕';
-        kill.title = `Delete the move of ${row.id}`;
+        helpSign(kill, `Delete the move of ${row.id}`);
         kill.addEventListener('click', () => this.remove(record, [row.id]));
         x.append(kill);
         tr.append(x);

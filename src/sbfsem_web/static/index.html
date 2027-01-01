@@ -20,7 +20,7 @@
 <div id="update-banner" class="update-banner" role="alert" hidden>
   <span id="update-text">A new version of SBFSEM-pytools has been deployed.</span>
   <button id="update-reload" class="primary">Reload now</button>
-  <button id="update-dismiss" class="icon-btn" title="Keep working; reload later">&#10005;</button>
+  <button id="update-dismiss" class="icon-btn" aria-label="Dismiss" data-help="Keep working; reload later">&#10005;</button>
 </div>
 <div id="restore-banner" class="update-banner restore-banner" role="region" aria-label="Cells to restore" hidden>
   <span id="restore-text"></span>
@@ -33,8 +33,8 @@
   <span id="inbox-text"></span>
   <button id="inbox-open" type="button" class="primary">Open in a new window</button>
   <button id="inbox-next" type="button" hidden>Next</button>
-  <button id="inbox-later" type="button" title="Offer it again at the next visit">Later</button>
-  <button id="inbox-dismiss" type="button" title="Let it go: it is not offered again">Dismiss</button>
+  <button id="inbox-later" type="button" data-help="Offer it again at the next visit">Later</button>
+  <button id="inbox-dismiss" type="button" data-help="Let it go: it is not offered again">Dismiss</button>
 </div>
 <!-- No title bar (2.86.0, the layout audit's D1): the status line is at the top of the view
      (#activity, 2.118.0), the account in Settings → Your settings.  Stamped by the server: the signed-in
@@ -75,7 +75,7 @@
       <form id="load-form" class="row load-row">
         <input id="neuron-id" type="text"
                placeholder="Load: ID, range or label" autocomplete="off" aria-label="Cells to load"
-               title="IDs, ranges, and labels, separated by commas or semicolons: 1178   or   5-10, 12   or   CBb4w; 180-476. A label loads every cell whose label contains it." required>
+               data-help="IDs, ranges, and labels, separated by commas or semicolons: 1178   or   5-10, 12   or   CBb4w; 180-476. A label loads every cell whose label contains it." required>
         <button type="submit" class="primary">Load</button>
         <button id="load-more" class="load-more" type="button" aria-controls="load-extra" aria-expanded="false"
                 title="Find and files" aria-label="Find and files"><span aria-hidden="true">&#9656;&#xFE0E;</span></button>
@@ -83,14 +83,14 @@
       <div id="load-extra" class="load-extra">
       <form id="search-form" class="row">
         <input id="search-label" type="search" placeholder="Search by label…"
-               title="Find structures by label, any label that contains the term, ignoring case. With nothing typed, Find lists every label in the volume. Empty the box, or press Esc in it, to close the results">
+               data-help="Find structures by label, any label that contains the term, ignoring case. With nothing typed, Find lists every label in the volume. Empty the box, or press Esc in it, to close the results">
         <button type="submit">Find</button>
       </form>
       <p id="search-none" class="muted search-none" hidden>No matches</p>
       <div id="search-found" class="search-found" hidden>
         <div class="row search-head">
           <label class="row search-filter"
-                 title="Viking finds the term anywhere in a label, ignoring case, so one search catches every label that contains it. Pick one to show only its rows.">
+                 data-help="Viking finds the term anywhere in a label, ignoring case, so one search catches every label that contains it. Pick one to show only its rows.">
             <span class="muted">Label</span>
             <select id="search-label-filter"></select>
           </label>
@@ -101,10 +101,10 @@
           <table id="search-results" class="search-results">
             <thead>
               <tr>
-                <th class="pick"><input id="search-pick-all" type="checkbox" title="Tick every row shown"></th>
-                <th class="num" data-key="id" title="Sort by ID">ID</th>
-                <th data-key="label" title="Sort by label">Label</th>
-                <th data-key="type" title="Sort by type. A child structure (a synapse, say) names the cell it belongs to.">Type</th>
+                <th class="pick"><input id="search-pick-all" type="checkbox" aria-label="Tick every row shown" data-help="Tick every row shown"></th>
+                <th class="num" data-key="id" data-help="Sort by ID">ID</th>
+                <th data-key="label" data-help="Sort by label">Label</th>
+                <th data-key="type" data-help="Sort by type. A child structure (a synapse, say) names the cell it belongs to.">Type</th>
               </tr>
             </thead>
             <tbody id="search-results-body"></tbody>
@@ -112,9 +112,9 @@
         </div>
         <div id="search-actions" class="row search-actions">
           <span id="search-count" class="muted"></span>
-          <button id="search-add-selected" type="button" title="Load the ticked rows">Add selected</button>
-          <button id="search-add-all" type="button" class="primary" title="Load every row shown">Add all</button>
-          <button id="search-csv" type="button" title="The rows shown, with their volume, ID, label, type and parent, as a .csv">Download .csv</button>
+          <button id="search-add-selected" type="button" data-help="Load the ticked rows">Add selected</button>
+          <button id="search-add-all" type="button" class="primary" data-help="Load every row shown">Add all</button>
+          <button id="search-csv" type="button" data-help="The rows shown, with their volume, ID, label, type and parent, as a .csv">Download .csv</button>
         </div>
       </div>
       <!-- Find with nothing typed (2.118.0, searchtable.js): every label in the volume, kept on
@@ -123,7 +123,7 @@
         <div class="row search-head">
           <span id="label-count" class="label-count"></span>
           <button id="label-reread" type="button" class="label-reread"
-                  title="Read every label from Viking again, not only what changed since the last look">Read all again</button>
+                  data-help="Read every label from Viking again, not only what changed since the last look">Read all again</button>
           <button id="label-clear" type="button" class="search-clear"
                   title="Close the list" aria-label="Close the list of labels">✕</button>
         </div>
@@ -131,9 +131,9 @@
           <table id="label-results" class="search-results label-results">
             <thead>
               <tr>
-                <th data-key="label" title="Sort by label">Label</th>
-                <th class="num" data-key="structures" title="Sort by how many structures carry the label: cells and child structures (a synapse, say)">Structures</th>
-                <th class="num" data-key="cells" title="Sort by how many of them are cells: structures with no parent">Cells</th>
+                <th data-key="label" data-help="Sort by label">Label</th>
+                <th class="num" data-key="structures" data-help="Sort by how many structures carry the label: cells and child structures (a synapse, say)">Structures</th>
+                <th class="num" data-key="cells" data-help="Sort by how many of them are cells: structures with no parent">Cells</th>
               </tr>
             </thead>
             <tbody id="label-results-body"></tbody>
@@ -141,19 +141,19 @@
         </div>
         <div class="row search-actions">
           <span id="label-read" class="muted"></span>
-          <button id="label-csv" type="button" title="Every label, with its volume, its counts and its structures by type, as a .csv">Download .csv</button>
+          <button id="label-csv" type="button" data-help="Every label, with its volume, its counts and its structures by type, as a .csv">Download .csv</button>
         </div>
       </div>
       <fieldset class="groupbox">
         <legend>Files</legend>
         <div class="row json-row">
           <label class="filebtn"
-                 title="Import a workspace or neuron JSON, or a .txt structure list (IDs, ranges, and labels, as in the Viking export portal)">
+                 data-help="Import a workspace or neuron JSON, or a .txt structure list (IDs, ranges, and labels, as in the Viking export portal)">
             Import…
             <input id="import-file" type="file" accept=".json,.txt" hidden>
           </label>
-          <button id="save-open" type="button" title="Open a workspace saved on the server">Open…</button>
-          <button id="save-store" type="button" title="Save the current cells and their settings on the server">Save…</button>
+          <button id="save-open" type="button" data-help="Open a workspace saved on the server">Open…</button>
+          <button id="save-store" type="button" data-help="Save the current cells and their settings on the server">Save…</button>
         </div>
       </fieldset>
       </div>
@@ -167,14 +167,14 @@
           <h2>Loaded <span id="loaded-count" class="pill">0</span></h2>
           <div class="list-actions">
             <button id="select-all" class="linkish" type="button"
-                    title="Select every cell: Apply and the other many-cell actions act on the selected cells">Select all</button>
-            <button id="select-none" class="linkish" type="button" title="Select no cell">Select none</button>
+                    data-help="Select every cell: Apply and the other many-cell actions act on the selected cells">Select all</button>
+            <button id="select-none" class="linkish" type="button" data-help="Select no cell">Select none</button>
             <button id="refresh-all" class="icon-btn refresh-all" type="button"
-                    title="Refresh all cached renders" aria-label="Refresh all cached renders">&#8635;</button>
+                    data-help="Refresh all cached renders" aria-label="Refresh all cached renders">&#8635;</button>
             <button id="cell-pick-toggle" class="linkish cell-pick-toggle" type="button" aria-controls="cell-pick"
-                    aria-expanded="false" title="More ways to show or select many cells: invert, by volume, by label, isolate">More&nbsp;&#9656;&#xFE0E;</button>
+                    aria-expanded="false" data-help="More ways to show or select many cells: invert, by volume, by label, isolate">More&nbsp;&#9656;&#xFE0E;</button>
             <button id="clear-all" class="linkish clear-all" type="button"
-                    title="Unload every loaded cell (Undo brings them back)">Clear all cells</button>
+                    data-help="Unload every loaded cell (Undo brings them back)">Clear all cells</button>
           </div>
         </div>
         <!-- Quick picks (2.166.0, cellpick.js): folded until More opens them.  Each changes
@@ -184,9 +184,9 @@
             <span class="cell-pick-label">Change</span>
             <span class="seg cell-pick-target">
               <button type="button" data-target="shown" aria-pressed="true"
-                      title="The picks make cells visible or hidden in the render (the eyes)">Visible</button>
+                      data-help="The picks make cells visible or hidden in the render (the eyes)">Visible</button>
               <button type="button" data-target="selected" aria-pressed="false"
-                      title="The picks select cells for Apply and the other many-cell actions (the boxes)">Selected</button>
+                      data-help="The picks select cells for Apply and the other many-cell actions (the boxes)">Selected</button>
             </span>
           </div>
           <div class="cell-pick-row">
@@ -206,7 +206,7 @@
           <div class="cell-pick-row">
             <label class="cell-pick-label" for="pick-label">Label</label>
             <input id="pick-label" type="search" placeholder="CBb3, GC*" autocomplete="off"
-                   title="Cells whose label contains this, ignoring case. * and ? match the whole label (CBb? is CBb3 or CBb4, not CBb3n); commas or semicolons separate terms, any of which may match">
+                   data-help="Cells whose label contains this, ignoring case. * and ? match the whole label (CBb? is CBb3 or CBb4, not CBb3n); commas or semicolons separate terms, any of which may match">
             <span class="cell-pick-how" data-by="label">
               <button type="button" data-how="only">Only</button><button type="button" data-how="add"
                 aria-label="Add">+</button><button type="button" data-how="remove" aria-label="Remove">&minus;</button>
@@ -233,11 +233,11 @@
       <span class="side-half" data-panel="render"><button id="bar-render" class="side-open" type="button" aria-expanded="false"
               aria-controls="panel-render"><span class="caret">&#9656;</span> Render settings</button><button
               id="bar-pop-render" class="side-pop" type="button">&#10697;</button></span>
-      <button id="side-dock" class="side-dock" type="button" aria-pressed="false">&#8677;</button>
+      <button id="side-dock" class="side-dock" type="button" aria-label="Dock the panels beside the cell list" aria-pressed="false">&#8677;</button>
     </div>
   </aside>
   <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical"
-       aria-label="Resize the cell panel" title="Drag to widen the cell panel; double-click to reset"></div>
+       aria-label="Resize the cell panel" data-help="Drag to widen the cell panel; double-click to reset"></div>
   <!-- The two panels' home in the page (sidepanels.js): over the cell list, one at a time, or
        docked in a column of their own beside it, Display & context above, the render options
        below, a divider between them that drags.  Their windows take them out and give them back. -->
@@ -285,7 +285,7 @@
             <label class="field">Notes <input id="mat-desc-input" type="text" maxlength="200" placeholder="What it is for"></label>
             <div class="row editor-row">
               <button id="mat-save" type="button" class="primary" data-help="Save to the shared library under the name above.">Save to library</button>
-              <button id="mat-delete" type="button" title="Remove this custom material from the shared library">Delete</button>
+              <button id="mat-delete" type="button" data-help="Remove this custom material from the shared library">Delete</button>
             </div>
             <p id="mat-status" class="panel-note"></p>
           </details>
@@ -319,7 +319,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             <label class="field">Name <input id="grad-name" type="text" maxlength="63" placeholder="Name to save as"></label>
             <div class="row editor-row">
               <button id="grad-save" type="button" class="primary" data-help="Save to the shared library and select it.">Save to library</button>
-              <button id="grad-delete" type="button" title="Remove this custom gradient from the shared library">Delete</button>
+              <button id="grad-delete" type="button" data-help="Remove this custom gradient from the shared library">Delete</button>
             </div>
             <p id="grad-status" class="panel-note"></p>
           </details>
@@ -392,7 +392,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
     </div>
     <div id="sp-divider" class="sp-divider" role="separator" aria-orientation="horizontal" tabindex="0"
          aria-valuemin="12" aria-valuemax="88" aria-label="Share of the column between Display &amp; context and Render settings"
-         title="Drag to give one panel more room; double-click to share evenly" hidden></div>
+         data-help="Drag to give one panel more room; double-click to share evenly" hidden></div>
     <div id="sp-render" class="sp-slot" hidden>
       <!-- Everything that changes how a cell is BUILT: the render options, here
            beside the cell list or in a window of their own (⧉; renderdock.js).  The
@@ -408,11 +408,11 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             <!-- Stop (2.169.0): the render queue's Stop, here too, so it is at hand in the
                  options' own window; shown while anything builds or waits. -->
             <button id="rp-stop" class="rp-stop" type="button" hidden
-                    title="Stop every build and error map under way or waiting, here and on the server. Cells already drawn stay; a cell whose new surface was building keeps its settings and no surface">Stop</button>
+                    data-help="Stop every build and error map under way or waiting, here and on the server. Cells already drawn stay; a cell whose new surface was building keeps its settings and no surface">Stop</button>
             <button id="rp-pop" class="icon-btn" type="button"
-                    title="Open the render options in a window of their own" aria-label="Open in a window of its own">&#10697;</button>
+                    data-help="Open the render options in a window of their own" aria-label="Open in a window of its own">&#10697;</button>
             <button id="rp-close" class="icon-btn" type="button"
-                    title="Hide the render options (Render settings on the left column's bar brings them back)" aria-label="Hide the render options">&#10005;</button>
+                    data-help="Hide the render options (Render settings on the left column's bar brings them back)" aria-label="Hide the render options">&#10005;</button>
           </span>
         </header>
         <div id="rp-levels" class="rp-levels" role="radiogroup" aria-label="How many options to show">
@@ -585,7 +585,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
               <button id="shift-next" type="button" aria-label="Next section"
                       title="Next section">&#9654;</button>
             </span>
-            <button id="shift-off" type="button" title="Turn the position shift off for the cells that draw it">Off</button>
+            <button id="shift-off" type="button" data-help="Turn the position shift off for the cells that draw it">Off</button>
           </div>
         </div>
         <!-- A render that fails must not whisper from the status corner: this
@@ -615,15 +615,15 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             <span id="pick-text">Point at a cell: the nearest annotation shows here</span>
             <span class="pick-sep" aria-hidden="true">|</span>
             <button id="pick-viking" class="pick-field" type="button"
-                    title="Click: copy “X Y Z downsample” for Viking → Commands → Goto Location. Right-click: type or paste a Viking location, Enter takes the view there.">Viking —</button>
+                    data-help="Click: copy “X Y Z downsample” for Viking → Commands → Goto Location. Right-click: type or paste a Viking location, Enter takes the view there.">Viking —</button>
             <span id="pick-location-sep" class="pick-sep" aria-hidden="true">|</span>
             <button id="pick-location" class="pick-field" type="button"
-                    title="Click: copy the Location ID for Viking → Annotation → Goto Location ID. Right-click: type or paste a Location ID, Enter takes the view there.">Location ID —</button>
+                    data-help="Click: copy the Location ID for Viking → Annotation → Goto Location ID. Right-click: type or paste a Location ID, Enter takes the view there.">Location ID —</button>
             <span id="pick-shift-sep" class="pick-sep" aria-hidden="true" hidden>|</span>
             <span id="pick-shift" class="pick-shift" hidden></span>
             <input id="pick-input" class="pick-input" type="text" spellcheck="false" autocomplete="off" hidden>
             <button id="pick-pop" class="overlay-pop" type="button"
-                    title="Open the readout in a window of its own: it follows the pointer there"
+                    data-help="Open the readout in a window of its own: it follows the pointer there"
                     aria-label="Open the readout in a window of its own">&#10697;</button>
           </div>
           <div id="marker-table" class="marker-table" hidden></div>
@@ -637,19 +637,19 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <button id="hint-toggle" class="hint-toggle" type="button"
                   aria-expanded="false" aria-controls="nav-hint"
                   aria-label="Mouse and keyboard controls"
-                  title="Mouse and keyboard controls">?</button>
+                  data-help="Mouse and keyboard controls">?</button>
           <div id="nav-hint" class="hint">
             <!-- 2.159.0: the open hint folds with its own ✕; the "?" shows only while it is folded. -->
             <button id="hint-close" class="hint-close" type="button"
                     aria-label="Fold the mouse and keyboard controls"
-                    title="Fold the mouse and keyboard controls into the &quot;?&quot;">&#x2715;</button>
+                    data-help="Fold the mouse and keyboard controls into the &quot;?&quot;">&#x2715;</button>
             drag orbit &middot; <kbd>p</kbd> pivot here &middot; right-drag pan &middot;
             <span class="sel-render">triple-click select</span> &middot;
             shift/ctrl/alt-drag roll/pitch/yaw &middot;
             <kbd>q</kbd>/<kbd>e</kbd> roll &middot; <kbd>z</kbd>/<kbd>Z</kbd> zoom &middot;
             <kbd>m</kbd> reset &middot; <kbd>&#8984;Z</kbd> undo &middot;
-            <span title="With the pointer over the view: c copies its Viking X Y Z and downsample, i the Location ID the readout names. No click in the view first: wherever the keyboard focus is, except a box being typed in or an open list."><kbd>c</kbd> copy Viking &middot; <kbd>i</kbd> copy Location ID</span> &middot;
-            <span title="What every loaded cell shows: 1 skeleton, 2 skeleton and annotations, 3 surface, annotations and skeleton, 4 surface and annotations, 5 surface. The rest stays as it is.">
+            <span data-help="With the pointer over the view: c copies its Viking X Y Z and downsample, i the Location ID the readout names. No click in the view first: wherever the keyboard focus is, except a box being typed in or an open list."><kbd>c</kbd> copy Viking &middot; <kbd>i</kbd> copy Location ID</span> &middot;
+            <span data-help="What every loaded cell shows: 1 skeleton, 2 skeleton and annotations, 3 surface, annotations and skeleton, 4 surface and annotations, 5 surface. The rest stays as it is.">
             <kbd>1</kbd>&ndash;<kbd>5</kbd> show</span>
           </div>
         </div>
@@ -666,18 +666,18 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <label class="check" data-fold="7" data-help="Turn the view about a point you choose instead of the middle of the picture, so what you are looking at stays where it is on the screen however you turn: zoomed in on a process near the edge of a large view, a turn about the middle swings it out of the picture. Tick the box and click the point, or point at it and press P, or right-click it → Rotate about this point. On a cell, the pivot goes to the middle of the annotation there, so a process turns about its own axis (close up on a soma, the point you clicked). Every turn keeps it in place: a drag with or without Shift, Ctrl or Cmd/Alt, the arrow keys, q and e, the view cube and the viewpoint buttons. While it is on, a ring marks the point and the label under the view cube says so. P, Esc, this box or a click on the label turns it off; so do Reset view, a jump to an annotation and Flatten IPL, and it turns itself off when the point leaves the picture, when you zoom out to more than 4× the scale you set it at, or when its cell is hidden. Zooming in keeps it. It is not saved with the session. In Render compare, P or the right click over a pane sets it there (with Sync cameras, for every pane)."><input type="checkbox" id="pivot-toggle"> Pivot</label>
           <label class="check" data-fold="3" data-help="Draw without perspective: things the same size look the same size however far away they are, so lengths across the view can be compared."><input type="checkbox" id="ortho"> Orthographic</label>
           <button id="undo-btn" data-fold="9" disabled
-                  title="Undo (⌘Z / Ctrl+Z) — steps back through everything: settings, cells, colors, and the viewport">Undo</button>
+                  data-help="Undo (⌘Z / Ctrl+Z) — steps back through everything: settings, cells, colors, and the viewport">Undo</button>
           <button id="redo-btn" data-fold="8" disabled
-                  title="Redo (⇧⌘Z / Ctrl+Y)">Redo</button>
+                  data-help="Redo (⇧⌘Z / Ctrl+Y)">Redo</button>
           <button id="reset-view" data-fold="10" data-help="Show the whole scene again from the oblique 3D direction, upright. A pivot point you set is cleared.">Reset view</button>
           <span class="view-presets" data-fold="1">
-            <button data-viewpoint="xy1" title="Look down Z from +Z, the section plane face on: X to the right, Y up. Keeps what is in view and its zoom — press Reset view first for the whole scene">XY1</button><button
-                    data-viewpoint="xy2" title="The same face from behind, from −Z: X to the left, Y up. Keeps what is in view and its zoom">XY2</button><button
-                    data-viewpoint="xz1" title="Side on, along Y from −Y: X to the right, Z up. Keeps what is in view and its zoom">XZ1</button><button
-                    data-viewpoint="xz2" title="The same side from behind, from +Y: X to the left, Z up. Keeps what is in view and its zoom">XZ2</button><button
-                    data-viewpoint="yz1" title="Side on, along X from +X: Y to the right, Z up. Keeps what is in view and its zoom">YZ1</button><button
-                    data-viewpoint="yz2" title="The same side from behind, from −X: Y to the left, Z up. Keeps what is in view and its zoom">YZ2</button><button
-                    data-viewpoint="3d" title="The oblique 3-D direction (Reset view's). Keeps what is in view and its zoom">3D</button>
+            <button data-viewpoint="xy1" data-help="Look down Z from +Z, the section plane face on: X to the right, Y up. Keeps what is in view and its zoom — press Reset view first for the whole scene">XY1</button><button
+                    data-viewpoint="xy2" data-help="The same face from behind, from −Z: X to the left, Y up. Keeps what is in view and its zoom">XY2</button><button
+                    data-viewpoint="xz1" data-help="Side on, along Y from −Y: X to the right, Z up. Keeps what is in view and its zoom">XZ1</button><button
+                    data-viewpoint="xz2" data-help="The same side from behind, from +Y: X to the left, Z up. Keeps what is in view and its zoom">XZ2</button><button
+                    data-viewpoint="yz1" data-help="Side on, along X from +X: Y to the right, Z up. Keeps what is in view and its zoom">YZ1</button><button
+                    data-viewpoint="yz2" data-help="The same side from behind, from −X: Y to the left, Z up. Keeps what is in view and its zoom">YZ2</button><button
+                    data-viewpoint="3d" data-help="The oblique 3-D direction (Reset view's). Keeps what is in view and its zoom">3D</button>
           </span>
         </div>
         </div>
@@ -1004,7 +1004,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
       <div id="activity" class="activity" role="region" aria-label="Status">
         <div class="activity-head">
           <button id="status-history" class="activity-btn" type="button" aria-expanded="false" aria-controls="status-log"
-                  title="What the status line said before: the last 50 messages, with their times">&#9662;</button>
+                  aria-label="Status history" data-help="What the status line said before: the last 50 messages, with their times">&#9662;</button>
           <div id="taskbar" class="taskbar" role="group" aria-label="Panels in windows of their own"></div>
           <span id="status" class="status" role="status" aria-live="polite">ready</span>
           <span class="activity-more">
@@ -1021,7 +1021,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <div class="load-head">
             <div class="load-title" role="status" aria-live="polite"></div>
             <button type="button" class="load-stop" hidden
-              title="Stop every build and error map under way or waiting, here and on the server: cells a load has not drawn yet are dropped, cells already drawn stay, and a cell whose new surface was building keeps its settings and no surface">Stop</button>
+              data-help="Stop every build and error map under way or waiting, here and on the server: cells a load has not drawn yet are dropped, cells already drawn stay, and a cell whose new surface was building keeps its settings and no surface">Stop</button>
           </div>
           <ul class="load-cells"></ul>
           <div class="load-overall">
@@ -1062,7 +1062,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
       <input id="save-name" type="text" autocomplete="off" placeholder="e.g. ipRGC survey">
     </label>
     <label class="check" id="save-camera-row"
-           title="Also store the camera position and zoom. Opening the document then returns the view to exactly this viewpoint; without it, the opened workspace frames the cells instead.">
+           data-help="Also store the camera position and zoom. Opening the document then returns the view to exactly this viewpoint; without it, the opened workspace frames the cells instead.">
       <input type="checkbox" id="save-camera" checked> Capture current viewport
     </label>
     <p class="dlg-note" id="save-summary"></p>
@@ -1070,7 +1070,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
     <p class="dlg-error" id="save-error" hidden></p>
     <div class="dlg-actions">
       <button id="save-download" type="button" hidden
-              title="Save it as a file on this computer instead, as Save… did before 2.98.0">Download a copy</button>
+              data-help="Save it as a file on this computer instead, as Save… did before 2.98.0">Download a copy</button>
       <span class="files-spacer"></span>
       <button type="button" data-dialog-cancel>Cancel</button>
       <button id="save-confirm" type="button" class="primary">Save</button>
@@ -1103,7 +1103,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
       <label class="field">To
         <input id="open-send-to" type="text" autocomplete="off" list="open-send-people"
                placeholder="Names, separated by commas"
-               title="Anyone who has opened this site since 2.98.0 is offered as you type; any other name a person signs in with may be typed. Each gets a copy of their own.">
+               data-help="Anyone who has opened this site since 2.98.0 is offered as you type; any other name a person signs in with may be typed. Each gets a copy of their own.">
         <datalist id="open-send-people"></datalist>
       </label>
       <label class="field">Note
@@ -1117,9 +1117,9 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
     <p class="dlg-error" id="open-error" hidden></p>
     <div class="dlg-actions">
       <button id="open-send-show" type="button" disabled
-              title="Send a copy of the picked document to other people: each is offered it at their next visit, in a window of its own">Send…</button>
+              data-help="Send a copy of the picked document to other people: each is offered it at their next visit, in a window of its own">Send…</button>
       <button id="open-from-file" type="button" hidden
-              title="Open a Render compare saved as a file on this computer">From this computer…</button>
+              data-help="Open a Render compare saved as a file on this computer">From this computer…</button>
       <span class="files-spacer"></span>
       <button type="button" data-dialog-cancel>Cancel</button>
       <button id="open-confirm" type="button" class="primary" disabled>Open</button>

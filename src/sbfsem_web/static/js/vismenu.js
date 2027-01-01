@@ -16,6 +16,7 @@ import {
   BUILT_IN, applyPlan, choiceTargets, fileName, fromCell, fromFile, loadSaved, lookChoices, matching, overrideAsk,
   overrideText, storeSaved, toFile, withSaved, withoutNamed,
 } from './visualizations.js';
+import { helpOn } from './helphover.js';
 
 /** Make a change on the saved looks: through the server's copy where the page has one. */
 function keep(ctx, fn) {
@@ -93,9 +94,9 @@ export function visualizationSelect(record, ctx) {
   more.append(new Option('Save this cell\'s look as…', ACTIONS.save), new Option('Manage, share and import…', ACTIONS.manage));
   select.append(more);
   select.value = now ? now.id : '';
-  select.title = now
+  helpOn(select, now
     ? `${now.name}${now.note ? `\n\n${now.note}` : ''}`
-    : 'This cell\'s look matches no visualization: Save this cell\'s look keeps it';
+    : 'This cell\'s look matches no visualization: Save this cell\'s look keeps it');
   select.addEventListener('click', (event) => event.stopPropagation());
   select.addEventListener('change', async () => {
     const value = select.value;
@@ -192,7 +193,7 @@ function offerButton(text, title, className, act, { disabled = false } = {}) {
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = text;
-  button.title = title;
+  helpOn(button, title);
   if (className) button.className = className;
   button.disabled = disabled;
   button.addEventListener('click', async (event) => {
@@ -333,7 +334,7 @@ export function openManager(anchor, record, ctx) {
       const kind = document.createElement('span');
       kind.className = 'vis-manager-kind';
       kind.textContent = BUILT_IN.includes(vis) ? 'built in' : (onServer(ctx) ? 'yours' : 'saved here');
-      row.title = vis.note || '';
+      helpOn(row, vis.note || '');
       row.append(tick, name, kind);
       list.append(row);
     }
@@ -344,7 +345,7 @@ export function openManager(anchor, record, ctx) {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = text;
-      b.title = title;
+      helpOn(b, title);
       b.addEventListener('click', fn);
       actions.append(b);
       return b;

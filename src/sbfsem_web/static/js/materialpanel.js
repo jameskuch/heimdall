@@ -6,6 +6,7 @@ import {
   DEFAULT_MATERIAL, MATERIAL_COLORS, MATERIAL_FIELDS, completeSpec, isPresetMaterial,
   materialNames, materialSpec, setMaterialLibrary, specForLibrary,
 } from './materials.js';
+import { helpOn } from './helphover.js';
 
 // Display & context may be in a window of its own (2.110.0): its controls are looked up there too.
 const $ = byId;
@@ -65,9 +66,9 @@ export function bindMaterialsPanel({
     nameInput.value = preset ? `${spec.name} copy` : spec.name || '';
     descInput.value = preset ? '' : (spec.description || '');
     $('mat-delete').disabled = preset;
-    $('mat-delete').title = preset
+    helpOn($('mat-delete'), preset
       ? 'Built-in materials cannot be deleted; save a copy under your own name'
-      : `Remove "${spec.name}" from the shared library`;
+      : `Remove "${spec.name}" from the shared library`);
   };
 
   // -- the property controls ------------------------------------------------
@@ -121,7 +122,7 @@ export function bindMaterialsPanel({
   {
     const row = document.createElement('label');
     row.className = 'check';
-    row.title = 'One flat color with no light or shade: every other field is then left out';
+    helpOn(row, 'One flat color with no light or shade: every other field is then left out');
     const input = document.createElement('input');
     input.type = 'checkbox';
     input.addEventListener('change', () => { spec.unlit = input.checked; paint(); });

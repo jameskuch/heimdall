@@ -11,6 +11,7 @@
 // (personalsync.js); `ctx.where()` says where, in words.
 
 import { MAX_PER_CELL, cleanName } from './namedrenders.js';
+import { helpOn } from './helphover.js';
 
 const ACTIONS = Object.freeze({ save: '@save', rename: '@rename', remove: '@delete' });
 
@@ -94,11 +95,11 @@ export function renderSelect(record, ctx) {
   }
   group('More', more);
   select.value = current ? current.id : '';
-  select.title = current
+  helpOn(select, current
     ? `Drawn with ${current.group === 'named' ? `"${current.label}"` : `its ${current.label.toLowerCase()} render`}`
       + `${current.title ? `\n\n${current.title}` : ''}\n\nPick another to draw c${record.id} with it.`
     : `An unsaved render${unsaved?.length ? `: ${unsaved.join(', ')} differ from the default` : ''}.`
-      + ' Save this render as… keeps it for this cell under a name.';
+      + ' Save this render as… keeps it for this cell under a name.');
   select.addEventListener('click', (event) => event.stopPropagation());
   select.addEventListener('change', async () => {
     const value = select.value;

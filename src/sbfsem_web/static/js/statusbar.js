@@ -17,6 +17,8 @@
 //
 // The history is pure (`addMessage`), so node tests it (tests/js/test_layout.mjs).
 
+import { helpOn } from './helphover.js';
+
 export const HISTORY_SIZE = 50;
 
 /** Messages that say nothing happened: not kept in the history. */
@@ -130,6 +132,6 @@ export class StatusBar {
   /** The tier's chip: its name, and what was measured on hover. */
   showTier(label, title) {
     this.tierButton.textContent = label;
-    this.tierButton.title = title;
+    helpOn(this.tierButton, title);
   }
 }

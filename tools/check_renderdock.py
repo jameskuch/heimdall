@@ -261,7 +261,7 @@ def popped(c: Chrome, r: Report, ctx) -> None:
                 win.ev('document.title').startswith(f'Render · c{ctx.cell}'), win.ev('document.title'))
         state = js(c, TOGGLES)
         r.check('the bar\'s ⧉ is lit and says the options are in their own window; Render settings shows ▸',
-                state['window'] and 'own window' in js(c, "document.getElementById('bar-pop-render').title")
+                state['window'] and 'own window' in js(c, "document.getElementById('bar-pop-render').dataset.help")
                 and state['renderButton'] == SHUT, state)
         # ⧉ again while they are out: their window to the front and focused, not a second one.
         js(c, f"""(() => {{ const w = {WINDOW}; w.__fronted = 0; const f = w.focus.bind(w);

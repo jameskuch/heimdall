@@ -214,6 +214,7 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
 * ``hovernotes`` -- notes that stood on the page until 2.216.0, each hovered with a real mouse where it went (Analyses
   card titles, headings and group headings; Advanced Find; Settings sections and saved items; Check the skeleton):
   the help says it, no browser tooltip is beside it, and it goes when the pointer leaves.
+* ``nativetitlesview`` -- the same for the cell list, Find, the 3D render, its right-click menu and the move panel
 * ``nativetitles`` -- the browser's tooltips that became hover help (2.219.0, audit group G), a tab at a time: what is
   left is a value or a dropdown's entry, every button kept a name for a screen reader, and a greyed-out control's help shows.
 * ``hoverunexplained`` -- what had no explanation until 2.218.0: no heading of the Branches, Reciprocal synapses or
@@ -6645,7 +6646,7 @@ def visualizations(c: Chrome, r: Report, ctx):
     row = js(c, """(() => { const s = document.querySelector('.neuron-item.expanded .vis-select'); if (!s) return null;
         return { shown: s.selectedOptions[0].textContent, n: s.options.length,
                  groups: [...s.querySelectorAll('optgroup')].map((g) => g.label),
-                 sub: document.querySelector('.neuron-item.expanded .neuron-sub').title }; })()""")
+                 sub: document.querySelector('.neuron-item.expanded .neuron-sub').dataset.help }; })()""")
     r.check('an open row\'s second line is the Look dropdown: App default for a new cell, the lab\'s looks, More',
             bool(row) and row['shown'] == 'App default' and row['n'] >= 12 and 'More' in row['groups']
             and 'Inferior' in row['sub'], row)
@@ -7171,13 +7172,15 @@ def vikingcheck(c: Chrome, r: Report, ctx):
                  status: document.getElementById('status').textContent,
                  error: document.getElementById('status').classList.contains('error'),
                  stale: document.querySelector('.neuron-item')?.classList.contains('stale'),
-                 title: b.title }; })()"""
+                 title: b.dataset.help }; })()"""
     first = js(c, look)
     # The buttons above need 306 px with their gaps since 2.170.0's Enable all / Enable none (Select all / Select none since 2.199.0); the default
     # list (350 px, James's choice of 2026-12-17 over shorter words) holds them on one row.
     r.check('a loaded cell shows Check Viking after its count, not among the buttons above, which keep one row',
             bool(first) and first['shown'] and not first['inRow'] and first['oneRow']
             and first['line'].endswith('· Check Viking'), first)
+    # The skeleton is fetched ahead a second after the draw (app.js fetchLayersAhead): not the press's doing, so let it come first.
+    c.wait_for("window.__asked.some((u) => u.includes('/skeleton'))", 20)
     # Count what pressing it asks of the server: the freshness batch once, no cell or surface again.
     stub = "window.__asked = []; window.__answer = %s;"
     js(c, stub % 'null')
@@ -7210,7 +7213,7 @@ def vikingcheck(c: Chrome, r: Report, ctx):
             and '1 edited in Viking · Check Viking' in edited['line'], edited)
     r.check('and nothing was fetched again or built', not beyond(js(c, "window.__asked") or []),
             js(c, "window.__asked"))
-    tip = js(c, f"{row(key, '.refresh')}?.title") or ''
+    tip = js(c, f"{row(key, '.refresh')}?.dataset.help") or ''
     r.check("the row's ↻ says what changed", 'was edited in Viking' in tip and '189 annotations loaded, 191 now' in tip, tip)
     # Viking cannot be asked: the status says so in red, and the mark stays.
     js(c, stub % """() => new Response(JSON.stringify({ detail: 'Viking query failed: timed out' }),
@@ -9237,7 +9240,7 @@ def flatten(c: Chrome, r: Report, ctx):
         c.settle(3)
         field = js(c, """(() => { const f = document.getElementById('ctx-flatten-field');
             return { disabled: document.getElementById('ctx-flatten').disabled, inert: f.classList.contains('inert'),
-              title: f.title }; })()""")
+              title: f.dataset.help }; })()""")
         r.check('in Cped the box is disabled, saying it has no IPL boundary markers',
                 field['disabled'] is True and field['inert'] and 'no IPL boundary markers' in field['title'], field)
         js(c, """(() => { const v = document.getElementById('volume'); v.value = %s;
@@ -11739,7 +11742,7 @@ def skeletonview(c: Chrome, r: Report, ctx):
         p = problems[i]
         js(c, """(() => { const step = [...document.querySelectorAll('.cell-panel .skel-step button')];
             const rows = [...document.querySelectorAll('.cell-panel .skel-row')];
-            const row = rows.find((e) => e.textContent.startsWith(%s) && e.title === %s);
+            const row = rows.find((e) => e.textContent.startsWith(%s) && e.dataset.help === %s);
             if (row) row.click(); })()""" % (json.dumps(f"section {p['z_section']} · "), json.dumps(p['detail'])))
         c.wait_for(f"window.sbfsem.renderer.selection?.locationId === {p['anchor_id']}", 20)
 
@@ -11864,7 +11867,7 @@ def copykeys(c: Chrome, r: Report, ctx):
 
     # A real click on the row, as a person makes it: the keyboard focus is the panel's, not the view's.
     js(c, """(() => { const row = [...document.querySelectorAll('.cell-panel .skel-row')]
-        .find((e) => e.textContent.startsWith(%s) && e.title === %s);
+        .find((e) => e.textContent.startsWith(%s) && e.dataset.help === %s);
         if (row) row.dataset.copykeys = '1'; })()""" % (json.dumps(f"section {target['z_section']} · "),
                                                         json.dumps(target['detail'])))
     at = c.center('.cell-panel .skel-row[data-copykeys]')
@@ -13447,7 +13450,7 @@ NATIVE_TITLES = """((root) => [...root.querySelectorAll('[title]:not([title=""])
     .map((e) => [e.tagName + '.' + e.className, e.title.slice(0, 60)]))(%s)"""
 #: The controls under `root` a screen reader would find without a name (their `title` was it).
 NAMELESS = """((root) => [...root.querySelectorAll('button, a, [role=button]')].filter((e) => !e.getAttribute('aria-label')
-    && !/[\\p{L}\\p{N}]/u.test(e.textContent) && !e.title).map((e) => e.className + ': ' + e.textContent))(%s)"""
+    && e.textContent.trim() && !/[\\p{L}\\p{N}]/u.test(e.textContent) && !e.title).map((e) => e.className + ': ' + e.textContent))(%s)"""
 
 
 def nativetitles(c: Chrome, r: Report, ctx):
@@ -13512,6 +13515,59 @@ def nativetitles(c: Chrome, r: Report, ctx):
     js(c, "document.querySelector('.tab[data-view=compare]').click()")
     c.settle(5)
     native('compare', 'Render compare', '.drawer-summary, .vc-btn')
+
+
+def nativetitlesview(c: Chrome, r: Report, ctx):
+    r.start("nativetitlesview: the same for the cell list, Load and Find, the 3D render, its menus and the move panel (audit group G)")
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    key = load(c, ctx.cell, source=ctx.source)
+    # Names of what shows only a sign, whole texts a line cuts off, and rows of names: the browser's tooltip stays.
+    kept = ('option, .drawer-summary, .vc-btn, .rail-chip, .rail-chip *, .ctx-cand, .files-name, #status, #restore-text, #compare-summary, #compare-status, '
+            '.vis, .unload, #load-more, .search-clear, #shift-prev, #shift-next, #cells-hide, #cells-show, #cells-pin, .icon-btn, .load-toggle, .type-row input, .mv-sec, td, td *, .skel-step button')
+
+    def native(name: str, root: str):
+        """Nothing shown in `root` but what `kept` names has a browser tooltip, no button lost its name, and no two show at once."""
+        r.check(f'{name}: there to look at', js(c, f"!!{root}"))
+        left = js(c, f"[...({root}?.querySelectorAll('[title]:not([title=\"\"])') ?? [])].filter((e) => !e.matches({json.dumps(kept)}))"
+                     ".map((e) => [e.tagName + '#' + e.id + '.' + e.className, e.title.slice(0, 60)])")
+        r.check(f"{name}: only names of signs and values keep the browser's tooltip", left == [], left[:8])
+        lost = js(c, NAMELESS % root) if js(c, f"!!{root}") else []
+        r.check(f'{name}: every button still has a name for a screen reader', lost == [], lost[:8])
+        two = js(c, TWO_TOOLTIPS)
+        r.check(f'{name}: no help has a browser tooltip beside it', two == [], two[:8])
+
+    js(c, """(() => { const li = [...document.querySelectorAll('.neuron-item')].find((x) => x.dataset.key === %s);
+        if (!li.classList.contains('expanded')) li.querySelector('.neuron-head').click(); })()""" % json.dumps(key))
+    c.settle(2)
+    js(c, "for (const d of document.querySelectorAll('.cell-panel details')) d.open = true")
+    c.settle(3)
+    side = "document.querySelector('#neuron-list').closest('aside, .sidebar')"
+    native('Cell list with an open cell', side)
+    _hover_says(c, r, 'Cell list, the sel box', f"{side}.querySelector('.neuron-item .sel')", 'act on it')
+    _hover_says(c, r, 'Cell list, Select all', "document.getElementById('select-all')", 'many-cell actions')
+
+    # Find, with its rows, and the list of every label.
+    js(c, "(() => { const d = document.querySelector('#search-form'); if (!d.getClientRects().length) document.querySelector('.load-toggle, [aria-label=\"Find and files\"]').click(); })()")
+    js(c, "(() => { document.getElementById('search-label').value = 'a'; document.getElementById('search-form').requestSubmit(); })()")
+    r.check('Find has rows', c.wait_for("document.querySelectorAll('#search-results-body tr').length > 0", 60))
+    native('Find', side)
+    _hover_says(c, r, 'Find, a row', "document.querySelector('#search-results-body tr td:nth-child(3)')", 'Click to load')
+
+    # The 3D render: the readout, the toolbar, the marker table, the menu and the move panel.
+    started = js(c, """(async () => { const rec = window.sbfsem.state.neurons.get(%s); const m = window.sbfsem.moves;
+        const nodes = m.cachedNodes(rec) ?? []; const n = nodes[Math.floor(nodes.length / 2)]; if (!n) return null;
+        window.sbfsem.renderer.select({ kind: 'annotation', key: rec.key, locationId: n.id, point: n.xyz_um, section: n.z_section, zUm: n.xyz_um[2] });
+        await m.start(); return n.id; })()""" % json.dumps(key), wait=True)
+    c.settle(3)
+    r.check('an annotation is chosen and the move panel is open', bool(started) and c.wait_for("!!document.querySelector('.mv-axis')", 20), started)
+    native('3D render, moving an annotation', "document.getElementById('view-render')")
+    _hover_says(c, r, 'Move panel, its step', "document.querySelector('.mv-step')", 'one step back')
+    _hover_says(c, r, 'the readout, Location ID', "document.getElementById('pick-location')", 'Goto Location ID')
+    real_right_click(c, f"{side}.querySelector('.neuron-item .neuron-head')")
+    r.check('the right-click menu is open', c.wait_for("!!document.querySelector('#ctx-menu .ctx-item')", 10))
+    native('the right-click menu', "document.getElementById('ctx-menu')")
+    _hover_says(c, r, 'the right-click menu, an item', "document.querySelector('#ctx-menu .ctx-item[data-help]')", ' ')
 
 
 SECTIONS = {
@@ -13602,7 +13658,7 @@ SECTIONS = {
     'hovernotes': hovernotes,
     'advfindnarrow': advfindnarrow,
     'hoverunexplained': hoverunexplained,
-    'nativetitles': nativetitles,
+    'nativetitles': nativetitles, 'nativetitlesview': nativetitlesview,
 }
 
 

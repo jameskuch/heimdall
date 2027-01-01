@@ -48,6 +48,7 @@ function element({ caret = false } = {}) {
     hidden: false, title: '', textContent: '', ownerDocument: globalThis.document,
     caret: caret ? { textContent: '▸' } : null,
     children: [],
+    dataset: {},
     setAttribute: (k, v) => attrs.set(k, String(v)),
     getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
     classList: {
@@ -158,12 +159,12 @@ test('markWindowButton is either ⧉\'s look: outlined and pressed while out, ti
   dock.markWindowButton(button, true, titles);
   assert.equal(button.classList.contains('open'), true);
   assert.equal(button.getAttribute('aria-pressed'), 'true');
-  assert.equal(button.title, titles.front);
+  assert.equal(button.dataset.help, titles.front);
   assert.equal(button.getAttribute('aria-label'), titles.front);
   dock.markWindowButton(button, false, titles);
   assert.equal(button.classList.contains('open'), false);
   assert.equal(button.getAttribute('aria-pressed'), 'false');
-  assert.equal(button.title, titles.open);
+  assert.equal(button.dataset.help, titles.open);
   assert.equal(button.getAttribute('aria-label'), titles.open);
 });
 

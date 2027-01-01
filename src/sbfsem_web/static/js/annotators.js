@@ -12,7 +12,7 @@
 // paste into without the panel vanishing.  A click anywhere else in the app,
 // Tab out of it, or Esc closes it.
 
-import { explain } from './helphover.js';
+import { explain, helpOn } from './helphover.js';
 
 const ID = 'annotators-pop';
 
@@ -55,7 +55,7 @@ export function showAnnotators(record, deps) {
   copy.className = 'annot-copy';
   copy.textContent = 'Copy';
   copy.disabled = true;
-  copy.title = 'Copy the table as tab-separated text: it pastes into a spreadsheet as columns';
+  helpOn(copy, 'Copy the table as tab-separated text: it pastes into a spreadsheet as columns');
   const shut = document.createElement('button');
   shut.type = 'button';
   shut.className = 'annot-shut';

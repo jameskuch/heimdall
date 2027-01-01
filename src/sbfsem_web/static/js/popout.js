@@ -32,7 +32,7 @@
 // (`listed: false`): its ⧉ in the toolbar stays outlined while it is out and brings its
 // window to the front, as the render options' ⧉ does, and they never had one there.
 
-import { bindHelp, hideHelp } from './helphover.js';
+import { bindHelp, helpOn, helpSign, hideHelp } from './helphover.js';
 import { installSelectPickerIn } from './selectpicker.js';
 import { storedGeometry, windowFeatures, windowGeometry } from './renderdock.js';
 import { addFinder } from './windowlookup.js';
@@ -250,14 +250,13 @@ export class PanelWindows {
     front.type = 'button';
     front.className = 'activity-btn taskbar-btn';
     front.textContent = `⧉ ${title}`;
-    front.title = `${title} is in a window of its own: bring it to the front`;
+    helpOn(front, `${title} is in a window of its own: bring it to the front`);
     front.addEventListener('click', () => this.out.get(id)?.win.focus());
     const home = doc.createElement('button');
     home.type = 'button';
     home.className = 'activity-btn taskbar-back';
     home.textContent = '↩';
-    home.title = `Bring ${title} back into the page`;
-    home.setAttribute('aria-label', home.title);
+    helpSign(home, `Bring ${title} back into the page`);
     home.addEventListener('click', () => this.back(id));
     item.append(front, home);
     this.taskbar.append(item);
@@ -342,7 +341,7 @@ export class PanelWindows {
     home.type = 'button';
     home.className = 'panel-window-back';
     home.textContent = '↩ Back to the page';
-    home.title = 'Put this panel back where it was in the page, and close this window';
+    helpOn(home, 'Put this panel back where it was in the page, and close this window');
     home.addEventListener('click', () => this.back(id));
     head.append(h, home);
     // An Analyses card leaves its stand-in in the page: its title and the way back.

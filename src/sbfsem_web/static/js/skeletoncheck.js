@@ -15,7 +15,7 @@
 // The cell list is rebuilt from scratch on every change, so what the section
 // knows lives in `checks`, not in its DOM.
 
-import { setHelp } from './helphover.js';
+import { helpOn, setHelp } from './helphover.js';
 import { dataKey } from './state.js';
 import { hasSideView, sideView, fillSideView, viewSize } from './skeletonview.js';
 
@@ -135,7 +135,7 @@ function guideLink(className, href, text, title) {
   a.target = '_blank';
   a.rel = 'noopener';
   a.textContent = text;
-  a.title = title;
+  helpOn(a, title);
   return a;
 }
 
@@ -201,11 +201,11 @@ export function buildSkeletonCheck(body, record, deps) {
     + `${summary.n_components} piece${summary.n_components === 1 ? '' : 's'} · `
     + `${summary.n_loops} loop${summary.n_loops === 1 ? '' : 's'} · `
     + `${fmt(summary.total_length_um)} µm, ${fmt(summary.rim_corrected_length_um)} µm from the rims`;
-  facts.title = `Total cable ${fmt(summary.total_length_um, 2)} µm over every link in Viking; `
+  helpOn(facts, `Total cable ${fmt(summary.total_length_um, 2)} µm over every link in Viking; `
     + `${fmt(summary.swc_length_um, 2)} µm in the tree an SWC keeps. `
     + `${summary.n_spokes} links start inside a profile at least ${summary.spoke_ratio}× as wide: `
     + `${fmt(summary.spoke_length_um, 2)} µm by the traced outlines `
-    + `(${fmt(summary.spoke_length_by_radius_um, 2)} µm by the stored radii).`;
+    + `(${fmt(summary.spoke_length_by_radius_um, 2)} µm by the stored radii).`);
   wrap.append(facts);
 
   const bracket = document.createElement('p');
@@ -215,13 +215,13 @@ export function buildSkeletonCheck(body, record, deps) {
     bracket.classList.add('error');
   } else if (entry.bracket) {
     bracket.textContent = `no shorter than ${fmt(entry.bracket.floor)} µm through every annotation`;
-    bracket.title = 'The cable length lies between two numbers. The path through the annotation '
+    helpOn(bracket, 'The cable length lies between two numbers. The path through the annotation '
       + `centers, ${fmt(summary.total_length_um, 2)} µm, over-measures it: every sideways wander of a `
       + 'center from one section to the next is added in. The shortest path that still passes '
       + `inside every annotation, ${fmt(entry.bracket.floor, 2)} µm, cannot exceed it. `
       + `(Held inside stored radii instead of traced outlines: ${fmt(entry.bracket.byRadius, 2)} µm, `
       + 'but a circle of a closed curve’s radius reaches outside an elongated outline.) '
-      + 'Branch angles and tortuosity are not corrected by either number.';
+      + 'Branch angles and tortuosity are not corrected by either number.');
   } else if (entry.bracket === null) {
     bracket.textContent = 'finding the shortest path through every annotation…';
   }
@@ -264,7 +264,7 @@ export function buildSkeletonCheck(body, record, deps) {
     const head = document.createElement('button');
     head.type = 'button';
     head.className = `skel-kind${open ? ' open' : ''}`;
-    head.title = KIND_HELP[kind];
+    helpOn(head, KIND_HELP[kind]);
     const total = rows.reduce((sum, { p }) => sum + p.length_um, 0);
     // A mark has no length of its own.
     head.textContent = `${open ? '▼︎' : '▶︎'} ${KIND_LABELS[kind]} — ${rows.length} · `
@@ -290,7 +290,7 @@ export function buildSkeletonCheck(body, record, deps) {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = `skel-row${index === entry.current ? ' current' : ''}`;
-      row.title = p.detail;
+      helpOn(row, p.detail);
       row.textContent = rowText(p);
       row.addEventListener('click', () => go(record, entry, index, deps));
       wrap.append(row);
@@ -305,7 +305,7 @@ export function buildSkeletonCheck(body, record, deps) {
         const viking = document.createElement('button');
         viking.type = 'button';
         viking.textContent = 'Open in Viking';
-        viking.title = `Opens ${deps.volumeName(record.source)} in Viking at Location ${p.anchor_id}`;
+        helpOn(viking, `Opens ${deps.volumeName(record.source)} in Viking at Location ${p.anchor_id}`);
         viking.addEventListener('click', () => deps.openLocationInViking(record, p.anchor_id));
         detail.append(viking);
         // The other end of the link that most likely joins it.
@@ -314,8 +314,8 @@ export function buildSkeletonCheck(body, record, deps) {
           const there = document.createElement('button');
           there.type = 'button';
           there.textContent = `Open ${other} in Viking`;
-          there.title = `Opens ${deps.volumeName(record.source)} in Viking at Location ${other}, `
-            + 'the other end of the link drawn from this one';
+          helpOn(there, `Opens ${deps.volumeName(record.source)} in Viking at Location ${other}, `
+            + 'the other end of the link drawn from this one');
           there.addEventListener('click', () => deps.openLocationInViking(record, other));
           detail.append(there);
         }

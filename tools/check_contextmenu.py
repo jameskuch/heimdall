@@ -1259,7 +1259,7 @@ def markers(c: Chrome, r: Report, ctx):
 
     # Show in Viking (2026-10-20): a button in each row's Viking cell, for that row's annotation.
     shows = js(c, """(() => [...document.querySelectorAll('#marker-table tbody tr')].map((tr) => {
-        const b = tr.querySelector('.mk-viking'); return b ? [tr.dataset.slot, b.textContent, b.title] : [tr.dataset.slot, null]; }))()""")
+        const b = tr.querySelector('.mk-viking'); return b ? [tr.dataset.slot, b.textContent, b.dataset.help] : [tr.dataset.slot, null]; }))()""")
     r.check('each row has a Show in Viking button for its own annotation',
             bool(shows) and len(shows) == 3 and all(x[1] == '↗' and x[2].startswith('Show in Viking') for x in shows)
             and str(plan['up']) in shows[0][2] and str(plan['y']) in shows[1][2], shows)

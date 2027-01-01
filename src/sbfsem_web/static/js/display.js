@@ -18,6 +18,7 @@ import {
   PLACE_RIGHT_TEXT, applyPlacement, isScaled, nativeLength, normalizePlacement, numberText, placementText,
   readPlacement, samePlacement, savedPlacements, scaledChipText, translationOnto, withTranslation,
 } from './placement.js';
+import { helpNow, helpOn } from './helphover.js';
 
 // Display & context may be in a window of its own (2.110.0): its controls are looked up there too.
 const $ = byId;
@@ -164,9 +165,9 @@ export class ScaleBar {
     if (this.el.dataset.label !== label) {
       this.el.dataset.label = label;
       this.el.textContent = label;
-      this.el.title = scaled.length
+      helpOn(this.el, scaled.length
         ? 'The bar in the scene\'s µm, then in the own µm of each volume a placement scales, along the bar'
-        : '';
+        : '');
     }
   }
 }
@@ -532,7 +533,7 @@ export class DisplayPanel {
     const label = document.createElement('span');
     label.className = 'vol-name';
     label.textContent = name;
-    label.title = `${source}: ${placementText(p)}`;
+    helpOn(label, `${source}: ${placementText(p)}`);
     const whose = document.createElement('span');
     whose.className = 'vol-from';
     whose.textContent = from === 'mine' ? 'yours' : from === 'volume' ? 'everyone’s' : '';
@@ -952,7 +953,7 @@ export class DisplayPanel {
     const marked = this.hasBoundary(this.state.source);
     box.disabled = !on && !marked;
     field?.classList.toggle('inert', box.disabled);
-    if (field) field.title = box.disabled ? 'This volume has no IPL boundary markers' : '';
+    if (field) helpNow(field, box.disabled ? 'This volume has no IPL boundary markers' : '');
   }
 
   /** The lines under Flatten IPL: what Z is and each volume's thickness ([] hides them). */

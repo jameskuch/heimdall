@@ -6,6 +6,7 @@ import {
   colormapNames, gradientStops, isCustomGradient, registerGradient,
   setGradientLibrary, unregisterGradient,
 } from './colormaps.js';
+import { helpOn } from './helphover.js';
 
 // Display & context may be in a window of its own (2.110.0): its controls are looked up there too.
 const $ = byId;
@@ -96,9 +97,9 @@ export function bindGradientsPanel({ api, renderer, colorbar, currentMap, useMap
     basedOn = name;
     nameInput.value = isCustomGradient(name) ? name : `${name} custom`;
     $('grad-delete').disabled = !isCustomGradient(name);
-    $('grad-delete').title = isCustomGradient(name)
+    helpOn($('grad-delete'), isCustomGradient(name)
       ? `Remove "${name}" from the shared library`
-      : 'The MATLAB maps cannot be deleted; save your own under a new name';
+      : 'The MATLAB maps cannot be deleted; save your own under a new name');
     drawStops();
   };
 

@@ -33,6 +33,7 @@
 // (tests/js/test_sidepanels.mjs).
 
 import { LIST_DEFAULT_PX } from './layout.js';
+import { helpOn, helpSign } from './helphover.js';
 
 export const PREFS_KEY = 'sbfsem:side-panels';
 export const PANELS = Object.freeze(['display', 'render']);
@@ -428,24 +429,22 @@ export class SidePanels {
       for (const id of PANELS) {
         const out = this.panels[id].out();
         markHalf(this.halves[id], shown[id]);
-        this.halves[id].title = out
+        helpOn(this.halves[id], out
           ? `${LABELS[id]} is in its own window: bring it to the front`
           : (shown[id] ? `Hide ${LABELS[id]}`
-            : `Show ${LABELS[id]} ${this.docked ? 'in the column beside the cell list' : 'over the cell list'}`);
+            : `Show ${LABELS[id]} ${this.docked ? 'in the column beside the cell list' : 'over the cell list'}`));
         this.halves[id].classList.toggle('out', out);
         const pop = this.pops[id];
         pop.classList.toggle('open', out);
         pop.setAttribute('aria-pressed', String(out));
-        pop.title = out ? `${LABELS[id]} is in its own window: bring it to the front`
-          : `Open ${LABELS[id]} in a window of its own`;
-        pop.setAttribute('aria-label', pop.title);
+        helpSign(pop, out ? `${LABELS[id]} is in its own window: bring it to the front`
+          : `Open ${LABELS[id]} in a window of its own`);
       }
       this.dockButton.textContent = this.docked ? '⇤' : '⇥';
       this.dockButton.setAttribute('aria-pressed', String(this.docked));
-      this.dockButton.title = this.docked
+      helpSign(this.dockButton, this.docked
         ? 'Undock: Display & context and Render settings open over the cell list again, one at a time'
-        : 'Dock Display & context and Render settings in a column beside the cell list, one above the other';
-      this.dockButton.setAttribute('aria-label', this.dockButton.title);
+        : 'Dock Display & context and Render settings in a column beside the cell list, one above the other');
       // The open panel's own bar over the list, ▾ folding it.
       const over = PANELS.find((id) => !this.docked && shown[id]) ?? null;
       this.root.dataset.panel = over ?? (this.docked ? 'docked' : '');
@@ -454,8 +453,7 @@ export class SidePanels {
         if (over) {
           if (this.head.label) this.head.label.textContent = LABELS[over];
           if (this.head.button) {
-            this.head.button.title = `Fold ${LABELS[over]} (a press anywhere off it does too)`;
-            this.head.button.setAttribute('aria-label', this.head.button.title);
+            helpSign(this.head.button, `Fold ${LABELS[over]} (a press anywhere off it does too)`);
           }
         }
       }

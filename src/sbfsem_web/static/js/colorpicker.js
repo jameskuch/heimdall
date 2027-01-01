@@ -17,6 +17,8 @@
 // which is what a native picker does, so none of the code that listens to
 // them knows the difference.
 
+import { helpSign } from './helphover.js';
+
 const SAVED_KEY = 'sbfsem:swatches';
 const MAX_SAVED = 20;
 const WHEEL_PX = 184;
@@ -111,7 +113,7 @@ function swatchRow(title, colors, { onPick, onRemove } = {}) {
     button.style.background = color;
     button.addEventListener('click', () => onPick(color));
     if (onRemove) {
-      button.title = `${color} — right-click to remove`;
+      helpSign(button, `${color} — right-click to remove`);
       button.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         onRemove(color);

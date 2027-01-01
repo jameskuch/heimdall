@@ -29,7 +29,7 @@
 // closes it once this tab has gone, or once no page took it back within 30 s.  Until
 // 2.68.0 a reload closed the window and the options came back open in the page.
 
-import { bindHelp, hideHelp } from './helphover.js';
+import { bindHelp, helpOn, helpSign, hideHelp } from './helphover.js';
 import { installSelectPickerIn } from './selectpicker.js';
 
 export const DOCK_KEY = 'sbfsem:render-panel';
@@ -127,14 +127,13 @@ export function markToggle(button, open) {
 /**
  * A toolbar ⧉ (the render options', Display & context's): outlined in the accent and pressed
  * while its panel is in a window of its own, when a click brings that window to the front;
- * plain once the window has closed, when a click opens one.  `open` and `front`: its title,
+ * plain once the window has closed, when a click opens one.  `open` and `front`: its help,
  * and what a screen reader names it, out of the window and in it.
  */
 export function markWindowButton(button, out, { open, front }) {
   button.classList.toggle('open', out);
   button.setAttribute('aria-pressed', String(out));
-  button.title = out ? front : open;
-  button.setAttribute('aria-label', button.title);
+  helpSign(button, out ? front : open);
 }
 
 const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -412,9 +411,9 @@ export class RenderDock {
       || (this.popped && this.panel.ownerDocument === document);
     if (this.toggle) {
       markToggle(this.toggle, this.shown);
-      this.toggle.title = this.shown ? 'Hide the render options'
+      helpOn(this.toggle, this.shown ? 'Hide the render options'
         : (this.popped ? 'Bring the render options back from their window, into the left column'
-          : 'Show the render options in the left column, over the cell list or docked beside it');
+          : 'Show the render options in the left column, over the cell list or docked beside it'));
     }
     // ⧉ is lit while the window is open.
     if (this.windowButton) {
@@ -423,12 +422,11 @@ export class RenderDock {
       });
     }
     this.popButton.textContent = this.popped ? '⇤' : '⧉';
-    this.popButton.title = this.popped
-      ? 'Put the render options back in the page, in the left column' : IN_WINDOW;
-    this.popButton.setAttribute('aria-label', this.popButton.title);
-    this.closeButton.title = this.popped
+    helpSign(this.popButton, this.popped
+      ? 'Put the render options back in the page, in the left column' : IN_WINDOW);
+    helpOn(this.closeButton, this.popped
       ? 'Close the window and hide the render options (Render settings on the left column\'s bar brings them back)'
-      : 'Hide the render options (Render settings on the left column\'s bar brings them back)';
+      : 'Hide the render options (Render settings on the left column\'s bar brings them back)');
     this.onChange(this);
   }
 }
