@@ -94,6 +94,15 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.225.0 — 2027-01-01
+
+### Hover help shows on keyboard focus too
+
+- A control reached with Tab or the arrow keys shows its hover help after the same pause as a hover, in the same panel and place. It goes when the focus moves on, on Esc, and on any key that uses the control, so it never covers what is being typed. A pointer at rest does not take it over when the page scrolls or shifts.
+- A control that was clicked, or that the page focused itself (a dialog's first box), shows nothing until it is hovered.
+- A button shows the help of the words in it (an Analyses card's title) and a box that of its label. While it shows, the help is the control's description for a screen reader.
+- `tools/check_app.py --only helpfocus` checks it.
+
 ## 2.224.0 — 2027-01-01
 
 ### Advanced Find: the browser's tooltips are the app's hover help

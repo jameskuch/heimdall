@@ -214,6 +214,7 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
 * ``hovernotes`` -- notes that stood on the page until 2.216.0, each hovered with a real mouse where it went (Analyses
   card titles, headings and group headings; Advanced Find; Settings sections and saved items; Check the skeleton):
   the help says it, no browser tooltip is beside it, and it goes when the pointer leaves.
+* ``helpfocus`` -- a control reached with the keyboard shows its hover help, a clicked one does not
 * ``nativetitlesadvfind`` -- the same for Advanced Find, its answer and a webKnossos volume included
 * ``nativetitlessettings`` -- the same for the Settings tab and Volume alignment, their edit modes included
 * ``nativetitlesview`` -- the same for the cell list, Find, the 3D render, its right-click menu and the move panel
@@ -13666,6 +13667,134 @@ def nativetitlesadvfind(c: Chrome, r: Report, ctx):
             js(c, "document.querySelector('#view-advfind .vq-label').closest('.vq-field').dataset.help ?? null") is None)
 
 
+def helpfocus(c: Chrome, r: Report, ctx):
+    r.start('helpfocus: a control reached with the keyboard shows its hover help, and a click or a key that uses it does not')
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    load(c, ctx.cell, mesh=False)
+    c.move(2, 2)
+    pop = "document.querySelector('.help-pop')"
+
+    def reach(node: str) -> bool:
+        """Tab onto `node` from the stop before it, as a person would."""
+        js(c, f"{node}.focus({{ preventScroll: true }})")
+        c.key('Tab', mods=SHIFT)
+        c.key('Tab')
+        return bool(js(c, f"document.activeElement === {node}"))
+
+    def says(what: str, node: str, words: str):
+        there = reach(node)
+        early = js(c, f"!!{pop}")
+        shown = c.wait_for(f"({pop}?.textContent || '').includes({json.dumps(words)})", 6)
+        at = js(c, f"""(() => {{ const p = {pop}, a = document.activeElement;
+            if (!p) {{ const q = a.getBoundingClientRect(); return {{ says: '', top: q.top, bottom: q.bottom, window: innerHeight, on: a === {node} }}; }}
+            const b = p.getBoundingClientRect();
+            return {{ says: p.textContent.slice(0, 120), described: a.getAttribute('aria-describedby') === p.id && !!p.id,
+              inside: b.left >= 0 && b.top >= 0 && b.right <= innerWidth + 1 && b.bottom <= innerHeight + 1 }}; }})()""")
+        r.check(f'{what}: reached with Tab, its help shows after a pause, inside the window, and describes it',
+                there and not early and bool(shown) and bool(at['says']) and at['described'] and at['inside'], [there, early, at])
+
+    def nothing(what: str, seconds: float = 1.6):
+        came = c.wait_for(f"!!{pop}", seconds)
+        r.check(what, not came, js(c, f"{pop}?.textContent.slice(0, 100) || ''"))
+
+    def filled(ident: str):
+        """Tables and cards fill in for a while, and push what is below them down."""
+        c.wait_for(f"(() => {{ const n = document.getElementById('{ident}').scrollHeight, t = performance.now(); "
+                   "if (n !== window.__tall) { window.__tall = n; window.__since = t; } return t - window.__since > 2500; })()", 60)
+
+    js(c, "document.querySelector('.tab[data-view=advfind]').click()")
+    c.wait_for("document.querySelectorAll('#view-advfind .vq-add').length > 0", 30)
+    js(c, "document.querySelectorAll('#view-advfind .af-form details').forEach((d) => { d.open = true; })")
+    clear = "document.querySelector('#view-advfind .vq-clear')"
+    box = "document.querySelector('#view-advfind .vq-ids')"
+    says('a button', clear, 'an open search lists every cell')
+    c.key('Tab')
+    r.check('Tab onward puts it away at once, its description too',
+            js(c, f"!{pop} && !document.querySelector('[aria-describedby=help-of-focused]')"))
+    says('a box', box, 'Only these Structure IDs')
+    c.key('1')
+    r.check('typing puts it away, and the box takes the key', js(c, f"!{pop} && {box}.value === '1'"), js(c, f"{box}.value"))
+    nothing('and it stays away while the box is used')
+    reach(box)
+    c.key('2')
+    nothing('a key before the pause is over: no help comes over what is typed')
+    says('the box again', box, 'Only these Structure IDs')
+    c.key('Escape')
+    r.check('Esc puts it away', js(c, f"!{pop}"))
+    js(c, f"{box}.scrollIntoView({{ block: 'center' }})")
+    c.settle(2)
+    at = _xy(c, box)
+    c.click(*at)
+    c.move(2, 2)
+    nothing('a box clicked and left by the pointer shows nothing')
+    js(c, f"document.activeElement.blur(); {box}.focus()")
+    nothing('a box the page itself focused shows nothing')
+
+    # A pointer at rest over a page that scrolls the control into view under it.
+    js(c, "document.querySelector('[data-view=settings]').click()")
+    c.wait_for("document.querySelectorAll('.settings-browser tbody tr').length > 0", 30)
+    js(c, "document.getElementById('settings-open-all').click()")
+    filled('settings-panel')
+    c.move(500, 400)
+    # The last button with help, below the window until Tab reaches it.
+    js(c, "window.__low = [...document.querySelectorAll('#view-settings button[data-help]')].filter((b) => !b.disabled && b.getClientRects().length).pop()")
+    low = 'window.__low'
+    js(c, """window.__scroller = (() => { let p = window.__low.parentElement;
+        while (p && p.scrollHeight <= p.clientHeight + 200) p = p.parentElement; if (p) p.scrollTop = 0; return p; })()""")
+    c.settle(3)
+    below = js(c, f"{low}.getBoundingClientRect().top > innerHeight")
+    words = js(c, f"{low}.dataset.help.slice(0, 40)")
+    says('a button scrolled into view under a pointer at rest', low, words)
+    r.check('it was below the window before', below is True and js(c, 'window.__scroller.scrollTop > 0'), words)
+    js(c, "window.__scroller.scrollTop -= 30")
+    c.settle(2)
+    r.check('a page that moves it a little shows its help again beside it, not that of what slid under the pointer',
+            c.wait_for(f"({pop}?.textContent || '').includes({json.dumps(words)})", 6), js(c, f"{pop}?.textContent.slice(0, 80)"))
+    reach(low)
+    js(c, "window.__scroller.style.overflowAnchor = 'none'; window.__push = window.__low.closest('[data-drawer]'); "
+          "window.__push.style.marginTop = '3000px'")
+    away = js(c, f"{low}.getBoundingClientRect().top > innerHeight")
+    came = c.wait_for(f"!!{pop}", 1.6)
+    js(c, "window.__push.style.marginTop = ''")   # back with no scroll to say so
+    r.check('a control pushed out of the window before the pause is over shows its help once it is back',
+            away and not came and c.wait_for(f"({pop}?.textContent || '').includes({json.dumps(words)})", 6), [away, came])
+    js(c, "window.__push.style.marginTop = ''")
+    c.settle(2)
+    c.move(700, 300)
+    c.move(2, 2)
+    r.check('a pointer that moves takes over from the keyboard', c.wait_for(f"!{pop}", 2))
+
+    js(c, "document.querySelector('[data-view=stats]').click()")
+    c.wait_for("!!document.querySelector('#analysis-cards [data-card=an-mosaic] .card-fold .explained')", 120)
+    filled('analysis-cards')
+    says("a card's title", "document.querySelector('#analysis-cards [data-card=an-mosaic] .card-fold')",
+         'How one type of cell tiles the retina')
+
+    js(c, "document.querySelector('.tab[data-view=render]').click()")
+    js(c, "document.getElementById('panel-render').hidden && document.getElementById('bar-render').click()")
+    c.settle(5)
+    panel = ("[...document.querySelectorAll('.render-panel input, .render-panel select')]"
+             ".find((e) => !e.disabled && e.getClientRects().length && e.closest('[data-help]'))")
+    words = js(c, f"({panel})?.closest('[data-help]').dataset.help.slice(0, 40) || ''")
+    r.check('the render panel has an option with help', bool(words))
+    if words:
+        says('a render option', panel, words)
+        c.key('Tab')
+
+    _compare_tab(c, 2)
+    _click_js(c, "document.getElementById('compare-registrations')")
+    c.settle(3)
+    one = (f"[...{REG_DIALOG}.querySelectorAll('button, input, select')].find((e) => !e.disabled && e.getClientRects().length"
+           " && (e.dataset.help || e.closest('label[data-help]')))")
+    if js(c, f"!!{one}"):
+        reach(one)
+        r.check('in a dialog, the help is drawn inside it', c.wait_for(f"{pop}?.parentElement === {REG_DIALOG}", 4),
+                js(c, f"[document.activeElement?.outerHTML.slice(0, 120), {pop}?.parentElement?.tagName]"))
+    else:
+        r.check('the dialog has a control with help', False)
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -13750,7 +13879,7 @@ SECTIONS = {
     'restartreload': restartreload,
     'advfindwk': advfindwk,
     'advfindcomplete': advfindcomplete,
-    'dialoghelp': dialoghelp,
+    'dialoghelp': dialoghelp, 'helpfocus': helpfocus,
     'hovernotes': hovernotes,
     'advfindnarrow': advfindnarrow,
     'hoverunexplained': hoverunexplained,

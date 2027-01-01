@@ -6,7 +6,8 @@
 //
 // The text used to sit permanently under each control, which is accurate and in
 // the way.  Anything carrying `data-help` gets a panel after a pause long enough
-// that skimming across the toolbar never triggers one.
+// that skimming across the toolbar never triggers one.  A control reached with the
+// keyboard gets its help after the same pause (2.225.0), until another key or Tab.
 
 import { helpLayouts, pickHelpLayout } from './appcore.js';
 import { buildFigure } from './helpfigures.js';
@@ -102,6 +103,28 @@ export function hideHelp() {
 // wrap ends mid-panel, and its help would cover the panel).
 const SIDE_PANELS = '.cell-panel, .render-panel';
 
+// What moves the focus from control to control; any other key uses the one it is on.
+const MOVE_KEYS = new Set(['Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn']);
+
+/**
+ * Whose help a focused control shows: its own; else that of the words in it (a card's title, in the
+ * button that folds it) or in its label; else what holds it, as a hover would find.
+ */
+export function helpOfFocused(el) {
+  if (!el?.closest) return null;
+  if (el.dataset?.help) return el;
+  const own = el.matches('button, summary, a, label') ? el.querySelector('[data-help]') : null;
+  if (own) return own;
+  for (const label of el.labels || []) {
+    const said = label.dataset.help ? label : label.querySelector('[data-help]');
+    if (said) return said;
+  }
+  return el.closest('[data-help]');
+}
+
+const FOCUS_HELP_ID = 'help-of-focused';
+
 class Hover {
   constructor(win) {
     this.win = win;
@@ -109,6 +132,9 @@ class Hover {
     this.timer = null;
     this.el = null;
     this.stopMovie = null;
+    this.moving = false;   // a key that moves the focus is down
+    this.focused = null;   // the control whose help the keyboard asked for, waiting or shown
+    this.at = null;        // where the pointer last was
   }
 
   hide() {
@@ -116,6 +142,38 @@ class Hover {
     this.timer = null;
     if (this.stopMovie) { this.stopMovie(); this.stopMovie = null; }
     if (this.el) { this.el.remove(); this.el = null; }
+    if (this.focused?.getAttribute('aria-describedby') === FOCUS_HELP_ID) this.focused.removeAttribute('aria-describedby');
+    this.focused = null;
+  }
+
+  /** The help of a control the keyboard reached, after the same pause as a hover's. */
+  armFocus(control) {
+    const target = helpOfFocused(control);
+    if (!target) return;
+    this.hide();
+    this.focused = control;
+    const delay = Number(target.dataset.helpDelay) || HELP_DELAY_MS;
+    this.timer = setTimeout(() => {
+      if (!control.isConnected) { this.focused = null; return; }
+      // Pushed out of the window, or its words drawn again, by a page still filling in: wait on.
+      const at = target.getBoundingClientRect();   // all zero once it is gone from the page
+      if (!at.height || at.bottom <= 0 || at.top >= this.win.innerHeight) { this.armFocus(control); return; }
+      this.show(target);   // which puts away every help first, this one's claim included
+      if (!this.el) return;
+      this.focused = control;
+      this.el.id = FOCUS_HELP_ID;   // a screen reader's description of the control
+      if (!control.hasAttribute('aria-describedby')) control.setAttribute('aria-describedby', FOCUS_HELP_ID);
+    }, delay);
+  }
+
+  /**
+   * Whether the pointer itself moved.  A page that scrolls a focused control into view sends
+   * pointer events for what slid under a pointer at rest; they must not take the keyboard's help.
+   */
+  pointerMoved(event) {
+    const moved = !this.at || this.at[0] !== event.clientX || this.at[1] !== event.clientY;
+    this.at = [event.clientX, event.clientY];
+    return moved;
   }
 
   show(target) {
@@ -213,15 +271,20 @@ class Hover {
   bind() {
     const { doc, win } = this;
     const arm = (event) => {
+      const moved = this.pointerMoved(event);
+      if (this.focused && !moved) return;
       const target = event.target.closest?.('[data-help]');
       if (!target) return;
+      if (this.focused) this.hide();
       clearTimeout(this.timer);
       // `data-help-delay`: a control that wants a longer, deliberate hover.
       const delay = Number(target.dataset.helpDelay) || HELP_DELAY_MS;
       this.timer = setTimeout(() => this.show(target), delay);
     };
     doc.addEventListener('pointerover', arm);
+    doc.addEventListener('pointermove', (event) => this.pointerMoved(event), { passive: true });
     doc.addEventListener('pointerout', (event) => {
+      if (this.focused && !this.pointerMoved(event)) return;
       // A panel that scrolls is reached by moving onto it, and left by moving off.
       if (this.el?.contains(event.relatedTarget)) return;
       if (event.target.closest?.('[data-help]') || this.el?.contains(event.target)) this.hide();
@@ -229,13 +292,33 @@ class Hover {
     // A pointer that leaves the window, a click, or a scroll all mean the
     // hover is over -- except on the panel itself, when it scrolls.
     doc.addEventListener('pointerdown', (event) => {
+      this.moving = false;
       if (!this.el?.contains(event.target)) this.hide();
     });
     win.addEventListener('blur', () => this.hide());
     win.addEventListener('scroll', (event) => {
+      // Reaching a control may scroll it into view, and a page still filling in moves it: the
+      // keyboard's help waits for the page to rest.  Given up instead, the help of whatever
+      // slid under a pointer at rest took its place.
+      if (this.focused) {
+        if (!this.el?.contains(event.target)) this.armFocus(this.focused);
+        return;
+      }
       if (!this.el?.contains(event.target)) this.hide();
     }, true);
     doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.hide(); });
+    // The keyboard: a focus that a moving key brought.  One that a click or the page itself gave (a
+    // dialog's first box) shows nothing, and a key that uses the control puts its help away.
+    doc.addEventListener('keydown', (e) => {
+      if (MODIFIERS.has(e.key)) return;
+      this.moving = MOVE_KEYS.has(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey;
+      if (this.focused) this.hide();
+    }, true);
+    doc.addEventListener('keyup', () => { this.moving = false; }, true);
+    doc.addEventListener('focusin', (e) => { if (this.moving) this.armFocus(e.target); });
+    // A person scrolling has left the control, though it keeps the focus.
+    doc.addEventListener('wheel', (e) => { if (this.focused && !this.el?.contains(e.target)) this.hide(); }, { passive: true });
+    doc.addEventListener('focusout', () => { if (this.focused) this.hide(); });
     // A window that closes takes its hover with it.
     win.addEventListener('pagehide', () => { this.hide(); hovers.delete(this); });
   }
