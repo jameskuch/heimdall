@@ -94,6 +94,14 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.219.0 — 2026-12-31
+
+### Analyses: the browser's tooltips are the app's hover help
+
+- James chose group G of the hover help audit: "perform group G". It goes a tab at a time; this is **Analyses**, every card of it. Headings, settings, buttons and downloads explain themselves in the app's own panel, in the same words as before, greyed-out controls too.
+- The browser's tooltip stays on what is a value, not an explanation: a matrix cell's counts, a composition bar's share, a synapse's Location ID, and a dropdown's entries, which the panel cannot reach.
+- `tools/check_app.py --only nativetitles` finds what still has a browser tooltip, a button left without a name for a screen reader, and any help with a tooltip beside it.
+
 ## 2.218.0 — 2026-12-31
 
 ### Headings, figures and controls that said nothing about themselves explain themselves on hover

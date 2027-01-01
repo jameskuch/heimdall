@@ -10,7 +10,7 @@
 // card's field numbers leave it out too.  The decisions are pure and exported,
 // so node can test them; `fillBranchesCard` is the page.
 
-import { explain, explainFigure } from './helphover.js';
+import { explain, explainFigure, helpOn } from './helphover.js';
 
 /** Where each cell's axon starts: `{ "<source>:<id>": [Location IDs] }`. */
 export const AXON_KEY = 'sbfsem:axon-starts';
@@ -304,8 +304,8 @@ export async function fillBranchesCard(card, record, {
     option.selected = value === settings.mode;
     modeSelect.append(option);
   }
-  modeField.title = 'Circles in the section plane count crossings as the retina is seen en face (the usual '
-    + 'choice); spheres count them in 3-D.';
+  helpOn(modeField, 'Circles in the section plane count crossings as the retina is seen en face (the usual '
+    + 'choice); spheres count them in 3-D.');
   modeField.append(modeSelect);
   const stepField = el('label', 'field', ' every ');
   const stepInput = el('input');
@@ -315,7 +315,7 @@ export async function fillBranchesCard(card, record, {
   stepInput.step = '0.5';
   stepInput.style.width = '5em';
   stepInput.value = String(settings.step);
-  stepField.title = 'How far apart the circles (or spheres) are, µm.';
+  helpOn(stepField, 'How far apart the circles (or spheres) are, µm.');
   stepField.append(stepInput, document.createTextNode(' µm'));
   const axonField = el('label', 'field', 'Axon starts at ');
   const axonInput = el('input');
@@ -324,13 +324,13 @@ export async function fillBranchesCard(card, record, {
   axonInput.spellcheck = false;
   axonInput.placeholder = 'Location ID';
   axonInput.value = axon.join(', ');
-  axonField.title = `The Location ID (${volume}) of the axon's first annotation past the soma: it and everything `
+  helpOn(axonField, `The Location ID (${volume}) of the axon's first annotation past the soma: it and everything `
     + 'beyond it, away from the soma, is left out of the summary, Sholl and the field, here and on the Morphology '
-    + 'card. Kept in this browser for this cell. An axon Viking holds as a child structure is never counted.';
+    + 'card. Kept in this browser for this cell. An axon Viking holds as a child structure is never counted.');
   axonField.append(axonInput);
   const useChosen = el('button', '', 'Use chosen');
   useChosen.type = 'button';
-  useChosen.title = 'The annotation chosen in the 3D view (click one of this cell there first)';
+  helpOn(useChosen, 'The annotation chosen in the 3D view (click one of this cell there first)');
   const clear = el('button', '', 'Clear');
   clear.type = 'button';
   clear.hidden = !axon.length;
@@ -355,7 +355,7 @@ export async function fillBranchesCard(card, record, {
   useChosen.addEventListener('click', () => {
     const id = chosenLocation ? chosenLocation() : null;
     if (!id) {
-      useChosen.title = 'No annotation of this cell is chosen in the 3D view: click one there, then come back';
+      helpOn(useChosen, 'No annotation of this cell is chosen in the 3D view: click one there, then come back');
       useChosen.classList.add('error');
       return;
     }
@@ -468,7 +468,7 @@ export async function fillBranchesCard(card, record, {
   ]) {
     const link = el('a', 'muted', label);
     link.href = '#';
-    link.title = `${help}. ${volume} c${record.id}`;
+    helpOn(link, `${help}. ${volume} c${record.id}`);
     const stem = fmt === 'csv' || fmt === 'xlsx' ? 'branches' : `branches-${fmt.split('.')[0]}`;
     const filename = `c${record.id}-${record.source}-${stem}.${fmt.split('.').pop()}`;
     link.addEventListener('click', async (event) => {

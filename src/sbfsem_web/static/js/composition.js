@@ -12,7 +12,7 @@
 
 import { loadColors, loadGroupsText, normalizeHex, parseGroups, storeColors } from './synapsedistance.js';
 import { pText } from './comparegroups.js';
-import { explain } from './helphover.js';
+import { explain, helpOn } from './helphover.js';
 
 /** The groupings, as the server names them, with what the page calls them and what each counts. */
 export const GROUPINGS = [
@@ -286,7 +286,7 @@ function select(entries, value, title) {
     node.append(option);
   }
   node.value = value;
-  if (title) node.title = title;
+  if (title) helpOn(node, title);
   return node;
 }
 
@@ -391,7 +391,7 @@ export async function fillCompositionCard(card, record, {
     const [title, what] = SIDES[side.side];
     const box = el('section');
     const h = el('h4', '', `${title}`);
-    h.title = what;
+    explain(h, what);
     box.append(h, el('p', 'muted', sideSummary(side)), bar(barSegments(side, share)));
     const table = el('table', 'metrics');
     const head = el('tr');
@@ -413,7 +413,7 @@ export async function fillCompositionCard(card, record, {
       const swatch = el('input');
       swatch.type = 'color';
       swatch.value = normalizeHex(g.color) ?? '#7f7f7f';
-      swatch.title = `The color of ${g.group} here and in the Synapse distance card (kept in this browser for ${volume})`;
+      helpOn(swatch, `The color of ${g.group} here and in the Synapse distance card (kept in this browser for ${volume})`);
       swatch.setAttribute('aria-label', `Color of ${g.group}`);
       swatch.addEventListener('change', () => setColor(g.group, swatch.value));
       swatchCell.append(swatch);
@@ -421,7 +421,7 @@ export async function fillCompositionCard(card, record, {
       if (g.partner_id != null && pick) {
         const btn = el('button', 'cx-id', `c${g.partner_id}`);
         btn.type = 'button';
-        btn.title = `Put c${g.partner_id} (${volume}) in the Structure ID box`;
+        helpOn(btn, `Put c${g.partner_id} (${volume}) in the Structure ID box`);
         btn.addEventListener('click', () => pick(record.source, g.partner_id));
         name.append(btn, document.createTextNode(g.partner_label ? ` ${g.partner_label}` : ''));
       } else {
@@ -494,7 +494,7 @@ export async function fillCompositionCard(card, record, {
     const row = el('div', 'actions');
     const copy = el('button', '', 'Copy map');
     copy.type = 'button';
-    copy.title = `The label map for ${volume} as text (a label, a tab, its class), to paste in a spreadsheet or another browser`;
+    helpOn(copy, `The label map for ${volume} as text (a label, a tab, its class), to paste in a spreadsheet or another browser`);
     copy.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(labelMapText(labelMap)); copy.textContent = 'Copied'; } catch {
         copy.textContent = 'Copy failed';
@@ -505,7 +505,7 @@ export async function fillCompositionCard(card, record, {
     const forget = el('button', '', 'Forget map');
     forget.type = 'button';
     forget.disabled = !Object.keys(labelMap).length;
-    forget.title = `Forget every class typed for ${volume}: the labels' words decide again`;
+    helpOn(forget, `Forget every class typed for ${volume}: the labels' words decide again`);
     forget.addEventListener('click', () => {
       storeLabelMap(storage, record.source, Object.fromEntries(Object.keys(labelMap).map((k) => [k, null])));
       again();
@@ -549,9 +549,9 @@ export async function fillCompositionCard(card, record, {
     sideField.append(sideSelect);
     const run = el('button', 'primary', 'Compare');
     run.type = 'button';
-    run.title = 'Each loaded cell\'s shares by the grouping above (partner class, label, type or stratum; '
+    helpOn(run, 'Each loaded cell\'s shares by the grouping above (partner class, label, type or stratum; '
       + 'My groups and Partner cell compare as partner class), with each volume\'s label map. Viking is '
-      + 'asked for every cell\'s partners.';
+      + 'asked for every cell\'s partners.');
     row.append(sideField, run);
     details.append(row);
     const out = el('div');
@@ -635,7 +635,7 @@ export async function fillCompositionCard(card, record, {
     const ext = fmt.split('.').pop();
     const stem = fmt.includes('.') ? `${side}-composition-${fmt.split('.')[0]}` : 'composition';
     const filename = `c${record.id}-${record.source}-${stem}.${ext}`;
-    link.title = `${help ? `${help}. ` : ''}${volume} c${record.id}`;
+    helpOn(link, `${help ? `${help}. ` : ''}${volume} c${record.id}`);
     link.addEventListener('click', async (event) => {
       event.preventDefault();
       failed.hidden = true;

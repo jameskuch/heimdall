@@ -10,7 +10,7 @@
 // is `fillSynapseDistanceCard`.
 
 import { comparisonDrawer } from './comparegroups.js';
-import { explain, explainFigure } from './helphover.js';
+import { explain, explainFigure, helpOn } from './helphover.js';
 
 /** The measures, as the server names them, with what the page calls them. */
 export const MEASURES = [
@@ -363,7 +363,7 @@ function select(entries, value, title) {
     node.append(option);
   }
   node.value = value;
-  if (title) node.title = title;
+  if (title) helpOn(node, title);
   return node;
 }
 
@@ -399,12 +399,12 @@ export async function fillSynapseDistanceCard(card, record, {
   ids.size = 12;
   ids.placeholder = 'Location ID';
   ids.value = settings.locationIds.join(', ');
-  ids.title = `Location IDs of annotations of c${record.id} in ${volume} (the 3D view's readout shows `
-    + 'the one under the pointer); the first is the one drawn, every one is in the table';
+  helpOn(ids, `Location IDs of annotations of c${record.id} in ${volume} (the 3D view's readout shows `
+    + 'the one under the pointer); the first is the one drawn, every one is in the table');
   ids.hidden = settings.point !== 'location';
   const useChosen = el('button', '', 'Use chosen');
   useChosen.type = 'button';
-  useChosen.title = 'The Location ID of the annotation chosen in the 3D view on this cell (click it there first)';
+  helpOn(useChosen, 'The Location ID of the annotation chosen in the 3D view on this cell (click it there first)');
   useChosen.hidden = settings.point !== 'location';
   pointField.append(ids, useChosen);
   tools.append(pointField);
@@ -429,8 +429,8 @@ export async function fillSynapseDistanceCard(card, record, {
   pastBox.type = 'checkbox';
   pastBox.checked = settings.downstreamOnly;
   past.append(pastBox, document.createTextNode(' Only synapses past the point'));
-  past.title = 'Leave out synapses between the point and the soma (and on other branches of the soma): '
-    + '"after axon branching". The table keeps every synapse, with a Downstream column.';
+  helpOn(past, 'Leave out synapses between the point and the soma (and on other branches of the soma): '
+    + '"after axon branching". The table keeps every synapse, with a Downstream column.');
   tools.append(past);
 
   const branchField = el('label', 'field', 'Branch ≥ ');
@@ -441,8 +441,8 @@ export async function fillSynapseDistanceCard(card, record, {
   branchInput.step = '0.5';
   branchInput.style.width = '5em';
   branchInput.value = String(settings.minBranchUm);
-  branchField.title = 'A side branch shorter than this (cable, µm) is passed over when finding the '
-    + 'first branch point: a spur is not a branch.';
+  helpOn(branchField, 'A side branch shorter than this (cable, µm) is passed over when finding the '
+    + 'first branch point: a spur is not a branch.');
   branchField.append(branchInput, document.createTextNode(' µm'));
   tools.append(branchField);
   card.append(tools);
@@ -475,7 +475,7 @@ export async function fillSynapseDistanceCard(card, record, {
   useChosen.addEventListener('click', () => {
     const id = chosenLocation ? chosenLocation() : null;
     if (!id) {
-      useChosen.title = 'No annotation of this cell is chosen in the 3D view: click one there, then come back';
+      helpOn(useChosen, 'No annotation of this cell is chosen in the 3D view: click one there, then come back');
       useChosen.classList.add('error');
       return;
     }
@@ -489,11 +489,11 @@ export async function fillSynapseDistanceCard(card, record, {
   if (settings.groupBy === 'group') {
     const panel = el('div', 'distance-groups');
     const label = el('label', 'field', 'Paste your groups');
-    label.title = 'Copy the cells from your spreadsheet and paste them here. Either one column per group, '
+    helpOn(label, 'Copy the cells from your spreadsheet and paste them here. Either one column per group, '
       + 'its name in the first row and the IDs below it; or one row per ID, the group\'s name and then '
       + 'the ID (a header row is skipped). A #rrggbb cell sets a group\'s color. Each ID is a Structure '
       + `ID in ${volume}: a synapse of c${record.id} (that synapse), or a partner cell (every synapse of `
-      + `c${record.id} linked to it). Copy the name column and one ID column only.`;
+      + `c${record.id} linked to it). Copy the name column and one ID column only.`);
     const box = el('textarea');
     box.rows = 6;
     box.spellcheck = false;
@@ -510,7 +510,7 @@ export async function fillSynapseDistanceCard(card, record, {
     const row = el('div', 'actions');
     const apply = el('button', 'primary', 'Apply');
     apply.type = 'button';
-    apply.title = 'Measure with these groups; they are kept in this browser for this cell';
+    helpOn(apply, 'Measure with these groups; they are kept in this browser for this cell');
     apply.addEventListener('click', () => {
       const now = parseGroups(box.value);
       storeGroupsText(storage, record.source, record.id, box.value);
@@ -529,7 +529,7 @@ export async function fillSynapseDistanceCard(card, record, {
     restBox.type = 'checkbox';
     restBox.checked = settings.showUngrouped;
     restLabel.append(restBox, document.createTextNode(' Show synapses in no group'));
-    restLabel.title = 'Add a gray box for the synapses past the point that are in none of your groups';
+    helpOn(restLabel, 'Add a gray box for the synapses past the point that are in none of your groups');
     restBox.addEventListener('change', () => { settings.showUngrouped = restBox.checked; again(); });
     row.append(apply, clear, restLabel);
     panel.append(label, read, row);
@@ -569,7 +569,7 @@ export async function fillSynapseDistanceCard(card, record, {
   for (const ref of report.references) {
     const line = el('p', '', referenceText(ref, volume));
     if (ref.location_id === report.reference_location_id) line.style.fontWeight = '600';
-    if (ref.note) line.title = ref.note;
+    if (ref.note) explain(line, ref.note);
     facts.append(line);
   }
   const counted = `${report.n_synapses} synapses, ${report.n_linked} linked to a partner in Viking`
@@ -580,8 +580,8 @@ export async function fillSynapseDistanceCard(card, record, {
     facts.append(el('p', /^Not found/.test(line) ? 'error' : '', line));
   }
   const positions = el('p', '', `Positions: ${report.positions || 'as stored'}. Distances in µm.`);
-  positions.title = 'The distances are between the annotations where this tab draws them: its Registration '
-    + 'setting decides. The section correction changes the paths along the skeleton most.';
+  explain(positions, 'The distances are between the annotations where this tab draws them: its Registration '
+    + 'setting decides. The section correction changes the paths along the skeleton most.');
   facts.append(positions);
   card.append(facts);
 
@@ -629,7 +629,7 @@ export async function fillSynapseDistanceCard(card, record, {
     const swatch = el('input');
     swatch.type = 'color';
     swatch.value = normalizeHex(group.color) ?? '#7f7f7f';
-    swatch.title = `The color of ${group.group} in the figures (kept in this browser for ${volume})`;
+    helpOn(swatch, `The color of ${group.group} in the figures (kept in this browser for ${volume})`);
     swatch.setAttribute('aria-label', `Color of ${group.group}`);
     swatch.addEventListener('change', () => setColor(group.group, swatch.value));
     const hex = el('input');
@@ -637,7 +637,7 @@ export async function fillSynapseDistanceCard(card, record, {
     hex.size = 7;
     hex.value = swatch.value;
     hex.spellcheck = false;
-    hex.title = 'The color as #rrggbb: type or paste one';
+    helpOn(hex, 'The color as #rrggbb: type or paste one');
     hex.setAttribute('aria-label', `Color of ${group.group} as #rrggbb`);
     hex.addEventListener('change', () => {
       const value = normalizeHex(hex.value);
@@ -671,7 +671,7 @@ export async function fillSynapseDistanceCard(card, record, {
   const downloads = el('div', 'actions');
   const reset = el('button', '', 'Default colors');
   reset.type = 'button';
-  reset.title = 'Forget the colors chosen for the groups shown, here and on every cell of this volume';
+  helpOn(reset, 'Forget the colors chosen for the groups shown, here and on every cell of this volume');
   reset.disabled = !report.groups.some((g) => g.group in colors);
   reset.addEventListener('click', () => {
     storeColors(storage, record.source, Object.fromEntries(report.groups.map((g) => [g.group, null])));
@@ -693,7 +693,7 @@ export async function fillSynapseDistanceCard(card, record, {
     const ext = fmt.split('.').pop();
     const stem = fmt.includes('.') ? `synapse-distances-${fmt.split('.')[0]}` : 'synapse-distances';
     const filename = `c${record.id}-${record.source}-${stem}.${ext}`;
-    link.title = `${help ? `${help}. ` : ''}${volume} c${record.id}`;
+    helpOn(link, `${help ? `${help}. ` : ''}${volume} c${record.id}`);
     link.addEventListener('click', async (event) => {
       event.preventDefault();
       failed.hidden = true;

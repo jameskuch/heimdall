@@ -12,7 +12,7 @@ import { GROUPINGS, SIDES, loadLabelMap } from './composition.js';
 import { loadColors, loadGroupsText, normalizeHex, parseGroups, storeColors } from './synapsedistance.js';
 import { readAxon } from './branches.js';
 import { pText } from './comparegroups.js';
-import { explainFigure } from './helphover.js';
+import { explain, explainFigure, helpOn } from './helphover.js';
 
 /** Where this browser keeps the card's choices. */
 export const SETTINGS_KEY = 'sbfsem:density';
@@ -174,7 +174,7 @@ function numberField(label, value, { min, max, step, unit, help, onChange }) {
   Object.assign(input, { type: 'number', min: String(min), max: String(max), step: String(step) });
   input.style.width = '4.5em';
   input.value = String(value);
-  field.title = help;
+  helpOn(field, help);
   field.append(input);
   if (unit) field.append(document.createTextNode(` ${unit}`));
   input.addEventListener('change', () => onChange(input.value));
@@ -186,7 +186,7 @@ function table(headings, rows, { textColumns = [] } = {}) {
   const head = el('tr');
   headings.forEach(([label, help], k) => {
     const th = el('th', textColumns.includes(k) ? 'text' : '', label);
-    if (help) th.title = help;
+    if (help) explain(th, help);
     head.append(th);
   });
   out.append(el('thead'));
@@ -217,10 +217,10 @@ export async function fillDensityCard(card, record, {
   sideField.append(select(Object.entries(SIDES).map(([k, [title, what]]) => [k, title, what]),
     settings.side, (v) => change('side', v)));
   const groupField = el('label', 'field', 'Group by ');
-  groupField.title = GROUPINGS.find(([k]) => k === settings.groupBy)?.[2] ?? '';
+  helpOn(groupField, GROUPINGS.find(([k]) => k === settings.groupBy)?.[2] ?? '');
   groupField.append(select(GROUPINGS, settings.groupBy, (v) => change('groupBy', v)));
   const fromField = el('label', 'field', 'Directions from ');
-  fromField.title = DIRECTION_FROM.find(([k]) => k === settings.from)?.[2] ?? '';
+  helpOn(fromField, DIRECTION_FROM.find(([k]) => k === settings.from)?.[2] ?? '');
   fromField.append(select(DIRECTION_FROM, settings.from, (v) => change('from', v)));
   tools.append(sideField, groupField, fromField);
   card.append(tools);
@@ -241,7 +241,7 @@ export async function fillDensityCard(card, record, {
       onChange: (v) => change('smoothing', clamp('smoothing', v)) }),
   );
   const angleField = el('label', 'field', 'Angle bins ');
-  angleField.title = 'The polar histograms\' bins, degrees.';
+  helpOn(angleField, 'The polar histograms\' bins, degrees.');
   angleField.append(select(ANGLE_BINS.map((d) => [d, `${d}°`]), settings.angleBin,
     (v) => change('angleBin', Number(v))));
   moreTools.append(angleField, numberField('Soma at least', settings.minSoma, {
@@ -300,7 +300,7 @@ export async function fillDensityCard(card, record, {
       const swatch = el('input');
       swatch.type = 'color';
       swatch.value = normalizeHex(row.color) ?? '#7f7f7f';
-      swatch.title = `The color of ${row.group} here, in Input composition and in Synapse distance (kept in this browser for ${volume})`;
+      helpOn(swatch, `The color of ${row.group} here, in Input composition and in Synapse distance (kept in this browser for ${volume})`);
       swatch.setAttribute('aria-label', `Color of ${row.group}`);
       swatch.addEventListener('change', () => { storeColors(storage, record.source, { [row.group]: swatch.value }); again(); });
       swatchCell.append(swatch);
@@ -349,7 +349,7 @@ export async function fillDensityCard(card, record, {
   card.append(figures);
   if (!body.has_depth) card.append(el('p', 'muted', `${volume} has no IPL boundary markers: no density by depth.`));
   const mapField = el('label', 'field', 'The synapse map shows ');
-  mapField.title = 'Which synapses the right-hand map counts: every one on the side, or one group\'s.';
+  helpOn(mapField, 'Which synapses the right-hand map counts: every one on the side, or one group\'s.');
   const shown = mapGroups(body);
   mapField.append(select(shown.map((g) => [g, g]), shown.includes(settings.mapGroup) ? settings.mapGroup : ALL,
     (v) => change('mapGroup', v)));
@@ -367,8 +367,8 @@ export async function fillDensityCard(card, record, {
     if (row.missing.length && loadPartners) {
       const button = el('button', '', `Load ${row.missing.length}`);
       button.type = 'button';
-      button.title = `Load ${row.group === ALL ? 'every partner' : `${row.group}'s partners`} not loaded `
-        + `(${volume}: ${row.missing.slice(0, 12).map((p) => `c${p}`).join(', ')}${row.missing.length > 12 ? ', …' : ''})`;
+      helpOn(button, `Load ${row.group === ALL ? 'every partner' : `${row.group}'s partners`} not loaded `
+        + `(${volume}: ${row.missing.slice(0, 12).map((p) => `c${p}`).join(', ')}${row.missing.length > 12 ? ', …' : ''})`);
       button.addEventListener('click', async () => {
         button.disabled = true;
         button.textContent = 'Loading…';
@@ -385,9 +385,9 @@ export async function fillDensityCard(card, record, {
   if (body.direction_from === 'cell' && body.cable_r != null) {
     const tr = el('tr');
     const name = el('td', 'text muted', 'Dendritic cable');
-    name.title = 'The dendrites\' own directions from the soma, weighted by length: what the synapses would show if '
+    explain(name, 'The dendrites\' own directions from the soma, weighted by length: what the synapses would show if '
       + 'they were spread evenly along the dendrites. A field not centered on the soma leans one way, and its '
-      + 'synapses with it: compare the groups\' mean angle and R with these.';
+      + 'synapses with it: compare the groups\' mean angle and R with these.');
     tr.append(name, el('td', 'muted', 'µm'), el('td', 'muted', num(body.cable_mean_angle_deg, 1)),
       el('td', 'muted', num(body.cable_r, 3)), el('td', '', ''), el('td', '', ''), el('td', '', ''), el('td', '', ''));
     directionRows.push(tr);
@@ -416,7 +416,7 @@ export async function fillDensityCard(card, record, {
     if (fmt === 'depth.svg' && !body.has_depth) continue;
     const link = el('a', 'muted', label);
     link.href = '#';
-    link.title = `${help}. ${volume} c${record.id}`;
+    helpOn(link, `${help}. ${volume} c${record.id}`);
     const kind = fmt.split('.').slice(0, -1).join('.');
     const stem = fmt === 'csv' || fmt === 'xlsx' ? `${settings.side}-density` : `${settings.side}-density-${kind}`;
     const filename = `c${record.id}-${record.source}-${stem}.${fmt.split('.').pop()}`;

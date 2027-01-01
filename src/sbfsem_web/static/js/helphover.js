@@ -44,6 +44,18 @@ export function explain(el, text) {
   return el;
 }
 
+/**
+ * The hover help on a control, without `explain`'s underline: the words that were its `title` (2.219.0).
+ * '' takes the help off.  A control that shows only a sign needs an `aria-label` of its own: the title
+ * was its name for a screen reader.
+ */
+export function helpOn(el, text) {
+  el.removeAttribute?.('title');
+  if (text) el.dataset.help = text;
+  else delete el.dataset.help;
+  return el;
+}
+
 /** The same on an Analyses card's title, whose words are in the button that folds it. */
 export function explainCard(card, text) {
   const heading = card.firstElementChild;

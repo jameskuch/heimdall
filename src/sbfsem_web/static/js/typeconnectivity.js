@@ -16,7 +16,7 @@
 // decisions are pure and exported, so node can test them.
 
 import { loadLabelMap } from './composition.js';
-import { explain } from './helphover.js';
+import { explain, helpOn } from './helphover.js';
 
 export const SETTINGS_KEY = 'sbfsem:type-connectivity';
 
@@ -266,7 +266,7 @@ function select(entries, value, title) {
     node.append(option);
   }
   node.value = value;
-  if (title) node.title = title;
+  if (title) helpOn(node, title);
   return node;
 }
 
@@ -278,7 +278,7 @@ function idButton(source, id, volume, pick) {
   if (!pick) return document.createTextNode(`c${id}`);
   const btn = el('button', 'cx-id', `c${id}`);
   btn.type = 'button';
-  btn.title = `Put c${id} (${volume}) in the Structure ID box`;
+  helpOn(btn, `Put c${id} (${volume}) in the Structure ID box`);
   btn.addEventListener('click', () => pick(source, id));
   return btn;
 }
@@ -330,8 +330,8 @@ export async function fillTypeConnectivityCard(card, record, {
   slider.step = '1';
   slider.setAttribute('aria-label', 'Synapses a connection needs');
   const thresholdText = el('span');
-  thresholdField.title = 'A connection needs at least this many synapses. One synapse may be an annotation '
-    + 'error; watch how the numbers move as it rises. The input a fraction divides by stays every input.';
+  helpOn(thresholdField, 'A connection needs at least this many synapses. One synapse may be an annotation '
+    + 'error; watch how the numbers move as it rises. The input a fraction divides by stays every input.');
   thresholdField.append('A connection needs ', slider, ' ', thresholdText);
   tools.append(groupField, metricField, thresholdField);
   card.append(tools);
@@ -417,7 +417,7 @@ export async function fillTypeConnectivityCard(card, record, {
         tr.append(from, el('td', 'text', c.pre_label), onto, el('td', 'text', c.post_label),
           el('td', '', String(c.synapses)), el('td', '', c.input_fraction == null ? '—' : pct(c.input_fraction)),
           el('td', 'text', c.types));
-        if (c.pre_loaded || c.post_loaded) tr.title = `Counted on ${c.counted_on === 'post' ? 'the target' : 'the source'}`;
+        if (c.pre_loaded || c.post_loaded) helpOn(tr, `Counted on ${c.counted_on === 'post' ? 'the target' : 'the source'}`);
         table.tBodies[0].append(tr);
       }
       detail.append(scroll(table));
@@ -549,7 +549,7 @@ export async function fillTypeConnectivityCard(card, record, {
   ]) {
     const link = el('a', 'muted', label);
     link.href = '#';
-    link.title = `${help}. ${volume}`;
+    helpOn(link, `${help}. ${volume}`);
     link.addEventListener('click', async (event) => {
       event.preventDefault();
       failed.hidden = true;

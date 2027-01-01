@@ -12,6 +12,8 @@
 //
 // Pure but `fillAnalysesHead`, which takes the page's elements.
 
+import { helpOn } from './helphover.js';
+
 /**
  * Every card of the Analyses tab, in the tab's order, with its group.  `name` is the
  * card's fold name (drawer.js foldCard, kept per browser); `min` is how many loaded cells
@@ -141,9 +143,9 @@ export function fillAnalysesHead({ select, nav }, { records, key, volumeName, on
   }));
   select.value = key && records.some((r) => r.key === key) ? key : (choices[0]?.value ?? '');
   select.disabled = choices.length < 2;
-  select.title = choices.length < 2
+  helpOn(select, choices.length < 2
     ? 'The cell the Analyses describe. Load another to choose between them.'
-    : 'The cell the Analyses describe. Choosing one here also focuses it in the cell list.';
+    : 'The cell the Analyses describe. Choosing one here also focuses it in the cell list.');
   select.onchange = () => { if (select.value) onPick(select.value); };
 
   const entries = indexEntries(records.length);

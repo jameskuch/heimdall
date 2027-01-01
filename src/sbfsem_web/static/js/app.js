@@ -143,7 +143,7 @@ import { ServerCopy, isCopyKey } from './personalsync.js';
 import { renderItems, renderSelect } from './rendermenu.js';
 import { SHOW_PRESETS, presetChanges, presetForKey, presetShown, presetStatus } from './showpresets.js';
 import { THICK_MAX_UM, THICK_MIN_UM, partColors, partsLegend, thickAsked, thickNote } from './cellparts.js';
-import { bindHelp, explain, helpNow, hideHelp, setHelp } from './helphover.js';
+import { bindHelp, explain, helpNow, helpOn, hideHelp, setHelp } from './helphover.js';
 import { ENDED as PIVOT_ENDED, pivotAtPointer } from './pivot.js';
 import { DAMAGED_COLOR, damagedText } from './damaged.js';
 import {
@@ -12644,7 +12644,7 @@ async function fillLoadedCellsCard(node) {
   const csvBtn = document.createElement('button');
   csvBtn.type = 'button';
   csvBtn.textContent = 'Download .csv';
-  csvBtn.title = 'Every column of this table plus tips, annotation count, soma radius and extent, one row per cell';
+  helpOn(csvBtn, 'Every column of this table plus tips, annotation count, soma radius and extent, one row per cell');
   csvBtn.addEventListener('click', () => {
     const header = [...METRIC_CSV_EXTRA.slice(0, 3).map(([k]) => k),
       ...METRIC_ROWS.map((r) => r.csv), ...METRIC_CSV_EXTRA.slice(3).map(([k]) => k)];
@@ -12681,9 +12681,9 @@ async function fillLoadedCellsCard(node) {
     writeGroupSettings(store, { ...readGroupSettings(store, knownMeasure), rows: rowsPick.value });
     drawGroups();
   });
-  rowsBy.title = 'A row per loaded cell, or a row per group of Compare groups\' Group by (below): each '
+  helpOn(rowsBy, 'A row per loaded cell, or a row per group of Compare groups\' Group by (below): each '
     + 'measure\'s mean ± SD over the group\'s cells, n and the CV on hover. Compare groups\' Summary .xlsx '
-    + 'has every number of every group.';
+    + 'has every number of every group.');
   rowsBy.append(rowsPick);
   tools.append(csvBtn, rowsBy, note);
   node.append(tools);
@@ -12779,7 +12779,7 @@ async function fillLoadedCellsCard(node) {
           btn.type = 'button';
           btn.className = 'cx-id';
           btn.textContent = `c${m.id}`;
-          btn.title = `Select c${m.id} (${m.volume})`;
+          helpOn(btn, `Select c${m.id} (${m.volume})`);
           btn.addEventListener('click', () => {
             // A row of a cell unloaded since (the table is of the cells loaded when it
             // was drawn) names nothing to focus: focusing it left the tabs describing no cell.
@@ -12828,10 +12828,10 @@ async function fillLoadedCellsCard(node) {
   drawer.className = 'compare-groups';
   const title = document.createElement('summary');
   title.textContent = 'Compare groups';
-  title.title = 'Put the loaded cells in groups (typed in the Group column, or by label, volume or class) '
+  explain(title, 'Put the loaded cells in groups (typed in the Group column, or by label, volume or class) '
     + 'and test each measure between them: Mann–Whitney U, Welch\'s t, Kolmogorov–Smirnov and '
     + 'Kruskal–Wallis, with effect sizes, bootstrapped intervals and Holm\'s correction; or download '
-    + 'every measure per group';
+    + 'every measure per group');
   drawer.append(title);
   node.append(drawer);
   compare = fillCompareGroups(drawer, rows, { api, measures: COMPARE_MEASURES, storage: store, labelMapFor,
@@ -13063,7 +13063,7 @@ function exportCard(record) {
       event.preventDefault();
       exportCell(record, fmtName);
     });
-    if (fmtName === 'swc') link.title = SWC_HINT;
+    if (fmtName === 'swc') helpOn(link, SWC_HINT);
     link.textContent = `.${fmtName}`;
     link.className = 'muted';
     link.download = exportRequest(record, fmtName).filename;
@@ -13095,7 +13095,7 @@ function neuronExportRow(record) {
     link.className = 'muted';
     link.href = '#';
     link.textContent = text;
-    link.title = help;
+    helpOn(link, help);
     link.addEventListener('click', async (event) => {
       event.preventDefault();
       failed.hidden = true;
@@ -13137,7 +13137,7 @@ function snapshotRow(record) {
     link.className = 'muted';
     link.href = '#';
     link.textContent = every ? `every loaded cell (${state.neurons.size}) .zip` : text;
-    link.title = help;
+    helpOn(link, help);
     link.addEventListener('click', async (event) => {
       event.preventDefault();
       failed.hidden = true;
@@ -13192,7 +13192,7 @@ function addCardPop(node, name) {
   pop.type = 'button';
   pop.className = 'card-pop icon-btn';
   pop.textContent = '⧉';
-  pop.title = 'Open this card in a window of its own: it follows the cell the Analyses tab describes';
+  helpOn(pop, 'Open this card in a window of its own: it follows the cell the Analyses tab describes');
   pop.setAttribute('aria-label', 'Open this card in a window of its own');
   pop.addEventListener('click', () => popCard(name));
   head.append(pop);
@@ -13228,12 +13228,12 @@ function cardStandIn(node, name) {
   const front = document.createElement('button');
   front.type = 'button';
   front.textContent = '⧉ Show';
-  front.title = 'Bring its window to the front';
+  helpOn(front, 'Bring its window to the front');
   front.addEventListener('click', () => panelWindows.front(name));
   const back = document.createElement('button');
   back.type = 'button';
   back.textContent = '↩ Back here';
-  back.title = 'Put the card back on the tab and close its window';
+  helpOn(back, 'Put the card back on the tab and close its window');
   back.addEventListener('click', () => panelWindows.back(name));
   line.append(note, front, back);
   stand.append(h, line);

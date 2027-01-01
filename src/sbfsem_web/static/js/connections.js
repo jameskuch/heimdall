@@ -11,7 +11,7 @@
 //
 // The decisions are pure and exported, so node can test them.
 
-import { explain } from './helphover.js';
+import { explain, helpOn } from './helphover.js';
 
 /** The pairs table's headings and what each says on hover. */
 export const PAIR_HEADINGS = [
@@ -104,7 +104,7 @@ function idButton(source, id, volume, pick) {
   if (!pick) return document.createTextNode(`c${id}`);
   const btn = el('button', 'cx-id', `c${id}`);
   btn.type = 'button';
-  btn.title = `Put c${id} (${volume}) in the Structure ID box`;
+  helpOn(btn, `Put c${id} (${volume}) in the Structure ID box`);
   btn.addEventListener('click', () => pick(source, id));
   return btn;
 }
@@ -123,9 +123,9 @@ export async function fillReciprocalCard(card, record, { api, volumeName, pick =
   input.step = '0.05';
   input.style.width = '5em';
   input.value = String(radiusUm);
-  field.title = 'How near an input from the partner must be to an output onto it, µm: the least distance '
+  helpOn(field, 'How near an input from the partner must be to an output onto it, µm: the least distance '
     + 'between the two synapses\' annotations. 0.5 µm after Tsukamoto & Omi (2016), as MATLAB\'s '
-    + 'ReciprocalSynapses.';
+    + 'ReciprocalSynapses.');
   field.append(input, document.createTextNode(' µm'));
   tools.append(field);
   card.append(tools);
@@ -170,7 +170,7 @@ export async function fillReciprocalCard(card, record, { api, volumeName, pick =
   const files = el('div', 'actions');
   const link = el('a', 'muted', 'Pairs .csv');
   link.href = '#';
-  link.title = `Every pair, with its Location IDs, ${volume} c${record.id}`;
+  helpOn(link, `Every pair, with its Location IDs, ${volume} c${record.id}`);
   link.addEventListener('click', (event) => {
     event.preventDefault();
     saveText(reciprocalCsv(report), `c${record.id}-${record.source}-reciprocal-synapses.csv`);
@@ -217,7 +217,7 @@ export async function fillNetworkNumbersCard(card, record, { api, volumeName, lo
     const tr = el('tr', d.Loaded ? 'loaded' : '');
     const who = el('td', 'text');
     who.append(idButton(record.source, d.NeuronID, volume, pick));
-    if (d.Loaded) who.title = 'Loaded: every synapse counts';
+    if (d.Loaded) helpOn(who, 'Loaded: every synapse counts');
     tr.append(who, el('td', 'text', d.Label || ''), el('td', '', String(d.InDegree)),
       el('td', '', String(d.OutDegree)), el('td', '', String(d.InWeight)), el('td', '', String(d.OutWeight)),
       el('td', '', String(d.Degree)));
@@ -239,7 +239,7 @@ export async function fillNetworkNumbersCard(card, record, { api, volumeName, lo
   ]) {
     const link = el('a', 'muted', label);
     link.href = '#';
-    link.title = `${help}. ${volume}, ${ids.length} loaded cell${ids.length === 1 ? '' : 's'}`;
+    helpOn(link, `${help}. ${volume}, ${ids.length} loaded cell${ids.length === 1 ? '' : 's'}`);
     const ext = fmt.split('.').pop();
     const filename = `${record.source}-network-${ids.length}-cells-${fmt.replace('.csv', '')}.${ext}`;
     link.addEventListener('click', async (event) => {

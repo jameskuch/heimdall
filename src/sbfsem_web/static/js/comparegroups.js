@@ -15,6 +15,8 @@
 // Pure but `fillCompareGroups` and `comparisonTables`, so node tests it
 // (tests/js/test_comparegroups.mjs).
 
+import { explain, helpOn } from './helphover.js';
+
 // It imports nothing, so the cards that use it (synapsedistance.js, density.js) make no cycle.
 
 /** Where this browser keeps the drawer's choices, and the group typed on each cell's row. */
@@ -467,7 +469,7 @@ function table(headings, rows, { textColumns = [] } = {}) {
   const head = el('tr');
   headings.forEach(([label, help], k) => {
     const th = el('th', textColumns.includes(k) ? 'text' : '', label);
-    if (help) th.title = help;
+    if (help) explain(th, help);
     head.append(th);
   });
   out.append(el('thead'));
@@ -501,7 +503,7 @@ export function comparisonTables(body, { test = DEFAULT_SETTINGS.test, labelOf =
   const textColumns = single ? [0] : [0, 1];
   const pick = el('label', 'field', 'Test ');
   const chooser = select(TEST_CHOICES, test, (value) => onTest?.(value));
-  chooser.title = TEST_CHOICES.find(([k]) => k === test)?.[2] ?? '';
+  helpOn(chooser, TEST_CHOICES.find(([k]) => k === test)?.[2] ?? '');
   pick.append(chooser);
   const tools = el('div', 'card-tools');
   tools.append(pick, el('span', 'muted', `n counts ${body.unit === 'synapse' ? 'synapses of this cell' : 'cells'}`
@@ -515,7 +517,7 @@ export function comparisonTables(body, { test = DEFAULT_SETTINGS.test, labelOf =
       const tr = rowOf(drop(r.cells), textColumns);
       tr.cells[holm]?.classList.add('holm');
       if (r.significant) tr.classList.add('significant');
-      if (r.note) tr.title = r.note;
+      if (r.note) helpOn(tr, r.note);
       return tr;
     }), { textColumns }));
   } else {
@@ -523,7 +525,7 @@ export function comparisonTables(body, { test = DEFAULT_SETTINGS.test, labelOf =
   }
   box.append(table(drop(SUMMARY_HEADINGS), summaryRows(body, labelOf).map((r) => {
     const tr = rowOf(drop(r.cells), textColumns);
-    if (r.members) tr.title = r.members;
+    if (r.members) helpOn(tr, r.members);
     if (r.empty) tr.classList.add('muted');
     return tr;
   }), { textColumns }));
@@ -542,7 +544,7 @@ export function comparisonDrawer(body, { storage = browserStorage(), labelOf = (
   help = '' } = {}) {
   const drawer = el('details', 'compare-groups');
   const summary = el('summary', '', title);
-  if (help) summary.title = help;
+  if (help) helpOn(summary, help);
   drawer.append(summary);
   drawer.open = readCompareSettings(storage).distanceOpen;
   const draw = () => {
@@ -564,7 +566,7 @@ export function comparisonDrawer(body, { storage = browserStorage(), labelOf = (
 function downloadLink(label, help, failed, fetch) {
   const link = el('a', 'muted', label);
   link.href = '#';
-  link.title = help;
+  helpOn(link, help);
   link.addEventListener('click', async (event) => {
     event.preventDefault();
     failed.hidden = true;
@@ -604,15 +606,15 @@ export function fillCompareGroups(node, rows, { api, measures, storage = browser
     const controls = el('div', 'card-tools');
     const by = el('label', 'field', 'Group by ');
     by.append(select(GROUP_BY, settings.groupBy, (value) => save({ groupBy: value })));
-    by.title = GROUP_BY.find(([k]) => k === settings.groupBy)?.[2] ?? '';
+    helpOn(by, GROUP_BY.find(([k]) => k === settings.groupBy)?.[2] ?? '');
     const shares = el('label', 'chip');
     const sharesBox = el('input');
     sharesBox.type = 'checkbox';
     sharesBox.checked = settings.shares;
     sharesBox.addEventListener('change', () => save({ shares: sharesBox.checked }));
-    shares.title = 'Add each cell\'s shares of inputs from and outputs onto each partner class as measures: '
+    helpOn(shares, 'Add each cell\'s shares of inputs from and outputs onto each partner class as measures: '
       + 'Input composition\'s numbers, under this browser\'s label map. Asks Viking for every loaded cell\'s '
-      + `synapses and partners (at most ${MAX_SHARE_CELLS} cells).`;
+      + `synapses and partners (at most ${MAX_SHARE_CELLS} cells).`);
     shares.append(sharesBox, document.createTextNode(' Composition shares'));
     controls.append(by, shares);
     node.append(controls);
@@ -662,7 +664,7 @@ export function fillCompareGroups(node, rows, { api, measures, storage = browser
         box.addEventListener('change', () => save({
           measures: box.checked ? [...settings.measures, m.name] : settings.measures.filter((n) => n !== m.name),
         }));
-        chip.title = m.help ?? m.name;
+        helpOn(chip, m.help ?? m.name);
         chip.append(box, document.createTextNode(` ${m.label}`));
         line.append(chip);
       }

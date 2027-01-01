@@ -6,7 +6,7 @@
 // without, or nothing.  Synapse check: the synapses to look at again, with thresholds
 // the lab chooses, kept in this browser.
 
-import { explain } from './helphover.js';
+import { explain, helpOn } from './helphover.js';
 
 export const SETTINGS_KEY = 'sbfsem:synapse-check';
 export const CHECK_DEFAULTS = Object.freeze({ minSections: 2, maxGapUm: 1, duplicateUm: 0.1 });
@@ -111,10 +111,10 @@ function locationButton(row, select) {
   if (!select) return document.createTextNode(String(id));
   const btn = el('button', 'cx-id', String(id));
   btn.type = 'button';
-  btn.title = `Show annotation ${id} in the 3D view`;
+  helpOn(btn, `Show annotation ${id} in the 3D view`);
   btn.addEventListener('click', async () => {
     const shown = await select(row);
-    if (shown === false) btn.title = `Annotation ${id}: its cell is no longer loaded`;
+    if (shown === false) helpOn(btn, `Annotation ${id}: its cell is no longer loaded`);
   });
   return btn;
 }
@@ -148,7 +148,7 @@ function fileLinks(files, save, failed) {
   for (const [label, help, fetchFile] of files) {
     const link = el('a', 'muted', label);
     link.href = '#';
-    link.title = help;
+    helpOn(link, help);
     link.addEventListener('click', async (event) => {
       event.preventDefault();
       failed.hidden = true;
@@ -243,8 +243,7 @@ export async function fillSynapseCheckCard(card, record, {
     input.min = String(LIMITS[key][0]);
     input.max = String(LIMITS[key][1]);
     input.value = String(settings[key]);
-    input.title = help;
-    field.title = help;
+    helpOn(field, help);
     field.append(input);
     inputs[key] = input;
     tools.append(field);

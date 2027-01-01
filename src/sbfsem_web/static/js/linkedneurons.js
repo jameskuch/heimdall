@@ -3,6 +3,8 @@
 // is — with the two orderings the lab uses, a sortable view, and the .csv and
 // .xlsx downloads the MATLAB-era script produced.
 
+import { explain, helpOn } from './helphover.js';
+
 const COLUMNS = [
   { key: 'neuron_id', label: 'Partner', numeric: true },
   { key: 'neuron_label', label: 'Label' },
@@ -118,7 +120,7 @@ export function sortableHead(columns, sort, redraw) {
     th.dataset.key = column.key;
     // One explanation per heading: the hover help where the column has one, else the tooltip.
     if (column.help) th.dataset.help = `${column.help} Click to sort.`;
-    else th.title = `Sort by ${column.label}`;
+    else helpOn(th, `Sort by ${column.label}`);
     th.addEventListener('click', () => {
       if (sort.key === column.key) sort.dir = -sort.dir; else { sort.key = column.key; sort.dir = 1; }
       redraw();
@@ -216,8 +218,8 @@ export async function fillLinkedNeuronsCard(card, record, {
   summary.textContent = `${report.n_synapses} synapses · ${report.n_linked} linked to ${partners}`
     + (report.n_unlinked ? ` · ${report.n_unlinked} not linked to anything in Viking` : '');
   if (report.asked_at && !report.answered_from) {
-    summary.title = `Links and labels asked of Viking at ${localTime(report.asked_at)}; `
-      + 'every view of this table asks again.';
+    explain(summary, `Links and labels asked of Viking at ${localTime(report.asked_at)}; `
+      + 'every view of this table asks again.');
   }
   tools.append(summary);
 
@@ -233,9 +235,9 @@ export async function fillLinkedNeuronsCard(card, record, {
     if (n('untagged')) parts.push(`${n('untagged')} of unknown kind`);
     if (n('assumed')) parts.push(`${n('assumed')} assumed conventional`);
     const flag = el('span', 'tag-flag', `${unsure.size} PSD${unsure.size === 1 ? '' : 's'} untagged in Viking: ${parts.join(', ')}`);
-    flag.title = 'Their Viking tags do not say whether they are ribbon or conventional. '
+    explain(flag, 'Their Viking tags do not say whether they are ribbon or conventional. '
       + 'Sort or filter by Tagged? to see them; "Untagged PSDs" downloads them with a Location ID each, '
-      + 'to put right in Viking.';
+      + 'to put right in Viking.');
     tools.append(flag);
   }
 
@@ -254,16 +256,16 @@ export async function fillLinkedNeuronsCard(card, record, {
   const filter = el('input');
   filter.type = 'search';
   filter.placeholder = 'Filter…';
-  filter.title = 'Keep rows whose partner, label, synapse type, synapse ID, Viking tags or Tagged? '
-    + '(Y, N, inferred) contains this';
+  helpOn(filter, 'Keep rows whose partner, label, synapse type, synapse ID, Viking tags or Tagged? '
+    + '(Y, N, inferred) contains this');
   tools.append(filter);
 
   const refreshBtn = el('button', '', '↻ Viking');
   refreshBtn.type = 'button';
-  refreshBtn.title = updateCell
+  helpOn(refreshBtn, updateCell
     ? `Load c${record.id} again from Viking (its synapses, as the row's Update does), then ask for every `
       + 'partner and label again'
-    : 'Ask Viking again for every partner and label';
+    : 'Ask Viking again for every partner and label');
   refreshBtn.addEventListener('click', async () => {
     refreshBtn.disabled = true;
     let current = record;
@@ -289,16 +291,16 @@ export async function fillLinkedNeuronsCard(card, record, {
     const link = el('a', 'muted', `.${fmt}`);
     link.href = api.linkedNeuronsUrl(record.source, record.id, fmt, { order: report.order, ipl_method: iplMethod });
     link.download = `c${record.id}-${record.source}-linked-neurons.${fmt}`;
-    link.title = `Download the table as .${fmt} (${volumeName(record.source)} c${record.id})`;
+    helpOn(link, `Download the table as .${fmt} (${volumeName(record.source)} c${record.id})`);
     downloads.append(link);
   }
   if (unsure.size) {
     const work = el('a', 'muted', 'Untagged PSDs (.csv)');
     const name = `c${record.id}-${record.source}-untagged-psds.csv`;
     work.href = '#';
-    work.title = `The ${unsure.size} postsynapses of ${volumeName(record.source)} c${record.id} whose tags `
+    helpOn(work, `The ${unsure.size} postsynapses of ${volumeName(record.source)} c${record.id} whose tags `
       + 'do not say what they are: a Location ID and Viking X Y Z each (Goto Location ID / Goto Location), '
-      + 'the tags they have, and for an inferred one the tag that would say so';
+      + 'the tags they have, and for an inferred one the tag that would say so');
     work.addEventListener('click', (event) => {
       event.preventDefault();
       const { text } = worklistCsv(rows, record.source, vikingOf);
@@ -352,12 +354,12 @@ export async function fillLinkedNeuronsCard(card, record, {
       } else {
         const btn = el('button', 'cx-id', `c${r.neuron_id}`);
         btn.type = 'button';
-        btn.title = `Put c${r.neuron_id} (${volumeName(record.source)}) in the Structure ID box`;
+        helpOn(btn, `Put c${r.neuron_id} (${volumeName(record.source)}) in the Structure ID box`);
         btn.addEventListener('click', () => pick(record.source, r.neuron_id));
         partner.append(btn);
       }
       const tagged = el('td', 'text', r.tagged || '—');
-      tagged.title = tagHelp(r);
+      helpOn(tagged, tagHelp(r));
       tr.append(partner,
         el('td', 'text', r.neuron_label),
         el('td', 'text', r.synapse_type),
@@ -396,7 +398,7 @@ export async function fillLinkedNeuronsCard(card, record, {
         const td = el('td', 'text');
         const btn = el('button', 'cx-id', `c${p.neuron_id}`);
         btn.type = 'button';
-        btn.title = `Put c${p.neuron_id} (${volumeName(record.source)}) in the Structure ID box`;
+        helpOn(btn, `Put c${p.neuron_id} (${volumeName(record.source)}) in the Structure ID box`);
         btn.addEventListener('click', () => pick(record.source, p.neuron_id));
         td.append(btn);
         tr.append(td, el('td', 'text', p.neuron_label), el('td', 'text', p.synapse_type), el('td', '', String(p.count)));

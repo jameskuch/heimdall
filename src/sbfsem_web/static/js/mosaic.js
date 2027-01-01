@@ -15,7 +15,7 @@
 // draws the tables. Its decisions are pure and exported, so node can test them.
 
 import { readAxon } from './branches.js';
-import { explain, explainCard, explainFigure } from './helphover.js';
+import { explain, explainCard, explainFigure, helpOn } from './helphover.js';
 
 export const SETTINGS_KEY = 'sbfsem:mosaic';
 
@@ -33,7 +33,7 @@ export const MAX_SENT = 500;
 
 /** The windows: [key, label, help]. */
 export const WINDOWS = [
-  ['somata', 'Somata\'s hull, grown', 'The convex hull of the somata, grown about its centre by √(n / (n − m)), '
+  ['somata', 'Somata\'s hull, grown', 'The convex hull of the somata, grown about its center by √(n / (n − m)), '
     + 'm its corners (Ripley and Rasson 1977): the hull of points is smaller than the region they came from'],
   ['fields', 'Fields\' hull', 'The convex hull of the cells\' fields and somata: wherever any of them was traced'],
   ['polygon', 'Corners you give', 'A polygon in µm in the volume\'s frame, as the pick readout shows positions: '
@@ -241,7 +241,7 @@ function idButton(source, id, volume, pick) {
   if (!pick) return document.createTextNode(`c${id}`);
   const btn = el('button', 'cx-id', `c${id}`);
   btn.type = 'button';
-  btn.title = `Put c${id} (${volume}) in the Structure ID box`;
+  helpOn(btn, `Put c${id} (${volume}) in the Structure ID box`);
   btn.addEventListener('click', () => pick(source, id));
   return btn;
 }
@@ -255,7 +255,7 @@ function select(options, value, onChange) {
     node.append(option);
   }
   node.value = value;
-  node.title = options.find(([k]) => k === value)?.[2] ?? '';
+  helpOn(node, options.find(([k]) => k === value)?.[2] ?? '');
   node.addEventListener('change', () => onChange(node.value));
   return node;
 }
@@ -296,13 +296,13 @@ export async function fillMosaicCard(card, record, {
   labelInput.maxLength = 200;
   labelInput.size = 18;
   labelInput.value = saved.label;
-  labelInput.title = `The label to search ${volume} for, as Find searches`;
+  helpOn(labelInput, `The label to search ${volume} for, as Find searches`);
   labelField.append(labelInput);
   const exactField = el('label', 'field');
   const exactBox = el('input');
   exactBox.type = 'checkbox';
   exactBox.checked = saved.exact;
-  exactField.title = 'The whole label, not a label that contains it ("GAC Aii" leaves out "GAC Aii?")';
+  helpOn(exactField, 'The whole label, not a label that contains it ("GAC Aii" leaves out "GAC Aii?")');
   exactField.append(exactBox, ' exactly');
   const keepLabel = () => {
     settings.labels[record.source] = { label: labelInput.value.slice(0, 200), exact: exactBox.checked };
@@ -319,7 +319,7 @@ export async function fillMosaicCard(card, record, {
   cornersInput.cols = 28;
   cornersInput.placeholder = 'x, y per line: 0, 0\n250, 0\n250, 250';
   cornersInput.value = settings.corners;
-  cornersInput.title = 'The window\'s corners in µm, x and y, one corner per line, in order around it';
+  helpOn(cornersInput, 'The window\'s corners in µm, x and y, one corner per line, in order around it');
   cornersInput.addEventListener('change', () => { settings.corners = cornersInput.value; save(); });
   cornersField.append(cornersInput);
 
@@ -330,7 +330,7 @@ export async function fillMosaicCard(card, record, {
     input.size = width;
     input.placeholder = 'auto';
     input.value = settings[key];
-    field.title = help;
+    helpOn(field, help);
     input.addEventListener('change', () => { settings[key] = input.value.trim(); save(); });
     field.append(input);
     return field;
@@ -339,14 +339,14 @@ export async function fillMosaicCard(card, record, {
     + 'of the hexagonal spacing at this density, rounded down to 1, 2 or 5 times a power of ten');
   const binsField = numberField('Bins', 'bins', 'How many bins; blank: enough to reach 2.5 hexagonal spacings', 3);
   const samplesField = el('label', 'field', 'Random patterns ');
-  samplesField.title = 'How many random patterns of as many cells, in the same window, each regularity index is '
-    + 'compared with';
+  helpOn(samplesField, 'How many random patterns of as many cells, in the same window, each regularity index is '
+    + 'compared with');
   samplesField.append(select([[100, '100'], [1000, '1,000'], [10000, '10,000']].map(([v, l]) => [String(v), l]),
     String([100, 1000, 10000].includes(settings.samples) ? settings.samples : 1000),
     (v) => { settings.samples = Number(v); save(); }));
   const run = el('button', '', 'Run');
   run.type = 'button';
-  run.title = 'Place the cells and measure the mosaic';
+  helpOn(run, 'Place the cells and measure the mosaic');
   tools.append(fromField, labelField, exactField, windowField, cornersField, binField, binsField, samplesField, run);
   card.append(tools);
 
@@ -449,7 +449,7 @@ export async function fillMosaicCard(card, record, {
     const cells = el('table', 'metrics');
     const head = el('tr');
     for (const [label, numeric, help] of [
-      ['Cell', false, ''], ['Label', false, ''], ['Soma X µm', true, 'The centre of its largest cell-body annotation'],
+      ['Cell', false, ''], ['Label', false, ''], ['Soma X µm', true, 'The center of its largest cell-body annotation'],
       ['Soma Y µm', true, ''], ['Nearest µm', true, 'The distance to its nearest neighbor\'s soma'],
       ['Nearest', false, 'Its nearest neighbor'],
       ['Edge', false, 'Nearer the window\'s edge than to its nearest neighbor: its nearest neighbor is not counted'],
@@ -457,7 +457,7 @@ export async function fillMosaicCard(card, record, {
       ['Field ⌀ µm', true, 'The circle of its field\'s area (the axon left out where you said it starts)'],
     ]) {
       const th = el('th', numeric ? '' : 'text', label);
-      if (help) th.title = help;
+      if (help) explain(th, help);
       head.append(th);
     }
     const thead = el('thead');
@@ -485,7 +485,7 @@ export async function fillMosaicCard(card, record, {
     for (const [name, label, help] of FILES) {
       const link = el('a', 'muted', label);
       link.href = '#';
-      link.title = `${help}. ${volume}; kept on the server for ten minutes after the run`;
+      helpOn(link, `${help}. ${volume}; kept on the server for ten minutes after the run`);
       link.addEventListener('click', async (event) => {
         event.preventDefault();
         failed.hidden = true;

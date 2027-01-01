@@ -214,6 +214,8 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
 * ``hovernotes`` -- notes that stood on the page until 2.216.0, each hovered with a real mouse where it went (Analyses
   card titles, headings and group headings; Advanced Find; Settings sections and saved items; Check the skeleton):
   the help says it, no browser tooltip is beside it, and it goes when the pointer leaves.
+* ``nativetitles`` -- the browser's tooltips that became hover help (2.219.0, audit group G), a tab at a time: what is
+  left is a value or a dropdown's entry, every button kept a name for a screen reader, and a greyed-out control's help shows.
 * ``hoverunexplained`` -- what had no explanation until 2.218.0: no heading of the Branches, Reciprocal synapses or
   Annotations tables and no tab without help, and a real hover over a dozen of the rest, a figure, a chart axis and a
   dialog's title among them.
@@ -13440,6 +13442,39 @@ def hoverunexplained(c: Chrome, r: Report, ctx):
     r.check('the window keeps one line, its totals', len(notes) == 1 and notes[0].startswith('10 annotations'), notes)
 
 
+#: What still shows the browser's own tooltip under `root`, by design or not: [where, its words].
+NATIVE_TITLES = """((root) => [...root.querySelectorAll('[title]:not([title=""])')].filter((e) => e.tagName !== 'OPTION')
+    .map((e) => [e.tagName + '.' + e.className, e.title.slice(0, 60)]))(%s)"""
+#: The controls under `root` a screen reader would find without a name (their `title` was it).
+NAMELESS = """((root) => [...root.querySelectorAll('button, a, [role=button]')].filter((e) => !e.getAttribute('aria-label')
+    && !/[\\p{L}\\p{N}]/u.test(e.textContent) && !e.title).map((e) => e.className + ': ' + e.textContent))(%s)"""
+
+
+def nativetitles(c: Chrome, r: Report, ctx):
+    r.start("nativetitles: explanations are the app's hover help, not the browser's tooltip (audit group G), a tab at a time")
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    load(c, 476, source='RC1', mesh=False)
+    load(c, 514, source='RC1', mesh=False)
+    js(c, "document.querySelector('[data-view=stats]').click()")
+    c.wait_for("document.querySelectorAll('#analyses-index button').length > 0", 60)
+    cards = "document.getElementById('analysis-cards')"
+    js(c, f"for (const d of {cards}.querySelectorAll('[data-card]:not(.open)')) d.querySelector('.card-fold').click()")
+    full = c.wait_for(f"!{cards}.querySelector('.card.queued')", 180)
+    r.check('every Analyses card is filled', full, js(c, f"[...{cards}.querySelectorAll('.queued')].map((d) => d.dataset.card)"))
+    js(c, f"for (const d of {cards}.querySelectorAll('details')) d.open = true")
+    tab = "document.getElementById('view-stats')"
+    left = [t for t in js(c, NATIVE_TITLES % tab) if not t[0].startswith('TD') and not t[1].endswith(' %)')]
+    r.check('Analyses: only the values of cells and bars keep the browser\'s tooltip', left == [], left[:8])
+    r.check('Analyses: every button still has a name for a screen reader', (got := js(c, NAMELESS % tab)) == [], got[:8])
+    r.check('Analyses: no help has a browser tooltip beside it', (got := js(c, TWO_TOOLTIPS)) == [], got[:8])
+    card = "document.querySelector('#analysis-cards [data-card=\"%s\"]')"
+    _hover_says(c, r, 'Branches, Axon starts at', f"{card % 'an-branches'}.querySelector('label[data-help*=axon]')", 'past the soma')
+    _hover_says(c, r, 'Loaded cells, Rows', f"{card % 'an-loaded'}.querySelector('[data-help^=\"A row per loaded cell\"]')", 'a row per group')
+    _hover_says(c, r, 'a control that is greyed out', f"(() => {{ const b = {card % 'an-distance'}.querySelector('button:disabled[data-help]'); return b; }})()",
+                'Forget the colors')
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -13528,6 +13563,7 @@ SECTIONS = {
     'hovernotes': hovernotes,
     'advfindnarrow': advfindnarrow,
     'hoverunexplained': hoverunexplained,
+    'nativetitles': nativetitles,
 }
 
 

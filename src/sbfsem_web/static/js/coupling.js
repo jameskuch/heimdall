@@ -14,7 +14,7 @@
 // node can test them.
 
 import { loadLabelMap } from './composition.js';
-import { explain } from './helphover.js';
+import { explain, helpOn } from './helphover.js';
 import { GROUP_BY } from './typeconnectivity.js';
 
 export { GROUP_BY };
@@ -125,7 +125,7 @@ function idButton(source, id, volume, pick) {
   if (!pick) return document.createTextNode(`c${id}`);
   const btn = el('button', 'cx-id', `c${id}`);
   btn.type = 'button';
-  btn.title = `Put c${id} (${volume}) in the Structure ID box`;
+  helpOn(btn, `Put c${id} (${volume}) in the Structure ID box`);
   btn.addEventListener('click', () => pick(source, id));
   return btn;
 }
@@ -174,13 +174,13 @@ export async function fillCouplingCard(card, record, {
     groupSelect.append(option);
   }
   groupSelect.value = settings.groupBy;
-  groupSelect.title = GROUP_BY.find(([k]) => k === settings.groupBy)?.[2] ?? '';
+  helpOn(groupSelect, GROUP_BY.find(([k]) => k === settings.groupBy)?.[2] ?? '');
   groupField.append(groupSelect);
   tools.append(groupField);
   if (showNetwork) {
     const draw = el('button', '', 'Draw in Network');
     draw.type = 'button';
-    draw.title = `The Network tab with ${volume}'s loaded cells and only their gap junctions: the coupling graph`;
+    helpOn(draw, `The Network tab with ${volume}'s loaded cells and only their gap junctions: the coupling graph`);
     draw.addEventListener('click', () => showNetwork(record.source));
     tools.append(draw);
   }
@@ -227,7 +227,7 @@ export async function fillCouplingCard(card, record, {
     tr.append(who, el('td', 'text', c.Label), el('td', 'text', c.Group), el('td', '', String(c.Annotated)),
       el('td', '', String(c.Linked)), el('td', '', String(c.Partners)), el('td', '', String(c.GapJunctions)),
       el('td', '', sameGroupText(c)), el('td', '', c.Cluster ? String(c.Cluster) : '—'));
-    if (c.Self) tr.title = `${plural(c.Self, 'link')} between two of its own gap-junction structures (no coupling)`;
+    if (c.Self) helpOn(tr, `${plural(c.Self, 'link')} between two of its own gap-junction structures (no coupling)`);
     cells.tBodies[0].append(tr);
   }
   card.append(scroll(cells));
@@ -267,9 +267,9 @@ export async function fillCouplingCard(card, record, {
       b.append(idButton(record.source, p.CellB, volume, pick));
       if (p.LoadedB) b.append(el('span', 'muted', ' loaded'));
       const n = el('td', '', String(p.GapJunctions));
-      if (p.Structures) n.title = `The structures each link joins, in ${volume}: ${p.Structures}`;
+      if (p.Structures) helpOn(n, `The structures each link joins, in ${volume}: ${p.Structures}`);
       tr.append(a, el('td', 'text', p.GroupA), b, el('td', 'text', p.LabelB), el('td', 'text', p.GroupB), n);
-      if (p.SameGroup) tr.title = 'Both cells of one group: homologous coupling';
+      if (p.SameGroup) helpOn(tr, 'Both cells of one group: homologous coupling');
       pairs.tBodies[0].append(tr);
     }
     card.append(scroll(pairs));
@@ -295,7 +295,7 @@ export async function fillCouplingCard(card, record, {
   ]) {
     const link = el('a', 'muted', label);
     link.href = '#';
-    link.title = `${help}. ${volume}`;
+    helpOn(link, `${help}. ${volume}`);
     link.addEventListener('click', (event) => {
       event.preventDefault();
       saveText(tableCsv(report, name), `${record.source}-coupling-${ids.length}-cells-${name}.csv`);
@@ -308,7 +308,7 @@ export async function fillCouplingCard(card, record, {
   ]) {
     const link = el('a', 'muted', label);
     link.href = '#';
-    link.title = `${help}. ${volume}`;
+    helpOn(link, `${help}. ${volume}`);
     link.addEventListener('click', async (event) => {
       event.preventDefault();
       failed.hidden = true;

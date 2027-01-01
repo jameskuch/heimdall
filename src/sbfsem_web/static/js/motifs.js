@@ -18,7 +18,7 @@
 
 import { loadLabelMap } from './composition.js';
 import { tableCsv } from './coupling.js';
-import { explain } from './helphover.js';
+import { explain, helpOn } from './helphover.js';
 import { GROUP_BY } from './typeconnectivity.js';
 
 export { GROUP_BY, tableCsv };
@@ -238,7 +238,7 @@ function idButton(source, id, volume, pick) {
   if (!pick) return document.createTextNode(`c${id}`);
   const btn = el('button', 'cx-id', `c${id}`);
   btn.type = 'button';
-  btn.title = `Put c${id} (${volume}) in the Structure ID box`;
+  helpOn(btn, `Put c${id} (${volume}) in the Structure ID box`);
   btn.addEventListener('click', () => pick(source, id));
   return btn;
 }
@@ -264,7 +264,7 @@ function scroll(node) {
 
 function field(label, control, help) {
   const wrap = el('label', 'field', `${label} `);
-  wrap.title = help;
+  helpOn(wrap, help);
   wrap.append(control);
   return wrap;
 }
@@ -357,7 +357,7 @@ export async function fillMotifsCard(card, record, {
     settings.threshold = clampInt(Number(threshold.value), 1, 1000, settings.threshold);
     threshold.value = String(settings.threshold);
     settings.null = nullSelect.value;
-    nullSelect.parentElement.title = NULLS.find(([k]) => k === settings.null)?.[2] ?? '';
+    helpOn(nullSelect.parentElement, NULLS.find(([k]) => k === settings.null)?.[2] ?? '');
     settings.samples = Number(samples.value);
     settings.minLinked = clampInt(Number(minLinked.value), 0, 100, settings.minLinked);
     minLinked.value = String(settings.minLinked);
@@ -393,7 +393,7 @@ export async function fillMotifsCard(card, record, {
   ]) {
     const link = el('a', 'muted', label);
     link.href = '#';
-    link.title = `${help}. ${volume}`;
+    helpOn(link, `${help}. ${volume}`);
     link.addEventListener('click', (event) => {
       event.preventDefault();
       saveText(tableCsv(shown, name), `${record.source}-motifs-${ids.length}-cells-${name}.csv`);
@@ -402,7 +402,7 @@ export async function fillMotifsCard(card, record, {
   }
   const book = el('a', 'muted', 'All .xlsx');
   book.href = '#';
-  book.title = `Every table, and what each column is. ${volume}`;
+  helpOn(book, `Every table, and what each column is. ${volume}`);
   book.addEventListener('click', async (event) => {
     event.preventDefault();
     failed.hidden = true;
@@ -428,8 +428,8 @@ function drawReport(out, report, first, { record, volume, pick, compareAnyway })
   if (ready.kind === 'held') {
     const go = el('button', '', 'Compare anyway');
     go.type = 'button';
-    go.title = 'Draw the random networks regardless. With partners missing, the counts describe these cells, '
-      + 'not the circuit they are part of.';
+    helpOn(go, 'Draw the random networks regardless. With partners missing, the counts describe these cells, '
+      + 'not the circuit they are part of.');
     go.addEventListener('click', compareAnyway);
     out.append(go);
   }
@@ -452,7 +452,7 @@ function drawReport(out, report, first, { record, volume, pick, compareAnyway })
   motifs.classList.add('motif-table');
   for (const m of shownMotifs(report)) {
     const tr = el('tr', standsOut(m) ? 'motif-out' : '');
-    tr.title = motifHover(m);
+    helpOn(tr, motifHover(m));
     const pic = el('td', 'text');
     pic.innerHTML = motifSvg(m.Pattern, { triad: /^\d/.test(m.Motif) });
     const random = m.NullMean == null ? '—' : `${num(m.NullMean, 2)} ± ${num(m.NullSD, 2)}`;
