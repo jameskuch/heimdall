@@ -27,6 +27,8 @@
 // `enablePop` gives one to any panel, and while it is out its bar says so and offers ↩,
 // which brings it back (`onBack`).
 
+import { helpSign } from './helphover.js';
+
 export const DRAWER_KEY = 'sbfsem:drawer:';
 
 /** Whether panel `name` was left open, as kept in `store`; `fallback` when nothing was. */
@@ -170,8 +172,7 @@ export class Drawer {
     back.type = 'button';
     back.className = 'drawer-back icon-btn';
     back.textContent = '↩';
-    back.title = 'Bring it back into the page';
-    back.setAttribute('aria-label', back.title);
+    helpSign(back, 'Bring it back into the page');
     back.addEventListener('click', () => this.onBack?.(this));
     const pop = doc.createElement('button');
     pop.type = 'button';
@@ -190,8 +191,7 @@ export class Drawer {
     this.section.classList.toggle('popped', out);
     this.body.hidden = out ? false : !this.isOpen;
     if (this.popButton) {
-      this.popButton.title = out ? 'In a window of its own: bring it to the front' : 'Open it in a window of its own';
-      this.popButton.setAttribute('aria-label', this.popButton.title);
+      helpSign(this.popButton, out ? 'In a window of its own: bring it to the front' : 'Open it in a window of its own');
       this.popButton.setAttribute('aria-pressed', String(out));
     }
     if (this.backButton) this.backButton.hidden = !out;

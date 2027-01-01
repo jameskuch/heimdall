@@ -11524,10 +11524,10 @@ function renderNetworkLegend() {
     const count = document.createElement('span');
     count.className = 'muted';
     count.textContent = ` ${t.synapses}`;
-    count.title = `${t.synapses} synapse${t.synapses === 1 ? '' : 's'} of this type on ${t.edges} connection${t.edges === 1 ? '' : 's'}`;
-    label.title = t.directed
+    helpOn(count, `${t.synapses} synapse${t.synapses === 1 ? '' : 's'} of this type on ${t.edges} connection${t.edges === 1 ? '' : 's'}`);
+    helpOn(label, t.directed
       ? `${t.type}: directed, drawn with an arrow from pre to post`
-      : `${t.type}: undirected, drawn dashed without an arrow`;
+      : `${t.type}: undirected, drawn dashed without an arrow`);
     label.append(box, swatch, name, count);
     legend.append(label);
   }

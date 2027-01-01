@@ -20,7 +20,7 @@ const jsDir = process.env.SBFSEM_JS_DIR
   || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..',
     'src', 'sbfsem_web', 'static', 'js');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sbfsem-connectivity-test-'));
-for (const name of ['connectivity.js', 'network.js', 'appcore.js']) {
+for (const name of fs.readdirSync(jsDir).filter((n) => n.endsWith('.js'))) {
   const text = fs.readFileSync(path.join(jsDir, name), 'utf8')
     .replace("import cytoscape from 'cytoscape';", 'const cytoscape = () => { throw new Error("stub"); };');
   fs.writeFileSync(path.join(tmp, name), text);

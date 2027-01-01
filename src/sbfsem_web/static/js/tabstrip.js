@@ -6,6 +6,8 @@
 // 3D render's tab (`tab-keep`; until 2.154.0 the pair 3D render | GraphApp) and the tab
 // being shown are never folded.
 
+import { helpOn } from './helphover.js';
+
 /**
  * Which of the row's units to fold into the » menu.  A unit is a tab.
  *
@@ -61,7 +63,7 @@ export class TabStrip {
     this.units = [...nav.children].filter((el) => el.matches('.tab, .tab-link'));
     this.more = doc.createElement('button');
     Object.assign(this.more, { type: 'button', className: 'tab-more', textContent: '»', hidden: true });
-    this.more.title = 'The tabs that do not fit in this row';
+    helpOn(this.more, 'The tabs that do not fit in this row');
     this.more.setAttribute('aria-label', 'More tabs');
     this.more.setAttribute('aria-haspopup', 'menu');
     this.more.setAttribute('aria-expanded', 'false');
@@ -151,6 +153,7 @@ export class TabStrip {
       item.dataset.index = String(index);
       item.textContent = tab.textContent.trim();
       if (tab.title) item.title = tab.title;
+      if (tab.dataset.help) item.dataset.help = tab.dataset.help;
       return [item];
     }));
   }

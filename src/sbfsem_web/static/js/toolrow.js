@@ -15,6 +15,8 @@
 // An item folded is moved, the element itself, into the menu, and back when there is
 // room, so its id, its listeners and its state go with it.
 
+import { helpOn } from './helphover.js';
+
 /** The room a shrinking item keeps, in px, unless it says otherwise. */
 export const SHRINK_ROOM_PX = 120;
 
@@ -96,7 +98,7 @@ export class ToolRow {
     this.widths = new Map();
     this.more = doc.createElement('button');
     Object.assign(this.more, { type: 'button', className: 'tool-more', textContent: '⋯', hidden: true });
-    this.more.title = label;
+    helpOn(this.more, label);
     this.more.setAttribute('aria-label', label);
     this.more.setAttribute('aria-haspopup', 'true');
     this.more.setAttribute('aria-expanded', 'false');

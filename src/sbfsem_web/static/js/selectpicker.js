@@ -348,7 +348,7 @@ function nameOf(select) {
     ? [...label.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent)
       .join(' ').replace(/\s+/g, ' ').trim()
     : '';
-  return text || select.title || 'Options';
+  return text || select.title || select.dataset?.help || 'Options';
 }
 
 /** Fill the list with one node per row; returns them in row order. */

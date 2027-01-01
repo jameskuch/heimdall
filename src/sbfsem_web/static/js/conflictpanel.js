@@ -5,6 +5,8 @@
 // controls; nothing is built until Apply (Compare, in a Render compare pane's
 // options panel, which has a row of its own).
 
+import { helpOn } from './helphover.js';
+
 /** The class a control's field takes while its setting is one to change. */
 export const CONFLICT_CLASS = 'conflict';
 
@@ -86,7 +88,7 @@ export class ConflictPanel {
         use.type = 'button';
         use.className = s.best ? 'render-conflict-use best' : 'render-conflict-use';
         use.textContent = s.text;
-        use.title = 'Put this into the controls (Apply builds it)';
+        helpOn(use, 'Put this into the controls (Apply builds it)');
         use.addEventListener('click', () => this.onPick(s.set));
         const detail = document.createElement('span');
         detail.className = 'render-conflict-detail';

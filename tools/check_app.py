@@ -13474,6 +13474,45 @@ def nativetitles(c: Chrome, r: Report, ctx):
     _hover_says(c, r, 'a control that is greyed out', f"(() => {{ const b = {card % 'an-distance'}.querySelector('button:disabled[data-help]'); return b; }})()",
                 'Forget the colors')
 
+    # Piece 2: Network, Connectivity (a matrix and its paths on the page), Stratification, Render compare.
+    def native(view: str, name: str, values: str):
+        """Nothing in `view` but what `values` (CSS) names has a browser tooltip, no button lost its name, and no two show at once."""
+        root = f"document.getElementById('view-{view}')"
+        kept = js(c, f"[...{root}.querySelectorAll('[title]:not([title=\"\"])')].filter((e) => !e.matches({json.dumps('option, ' + values)}))"
+                     ".map((e) => [e.tagName + '.' + e.className, e.title.slice(0, 60)])")
+        r.check(f"{name}: only values and dropdown entries keep the browser's tooltip", kept == [], kept[:8])
+        lost = js(c, NAMELESS % root)
+        r.check(f'{name}: every button still has a name for a screen reader', lost == [], lost[:8])
+        two = js(c, TWO_TOOLTIPS)
+        r.check(f'{name}: no help has a browser tooltip beside it', two == [], two[:8])
+
+    js(c, "document.querySelector('.tab[data-view=network]').click()")
+    js(c, "(() => { const s = document.getElementById('net-source'); s.value = 'RC1'; s.dispatchEvent(new Event('change')); })()")
+    r.check('the network is drawn', c.wait_for("document.querySelectorAll('#net-legend .net-type').length > 1", 120))
+    native('network', 'Network', '.drawer-summary')
+    unfold = "(() => { const d = document.querySelector('[data-drawer=%s]'); if (!d.classList.contains('open')) d.querySelector('.drawer-head').click(); })()"
+    js(c, unfold % 'net-legend')        # folded at this size, and the query folds once it has run
+    _hover_says(c, r, 'Network, a link type', "document.querySelector('#net-legend .net-type')", 'directed')
+    js(c, "document.querySelector('.tab[data-view=connectivity]').click()")
+    c.settle(2)
+    js(c, """(() => { const set = (id, v) => { const s = document.getElementById(id); s.value = v;
+        s.dispatchEvent(new Event('change', { bubbles: true })); };
+        set('cx-source', 'RC1'); set('cx-hops', '1'); set('cx-anchor-mode', 'loaded');
+        document.getElementById('cx-run').click(); })()""")
+    r.check('the query is answered', c.wait_for("!!document.querySelector('#cx-matrix td.cx-cell[title]')", 120))
+    js(c, "document.querySelector('#cx-matrix td.cx-cell[title]').click()")
+    r.check('a matrix cell still pins: its paths are listed and Clear selection shows',
+            c.wait_for("!document.getElementById('cx-clear').hidden && !!document.querySelector('.cx-pathlist tbody tr')", 20))
+    native('connectivity', 'Connectivity', '.drawer-summary, td, td *, .cx-legend-swatch')
+    js(c, unfold % 'cx-query')
+    _hover_says(c, r, 'Connectivity, Direction', "document.getElementById('cx-direction').closest('label')", 'upstream follows them in')
+    js(c, "document.querySelector('.tab[data-view=strata]').click()")
+    c.settle(3)
+    native('strata', 'Stratification', '.drawer-summary, td')
+    js(c, "document.querySelector('.tab[data-view=compare]').click()")
+    c.settle(5)
+    native('compare', 'Render compare', '.drawer-summary, .vc-btn')
+
 
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,

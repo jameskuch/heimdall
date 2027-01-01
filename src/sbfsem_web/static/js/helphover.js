@@ -56,6 +56,12 @@ export function helpOn(el, text) {
   return el;
 }
 
+/** `helpOn` for a button that shows only a sign (a caret, an arrow): its words are its name too. */
+export function helpSign(el, text) {
+  el.setAttribute('aria-label', text);
+  return helpOn(el, text);
+}
+
 /** The same on an Analyses card's title, whose words are in the button that folds it. */
 export function explainCard(card, text) {
   const heading = card.firstElementChild;

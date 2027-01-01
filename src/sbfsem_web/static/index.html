@@ -543,7 +543,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
       <button class="tab" data-view="advfind" role="tab" aria-selected="false"
               data-help="Find cells across whole volumes by how they were annotated, how complete they look, where they lie, how large they are, what they connect to, and how near they lie to a cell you name; then add them to the 3D render, download them or send them to the Mosaic card.">Advanced Find</button>
       <button class="tab tab-end" data-view="settings" role="tab" aria-selected="false"
-              title="Debug tools: what this page and the server have loaded, clearing caches, restarting the server">Settings</button>
+              data-help="Debug tools: what this page and the server have loaded, clearing caches, restarting the server">Settings</button>
       <!-- The tutorials site (2.200.0): a link, not a tab (no data-view, so choosing it switches
            nothing), folded into the » menu with the tabs (tabstrip.js).  Basics, Intermediate and
            Advanced, published with the public copy on GitHub Pages (docs/tutorials/, tools/build_site.sh). -->
@@ -710,7 +710,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <label class="field">Cell
             <select id="compare-cell"></select>
           </label>
-          <label class="field" data-fold="5" title="How many panes to compare side by side. Panes are added and taken away at the end, so the ones you keep keep their layers and settings">Panes
+          <label class="field" data-fold="5" data-help="How many panes to compare side by side. Panes are added and taken away at the end, so the ones you keep keep their layers and settings">Panes
             <select id="compare-panes">
               <option value="1">1</option>
               <option value="2">2</option>
@@ -722,7 +722,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           </label>
           <button id="compare-build" class="primary" data-help-delay="2000"
                   data-help="Builds every layer that is not up to date, up to three panes at a time and the layers of a pane one after another, and measures the layers that have error ticked. A Difference waits for the layers it measures. Layers already built with their current settings are left alone. While anything is running this button reads Stop all and stops it all: a build already running on the server finishes there and its result is kept.">Compare</button>
-          <label class="check" data-fold="6" title="Orbiting one pane orbits all of them">
+          <label class="check" data-fold="6" data-help="Orbiting one pane orbits all of them">
             <input type="checkbox" id="compare-sync" checked> Sync cameras
           </label>
           <button id="compare-registrations" data-fold="2" data-help-delay="2000"
@@ -768,9 +768,9 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
               <option value="grid">Grid</option>
             </select>
           </label>
-          <label class="field" data-fold="2">Min weight <input id="net-minweight" type="number" min="1" value="1" title="Hide connections with fewer synapses than this; partners left without a connection go too"></label>
-          <label class="field" data-fold="1">Names
-            <select id="net-labels" title="What to write beside each node">
+          <label class="field" data-fold="2" data-help="Hide connections with fewer synapses than this; partners left without a connection go too">Min weight <input id="net-minweight" type="number" min="1" value="1"></label>
+          <label class="field" data-fold="1" data-help="What to write beside each node">Names
+            <select id="net-labels">
               <option value="both">ID and label</option>
               <option value="label">Label</option>
               <option value="id">ID</option>
@@ -812,8 +812,8 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
         <form class="cx-query" id="cx-form">
           <div class="cx-row">
             <label class="field">Volume <select id="cx-source"></select></label>
-            <label class="field">Direction
-              <select id="cx-direction" title="Downstream follows synapses out of the anchors; upstream follows them in — what a ganglion cell needs, since all its synapses are inputs">
+            <label class="field" data-help="Downstream follows synapses out of the anchors; upstream follows them in — what a ganglion cell needs, since all its synapses are inputs">Direction
+              <select id="cx-direction">
                 <option value="downstream">Downstream: anchors → partners</option>
                 <option value="upstream">Upstream: partners → anchors</option>
               </select>
@@ -824,8 +824,8 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
                 <option value="3">3</option><option value="4">4</option>
               </select>
             </label>
-            <label class="check" title="Also keep paths that reach a matching end node in fewer hops"><input type="checkbox" id="cx-shorter"> Include shorter paths</label>
-            <label class="check" title="Fetch the links of every cell a hop arrives at, so each hop shows its share of that cell's input: its synapses over every chemical synapse the cell receives from linked partners. Takes one more step for the ends of a downstream query"><input type="checkbox" id="cx-shares" checked> Input shares</label>
+            <label class="check" data-help="Also keep paths that reach a matching end node in fewer hops"><input type="checkbox" id="cx-shorter"> Include shorter paths</label>
+            <label class="check" data-help="Fetch the links of every cell a hop arrives at, so each hop shows its share of that cell's input: its synapses over every chemical synapse the cell receives from linked partners. Takes one more step for the ends of a downstream query"><input type="checkbox" id="cx-shares" checked> Input shares</label>
             <label class="field" data-help="The cells the search starts from: the ones loaded now, or every cell of the volume whose Viking label matches a pattern you type.">Anchors
               <select id="cx-anchor-mode">
                 <option value="loaded">Loaded cells</option>
@@ -841,8 +841,8 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             <details class="cx-advanced">
               <summary class="muted">Limits</summary>
               <label class="field" data-help="Stop once this many paths are found, so a wide search stays quick. The status line says when the search was cut short.">Max paths <input id="cx-max-paths" type="number" min="1" max="200000" value="20000"></label>
-              <label class="field">Neurons per hop <input id="cx-max-frontier" type="number" min="1" max="2000" value="300" title="How many neurons' links are fetched at each hop before the search is cut short"></label>
-              <label class="check" title="Let a cell appear more than once in a path, as Graffinity's search did — how a cell linked to itself shows up"><input type="checkbox" id="cx-repeats"> Allow repeats</label>
+              <label class="field" data-help="How many neurons' links are fetched at each hop before the search is cut short">Neurons per hop <input id="cx-max-frontier" type="number" min="1" max="2000" value="300"></label>
+              <label class="check" data-help="Let a cell appear more than once in a path, as Graffinity's search did — how a cell linked to itself shows up"><input type="checkbox" id="cx-repeats"> Allow repeats</label>
             </details>
             <span id="cx-status" class="muted"></span>
           </div>
@@ -864,8 +864,8 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
               <label class="field" data-fold="5" data-help="How values become color. Linear: equal steps. Log: finer steps among small values, for when a few large ones wash out the rest.">Scale
                 <select id="cx-scale"><option value="linear">Linear</option><option value="log">Log</option></select>
               </label>
-              <label class="field" data-fold="3">Bins <input id="cx-bins" type="number" min="2" max="12" value="6" title="Color steps between 1 and the maximum"></label>
-              <label class="field" data-fold="2">Max <input id="cx-max" type="number" min="1" placeholder="auto" title="Top of the color scale; cells above it take the darkest step. Blank follows the data"></label>
+              <label class="field" data-fold="3" data-help="Color steps between 1 and the maximum">Bins <input id="cx-bins" type="number" min="2" max="12" value="6"></label>
+              <label class="field" data-fold="2" data-help="Top of the color scale; cells above it take the darkest step. Blank follows the data">Max <input id="cx-max" type="number" min="1" placeholder="auto"></label>
               <label class="check" data-fold="4" data-help="One row for all the cells with the same Viking label. Click ▸ beside a label to see its cells."><input type="checkbox" id="cx-agg-rows"> Group rows by label</label>
               <label class="check" data-fold="4" data-help="One column for all the cells with the same Viking label. Click ▸ beside a label to see its cells."><input type="checkbox" id="cx-agg-cols"> Group columns by label</label>
               <label class="field" data-fold="6" data-help="The order of the rows and columns: as the search found them, by label from A to Z, or by total with the largest first.">Order
@@ -873,7 +873,7 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
                   <option value="query">As found</option><option value="label">By label</option><option value="total">By total</option>
                 </select>
               </label>
-              <button type="button" id="cx-matrix-csv" data-fold="1" title="Download the matrix as drawn">Matrix .csv</button>
+              <button type="button" id="cx-matrix-csv" data-fold="1" data-help="Download the matrix as drawn">Matrix .csv</button>
             </div>
             <div class="cx-scroll" id="cx-matrix"><p class="empty">Run a query to see which cells connect to which, and through what.</p></div>
           </section>
@@ -894,14 +894,14 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
             <button class="drawer-head" type="button" aria-expanded="false" aria-controls="cx-paths"><span
                     class="caret" aria-hidden="true">&#9656;</span><span id="cx-paths-title" class="drawer-title">Paths</span><span
                     id="cx-paths-note" class="drawer-summary drawer-summary-always muted"></span></button>
-            <button type="button" id="cx-clear" class="drawer-open-only" title="Unpin the selected cell (Escape does too)" hidden>✕ Clear selection</button>
-            <label class="field drawer-open-only">List
-              <select id="cx-list" title="One row per cell sequence with its synapse-type combinations beneath, or every path on its own line">
+            <button type="button" id="cx-clear" class="drawer-open-only" data-help="Unpin the selected cell (Escape does too)" hidden>✕ Clear selection</button>
+            <label class="field drawer-open-only" data-help="One row per cell sequence with its synapse-type combinations beneath, or every path on its own line">List
+              <select id="cx-list">
                 <option value="grouped">By cell sequence</option>
                 <option value="flat">Every path</option>
               </select>
             </label>
-            <button type="button" id="cx-paths-csv" class="drawer-open-only" title="Download the listed paths, one per row, with their synapse structure IDs">Paths .csv</button>
+            <button type="button" id="cx-paths-csv" class="drawer-open-only" data-help="Download the listed paths, one per row, with their synapse structure IDs">Paths .csv</button>
           </div>
           <div class="drawer-body cx-scroll" id="cx-paths"></div>
         </section>
@@ -946,8 +946,8 @@ Opening the editor changes nothing on screen; each edit previews on the depth-co
           <label class="check" data-fold="5" data-help="Leave out annotations well outside the IPL: more than 20 % of its thickness above the INL border or below the GCL border. The statistics table says how many."><input type="checkbox" id="strata-outliers" checked> Omit outliers</label>
           <button id="strata-refresh" data-help="Draw the chart again for the cells shown now, with these settings.">Compute</button>
           <label class="field" data-fold="3" data-help="Where the gridlines and labels of the IPL depth axis go: from the INL (0 %) to the GCL (100 %), every this many percent. Redraws at once; kept in this browser. 20 by default.">Ticks every <input id="strata-ticks" type="number" min="1" max="100" step="any" value="20"> %</label>
-          <button id="strata-pdf" type="button" data-fold="2" title="The chart as a vector PDF, with its data on the pages after it if you like">PDF…</button>
-          <button id="strata-xlsx" type="button" data-fold="1" title="The chart's data as an Excel workbook: a Summary sheet with a column per cell, and a sheet per cell with every annotation's depth">Data .xlsx</button>
+          <button id="strata-pdf" type="button" data-fold="2" data-help="The chart as a vector PDF, with its data on the pages after it if you like">PDF…</button>
+          <button id="strata-xlsx" type="button" data-fold="1" data-help="The chart's data as an Excel workbook: a Summary sheet with a column per cell, and a sheet per cell with every annotation's depth">Data .xlsx</button>
         </div>
       </div>
 

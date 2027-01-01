@@ -21,6 +21,7 @@
 
 import { SYNAPSE_COLORS } from './network.js';
 import { chooseSource } from './appcore.js';
+import { explain, helpOn, helpSign } from './helphover.js';
 
 const EDGE_TYPE_SUGGESTIONS = [
   'ConvPre', 'RibbonPre', 'BipConvPre', 'GABAPre', 'GapJunction', 'Desmosome',
@@ -355,7 +356,7 @@ export class ConnectivityView {
         edge.type = 'text';
         edge.dataset.hop = String(position - 1);
         edge.placeholder = 'any synapse';
-        edge.title = `Synapse type of hop ${position}: a whole-string regular expression over this tool's names (ConvPre, RibbonPre, GapJunction…)`;
+        helpOn(edge, `Synapse type of hop ${position}: a whole-string regular expression over this tool's names (ConvPre, RibbonPre, GapJunction…)`);
         edge.setAttribute('list', 'cx-edge-types');
         edge.value = keep.edges[position - 1] ?? '';
         edge.autocomplete = 'off';
@@ -363,7 +364,7 @@ export class ConnectivityView {
       }
       if (position === anchor && loaded) {
         const chip = el('span', 'cx-chip cx-anchor-chip', 'loaded cells');
-        chip.title = 'The anchors of the query: the cells loaded in the chosen volume';
+        helpOn(chip, 'The anchors of the query: the cells loaded in the chosen volume');
         row.append(chip);
         continue;
       }
@@ -371,11 +372,11 @@ export class ConnectivityView {
       node.type = 'text';
       node.dataset.position = String(position);
       node.placeholder = position === anchor ? 'label pattern, e.g. CBb.*' : 'any label';
-      node.title = position === 0
+      helpOn(node, position === 0
         ? 'Label of the first neuron of every path (whole-string regular expression)'
         : position === hops
           ? 'Label of the last neuron of every path'
-          : `Label of the neuron at position ${position}`;
+          : `Label of the neuron at position ${position}`);
       node.value = keep.nodes[position] ?? '';
       node.autocomplete = 'off';
       if (position === anchor) node.classList.add('cx-anchor-input');
@@ -647,7 +648,7 @@ export class ConnectivityView {
   idChip(id, source) {
     const chip = el('button', 'cx-id', `c${id}`);
     chip.type = 'button';
-    chip.title = `Put c${id} (${this.volumeName(source)}) in the Structure ID box`;
+    helpOn(chip, `Put c${id} (${this.volumeName(source)}) in the Structure ID box`);
     chip.addEventListener('click', (event) => {
       event.stopPropagation();
       this.pick(source, id);
@@ -731,7 +732,8 @@ export class ConnectivityView {
     for (const col of cols) {
       const th = el('th', 'cx-col');
       th.append(this.headerContent(col, source, 'cols'));
-      th.title = col.group ? `${col.label}: ${col.ids.length} cells` : `c${col.id} ${col.label}`;
+      // The help, not a title: the chip in it has help of its own, and both would show.
+      helpOn(th, col.group ? `${col.label}: ${col.ids.length} cells` : `c${col.id} ${col.label}`);
       if (col.child) th.classList.add('cx-child');
       if (col.group) th.classList.add('cx-group');
       head.append(th);
@@ -787,7 +789,7 @@ export class ConnectivityView {
     if (g.group) {
       const toggle = el('button', 'cx-toggle', g.open ? '▾' : '▸');
       toggle.type = 'button';
-      toggle.title = g.open ? 'Collapse this label' : `Expand the ${g.ids.length} cells with this label`;
+      helpSign(toggle, g.open ? 'Collapse this label' : `Expand the ${g.ids.length} cells with this label`);
       toggle.addEventListener('click', (event) => {
         event.stopPropagation();
         const set = this.expanded[which];
@@ -856,7 +858,7 @@ export class ConnectivityView {
       const [length, position] = column.split(':');
       const th = el('th', 'cx-col');
       th.append(el('span', 'cx-head', `len ${length} · pos ${position}`));
-      th.title = `Paths of length ${length} whose node at position ${position} is this neuron`;
+      helpOn(th, `Paths of length ${length} whose node at position ${position} is this neuron`);
       head.append(th);
     }
     head.append(el('th', 'cx-col cx-total', 'total'));
@@ -986,9 +988,9 @@ export class ConnectivityView {
     const thead = el('thead');
     const head = el('tr');
     const strengthHead = el('th', '', 'Strength');
-    strengthHead.title = 'The products of the synapse counts along each path, summed (Σ w·v, Tsukamoto & Omi 2016)';
+    explain(strengthHead, 'The products of the synapse counts along each path, summed (Σ w·v, Tsukamoto & Omi 2016)');
     const shareHead = el('th', 'text', 'Input share');
-    shareHead.title = 'At each hop: its chemical synapses over all those its target receives from linked partners';
+    explain(shareHead, 'At each hop: its chemical synapses over all those its target receives from linked partners');
     head.append(el('th', ''), el('th', 'text', 'Paths'), el('th', '', 'Hops'), el('th', '', 'Freq'),
       strengthHead, shareHead);
     thead.append(head);
@@ -1000,7 +1002,7 @@ export class ConnectivityView {
       const toggleCell = el('td');
       const toggle = el('button', 'cx-toggle', open ? '▾' : '▸');
       toggle.type = 'button';
-      toggle.title = open ? 'Hide the synapse types' : `Show the ${group.paths.length} synapse-type combination${group.paths.length === 1 ? '' : 's'}`;
+      helpSign(toggle, open ? 'Hide the synapse types' : `Show the ${group.paths.length} synapse-type combination${group.paths.length === 1 ? '' : 's'}`);
       toggleCell.append(toggle);
       const cells = el('td', 'text cx-sequence');
       group.nodes.forEach((id, k) => {
@@ -1061,7 +1063,7 @@ export class ConnectivityView {
       const tr = el('tr');
       const toggle = el('button', 'cx-toggle', '▸');
       toggle.type = 'button';
-      toggle.title = 'Show the synapse structures behind each hop';
+      helpSign(toggle, 'Show the synapse structures behind each hop');
       const toggleCell = el('td');
       toggleCell.append(toggle);
       tr.append(toggleCell);
@@ -1142,7 +1144,7 @@ export class ConnectivityView {
           const arrow = el('button', 'cx-path-edge', `—${edge.type}${edge.n_synapses > 1 ? ` ×${edge.n_synapses}` : ''}→`);
           arrow.type = 'button';
           arrow.style.color = color;
-          arrow.title = 'Show the synapse structures behind this connection';
+          helpOn(arrow, 'Show the synapse structures behind this connection');
           arrow.addEventListener('click', () => {
             const existing = line.querySelector(`.cx-links[data-edge="${path[k]}"]`);
             if (existing) { existing.remove(); return; }
@@ -1157,7 +1159,7 @@ export class ConnectivityView {
         }
       }
       const strength = el('span', 'muted cx-path-strength', `strength ${this.pathStrengths[index]}`);
-      strength.title = 'The product of the synapse counts along the path (w·v, Tsukamoto & Omi 2016)';
+      helpOn(strength, 'The product of the synapse counts along the path (w·v, Tsukamoto & Omi 2016)');
       line.append(strength);
       holder.append(line);
     }
