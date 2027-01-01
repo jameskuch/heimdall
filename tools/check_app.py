@@ -214,6 +214,7 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
 * ``hovernotes`` -- notes that stood on the page until 2.216.0, each hovered with a real mouse where it went (Analyses
   card titles, headings and group headings; Advanced Find; Settings sections and saved items; Check the skeleton):
   the help says it, no browser tooltip is beside it, and it goes when the pointer leaves.
+* ``nativetitlessettings`` -- the same for the Settings tab and Volume alignment, their edit modes included
 * ``nativetitlesview`` -- the same for the cell list, Find, the 3D render, its right-click menu and the move panel
 * ``nativetitles`` -- the browser's tooltips that became hover help (2.219.0, audit group G), a tab at a time: what is
   left is a value or a dropdown's entry, every button kept a name for a screen reader, and a greyed-out control's help shows.
@@ -6213,7 +6214,7 @@ def correctionlog(c: Chrome, r: Report, ctx):
         return { intro: card.querySelector('p.settings-text').textContent,
                  status: card.querySelector('p[role=status]').textContent,
                  rows: card.querySelectorAll('tbody tr[data-location]').length,
-                 line: line?.textContent || '', title: line?.title || '',
+                 line: line?.textContent || '', title: line?.dataset.help || '',
                  time: line?.querySelector('time')?.dateTime || '',
                  summary: card.querySelector('.drawer-summary').textContent,
                  scroll: getComputedStyle(card.querySelector('.settings-log-scroll')).overflowY }; })()""")
@@ -13570,6 +13571,44 @@ def nativetitlesview(c: Chrome, r: Report, ctx):
     _hover_says(c, r, 'the right-click menu, an item', "document.querySelector('#ctx-menu .ctx-item[data-help]')", ' ')
 
 
+def nativetitlessettings(c: Chrome, r: Report, ctx):
+    r.start('nativetitlessettings: the same for the Settings tab and Volume alignment, their edit modes included (audit group G)')
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    load(c, 943, source='NeitzInferiorMonkey', mesh=False)
+    js(c, "document.querySelector('[data-view=settings]').click()")
+    c.wait_for("document.querySelectorAll('.settings-browser tbody tr').length > 0", 30)
+    js(c, "document.getElementById('settings-open-all').click()")
+    r.check('the volumes are listed', c.wait_for("document.querySelectorAll('tr[data-volume]').length > 1", 30))
+    r.check('the alignment cells are listed', c.wait_for("document.querySelectorAll('.align-cell').length > 0", 60))
+    # Values: the saved items' keys, the rows Activity draws again every few seconds, a cell's whole name and state.
+    kept = ('option, .drawer-summary, .vc-btn, .settings-browser td, [data-person], [data-person] *, [data-addr], [data-addr] *, '
+            '.settings-job, .settings-activity-line, .settings-activity-line *, .settings-build, .align-cell, #align-cell-ids, .align-legend input[type=range]')
+
+    def native(name: str):
+        root = "document.getElementById('view-settings')"
+        left = js(c, f"[...{root}.querySelectorAll('[title]:not([title=\"\"])')].filter((e) => !e.matches({json.dumps(kept)}))"
+                     ".map((e) => [e.tagName + '#' + e.id + '.' + e.className, e.title.slice(0, 60)])")
+        r.check(f"{name}: only values keep the browser's tooltip", left == [], left[:8])
+        lost = js(c, NAMELESS % root)
+        r.check(f'{name}: every button still has a name for a screen reader', lost == [], lost[:8])
+        bare = js(c, f"[...{root}.querySelectorAll('input, select')].filter((e) => !e.getAttribute('aria-label') && !e.labels?.length && !e.placeholder && !e.title)"
+                     ".map((e) => e.id + '.' + e.className + ' ' + (e.dataset.help || ''))")
+        r.check(f'{name}: every box still has a name', bare == [], bare[:8])
+        two = js(c, TWO_TOOLTIPS)
+        r.check(f'{name}: no help has a browser tooltip beside it', two == [], two[:8])
+
+    native('Settings')
+    _hover_says(c, r, "Volumes, a volume's Flip Z", "[...document.querySelectorAll('tr[data-volume] td')].find((t) => /Flip Z/.test(t.dataset.help || ''))", 'starts this volume with Flip Z')
+    _hover_says(c, r, 'Volume alignment, a quarter turn', "document.querySelector('.align-turn')", 'quarter turn about')
+    edits = js(c, """(() => { const b = [...document.querySelectorAll('#view-settings button')].filter((x) => /^Change (defaults|speeds)/.test(x.textContent) && !x.hidden);
+        b.forEach((x) => x.click()); return b.map((x) => x.textContent); })()""")
+    c.settle(3)
+    r.check('the defaults can be edited here, so the boxes below are looked at too', len(edits) >= 1, edits)
+    native('Settings, being edited')
+    js(c, "[...document.querySelectorAll('#view-settings button')].filter((x) => x.textContent === 'Done').forEach((x) => x.click())")
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -13658,7 +13697,7 @@ SECTIONS = {
     'hovernotes': hovernotes,
     'advfindnarrow': advfindnarrow,
     'hoverunexplained': hoverunexplained,
-    'nativetitles': nativetitles, 'nativetitlesview': nativetitlesview,
+    'nativetitles': nativetitles, 'nativetitlesview': nativetitlesview, 'nativetitlessettings': nativetitlessettings,
 }
 
 

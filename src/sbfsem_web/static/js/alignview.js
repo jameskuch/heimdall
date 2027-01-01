@@ -41,6 +41,7 @@ import {
   sourcesOf, spreadOffsets, volumeColor, volumeOpacity, cubeRail,
 } from './alignment.js';
 import { OFFSET_MAX_UM, applyGrid, closedGap, roundUm, sheetPoints, sheetSegments, withOffset } from './flatgrid.js';
+import { helpOn } from './helphover.js';
 
 const keyOf = (source, id) => `${source}/${id}`;
 const sheetKey = (source, layer) => `sheet:${source}:${layer}`;
@@ -272,8 +273,8 @@ export class AlignView {
       // One for each volume, small: its name alone (the full words in its tip).
       const words = name ? `${name}’s axes` : 'The shared axes';
       entry.name.textContent = this.cubeMode === 'each' && name ? name : words;
-      entry.name.title = !source ? '' : source !== this.editing ? `${words}. Click to edit ${name}: put it in the boxes`
-        : `${words}: the volume in the boxes`;
+      helpOn(entry.name, !source ? '' : source !== this.editing ? `${words}. Click to edit ${name}: put it in the boxes`
+        : `${words}: the volume in the boxes`);
       entry.name.style.color = color || '';
       entry.cube._matrix = '';
       entry.cube._flip = null;

@@ -36,7 +36,7 @@ import { MODE_LABELS, correctionSetting } from './regstatus.js';
 import { FIELD_BY_KEY, DEFAULT_RENDER, knobSummary, normalizeRender } from './renderoptions.js';
 import { techniqueWords } from './renderpanel.js';
 import { Drawer, makeDrawer } from './drawer.js';
-import { explain } from './helphover.js';
+import { explain, helpOn, helpSign } from './helphover.js';
 import {
   REGIONS, SPLIT, cleanLayout, defaultLayout, dropIndex, moveSection, readLayout, stepSection, withHeight, withSplit,
   writeLayout,
@@ -1416,9 +1416,12 @@ export function speedHistoryRows(answer) {
 
 function el(tag, props = {}, children = []) {
   const node = document.createElement(tag);
+  let help = '';
   for (const [name, value] of Object.entries(props)) {
     if (value == null || value === false) continue;
     if (name === 'text') node.textContent = value;
+    // `help` is the hover help (helphover.js); `title`, the browser's own tooltip, is for values and names.
+    else if (name === 'help') help = String(value);
     else if (name === 'class') node.className = value;
     else if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
     else node.setAttribute(name, value === true ? '' : String(value));
@@ -1426,6 +1429,8 @@ function el(tag, props = {}, children = []) {
   for (const child of [].concat(children)) {
     if (child != null) node.append(child);
   }
+  // A button that shows only a sign is named by its help.
+  if (help) (tag === 'button' && !props['aria-label'] && !/[\p{L}\p{N}]/u.test(node.textContent) ? helpSign : helpOn)(node, help);
   return node;
 }
 
@@ -1981,7 +1986,7 @@ export class SettingsPanel {
     })]));
     this.splitter = el('div', { class: 'settings-split', role: 'separator', tabindex: '0',
       'aria-orientation': 'vertical', 'aria-label': 'Width of the left column',
-      title: 'Drag to set how wide the two columns are (← → with it focused); double-click: as they were' });
+      help: 'Drag to set how wide the two columns are (← → with it focused); double-click: as they were' });
     // The right column first in the page: the server's is read first, by the keyboard and when narrow.
     cols.append(this.regions.right, this.splitter, this.regions.left);
     this.cols = cols;
@@ -2100,7 +2105,7 @@ export class SettingsPanel {
   _grip(name, title, section) {
     const grip = el('button', { type: 'button', class: 'settings-grip', text: '⠿',
       'aria-label': `Move ${title}`,
-      title: 'Drag to move this section: up or down, to the other column, or under both at the full width. '
+      help: 'Drag to move this section: up or down, to the other column, or under both at the full width. '
         + 'With it focused: ↑ ↓ to move it, ← → to the region beside, Home End to the top or bottom' });
     grip.addEventListener('keydown', (e) => {
       if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
@@ -2180,7 +2185,7 @@ export class SettingsPanel {
   _resizer(name, title, section) {
     const bar = el('div', { class: 'settings-resize', role: 'separator', tabindex: '0', 'aria-orientation': 'horizontal',
       'aria-label': `Height of ${title}`,
-      title: 'Drag to set how tall this section is (↑ ↓ with it focused); double-click: as tall as it is' });
+      help: 'Drag to set how tall this section is (↑ ↓ with it focused); double-click: as tall as it is' });
     const body = () => section.querySelector(':scope > .drawer-body');
     const set = (px, keep) => {
       const b = body();
@@ -2270,7 +2275,7 @@ export class SettingsPanel {
     const scope = SCOPES[name];
     const { section, body } = makeDrawer(document, {
       name: `settings-${name}`, title, open, id, className: `card settings-section ${className}`,
-      extra: scope ? [el('span', { class: 'settings-scope', text: scope.text, title: scope.help })] : [],
+      extra: scope ? [el('span', { class: 'settings-scope', text: scope.text, help: scope.help })] : [],
     });
     body.append(...children);
     if (help) explain(section.querySelector('.drawer-title'), help);
@@ -2328,7 +2333,7 @@ export class SettingsPanel {
   _buildAccount() {
     this.accountText = el('span', { class: 'settings-text', id: 'settings-account' });
     this.signOut = el('a', { class: 'button-link', href: '/logout', text: 'Sign out', hidden: true,
-      title: 'Sign out of this site; your sessions and saved settings stay in this browser' });
+      help: 'Sign out of this site; your sessions and saved settings stay in this browser' });
     this._drawAccount();
     return [el('h4', { text: 'Account' }), el('div', { class: 'row settings-account' }, [this.accountText, this.signOut])];
   }
@@ -2474,9 +2479,9 @@ export class SettingsPanel {
       this.buildText,
       el('div', { class: 'row settings-actions' }, [
         el('button', { type: 'button', text: 'Check again', onclick: () => this._refreshBuild() }),
-        el('button', { type: 'button', text: 'Copy details', title: 'Copy this page’s build, the server’s, the window '
+        el('button', { type: 'button', text: 'Copy details', help: 'Copy this page’s build, the server’s, the window '
           + 'and the browser, for a bug report', onclick: () => this._copyDetails() }),
-        el('button', { type: 'button', text: 'Clear cached files and reload', title: 'Drops what this browser has cached '
+        el('button', { type: 'button', text: 'Clear cached files and reload', help: 'Drops what this browser has cached '
           + 'of the site (the page, its scripts and styles) and reloads, so the page is the build the server serves. '
           + 'Your sessions, saved settings and sign-in stay.', onclick: () => this._clearBrowserCache() }),
       ]),
@@ -2492,9 +2497,9 @@ export class SettingsPanel {
     this.volumeStatus = el('p', { class: 'settings-text muted', role: 'status' });
     const numeric = new Set(['Pixel nm', 'Section nm', 'Sections']);
     const head = el('thead', {}, el('tr', {}, VOLUME_COLUMNS.map(([name, help]) => el('th', {
-      text: name, title: help, class: numeric.has(name) ? 'num' : null }))));
+      text: name, help, class: numeric.has(name) ? 'num' : null }))));
     this.volumeEditButton = el('button', { type: 'button', text: 'Change defaults', hidden: true,
-      title: 'Change the defaults of the volumes you review, for everyone who opens them',
+      help: 'Change the defaults of the volumes you review, for everyone who opens them',
       onclick: () => this._toggleVolumeEditing() });
     this.volumeEditNote = el('p', { class: 'settings-text', hidden: true, text: 'A change here is kept on the '
       + 'server for everyone who opens the volume, at once, and listed below with your name. Flip Z changes '
@@ -2519,11 +2524,11 @@ export class SettingsPanel {
         el('span', { class: 'settings-text muted' }, [
           'Every parameter: ',
           el('a', { href: '/api/volumes/parameters', target: '_blank', rel: 'noopener', text: 'JSON',
-            title: 'Each parameter of a volume: its type, unit, meaning, where it comes from and whether it '
+            help: 'Each parameter of a volume: its type, unit, meaning, where it comes from and whether it '
               + 'may be changed here' }),
           ' · ',
           el('a', { href: '/api/volumes/parameters?format=csv', download: 'sbfsem-volume-parameters.csv',
-            text: 'CSV', title: 'The same list as a table' }),
+            text: 'CSV', help: 'The same list as a table' }),
         ]),
       ]),
       this.volumeHistory,
@@ -2541,11 +2546,12 @@ export class SettingsPanel {
     const send = (value) => this._changeVolume(row.name, { [edit.key]: value });
     let control;
     if (edit.kind === 'bool') {
-      control = el('input', { type: 'checkbox', 'data-setting': edit.key, title: `${edit.label} on by default`,
+      control = el('input', { type: 'checkbox', 'data-setting': edit.key, help: `${edit.label} on by default`,
+        'aria-label': `${edit.label} on by default`,
         onchange: (e) => send(e.target.checked) });
       control.checked = Boolean(edit.value);
     } else if (edit.kind === 'choice') {
-      control = el('select', { 'data-setting': edit.key, onchange: (e) => send(e.target.value) },
+      control = el('select', { 'data-setting': edit.key, 'aria-label': edit.label, onchange: (e) => send(e.target.value) },
         edit.choices.map(([value, label]) => el('option', { value, text: label })));
       control.value = edit.value;
     } else if (edit.kind === 'retina') {
@@ -2558,10 +2564,10 @@ export class SettingsPanel {
     }
     const reset = edit.changed
       ? el('button', { type: 'button', class: 'settings-reset', text: '↺',
-        title: `Back to the built-in value (${settingText(edit.key, edit.builtin)}) for everyone`,
+        help: `Back to the built-in value (${settingText(edit.key, edit.builtin)}) for everyone`,
         onclick: () => send(null) })
       : null;
-    return el('td', { class: cell.class?.includes('settings-changed') ? 'settings-changed' : null, title: cell.title },
+    return el('td', { class: cell.class?.includes('settings-changed') ? 'settings-changed' : null, help: cell.title },
       [control, reset]);
   }
 
@@ -2573,22 +2579,22 @@ export class SettingsPanel {
     const now = edit.value || {};
     const hint = RETINA_HINTS[row.name];
     const mm = el('input', { type: 'number', min: '0', max: String(RETINA_MAX_MM), step: '0.01',
-      class: 'settings-retina-mm', 'data-retina': 'eccentricity', title: 'Eccentricity, mm from the fovea',
+      class: 'settings-retina-mm', 'data-retina': 'eccentricity', help: 'Eccentricity, mm from the fovea',
       placeholder: 'mm', 'aria-label': 'Eccentricity in mm' });
     mm.value = now.eccentricity_mm ?? '';
-    const quadrant = el('select', { 'data-retina': 'quadrant', title: 'Quadrant', 'aria-label': 'Quadrant' },
+    const quadrant = el('select', { 'data-retina': 'quadrant', help: 'Quadrant', 'aria-label': 'Quadrant' },
       [el('option', { value: '', text: 'quadrant' }), ...RETINA_QUADRANTS.map((q) => el('option', { value: q, text: q }))]);
     quadrant.value = now.quadrant || '';
-    const eye = el('select', { 'data-retina': 'eye', title: 'Eye', 'aria-label': 'Eye' },
+    const eye = el('select', { 'data-retina': 'eye', help: 'Eye', 'aria-label': 'Eye' },
       [el('option', { value: '', text: 'eye' }), ...RETINA_EYES.map((e) => el('option', { value: e, text: e }))]);
     eye.value = now.eye || '';
     const source = el('input', { type: 'text', 'data-retina': 'source', class: 'settings-volume-note-input',
       maxlength: String(RETINA_SOURCE_MAX), placeholder: 'Where the numbers come from',
-      title: 'A paper, a lab notebook or a person', 'aria-label': 'Source' });
+      help: 'A paper, a lab notebook or a person', 'aria-label': 'Source' });
     source.value = now.source || '';
     const said = el('span', { class: 'error', hidden: true });
     const save = el('button', { type: 'button', 'data-setting': edit.key, text: 'Save',
-      title: hint ? `The papers put it ${hint}: a hint, not a value` : 'Keep these for everyone',
+      help: hint ? `The papers put it ${hint}: a hint, not a value` : 'Keep these for everyone',
       onclick: () => {
         try {
           send(retinaValue({ eccentricity: mm.value, quadrant: quadrant.value, eye: eye.value, source: source.value }));
@@ -2650,7 +2656,7 @@ export class SettingsPanel {
     this.volumeHistoryCount.textContent = `Changes to the volumes’ defaults (${rows.length})`;
     this.volumeHistoryBody.replaceChildren(...rows.map((r) => el('tr', {}, [
       el('td', { text: r.when }),
-      el('td', { text: r.who, title: r.right ? `As ${r.right}` : null }),
+      el('td', { text: r.who, help: r.right ? `As ${r.right}` : null }),
       el('td', { text: r.volume }),
       el('td', { text: r.setting }),
       el('td', { text: r.from }),
@@ -2678,12 +2684,12 @@ export class SettingsPanel {
     }
     this.volumeBody.replaceChildren(...rows.map((row) => el('tr', { 'data-volume': row.name }, row.cells.map((cell) => {
       if (cell.measure) {
-        return el('td', {}, el('button', { type: 'button', class: 'settings-measure', text: cell.text, title: cell.title,
+        return el('td', {}, el('button', { type: 'button', class: 'settings-measure', text: cell.text, help: cell.title,
           onclick: () => this._measureIpl(row.name) }));
       }
       // A setting that does nothing on this volume stays as text, with why in its title.
       if (this.editingVolumes && row.editable && cell.edit && !cell.edit.inert) return this._volumeControl(row, cell);
-      return el('td', { class: cell.class, text: cell.text, title: cell.title });
+      return el('td', { class: cell.class, text: cell.text, help: cell.title });
     }))));
   }
 
@@ -2738,7 +2744,7 @@ export class SettingsPanel {
     this.speedHead = el('tr');
     this.speedStatus = el('p', { class: 'settings-text muted', role: 'status' });
     this.speedEditButton = el('button', { type: 'button', text: 'Change speeds', hidden: true,
-      title: 'Set Fast, Recommended or Best for a kind of cell, for everyone', onclick: () => {
+      help: 'Set Fast, Recommended or Best for a kind of cell, for everyone', onclick: () => {
         this.editingSpeeds = !this.editingSpeeds;
         this._drawSpeeds();
       } });
@@ -2798,18 +2804,18 @@ export class SettingsPanel {
     this.speedHead.replaceChildren(el('th', { text: 'Cells annotated with' }),
       ...(answer?.tiers || []).map((t) => el('th', { text: t.label })));
     this.speedBody.replaceChildren(...rows.map((row) => el('tr', { 'data-kind': row.kind }, [
-      el('th', { text: row.label, title: row.help, scope: 'row' }),
+      el('th', { text: row.label, help: row.help, scope: 'row' }),
       ...row.cells.map((cell) => el('td', { 'data-tier': cell.tier, class: cell.change ? 'settings-changed' : null,
-        title: cell.title }, [
+        help: cell.title }, [
         el('div', { class: 'settings-speed-technique', text: `${cell.change ? '◆ ' : ''}${cell.technique}` }),
         el('div', { class: 'settings-speed-knobs muted', text: cell.knobs.join(' · ') }),
         this.editingSpeeds ? el('div', { class: 'row settings-speed-edit' }, [
           el('button', { type: 'button', text: 'Use the render panel’s', 'data-speed-use': `${row.kind}:${cell.tier}`,
             disabled: !this.renderOptions,
-            title: `Set ${cell.label} for ${row.label.toLowerCase()} to what the 3D render’s options say now`,
+            help: `Set ${cell.label} for ${row.label.toLowerCase()} to what the 3D render’s options say now`,
             onclick: () => this._useRenderPanel(row, cell) }),
           cell.change ? el('button', { type: 'button', class: 'icon-btn', text: '↺', 'data-speed-reset': `${row.kind}:${cell.tier}`,
-            title: `Put back the ${cell.label} the app ships (${speedWords(answer.builtin?.[cell.tier]).technique})`,
+            help: `Put back the ${cell.label} the app ships (${speedWords(answer.builtin?.[cell.tier]).technique})`,
             onclick: () => this._changeSpeed(row, cell, null) }) : null,
         ]) : null,
       ])),
@@ -2818,7 +2824,7 @@ export class SettingsPanel {
     this.speedHistory.hidden = !history.length;
     this.speedHistoryCount.textContent = `Changes to the render speeds (${history.length})`;
     this.speedHistoryBody.replaceChildren(...history.map((r) => el('tr', {}, [
-      el('td', { text: r.when }), el('td', { text: r.who, title: r.right ? `As ${r.right}` : null }),
+      el('td', { text: r.when }), el('td', { text: r.who, help: r.right ? `As ${r.right}` : null }),
       el('td', { text: r.kind }), el('td', { text: r.speed }), el('td', { text: r.from }), el('td', { text: r.to }),
     ])));
   }
@@ -2884,13 +2890,13 @@ export class SettingsPanel {
     this.activityDay = el('select', { id: 'settings-activity-day', 'aria-label': 'What to show',
       onchange: () => this._activityDayChanged() }, [el('option', { value: '', text: 'Live' })]);
     this.activitySave = el('a', { class: 'button-link', text: 'Save day .jsonl', download: '',
-      title: 'Every request and ended build of the day shown (today, while Live), polls included, as JSON lines' });
+      help: 'Every request and ended build of the day shown (today, while Live), polls included, as JSON lines' });
     this.activityWho = el('select', { id: 'settings-activity-who', 'aria-label': 'Whose requests to list',
       onchange: () => this._refreshActivity() }, [el('option', { value: '', text: 'Everyone' })]);
     this.activityPolls = el('input', { type: 'checkbox', id: 'settings-activity-polls',
       onchange: () => this._refreshActivity() });
     this.activityPause = el('button', { type: 'button', text: 'Pause', 'aria-pressed': 'false',
-      title: 'Stop asking the server, to read the lists as they are', onclick: () => this._toggleActivityPause() });
+      help: 'Stop asking the server, to read the lists as they are', onclick: () => this._toggleActivityPause() });
     this.activityPeopleBody = el('tbody');
     this.activityBuildBody = el('tbody');
     // Where someone not signed in asked from (2.101.2, the user's question of 2026-12-15).
@@ -2916,7 +2922,7 @@ export class SettingsPanel {
       el('div', { class: 'row settings-actions' }, [
         el('label', { for: 'settings-activity-day', text: 'Showing' }), this.activityDay,
         el('label', { for: 'settings-activity-who', text: 'Requests of' }), this.activityWho,
-        el('label', { class: 'check', title: 'Also list what a page asks again on a timer: a build’s progress, '
+        el('label', { class: 'check', help: 'Also list what a page asks again on a timer: a build’s progress, '
           + 'the build stamp, this tab’s own (live only: an admin’s polls are not kept on disk)' },
         [this.activityPolls, ' Show polls']),
         this.activityPause,
@@ -3095,7 +3101,7 @@ export class SettingsPanel {
       ...days.map((d) => el('option', { value: d.value, text: d.label })));
     this.activityDay.value = days.some((d) => d.value === chosen) ? chosen : '';
     this.activityDay.disabled = !days.length;
-    this.activityDay.title = days.length ? '' : 'Nothing is kept on the server’s disk (SBFSEM_ACTIVITY_DAYS=0)';
+    helpOn(this.activityDay, days.length ? '' : 'Nothing is kept on the server’s disk (SBFSEM_ACTIVITY_DAYS=0)');
   }
 
   _buildLog() {
@@ -3132,9 +3138,9 @@ export class SettingsPanel {
         this.ratioInput,
         el('span', { class: 'settings-unit', text: '×' }),
         el('button', { type: 'button', text: 'Refresh', onclick: () => this._refreshLog() }),
-        el('button', { type: 'button', text: 'Save .txt', title: 'The log as a text file: a line per cell, its time '
+        el('button', { type: 'button', text: 'Save .txt', help: 'The log as a text file: a line per cell, its time '
           + 'in UTC, and every pull and outline', onclick: () => this._saveLog('txt') }),
-        el('button', { type: 'button', text: 'Save .csv', title: 'A row per cell, for a spreadsheet',
+        el('button', { type: 'button', text: 'Save .csv', help: 'A row per cell, for a spreadsheet',
           onclick: () => this._saveLog('csv') }),
       ]),
       this.logStatus,
@@ -3162,9 +3168,9 @@ export class SettingsPanel {
   _drawLogLines(view) {
     const lines = logLines(view);
     this.logLines.replaceChildren(...(lines.length ? lines.map((l) => el('div', {
-      class: `settings-log-line${l.checked ? ' checked' : ''}`, title: l.title,
+      class: `settings-log-line${l.checked ? ' checked' : ''}`, help: l.title,
     }, [
-      el('time', { datetime: l.at || null, text: l.at ? localStamp(l.at) : '—', title: l.at ? `${l.at} (UTC)` : 'Not known: corrected before 2.86.0' }),
+      el('time', { datetime: l.at || null, text: l.at ? localStamp(l.at) : '—', help: l.at ? `${l.at} (UTC)` : 'Not known: corrected before 2.86.0' }),
       el('span', { class: 'settings-log-where', text: `${l.volume} c${l.cellId}` }),
       el('span', { class: 'muted', text: `${l.mode}${l.copy ? ` · ${l.copy}` : ''}` }),
       el('span', { class: 'settings-log-result', text: l.result }),
@@ -3178,16 +3184,16 @@ export class SettingsPanel {
     if (!cells.length) return null;
     const head = el('tr', {}, ['Volume', 'Cell', 'Mode', 'Service', 'Location', 'Z', 'r µm', 'Moved µm',
       'Overlap', 'Off', 'Toward', 'Step µm', 'Why', ''].map((t) => el('th', { text: t })));
-    head.children[8].title = 'Their shared area over the smaller outline’s, summed over the linked outlines: '
-      + 'where Viking draws it → moved by the correction';
-    head.children[9].title = 'How far off them the move took it: the overlap it lost, as a share of what the same '
-      + 'move takes from a circle of its area lying on a copy of itself (1: straight off)';
-    head.children[11].title = 'From its centroid to that of the linked outline the move points at most';
+    explain(head.children[8], 'Their shared area over the smaller outline’s, summed over the linked outlines: '
+      + 'where Viking draws it → moved by the correction');
+    explain(head.children[9], 'How far off them the move took it: the overlap it lost, as a share of what the same '
+      + 'move takes from a circle of its area lying on a copy of itself (1: straight off)');
+    explain(head.children[11], 'From its centroid to that of the linked outline the move points at most');
     const body = el('tbody');
     for (const cell of cells) {
       const where = () => [el('td', { text: cell.volume }), el('td', { text: `c${cell.cellId}` }),
-        el('td', { text: cell.mode, title: `Copy ${cell.copy}` }),
-        el('td', { class: 'num', text: cell.service || '—', title: 'The corrections service’s version' })];
+        el('td', { text: cell.mode, help: `Copy ${cell.copy}` }),
+        el('td', { class: 'num', text: cell.service || '—', help: 'The corrections service’s version' })];
       const rows = cell.outlines.rows;
       if (!rows.length) {
         body.append(el('tr', { class: 'settings-log-none' }, [...where(),
@@ -3196,7 +3202,7 @@ export class SettingsPanel {
       }
       const folded = [];
       rows.forEach((row, i) => {
-        const tr = el('tr', { title: row.title, 'data-location': row.locationId, 'data-outline': '' },
+        const tr = el('tr', { help: row.title, 'data-location': row.locationId, 'data-outline': '' },
           [...(i === 0 ? where() : where().map(() => el('td'))),
             el('td', {}, [this._idButton(cell, row.locationId)]),
             el('td', { class: 'num', text: row.z }),
@@ -3206,7 +3212,7 @@ export class SettingsPanel {
             el('td', { class: 'num', text: row.off }),
             el('td', {}, [this._idButton(cell, row.neighborId)]),
             el('td', { class: 'num', text: row.step }),
-            el('td', { class: 'help', text: row.cause, title: row.causeHelp }),
+            el('td', { class: 'help', text: row.cause, help: row.causeHelp }),
             el('td', {}, [this._vikingButton(cell, row.locationId)])]);
         if (i >= OUTLINE_ROWS_FOLDED) {
           tr.hidden = true;
@@ -3277,8 +3283,8 @@ export class SettingsPanel {
         + 'field they have moves nothing this way.';
     // The ratio filters pulls, and only a curve-fit cell has any: greyed out until one is loaded.
     this.ratioInput.disabled = !view.checked.length;
-    this.ratioInput.title = view.checked.length ? '' : 'Only for a cell corrected with the retired curve fit; '
-      + 'none is loaded on this server';
+    helpOn(this.ratioInput, view.checked.length ? '' : 'Only for a cell corrected with the retired curve fit; '
+      + 'none is loaded on this server');
     const blocks = [];
     if (view.checked.length) {
       const head = el('tr', {}, ['Volume', 'Cell', 'Mode', 'Service', 'Location', 'Z', 'r µm', 'Moved µm',
@@ -3286,15 +3292,15 @@ export class SettingsPanel {
       const body = el('tbody');
       for (const cell of view.checked) {
         const where = [el('td', { text: cell.volume }), el('td', { text: `c${cell.cellId}` }),
-          el('td', { text: cell.mode, title: `Copy ${cell.copy}` }),
-          el('td', { class: 'num', text: cell.service || '—', title: 'The corrections service’s version' })];
+          el('td', { text: cell.mode, help: `Copy ${cell.copy}` }),
+          el('td', { class: 'num', text: cell.service || '—', help: 'The corrections service’s version' })];
         if (!cell.rows.length) {
           body.append(el('tr', { class: 'settings-log-none' }, [...where,
             el('td', { colspan: 10, class: 'muted', text: cell.summary })]));
           continue;
         }
         cell.rows.forEach((row, i) => {
-          body.append(el('tr', { title: row.title, 'data-location': row.locationId },
+          body.append(el('tr', { help: row.title, 'data-location': row.locationId },
             [...(i === 0 ? where : where.map(() => el('td'))),
               el('td', {}, [this._idButton(cell, row.locationId)]),
               el('td', { class: 'num', text: row.z }),
@@ -3323,7 +3329,7 @@ export class SettingsPanel {
     const loaded = page?.loaded?.(cell.source, cell.cellId);
     const button = el('button', {
       type: 'button', class: 'settings-id', text: String(locationId),
-      title: loaded
+      help: loaded
         ? `Select ${locationId}, an annotation of c${cell.cellId} in ${cell.volume}, in the 3D view`
         : `c${cell.cellId} (${cell.volume}) is not loaded in this tab: put it in the Structure ID box to load it`,
       onclick: async () => {
@@ -3347,7 +3353,7 @@ export class SettingsPanel {
     if (!page?.viking?.(cell.source)) return el('span');
     const button = el('button', {
       type: 'button', class: 'settings-viking', text: '↗',
-      title: `Show in Viking: annotation ${locationId} of c${cell.cellId}, in ${cell.volume} `
+      help: `Show in Viking: annotation ${locationId} of c${cell.cellId}, in ${cell.volume} `
         + '(the first open of a session may ask which Viking)',
       'aria-label': `Show annotation ${locationId} in Viking`,
       onclick: () => page.openInViking(cell.source, cell.cellId, locationId),
@@ -3422,7 +3428,7 @@ export class SettingsPanel {
     this.chosen = new Set();
     this.storageBody.replaceChildren(...this.rows.map((row) => {
       const box = row.keep
-        ? el('span', { class: 'muted', title: 'Kept: not offered for a reset', text: '—' })
+        ? el('span', { class: 'muted', help: 'Kept: not offered for a reset', text: '—' })
         : el('input', { type: 'checkbox', 'aria-label': `Reset ${row.label}`,
           onchange: (e) => {
             if (e.target.checked) this.chosen.add(row.id); else this.chosen.delete(row.id);
@@ -3528,7 +3534,7 @@ export class SettingsPanel {
     }
     this.restartHelp = el('p', { class: 'settings-text muted' });
     this.recycleButton = el('button', { type: 'button', text: 'Replace build processes',
-      title: 'Builds running now finish in the old processes; the next one starts in new ones, which hold nothing',
+      help: 'Builds running now finish in the old processes; the next one starts in new ones, which hold nothing',
       onclick: () => this._recycle() });
     this.restartButton = el('button', { type: 'button', class: 'danger', text: 'Restart the server',
       onclick: () => this._restart() });
@@ -3537,10 +3543,10 @@ export class SettingsPanel {
       el('div', { class: 'row settings-actions' }, [
         el('button', { type: 'button', text: 'Refresh', onclick: () => this._refreshServer() }),
         el('button', { type: 'button', text: 'Clear surfaces in memory',
-          title: 'Every surface held in memory is built again on its next request, from the disk cache where it is there',
+          help: 'Every surface held in memory is built again on its next request, from the disk cache where it is there',
           onclick: () => this._clearRenders(false) }),
         el('button', { type: 'button', class: 'danger', text: 'Clear surfaces in memory and on disk',
-          title: 'Every surface is built from scratch on its next request, for everyone using this server',
+          help: 'Every surface is built from scratch on its next request, for everyone using this server',
           onclick: () => this._clearRenders(true) }),
         this.recycleButton,
         this.restartButton,
@@ -3582,7 +3588,7 @@ export class SettingsPanel {
     const help = status.supervised
       ? 'Down for about 10 s for everyone; every open page is asked to reload and gets its session back. Builds running now are lost.'
       : 'This server was not started by systemd, so it would not come back: restart it where it was started.';
-    this.restartButton.title = help;
+    helpOn(this.restartButton, help);
     this.restartHelp.textContent = help;
   }
 
