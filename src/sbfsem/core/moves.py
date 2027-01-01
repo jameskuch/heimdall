@@ -43,8 +43,9 @@ __all__ = [
 ]
 
 #: The longest X or Y move taken, microns: farther than any registration error
-#: seen (Viking's own placement limit is 20 um), short of a typo's thousands.
-MAX_MOVE_UM = 100.0
+#: seen (Nasal Monkey's stored positions sat up to 280 um off), short of a
+#: typo's thousands.  It was 100 until 2.226.0.
+MAX_MOVE_UM = 500.0
 #: The most sections an annotation is moved in Z.
 MAX_MOVE_SECTIONS = 50
 #: The most moves in one set (one cell, one registration setting).

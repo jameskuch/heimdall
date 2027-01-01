@@ -62,7 +62,7 @@ test('a saved store is made safe: shapes dropped, numbers clamped and rounded', 
     'neighbor.1': {
       5: { dx: 0.123456789, dy: 'x', dz: 2.6 },
       six: { dx: 1 },
-      7: { dx: 500, dy: -500, dz: -99 },
+      7: { dx: 900, dy: -900, dz: -99 },
       8: { dx: 0, dy: 0, dz: 0 },
       9: null,
     },
@@ -394,12 +394,12 @@ test('a move at a limit says so in words, on its own axis, and a held drag says 
   // James, 2026-12-31, whose panel read "Moved ΔX −100.00 ΔY +39.50 µm" and no more.
   const at = { dx: -M.MAX_MOVE_UM, dy: 39.5, dz: 0 };
   assert.deepEqual(M.atLimit(at), [true, false, false]);
-  assert.match(M.movedWords(at), /^ΔX .100\.00 \(the 100 µm limit\)  ΔY \+39\.50 µm · ΔZ 0 sections$/);
-  assert.doesNotMatch(M.movedWords({ dx: 99.9, dy: 0, dz: 1 }), /limit/);
+  assert.match(M.movedWords(at), /^ΔX .500\.00 \(the 500 µm limit\)  ΔY \+39\.50 µm · ΔZ 0 sections$/);
+  assert.doesNotMatch(M.movedWords({ dx: 499.9, dy: 0, dz: 1 }), /limit/);
   assert.match(M.movedWords({ dx: 0, dy: 0, dz: 50 }), /sections \(the 50 section limit\)$/);
-  assert.equal(M.heldWords([{ axis: 'X', id: 1 }], 1), 'Held at the limit of a manual move: 100 µm in X');
+  assert.equal(M.heldWords([{ axis: 'X', id: 1 }], 1), 'Held at the limit of a manual move: 500 µm in X');
   assert.equal(M.heldWords([{ axis: 'X', id: 1 }, { axis: 'Y', id: 1 }, { axis: 'Z', id: 7 }], 1),
-    'Held at the limit of a manual move: 100 µm in X and Y, 50 sections in Z (reached by annotation 7)');
+    'Held at the limit of a manual move: 500 µm in X and Y, 50 sections in Z (reached by annotation 7)');
 });
 
 test('a drag is held at the limits by its member nearest them, axis by axis', () => {

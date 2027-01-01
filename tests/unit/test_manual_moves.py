@@ -8,6 +8,9 @@ with that setting; nothing is written to Viking.
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -234,3 +237,12 @@ def test_the_shift_summary_takes_a_manual_move_off_the_corrected_stage(c943):
     hand = stage_frame(moved.nodes).set_index("ID")
     assert hand.at[a, "corrected_x_um"] == pytest.approx(plain.at[a, "corrected_x_um"])
     assert hand.at[a, "stored_x_um"] == pytest.approx(plain.at[a, "stored_x_um"])
+
+
+def test_the_page_and_the_server_hold_a_move_to_the_same_limits():
+    """A page that allowed more than the server takes would have its moves refused at Done."""
+    js = (Path(__file__).parents[2] / "src/sbfsem_web/static/js/manualmoves.js").read_text(encoding="utf-8")
+    for name, value in (("MAX_MOVE_UM", MAX_MOVE_UM), ("MAX_MOVE_SECTIONS", MAX_MOVE_SECTIONS)):
+        found = re.search(rf"export const {name} = (\d+);", js)
+        assert found and float(found[1]) == value
+    assert normalize_moves([{"id": 1, "dx_um": MAX_MOVE_UM, "dy_um": -MAX_MOVE_UM}])[0].dx_um == 500.0

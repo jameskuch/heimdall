@@ -21,7 +21,7 @@
 // dx and dy in um, dz in sections, t the last change (ms since 1970).
 
 /** The longest X or Y move, um, and the most sections in Z (sbfsem.core.moves). */
-export const MAX_MOVE_UM = 100;
+export const MAX_MOVE_UM = 500;
 export const MAX_MOVE_SECTIONS = 50;
 /** Why there is one, for the move panel's help (James, 2026-12-31: "Just show the limit"). */
 export const LIMIT_HELP = `A manual move goes at most ${MAX_MOVE_UM} µm in X and in Y, and ${MAX_MOVE_SECTIONS} sections in Z, `
@@ -33,7 +33,7 @@ export function atLimit(move) {
   return [near(move?.dx, MAX_MOVE_UM), near(move?.dy, MAX_MOVE_UM), near(move?.dz, MAX_MOVE_SECTIONS)];
 }
 
-/** A move in words, each axis at its limit saying so: "ΔX −100.00 (the 100 µm limit)  ΔY +39.50 µm · ΔZ 0 sections". */
+/** A move in words, each axis at its limit saying so: "ΔX −500.00 (the 500 µm limit)  ΔY +39.50 µm · ΔZ 0 sections". */
 export function movedWords(move) {
   const [x, y, z] = atLimit(move);
   const um = ` (the ${MAX_MOVE_UM} µm limit)`;

@@ -3115,7 +3115,7 @@ first square the view to the sections: double-click the view cube's **+Z** or **
 straight down Z the set stays on its sections. In a tilted view the screen's plane crosses
 the sections, and a drag carries the set onto other ones, rounded to whole sections (the
 status line says how far the screen is off the sections). A drag is held at the limits
-(100 µm in X and Y, 50 sections), and the status line says so until it is moved back. `Esc` during a drag puts the set back where the drag
+(500 µm in X and Y, 50 sections), and the status line says so until it is moved back. `Esc` during a drag puts the set back where the drag
 found it. While the drag is on, a click is still a click (a triple click chooses an
 annotation, a click on empty space lets go), a drag with Shift, Ctrl, ⌘ or Alt held still
 rolls or turns the view, the right drag pans and the wheel zooms. `d` again turns it off.
@@ -3265,7 +3265,7 @@ shift's arrows still end where the correction drew the annotation, so the two
 read one after the other. The pick readout's and the marker table's Viking numbers
 take a move back, as they take the correction back: they name Viking's own place.
 
-A move is at most 100 µm in X and Y and 50 sections in Z, farther than any registration
+A move is at most 500 µm in X and Y and 50 sections in Z, farther than any registration
 error seen and short of a typo; the panel's Moved line names the limit on an axis that has
 reached it. Moves travel with undo
 and redo and with saved sessions, not with **Apply this cell to** (they are this
