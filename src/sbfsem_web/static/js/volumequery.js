@@ -1,4 +1,6 @@
 // Advanced Find (2.190.0; Settings → Volume Query 2.183.0 until then, James's request of 2026-12-17):
+
+import { helpNow, helpOn, helpSign } from './helphover.js';
 // the cells of one or more Viking volumes (and, since 2.206.0, webKnossos volumes: the cells traced on the
 // server and the IDs a search names, what a segmentation cannot answer greyed out) found by how they were annotated (the share of closed curves,
 // say 95 % or more), how complete they look, how active they are, where they lie, how large they are,
@@ -655,9 +657,12 @@ const SOMA_HELP = ' A cell is placed by its soma, its widest annotation 5 µm ac
 
 function el(doc, tag, props = {}, children = []) {
   const node = doc.createElement(tag);
+  let help = '';
   for (const [name, value] of Object.entries(props)) {
     if (value == null || value === false) continue;
     if (name === 'text') node.textContent = value;
+    // `help` is the hover help (helphover.js); `title`, the browser's own tooltip, is for values and names.
+    else if (name === 'help') help = String(value);
     else if (name === 'class') node.className = value;
     else if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
     else node.setAttribute(name, value === true ? '' : String(value));
@@ -665,6 +670,8 @@ function el(doc, tag, props = {}, children = []) {
   for (const child of [].concat(children)) {
     if (child != null) node.append(child);
   }
+  // A button that shows only a sign is named by its help.
+  if (help) (tag === 'button' && !props['aria-label'] && !/[\p{L}\p{N}]/u.test(node.textContent) ? helpSign : helpOn)(node, help);
   return node;
 }
 
@@ -744,7 +751,9 @@ export class VolumeQueryPanel {
     const mark = (node, reason) => {
       if (!node) return;
       node.classList.toggle('af-unavailable', !!reason);
-      if (reason) node.setAttribute('title', reason); else if (node.dataset.unavailable) node.removeAttribute('title');
+      // Under the words the control has of its own; '' puts those back.
+      if (reason || node.dataset.unavailable) helpNow(node, reason || '');
+      if (!node.dataset.help) delete node.dataset.help;
       if (reason) node.dataset.unavailable = '1'; else delete node.dataset.unavailable;
     };
     for (const key of ['label', 'notes']) {
@@ -759,7 +768,9 @@ export class VolumeQueryPanel {
     const annotator = this.fields.querySelector('.vq-annotator');
     if (annotator) {
       annotator.disabled = !!only;
-      mark(annotator.closest('.vq-field'), only ? seg.text_fields.annotator : null);
+      const reason = only ? seg.text_fields.annotator : '';
+      mark(annotator.closest('.vq-field'), reason);
+      helpNow(annotator, reason);   // the box has words of its own, which would cover the field's
     }
     for (const field of this.fields.querySelectorAll('[data-choice]')) {
       const reason = why(field.dataset.choice);
@@ -794,12 +805,12 @@ export class VolumeQueryPanel {
     // The left: what to search for.
     this.startSelect = e('select', { class: 'af-start', 'aria-label': 'Start from a quick or saved search',
       onchange: () => this._startFrom() });
-    this.saveButton = e('button', { type: 'button', class: 'af-save', text: 'Save as…', title: 'Keep this search under a name, in this browser',
+    this.saveButton = e('button', { type: 'button', class: 'af-save', text: 'Save as…', help: 'Keep this search under a name, in this browser',
       onclick: () => this._saveAs() });
-    this.deleteButton = e('button', { type: 'button', class: 'af-delete', text: 'Delete', title: 'Forget the saved search chosen',
+    this.deleteButton = e('button', { type: 'button', class: 'af-delete', text: 'Delete', help: 'Forget the saved search chosen',
       onclick: () => this._deleteSaved() });
     this.clearButton = e('button', { type: 'button', class: 'vq-clear', text: 'Clear',
-      title: 'Every field emptied: an open search lists every cell of the volumes chosen',
+      help: 'Every field emptied: an open search lists every cell of the volumes chosen',
       onclick: () => { this.form = { ...emptyForm(this.form.sources), columns: this.form.columns }; this._drawForm(); this._changed(); } });
     const startRow = e('div', { class: 'af-startrow' }, [this.startSelect, this.saveButton, this.deleteButton, this.clearButton]);
 
@@ -837,7 +848,7 @@ export class VolumeQueryPanel {
     this.rebuild = e('input', { type: 'checkbox', class: 'vq-rebuild' });
     this.filled = e('span', { class: 'vq-filled' });
     const runRow = e('div', { class: 'af-runrow' }, [this.runButton, this.stopButton,
-      e('label', { class: 'vq-rebuild-label', title: 'Ask Viking for everything again, though it reports nothing changed' },
+      e('label', { class: 'vq-rebuild-label', help: 'Ask Viking for everything again, though it reports nothing changed' },
         [this.rebuild, ' Build again']), this.filled]);
 
     this.formPane = e('div', { class: 'af-form' }, [startRow, volumes,
@@ -855,26 +866,26 @@ export class VolumeQueryPanel {
     this.surveyRow = e('div', { class: 'af-surveys', hidden: true });
     this.pickedText = e('span', { class: 'af-picked' });
     this.addButton = e('button', { type: 'button', class: 'af-add primary', text: 'Add to 3D render',
-      title: 'Load the rows ticked, or every row shown when none is, into the 3D render', onclick: () => this._addPicked() });
+      help: 'Load the rows ticked, or every row shown when none is, into the 3D render', onclick: () => this._addPicked() });
     this.nearestCount = e('input', { type: 'number', min: '1', max: String(ADD_MAX), step: '1', class: 'af-nearest-n',
       'aria-label': 'How many of the nearest', value: '5' });
     this.nearestButton = e('button', { type: 'button', class: 'af-nearest', text: 'Load nearest',
-      title: 'Load the cells nearest the reference cell into the 3D render: by closest approach when the search asked for it, '
+      help: 'Load the cells nearest the reference cell into the 3D render: by closest approach when the search asked for it, '
         + 'else by their somata', onclick: () => this._loadNearest() });
     this.nearestGroup = e('span', { class: 'af-nearest-group', hidden: true }, [this.nearestButton, this.nearestCount]);
     this.mosaicButton = e('button', { type: 'button', class: 'af-mosaic', text: 'Send to Mosaic',
-      title: 'Measure how these cells tile the retina: the rows ticked, or every row shown, on the Analyses tab\'s Mosaic card',
+      help: 'Measure how these cells tile the retina: the rows ticked, or every row shown, on the Analyses tab\'s Mosaic card',
       onclick: () => this._sendMosaic() });
     this.downloadMenu = e('details', { class: 'af-menu af-download' }, [e('summary', { text: 'Download ▾' }),
       e('div', { class: 'af-menu-list', role: 'menu' }, FILES.map(([name, label, help]) => e('button', {
-        type: 'button', role: 'menuitem', 'data-file': name, text: label, title: help,
+        type: 'button', role: 'menuitem', 'data-file': name, text: label, help,
         onclick: () => { this.downloadMenu.open = false; this._file(name); } })))]);
     this.columnsBox = e('details', { class: 'vq-columns af-menu' });
     this.actions = e('div', { class: 'af-actions', hidden: true }, [this.addButton, this.nearestGroup, this.mosaicButton,
       this.downloadMenu, this.columnsBox, this.pickedText]);
     this.files = this.actions;   // what earlier checks looked for: shown once there is an answer
     this.measureButton = e('button', { type: 'button', class: 'vq-measure-run', text: 'Measure exactly', hidden: true,
-      title: 'Load the cells found that are not measured yet, measure their tips, cable, skeleton, arbor depth and '
+      help: 'Load the cells found that are not measured yet, measure their tips, cable, skeleton, arbor depth and '
         + 'field, and add the columns beside the quick ones', onclick: () => this.run({ measure: true }) });
     this.measureNote = e('span', { class: 'vq-measure-note' });
     this.measureRow = e('div', { class: 'vq-measure', hidden: true }, [this.measureButton, this.measureNote]);
@@ -955,7 +966,7 @@ export class VolumeQueryPanel {
       const survey = v.segmentation.survey;
       const button = this._el('button', { type: 'button', class: 'af-survey-run', 'data-source': v.source,
         text: survey ? 'Make it again' : 'Make the cell survey',
-        title: 'Read the whole segmentation once at a coarse resolution and measure every large segment (a few minutes on '
+        help: 'Read the whole segmentation once at a coarse resolution and measure every large segment (a few minutes on '
           + 'the server, waiting for memory like a render); kept until made again',
         onclick: () => this.runSurvey(v.source, button) });
       return this._el('p', { class: 'af-survey', 'data-source': v.source }, [
@@ -1021,7 +1032,7 @@ export class VolumeQueryPanel {
       value: near.id, size: 8, oninput: () => { near.id = id.value; this._changed(); },
       onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
     const useFocused = e('button', { type: 'button', class: 'af-near-focused', text: 'Focused cell',
-      title: 'The cell focused in the 3D render', onclick: () => {
+      help: 'The cell focused in the 3D render', onclick: () => {
         const cell = this.focused?.();
         if (!cell) { this.status.textContent = 'No cell is focused in the 3D render.'; return; }
         near.source = cell.source;
@@ -1036,7 +1047,7 @@ export class VolumeQueryPanel {
       placeholder: 'any', value: near.within_um, oninput: () => { near.within_um = within.value; this._changed(); },
       onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
     const way = e('select', { class: 'af-near-in', 'aria-label': 'Measured',
-      title: 'Across the retina: X and Y only, as seen from above. In 3-D: the sections\' depth too. For every distance below',
+      help: 'Across the retina: X and Y only, as seen from above. In 3-D: the sections\' depth too. For every distance below',
       onchange: () => { near.in = way.value; this._changed(); } },
     [e('option', { value: 'xy', text: 'across the retina' }), e('option', { value: '3d', text: 'in 3-D' })]);
     way.value = near.in === '3d' ? '3d' : 'xy';
@@ -1052,13 +1063,13 @@ export class VolumeQueryPanel {
       'aria-label': 'Closest approach within µm', placeholder: String(CLOSEST_DEFAULT_UM), value: near.closest_um,
       oninput: () => { near.closest_um = closestUm.value; this._changed(); },
       onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
-    const clear = e('button', { type: 'button', class: 'af-near-clear', text: '✕', title: 'No reference cell',
+    const clear = e('button', { type: 'button', class: 'af-near-clear', text: '✕', help: 'No reference cell',
       onclick: () => { this.form.near = { ...emptyNear(), source: near.source }; this._drawNear(); this._changed(); } });
     if (seg) {   // a segmentation: the segments within reach in 3-D, and the least of each to count
       const why = this.segmentation?.unavailable || {};
       const maxUm = this.segmentation?.near_max_um ?? 5;
       way.disabled = true;
-      way.title = 'A segmentation is read within reach of the cell, in 3-D: across the retina would read every section above and below it';
+      helpOn(way, 'A segmentation is read within reach of the cell, in 3-D: across the retina would read every section above and below it');
       for (const [box, input] of [[somaBox, within], [fieldBox, margin]]) { box.disabled = true; input.disabled = true; }
       closestBox.disabled = true;
       closestUm.max = String(maxUm);
@@ -1161,10 +1172,10 @@ export class VolumeQueryPanel {
       const not = e('input', { type: 'checkbox', onchange: () => { spec.negate = not.checked; this._changed(); } });
       not.checked = !!spec.negate;
       return e('div', { class: 'vq-field' }, [e('span', { class: 'vq-name', text: title }), mode, input,
-        e('label', { class: 'vq-not', title: 'The cells that do not match' }, [not, ' not'])]);
+        e('label', { class: 'vq-not', help: 'The cells that do not match' }, [not, ' not'])]);
     };
     const plain = (key, title, placeholder, help) => {
-      const input = e('input', { type: 'text', class: `vq-${key}`, 'aria-label': title, placeholder, title: help,
+      const input = e('input', { type: 'text', class: `vq-${key}`, 'aria-label': title, placeholder, help,
         value: this.form[key] ?? '', oninput: () => { this.form[key] = input.value; this._changed(); },
         onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
       return e('div', { class: 'vq-field' }, [e('span', { class: 'vq-name', text: title }), input]);
@@ -1197,13 +1208,13 @@ export class VolumeQueryPanel {
           onkeydown: (ev) => { if (ev.key === 'Enter') this.run(); } });
         return e('div', { class: 'vq-condition', 'data-column': c.column }, [col, way,
           e('span', { class: 'vq-bounds' }, [bound('min'), e('span', { text: 'to' }), bound('max')]),
-          e('button', { type: 'button', class: 'vq-remove', text: '✕', title: 'Remove this condition',
+          e('button', { type: 'button', class: 'vq-remove', text: '✕', help: 'Remove this condition',
             onclick: () => { this.form.conditions.splice(i, 1); drawConditions(); this._changed(); } })]);
       }));
     };
     drawConditions();
     const add = e('button', { type: 'button', class: 'vq-add', text: '+ Condition', disabled: !numeric.length,
-      title: 'A measure between two values, or two percentiles within its volume',
+      help: 'A measure between two values, or two percentiles within its volume',
       onclick: () => { this.form.conditions.push({ column: 'ClosedCurve_pct', way: 'range', min: null, max: null });
         drawConditions(); this._changed(); } });
     const measures = this._group('measures', 'Measures', [conditions, add],
@@ -1228,7 +1239,7 @@ export class VolumeQueryPanel {
     const margin = e('input', { type: 'number', min: '0', step: 'any', class: 'vq-margin', 'aria-label': 'Edge margin, µm',
       value: this.form.edge_margin_um, oninput: () => { this.form.edge_margin_um = margin.value; this._changed(); } });
     const where = this._group('where', 'Where and what', [...chips,
-      e('div', { class: 'vq-field', title: 'A box this near the volume\'s edge counts as cut off' },
+      e('div', { class: 'vq-field', help: 'A box this near the volume\'s edge counts as cut off' },
         [e('span', { class: 'vq-name', text: 'Edge margin' }), margin, ' µm'])],
     { open: was.where ?? Object.keys(q.choices || {}).length > 0 });
     this.fields.replaceChildren(identity, measures, where);
@@ -1254,7 +1265,7 @@ export class VolumeQueryPanel {
             this._keep();
             this._drawTable();
           });
-          return e('label', { class: 'vq-chip', title: c.help }, [box, ` ${c.label}`]);
+          return e('label', { class: 'vq-chip', help: c.help }, [box, ` ${c.label}`]);
         })]))));
   }
 
@@ -1370,12 +1381,12 @@ export class VolumeQueryPanel {
       } });
     const marking = a.keys.includes('Mark');
     const head = e('tr', {}, [e('th', { class: 'af-pick-cell' }, [pickAll]), e('th', { text: '' }),
-      ...(marking ? [e('th', { class: 'af-mark-cell', text: 'Mark', title: 'Mark a cell Complete (✓), Incomplete (✗) or Not one cell '
+      ...(marking ? [e('th', { class: 'af-mark-cell', text: 'Mark', help: 'Mark a cell Complete (✓), Incomplete (✗) or Not one cell '
         + '(⊘: a merge or a fragment) for everyone who may read its volume; Confidence is learned from these marks. Again to clear' })] : []),
       ...keys.map((k) => {
       const c = byKey[k] || { label: k };
       const arrow = this.view.key === k ? (this.view.desc ? ' ▾' : ' ▴') : '';
-      return e('th', { 'data-key': k, title: `${c.help || ''}${c.unit ? ` (${c.unit})` : ''}. Click to sort`,
+      return e('th', { 'data-key': k, help: `${c.help || ''}${c.unit ? ` (${c.unit})` : ''}. Click to sort`,
         class: ['num', 'int'].includes(c.kind) ? 'num' : '' }, [e('button', { type: 'button', class: 'vq-sort', text: `${c.label}${arrow}`,
         onclick: () => this._sortBy(k) })]);
     })]);
@@ -1388,7 +1399,7 @@ export class VolumeQueryPanel {
       pick.checked = this.picked.has(key);
       return e('tr', { 'data-source': source, 'data-id': id }, [e('td', { class: 'af-pick-cell' }, [pick]),
         e('td', {}, [e('button', { type: 'button', class: 'vq-load', text: '+',
-          title: `Add c${id} of ${r[at.Volume]} to the 3D render`, 'aria-label': `Add c${id} to the 3D render`,
+          help: `Add c${id} of ${r[at.Volume]} to the 3D render`, 'aria-label': `Add c${id} to the 3D render`,
           onclick: () => this.load?.([{ source, id: Number(id) }]) })]),
         ...(marking ? [this._markCell(source, id, r[at.Mark], r[at.MarkedBy], r[at.MarkedAt])] : []),
         ...keys.map((k) => {
@@ -1414,7 +1425,7 @@ export class VolumeQueryPanel {
     const who = now && by ? ` (${word} by ${by}${at ? `, ${String(at).replace('T', ' ').slice(0, 16)} UTC` : ''})` : '';
     return e('td', { class: 'af-mark-cell' }, MARKS.map(([mark, text, label, help]) => e('button', {
       type: 'button', class: `af-mark af-mark-${mark}`, text, 'data-mark': mark, 'aria-pressed': String(now === mark),
-      'aria-label': `Mark c${id} ${label}`, title: `${help}${who}`,
+      'aria-label': `Mark c${id} ${label}`, help: `${help}${who}`,
       onclick: () => this._mark(source, Number(id), now === mark ? null : mark) })));
   }
 

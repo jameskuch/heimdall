@@ -214,6 +214,7 @@ own, and a slow build is held back by a gate on ``api.mesh`` rather than waited 
 * ``hovernotes`` -- notes that stood on the page until 2.216.0, each hovered with a real mouse where it went (Analyses
   card titles, headings and group headings; Advanced Find; Settings sections and saved items; Check the skeleton):
   the help says it, no browser tooltip is beside it, and it goes when the pointer leaves.
+* ``nativetitlesadvfind`` -- the same for Advanced Find, its answer and a webKnossos volume included
 * ``nativetitlessettings`` -- the same for the Settings tab and Volume alignment, their edit modes included
 * ``nativetitlesview`` -- the same for the cell list, Find, the 3D render, its right-click menu and the move panel
 * ``nativetitles`` -- the browser's tooltips that became hover help (2.219.0, audit group G), a tab at a time: what is
@@ -12879,10 +12880,10 @@ def advfindwk(c: Chrome, r: Report, ctx):
     grey = js(c, """(() => { const q = document.getElementById('view-advfind');
         const field = (sel) => q.querySelector(sel)?.closest('.vq-field');
         const opt = (k) => q.querySelector(`.vq-cond-column option[value="${k}"]`);
-        return { label: q.querySelector('.vq-label').disabled, labelWhy: field('.vq-label')?.title || '',
+        return { label: q.querySelector('.vq-label').disabled, labelWhy: field('.vq-label')?.dataset.help || '',
           annotator: q.querySelector('.vq-annotator').disabled, ids: q.querySelector('.vq-ids').disabled,
           layer: [...q.querySelectorAll('[data-choice="SomaLayer"] input')].every((b) => b.disabled),
-          layerWhy: q.querySelector('[data-choice="SomaLayer"]').title,
+          layerWhy: q.querySelector('[data-choice="SomaLayer"]').dataset.help || '',
           edge: [...q.querySelectorAll('[data-choice="Edge"] input')].some((b) => b.disabled),
           synapses: opt('Synapses').disabled, width: opt('Width_um').disabled,
           note: q.querySelector('.af-seg-volume input:checked')?.closest('label').dataset.help || '',
@@ -13609,6 +13610,62 @@ def nativetitlessettings(c: Chrome, r: Report, ctx):
     js(c, "[...document.querySelectorAll('#view-settings button')].filter((x) => x.textContent === 'Done').forEach((x) => x.click())")
 
 
+def nativetitlesadvfind(c: Chrome, r: Report, ctx):
+    r.start('nativetitlesadvfind: the same for Advanced Find, its answer and a webKnossos volume included (audit group G)')
+    boot(c, ctx.url)
+    _dismiss_offer(c)
+    js(c, "document.querySelector('.tab[data-view=advfind]').click()")
+    ready = c.wait_for("!!document.querySelector('#view-advfind .vq-run') && document.querySelectorAll('#view-advfind .vq-add').length > 0"
+                       " && !document.querySelector('#view-advfind .vq-add').disabled", 30)
+    r.check('Advanced Find shows its search', ready)
+    if not ready:
+        return
+    root = "document.getElementById('view-advfind')"
+
+    def native(name: str):
+        # Values: a quick search's entry, a cell's whole text where it is cut, what its Confidence was learned from.
+        left = js(c, f"[...{root}.querySelectorAll('[title]:not([title=\"\"])')].filter((e) => !e.matches('option, .vq-cells td'))"
+                     ".map((e) => [e.tagName + '.' + e.className, e.title.slice(0, 60)])")
+        r.check(f"{name}: only values keep the browser's tooltip", left == [], left[:8])
+        lost = js(c, NAMELESS % root)
+        r.check(f'{name}: every button still has a name for a screen reader', lost == [], lost[:8])
+        two = js(c, TWO_TOOLTIPS)
+        r.check(f'{name}: no help has a browser tooltip beside it', two == [], two[:8])
+
+    choose = """((want) => { for (const b of document.querySelectorAll('#view-advfind .vq-volumes input'))
+        if (b.checked !== (b.value === want)) b.click(); })(%s)"""
+    js(c, choose % json.dumps(ctx.source))
+    js(c, "document.querySelectorAll('#view-advfind .af-form details').forEach((d) => { d.open = true; })")
+    js(c, "document.querySelector('#view-advfind .vq-add').click()")
+    c.settle(3)
+    native('the search')
+    _hover_says(c, r, 'Clear', "document.querySelector('#view-advfind .vq-clear')", 'an open search lists every cell')
+    _hover_says(c, r, 'a condition\'s ✕', "document.querySelector('#view-advfind .vq-remove')", 'Remove this condition')
+    js(c, "document.querySelector('#view-advfind .vq-remove').click()")
+    js(c, "document.querySelector('#view-advfind .vq-run').click()")
+    r.check('the open search is answered', c.wait_for("document.querySelectorAll('#view-advfind .vq-cells tbody tr').length > 1", 300))
+    js(c, "document.querySelectorAll('#view-advfind details.af-menu').forEach((d) => { d.open = true; })")
+    c.settle(2)
+    native('the answer')
+    js(c, "document.querySelectorAll('#view-advfind details.af-menu').forEach((d) => { d.open = false; })")
+    _hover_says(c, r, 'a column\'s heading', "document.querySelector('#view-advfind .vq-cells th[data-key]')", 'Click to sort')
+    _hover_says(c, r, "a row's +", "document.querySelector('#view-advfind .vq-load')", 'to the 3D render')
+    wk = js(c, "document.querySelector('#view-advfind .af-seg-volume input')?.value || ''")
+    if not wk:
+        r.skip('a webKnossos volume', 'none is offered on this server')
+        return
+    js(c, choose % json.dumps(wk))
+    c.settle(3)
+    native('a webKnossos volume alone')
+    _hover_says(c, r, 'its greyed out Label', "document.querySelector('#view-advfind .vq-label')", 'names no cells')
+    said = js(c, "[document.querySelector('#view-advfind .vq-annotator').dataset.help || '', document.querySelector('#view-advfind .vq-annotator').closest('.vq-field').dataset.help || '']")
+    r.check("the greyed out annotator's box says its own help, then why", bool(said[1]) and said[0].endswith('\n\n' + said[1]), said)
+    js(c, choose % json.dumps(ctx.source))
+    c.settle(3)
+    r.check("with Viking's volume back, the reason is gone",
+            js(c, "document.querySelector('#view-advfind .vq-label').closest('.vq-field').dataset.help ?? null") is None)
+
+
 SECTIONS = {
     'notice': notice, 'waiting': waiting, 'draws': draws, 'undo': undo, 'idle': idle,
     'picker': picker, 'save': save, 'analysis': analysis, 'analysesindex': analysesindex, 'coupling': coupling, 'motifs': motifs, 'mosaic': mosaic, 'completeness': completeness, 'groupsummary': groupsummary, 'strata': strata, 'strataexport': strataexport,
@@ -13697,7 +13754,7 @@ SECTIONS = {
     'hovernotes': hovernotes,
     'advfindnarrow': advfindnarrow,
     'hoverunexplained': hoverunexplained,
-    'nativetitles': nativetitles, 'nativetitlesview': nativetitlesview, 'nativetitlessettings': nativetitlessettings,
+    'nativetitles': nativetitles, 'nativetitlesview': nativetitlesview, 'nativetitlessettings': nativetitlessettings, 'nativetitlesadvfind': nativetitlesadvfind,
 }
 
 
