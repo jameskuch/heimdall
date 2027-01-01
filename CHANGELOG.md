@@ -94,6 +94,14 @@
 - README (Wired, how to deploy without naming the server, contributing), LICENSE.txt (the port's notice beside the original), CONTRIBUTING.md and CITATION.cff (GitHub's *Cite this repository*). CI (`.github/workflows/ci.yml`) now runs on the public copy: Ubuntu with Python 3.11 to 3.13 and macOS with 3.13; Windows joins once the suite has been run there. Tests: `tests/unit/test_publish_public.py` (new, 6: what is left out and replaced, every refusal, and a publish from a real repository and clone that carries only the committed tree).
 - **The first public CI run found that skimage on Apple Silicon draws knife-edge pixels differently.** Its arm64 build fuses `x0*y1 - x1*y0` into one multiply-add (rounding `x1*y0` alone), so on GitHub's macOS runner two of the random-polygon cases came out 11 and 1 pixels away from the fill; `math.fma` reproduces exactly those pixels, and the x86_64 builds (this Mac's Python, the Ubuntu runners, production) match the fill bit for bit. The fill is numpy, which never fuses, so it gives one answer everywhere; where skimage fuses, `tests/unit/test_rasterize.py` now holds it to skimage's rule with each product rounded on its own (`unfused_mask`), and checks that rule against skimage itself wherever skimage does not fuse (+12 tests, all 3,600 random polygons). Rings the library hands to skimage itself (small, not finite, or too large) are still compared with skimage on every platform.
 
+## 2.222.0 — 2026-12-31
+
+### Moving an annotation by hand: a move at its limit says so
+
+- James could not drag an annotation any farther and nothing said why: it had reached the 100 µm limit in X. The limits stay (100 µm in X and in Y, 50 sections in Z); the move panel's Moved line now names one that is reached, as in "ΔX −100.00 (the 100 µm limit)".
+- A drag or a step held at the limit flares it on the status line, the limit first, naming the annotation of a set that reached it. The message stays while the drag is held there and after it is let go; before, it was at the end of a line that was cut off.
+- The hover help of the Moved line and of the steps says what the limit is and why there is one.
+
 ## 2.221.0 — 2026-12-31
 
 ### Cell list, Find, the 3D render, its menus and the move panel: the browser's tooltips are the app's hover help

@@ -214,6 +214,31 @@ test('d turns the drag on: a press at the chosen one carries the whole set with 
   assert.equal(renderer.drag, null);
 });
 
+test('a drag held at the limit flares once, and nothing writes over it while it holds or when it is let go', async () => {
+  const { moves, choose, renderer, record, said } = setup();
+  choose(1);
+  await moves.start();
+  moves.toggleDrag(true);
+  renderer.press();
+  renderer.drag.move([99, 0, 0]);
+  assert.match(said.at(-1), /^Dragging/);
+  const before = said.length;
+  renderer.drag.move([130, 0, 0]);
+  renderer.drag.move([140, 1, 0]);
+  renderer.drag.move([150, 2, 0]);
+  assert.equal(said.length, before + 1, 'said once');
+  assert.equal(said.at(-1), 'Held at the limit of a manual move: 100 µm in X');
+  renderer.release();
+  assert.match(said.at(-1), /^Held at the limit/, 'still there once let go');
+  assert.deepEqual([M.movesOf(record.manualMoves, TAG)[1].dx, M.movesOf(record.manualMoves, TAG)[1].dy], [100, 2]);
+  moves.setAxis('x');
+  moves.nudge(1);
+  assert.match(said.at(-1), /^Held at the limit/, 'a step says it too');
+  renderer.press();
+  renderer.drag.move([-5, 0, 0]);
+  assert.match(said.at(-1), /^Dragging/, 'back inside the limit, the line says the drag again');
+});
+
 test('Esc during a drag puts the set back where the drag found it, and leaves the set picked', async () => {
   const { moves, choose, renderer, record } = setup();
   choose(4);

@@ -372,7 +372,7 @@ test('a drag carries every member by the same delta: X and Y to 0.1 nm, Z in who
   // Seen square to the sections: no Z at all, or the float noise of a view cube's turn.
   let r = M.dragSet(store, 'neighbor.1', [1, 2], [0.123456, -2, 1e-15], 0.09);
   assert.deepEqual(r.moved, [0.123456, -2, 0]);
-  assert.equal(r.held, false);
+  assert.deepEqual(r.held, []);
   assert.deepEqual(M.movesOf(r.store, 'neighbor.1')['1'], { dx: 0.6235, dy: -2, dz: 1, t: M.movesOf(r.store, 'neighbor.1')['1'].t });
   assert.equal(M.movesOf(r.store, 'neighbor.1')['2'].dx, 0.1235);
   assert.equal(M.movesOf(r.store, 'neighbor.1')['2'].dz, 0);
@@ -390,11 +390,23 @@ test('a drag carries every member by the same delta: X and Y to 0.1 nm, Z in who
   assert.equal(r.store, store);
 });
 
+test('a move at a limit says so in words, on its own axis, and a held drag says the limit first', () => {
+  // James, 2026-12-31, whose panel read "Moved ΔX −100.00 ΔY +39.50 µm" and no more.
+  const at = { dx: -M.MAX_MOVE_UM, dy: 39.5, dz: 0 };
+  assert.deepEqual(M.atLimit(at), [true, false, false]);
+  assert.match(M.movedWords(at), /^ΔX .100\.00 \(the 100 µm limit\)  ΔY \+39\.50 µm · ΔZ 0 sections$/);
+  assert.doesNotMatch(M.movedWords({ dx: 99.9, dy: 0, dz: 1 }), /limit/);
+  assert.match(M.movedWords({ dx: 0, dy: 0, dz: 50 }), /sections \(the 50 section limit\)$/);
+  assert.equal(M.heldWords([{ axis: 'X', id: 1 }], 1), 'Held at the limit of a manual move: 100 µm in X');
+  assert.equal(M.heldWords([{ axis: 'X', id: 1 }, { axis: 'Y', id: 1 }, { axis: 'Z', id: 7 }], 1),
+    'Held at the limit of a manual move: 100 µm in X and Y, 50 sections in Z (reached by annotation 7)');
+});
+
 test('a drag is held at the limits by its member nearest them, axis by axis', () => {
   const store = M.setMoves({}, 'neighbor.1', [[1, { dx: M.MAX_MOVE_UM - 1, dy: 0, dz: M.MAX_MOVE_SECTIONS - 1 }], [2, { dx: -3 }]], 1);
   const r = M.dragSet(store, 'neighbor.1', [1, 2], [5, -4, 0.09 * 10], 0.09);
   assert.deepEqual(r.moved, [1, -4, 1], 'X held by 1, Y free, Z held to one section');
-  assert.equal(r.held, true);
+  assert.deepEqual(r.held, [{ axis: 'X', id: 1 }, { axis: 'Z', id: 1 }], 'which axes, and who reached them');
   assert.equal(M.movesOf(r.store, 'neighbor.1')['1'].dx, M.MAX_MOVE_UM);
   assert.equal(M.movesOf(r.store, 'neighbor.1')['2'].dx, -2);
   // A bad delta or thickness moves nothing, rather than NaN.

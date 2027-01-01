@@ -23,6 +23,33 @@
 /** The longest X or Y move, um, and the most sections in Z (sbfsem.core.moves). */
 export const MAX_MOVE_UM = 100;
 export const MAX_MOVE_SECTIONS = 50;
+/** Why there is one, for the move panel's help (James, 2026-12-31: "Just show the limit"). */
+export const LIMIT_HELP = `A manual move goes at most ${MAX_MOVE_UM} µm in X and in Y, and ${MAX_MOVE_SECTIONS} sections in Z, `
+  + 'from where the correction drew the annotation: farther than any registration error seen, short of a typo.';
+
+/** Which of X, Y and Z `move` has taken as far as it goes: `[bool, bool, bool]`. */
+export function atLimit(move) {
+  const near = (v, limit) => Math.abs(v ?? 0) >= limit - 1e-6;
+  return [near(move?.dx, MAX_MOVE_UM), near(move?.dy, MAX_MOVE_UM), near(move?.dz, MAX_MOVE_SECTIONS)];
+}
+
+/** A move in words, each axis at its limit saying so: "ΔX −100.00 (the 100 µm limit)  ΔY +39.50 µm · ΔZ 0 sections". */
+export function movedWords(move) {
+  const [x, y, z] = atLimit(move);
+  const um = ` (the ${MAX_MOVE_UM} µm limit)`;
+  return `ΔX ${signedMove(move.dx)}${x ? um : ''}  ΔY ${signedMove(move.dy)} µm${y ? um : ''} · ΔZ ${signedMove(move.dz, 0)}`
+    + ` section${Math.abs(move.dz) === 1 ? '' : 's'}${z ? ` (the ${MAX_MOVE_SECTIONS} section limit)` : ''}`;
+}
+
+/** What held a drag back (`dragSet`'s `held`), the limit first, since the status line cuts off its end. */
+export function heldWords(held, chosen = null) {
+  const um = held.filter((h) => h.axis !== 'Z').map((h) => h.axis);
+  const parts = [um.length ? `${MAX_MOVE_UM} µm in ${um.join(' and ')}` : '',
+    held.some((h) => h.axis === 'Z') ? `${MAX_MOVE_SECTIONS} sections in Z` : ''].filter(Boolean);
+  const others = [...new Set(held.map((h) => h.id))].filter((id) => id !== chosen);
+  return `Held at the limit of a manual move: ${parts.join(', ')}`
+    + (others.length ? ` (reached by annotation ${others.join(', ')})` : '');
+}
 /** Moves are kept to 0.1 nm, as the server keeps them. */
 const ROUND = 1e4;
 const round = (v) => Math.round(v * ROUND) / ROUND + 0;
@@ -398,7 +425,7 @@ export function stepSet(store, tag, ids, axis, sign, step, options = {}) {
  * so no member goes past MAX_MOVE_UM or MAX_MOVE_SECTIONS.
  *
  * Returns `{ store, moved: [dx, dy, dzSections], held }`: `moved` what each member took,
- * `held` true when a limit held the delta back.
+ * `held` the axes a limit held back and the member that reached it, `[{ axis: 'X', id }]`, or [].
  */
 export function dragSet(store, tag, ids, delta, thicknessUm) {
   const set = movesOf(store, tag);
@@ -411,16 +438,19 @@ export function dragSet(store, tag, ids, delta, thicknessUm) {
   const limits = [MAX_MOVE_UM, MAX_MOVE_UM, MAX_MOVE_SECTIONS];
   const lo = [-Infinity, -Infinity, -Infinity];
   const hi = [Infinity, Infinity, Infinity];
+  const loBy = [null, null, null];
+  const hiBy = [null, null, null];
   for (const id of ids || []) {
     const m = set[String(id)] ?? { dx: 0, dy: 0, dz: 0 };
     [m.dx, m.dy, m.dz].forEach((had, axis) => {
-      lo[axis] = Math.max(lo[axis], -limits[axis] - had);
-      hi[axis] = Math.min(hi[axis], limits[axis] - had);
+      if (-limits[axis] - had > lo[axis]) { lo[axis] = -limits[axis] - had; loBy[axis] = id; }
+      if (limits[axis] - had < hi[axis]) { hi[axis] = limits[axis] - had; hiBy[axis] = id; }
     });
   }
   // A member already past a limit (a saved session) holds that axis where it is.
   const moved = want.map((v, axis) => (lo[axis] > hi[axis] ? 0 : clamp(v, lo[axis], hi[axis])));
-  const held = moved.some((v, axis) => Math.abs(v - want[axis]) > 1e-9);
+  const held = want.flatMap((v, axis) => (Math.abs(moved[axis] - v) > 1e-9
+    ? [{ axis: 'XYZ'[axis], id: v < moved[axis] ? loBy[axis] : hiBy[axis] }] : []));
   if (!moved.some((v) => v !== 0)) return { store, moved: [0, 0, 0], held };
   const entries = (ids || []).map((id) => {
     const m = set[String(id)] ?? { dx: 0, dy: 0, dz: 0 };

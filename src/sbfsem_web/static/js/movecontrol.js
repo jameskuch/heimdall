@@ -26,16 +26,16 @@
 // again from the moved copy.
 
 import {
-  AXES, AXIS_KEYS, MAX_MOVE_SECTIONS, MAX_MOVE_UM, STEPS, STEP_DEFAULT, axisNote, baseTag, boxFrom, deleteMoves,
-  dragSet, editPick, idsInBox, membersOf, moveCounts, moveRows, movesOf, normalizeStore, pendingDeltas, resetMoves,
-  setMoves, signedMove, stepSet, tagWords, tiltFromSections,
+  AXES, AXIS_KEYS, LIMIT_HELP, MAX_MOVE_SECTIONS, MAX_MOVE_UM, STEPS, STEP_DEFAULT, atLimit, axisNote, baseTag,
+  boxFrom, deleteMoves, dragSet, editPick, heldWords, idsInBox, membersOf, moveCounts, moveRows, movedWords,
+  movesOf, normalizeStore, pendingDeltas, resetMoves, setMoves, signedMove, stepSet, tagWords, tiltFromSections,
 } from './manualmoves.js';
 import { correctedXyz, pairEnds } from './shifts.js';
 import { GuideDraw } from './guidedraw.js';
 import {
   INTENSITY_DEFAULT, guidePath, movedStore, ontoGuide, straightenSet, straightenWords,
 } from './straighten.js';
-import { helpOn, helpSign } from './helphover.js';
+import { explain, helpOn, helpSign } from './helphover.js';
 
 /** Straighten's targets, in the panel's order, with their words. */
 export const GOALS = Object.freeze([
@@ -526,7 +526,7 @@ export class MoveController {
     if (!anchor) return null;
     this._closeStraighten();
     this._drag = {
-      t, tag, ids: this.members(t), base: this.storeOf(t.record), had: t.record.manualMoves, moved: [0, 0, 0], held: false,
+      t, tag, ids: this.members(t), base: this.storeOf(t.record), had: t.record.manualMoves, moved: [0, 0, 0], held: '',
     };
     return { anchor, source: t.record.source };
   }
@@ -537,16 +537,20 @@ export class MoveController {
     if (!d) return;
     const { store, moved, held } = dragSet(d.base, d.tag, d.ids, delta, sectionUm(d.t.record));
     d.moved = moved;
-    d.held = held;
     d.t.record.manualMoves = store;
     this.update();
-    const n = d.ids.length;
+    // Held at a limit: flared once, and left on the line while it holds (each motion wrote over it,
+    // and its end, where this was said, was cut off).  The panel's Moved line has the numbers.
     const tilt = tiltFromSections(this.renderer.viewAxes?.(d.t.record.source));
+    const tilted = tilt !== null && tilt > 0.5 ? ` · the screen is ${tilt.toFixed(0)}° off the sections` : '';
+    const words = held.length ? heldWords(held, d.t.item.locationId) + tilted : '';
+    if (words && words !== d.held) this.hooks.flare(words);
+    d.held = words;
+    if (words) return;
+    const n = d.ids.length;
     this.hooks.status(`Dragging ${n === 1 ? `annotation ${d.t.item.locationId}` : `${n} annotations`}: `
       + `ΔX ${signedMove(moved[0])}  ΔY ${signedMove(moved[1])} µm · ΔZ ${signedMove(moved[2], 0)} section`
-      + `${Math.abs(moved[2]) === 1 ? '' : 's'}${held ? ` · held at the limit (${MAX_MOVE_UM} µm, `
-        + `${MAX_MOVE_SECTIONS} sections)` : ''}${tilt !== null && tilt > 0.5 ? ` · the screen is ${tilt.toFixed(0)}° `
-        + 'off the sections' : ''} · Esc puts it back`);
+      + `${Math.abs(moved[2]) === 1 ? '' : 's'}${tilted} · Esc puts it back`);
   }
 
   /** The drag let go (kept, and a step of the page's state) or put back (`cancelled`: Esc, a lost pointer). */
@@ -563,6 +567,7 @@ export class MoveController {
     if (d.moved.every((v) => v === 0)) return;
     this.hooks.persist();
     this.update();
+    if (d.held) { this.hooks.flare(d.held); return; }   // said again, to be read once the hand is off
     const n = d.ids.length;
     this.hooks.status(`Dragged ${n === 1 ? `annotation ${d.t.item.locationId}` : `${n} annotations`} `
       + `ΔX ${signedMove(d.moved[0])}  ΔY ${signedMove(d.moved[1])} µm · ΔZ ${signedMove(d.moved[2], 0)} · `
@@ -852,7 +857,7 @@ export class MoveController {
       return;
     }
     if (over.length) {
-      this.hooks.flare(`A manual move is at most ${MAX_MOVE_UM} µm in X and Y and ${MAX_MOVE_SECTIONS} sections in Z`
+      this.hooks.flare(`Held at the limit of a manual move: ${MAX_MOVE_UM} µm in X and Y, ${MAX_MOVE_SECTIONS} sections in Z`
         + (ids.length > 1 ? ` (${over.length} of the ${ids.length} would go past it)` : ''));
       return;
     }
@@ -1079,6 +1084,7 @@ export class MoveController {
 
     this._where = el('div', 'mv-where');
     this._moved = el('div', 'mv-moved');
+    explain(this._moved, `How far the annotation has been moved by hand.\n\n${LIMIT_HELP}`);
 
     const body = el('div', 'mv-body');
     this._gizmo = document.createElementNS(SVG, 'svg');
@@ -1100,15 +1106,15 @@ export class MoveController {
     const steps = el('div', 'mv-steps');
     const minus = el('button', 'mv-step', '◀ −');
     minus.type = 'button';
-    helpSign(minus, 'Move one step back along the axis (←; Shift ten steps, Alt a tenth)');
+    helpSign(minus, `Move one step back along the axis (←; Shift ten steps, Alt a tenth).\n\n${LIMIT_HELP}`);
     minus.addEventListener('click', () => { this.nudge(-1); this._refocus(); });
     const plus = el('button', 'mv-step', '+ ▶');
     plus.type = 'button';
-    helpSign(plus, 'Move one step along the axis (→; Shift ten steps, Alt a tenth)');
+    helpSign(plus, `Move one step along the axis (→; Shift ten steps, Alt a tenth).\n\n${LIMIT_HELP}`);
     plus.addEventListener('click', () => { this.nudge(1); this._refocus(); });
     this._stepSelect = el('select', 'mv-size');
     for (const s of STEPS) this._stepSelect.append(new Option(`${s} µm`, String(s)));
-    helpOn(this._stepSelect, 'How far a step moves in X and Y. A step in Z is always one section.');
+    helpOn(this._stepSelect, `How far a step moves in X and Y. A step in Z is always one section.\n\n${LIMIT_HELP}`);
     this._stepSelect.addEventListener('change', () => { this.setStep(Number(this._stepSelect.value)); this._refocus(); });
     steps.append(minus, this._stepSelect, plus);
     controls.append(axes, this._note, steps);
@@ -1296,9 +1302,9 @@ export class MoveController {
       this._where.textContent = 'Loading the annotation…';
     }
     const pending = node && !sameMove(move, appliedMove(node));
-    this._moved.textContent = `Moved ΔX ${signedMove(move.dx)}  ΔY ${signedMove(move.dy)} µm · ΔZ ${signedMove(move.dz, 0)}`
-      + ` section${Math.abs(move.dz) === 1 ? '' : 's'}${pending ? ' · not yet in the surface' : ''}`;
+    this._moved.textContent = `Moved ${movedWords(move)}${pending ? ' · not yet in the surface' : ''}`;
     this._moved.classList.toggle('pending', !!pending);
+    this._moved.classList.toggle('limit', atLimit(move).some(Boolean));
     for (const [key, b] of this._axisButtons) b.classList.toggle('on', key === this.axis);
     for (const [key, b] of this._scopeButtons) b.classList.toggle('on', key === this.scope);
     this._rangeBox.hidden = this.scope !== 'range';

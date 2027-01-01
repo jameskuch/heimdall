@@ -1569,6 +1569,31 @@ def s_movedrag(c: Chrome, r: Report, ctx):
     still = js(c, '({ active: window.sbfsem.moves.active, armed: window.sbfsem.renderer.dragArmed, members: window.sbfsem.moves.members().length })')
     r.check('Esc during a drag puts the set back where the drag found it; move mode and the drag stay on',
             mid != moved and back == moved and still == {'active': True, 'armed': True, 'members': plan['n']}, [still, mid == moved])
+    # At the limit (2026-12-31, c284's 72834): the panel's line names it, and the flare is not written over.
+    js(c, """(() => { const rec = window.sbfsem.state.neurons.get(%s); window.__before = rec.manualMoves;
+      const set = Object.fromEntries(Object.entries(rec.manualMoves[%s]).map(([id, mv]) => [id, { ...mv, dx: 99.999 }]));
+      rec.manualMoves = { ...rec.manualMoves, [%s]: set }; window.sbfsem.moves.update(); })()""" % (q, tag, tag))
+    _mouse(c, 'mouseMoved', a[0], a[1], 0)
+    _mouse(c, 'mousePressed', a[0], a[1], 1)
+    for k in range(1, 9):
+        _mouse(c, 'mouseMoved', a[0] + 10 * k, a[1] - 2 * k, 1)
+        time.sleep(0.01)
+    c.settle(2)
+    look = """(() => { const s = document.getElementById('status'); const m = document.querySelector('#move-panel .mv-moved');
+      const p = document.getElementById('move-panel').getBoundingClientRect(); const b = m.getBoundingClientRect();
+      return { said: s.textContent, flare: s.classList.contains('flare'), cut: s.scrollWidth > s.clientWidth + 1, line: m.textContent,
+               help: m.dataset.help || '', inside: b.right <= p.right + 0.5 && m.scrollWidth <= m.clientWidth + 1 }; })()"""
+    during = js(c, look)
+    _mouse(c, 'mouseReleased', a[0] + 80, a[1] - 16, 0)
+    time.sleep(1.5)
+    after = js(c, look)
+    r.check('a drag held at the limit flares it, whole, and it stays while it holds and once let go',
+            all(x['said'].startswith('Held at the limit') and '100 µm in X' in x['said'] and x['flare'] and not x['cut'] for x in (during, after)),
+            [during, after])
+    r.check('the Moved line names the limit on the axis that reached it, inside the panel, and its help says why there is one',
+            '(the 100 µm limit)' in after['line'].split('ΔY')[0] and 'limit' not in after['line'].split('ΔY')[1]
+            and after['inside'] and 'any registration error' in after['help'], after)
+    js(c, '(() => { window.sbfsem.state.neurons.get(%s).manualMoves = window.__before; window.sbfsem.moves.update(); })()' % q)
     # A tilted view: the screen's plane crosses the sections, so a drag up the screen changes them.
     js(c, '(async () => { const a = 50 * Math.PI / 180; await window.sbfsem.renderer.turnTo([0, -Math.sin(a), Math.cos(a)], [0, 0, 1], { duration: 0 }); })()', wait=True)
     c.settle(4)
